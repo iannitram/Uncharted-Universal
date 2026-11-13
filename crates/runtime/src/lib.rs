@@ -16,11 +16,13 @@
 //! [`audio`] is libSceAudioOut (piece 3.07, from the deleted `src/runtime_audio.c` and
 //! `src/runtime_speakers.h`): ports paced like hardware on SDL3 audio streams in the loader
 //! build, the speaker layout and the 7.1 fold-down; every other build plays on a silent timer.
+//! [`trophy`] is libSceNpTrophy (3.05), the port of the deleted `src/runtime_trophy.c`. The
+//! loader links this library and binds the user folder and the trophy notice into it.
 //!
 //! # Remaining planned modules
 //!
 //! Each module arrives with its own piece (ROADMAP stage 3), in this order: `time` and
-//! `rtc`, `sync`, `content` and `display`, `trophy`, the rest of `savedata`,
+//! `rtc`, `sync`, `content` and `display`, the rest of `savedata`,
 //! `ajm`, `file`, `pad`, `services` and `kernel`, `memory`, `fiber` and `thread`,
 //! `cpu_patch` and `red_zone`, the rest of `os`, `loader` (in the `uncharted-run` binary).
 //! `build.rs` builds `gpu/` with CMake when `build.sh` asks for it (`UNCHARTED_GPU_BUILD`).
@@ -40,3 +42,4 @@ pub mod pad;
 /// cbindgen:ignore
 pub mod probe;
 pub mod savedata;
+pub mod trophy;
