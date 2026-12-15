@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching header (vendored shadPS4 + bbport deltas): swapchain frame presenter, temporal upscaler
+// handoff, U3 stereo blitter, and M21d/M21e letterbox/resize handler. Read next: gpu/shim/bbgpu.cpp.
 
 #pragma once
 

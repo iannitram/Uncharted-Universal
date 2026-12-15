@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Stage 7.03–7.07 Android APK scaffold for the Slint launcher: -...
+//! How it fits: Called by the CLI/build entry points or tests; coordinates with mod display, mod driver.
+//! What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
+//!
 //! Stage 7.03–7.07 Android APK scaffold for the Slint launcher:
 //! - [`display`]: Pixel Fold 1 inside/outside screen detection and full M21 visual adaptation.
 //! - [`driver`]: explicit fail-closed Turnip / system Vulkan driver selection mirroring

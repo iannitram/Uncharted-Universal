@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Retiring C runtime header bridging `src/probe.c` and C harnesses to `crates/runtime/include/uncharted_runtime.h`.
+ * How it fits: Called by crates/runtime/c/uncharted_run_main.c, src/probe.c; coordinates with stdint.h, stddef.h.
+ * What to read next: crates/runtime/src/loader/entry.rs and docs/code-map.md. */
 #ifndef BB_RUNTIME_H
 #define BB_RUNTIME_H
 #include <stdint.h>

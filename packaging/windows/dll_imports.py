@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: The DLLs Windows executables import, read with `llvm-objdump -p` (#625).
+# How it fits: Called by packaging/windows/package.sh, tests/test_dll_imports.py; coordinates with os, pathlib.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """The DLLs Windows executables import, read with `llvm-objdump -p` (#625).
 
   dll_imports.py closure <dir>... -- <exe>... every non-system DLL the executables need, directly
@@ -53,6 +56,8 @@ def is_system(name, system32=SYSTEM32):
     return (Path(system32) / name).is_file()
 
 
+# Why: MSYS2 CLANG64 binaries link MinGW/LLVM runtime DLLs absent on clean Windows PCs; walking PE
+# import tables recursively guarantees every non-OS DLL and its licence ship in the release zip.
 def closure(exes, dirs, read=imports, system=is_system):
     """(resolved DLL paths in discovery order, names found in no folder)."""
     found, missing, seen = [], [], set()

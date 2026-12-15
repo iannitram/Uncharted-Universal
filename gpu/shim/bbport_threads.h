@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: helper thread sizing.
+// How it fits: Called by gpu/shim/bbport_copy.cpp, gpu/shim/bbport_core_boundary.h; coordinates with algorithm, chrono.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: helper thread sizing. Counts follow the hardware threads this process may run on
 // (the affinity mask, so `taskset` can emulate a Steam Deck), and speculative helpers run as
 // SCHED_IDLE: they use cores the game leaves idle and never take time from its threads.
@@ -134,6 +137,8 @@ struct WaitBackoff {
     std::uint32_t yield_limit = 8;
     std::chrono::microseconds sleep_duration{50};
 
+    // Why: Unbounded `pause` spin-waits burn handheld battery budget (20 W target, M5) and starve
+    // sibling threads on 4–8 core APUs; stepping from short spins to OS yields bounds CPU power draw (#17).
     void WaitOnce() {
         if (step < pause_limit) {
             SpinPause();

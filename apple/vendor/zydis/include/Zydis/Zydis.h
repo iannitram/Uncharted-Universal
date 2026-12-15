@@ -24,6 +24,9 @@
  * SOFTWARE.
 
 ***************************************************************************************************/
+/* Teaching header (vendored zyantific/zydis v4.1.1, MIT): x86-64 instruction decoder linked into
+ * vendored bbcpu and bloodborne-recomp tools for Apple AOT recompilation.
+ * Read next: apple/vendor/zydis/VENDOR.txt and crates/recomp/build.rs. */
 
 /**
  * @file
