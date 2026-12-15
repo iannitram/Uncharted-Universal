@@ -4,7 +4,7 @@
 use super::*;
 use crate::fixtures::{self, TempDir};
 use crate::tests::{args, ctx};
-use crate::{run, Ctx, NOT_BUILT, OK, USAGE};
+use crate::{run, Ctx, OK, USAGE};
 use std::ffi::{OsStr, OsString};
 use uncharted_core::platform::Os;
 
@@ -749,8 +749,8 @@ fn steam_add_checks_its_arguments() {
 
 #[test]
 fn steam_add_reaches_the_shortcut_writer() {
-    // Steam is "running": once `steam::write_shortcut` is built it refuses to write; while it is
-    // a stub the command says which piece is missing. Either way nothing is written.
+    // Steam is "running": `steam::write_shortcut` refuses to write while it is open. Nothing is
+    // written, and the command ends failed (1); a regression to a stub would end not built (3).
     let userdata = TempDir::new("steam-running");
     fs::create_dir(userdata.path().join("123")).unwrap();
     let mut ctx = ctx();
@@ -763,12 +763,8 @@ fn steam_add_reaches_the_shortcut_writer() {
         ],
         &ctx,
     );
-    assert!(out.code == NOT_BUILT || out.code == FAILED, "{out:?}");
-    assert!(
-        out.stderr.contains("not built yet: steam::") || out.stderr.contains("close Steam"),
-        "{}",
-        out.stderr
-    );
+    assert_eq!(out.code, FAILED, "{out:?}");
+    assert!(out.stderr.contains("close Steam"), "{}", out.stderr);
     assert!(!userdata.path().join("123/config/shortcuts.vdf").exists());
 }
 
@@ -1094,7 +1090,7 @@ fn without_the_hub_feature_the_commands_say_not_built() {
         &["hub", "pull-game"],
     ] {
         let out = exec(list, &ctx);
-        assert_eq!(out.code, NOT_BUILT, "{list:?}");
+        assert_eq!(out.code, crate::NOT_BUILT, "{list:?}");
         assert!(out.stderr.contains("(this build has no hub feature)"));
     }
 }

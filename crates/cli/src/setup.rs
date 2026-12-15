@@ -379,7 +379,8 @@ fn relay_cmd(args: &[&str], cx: &Cx) -> Outcome {
             Err(e) => fail(e.to_string()),
         },
         ["oauth", svc] => {
-            let Some(service) = CloudService::from_id(svc).filter(|s| *s != CloudService::Nextcloud)
+            let Some(service) =
+                CloudService::from_id(svc).filter(|s| *s != CloudService::Nextcloud)
             else {
                 return usage("oauth takes gdrive or dropbox");
             };
@@ -398,38 +399,17 @@ fn relay_cmd(args: &[&str], cx: &Cx) -> Outcome {
             Ok(()) => done("signed out of Save Relay\n".to_owned()),
             Err(e) => fail(e.to_string()),
         },
-        _ => usage("relay takes status, nextcloud <url> <user> <password>, oauth <gdrive|dropbox>, or sign-out"),
+        _ => usage(
+            "relay takes status, nextcloud <url> <user> <password>, oauth <gdrive|dropbox>, or sign-out",
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::TempDir;
     use std::path::Path;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    /// A fresh temp folder under `std::env::temp_dir()`, removed on drop.
-    struct Temp(PathBuf);
-
-    impl Temp {
-        fn new() -> Temp {
-            static N: AtomicU32 = AtomicU32::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "uncharted-cli-setup-test-{}-{}",
-                std::process::id(),
-                N.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            Temp(path)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn no_env(_: &str) -> Option<String> {
         None
@@ -461,7 +441,7 @@ mod tests {
 
     #[test]
     fn status_of_a_new_device_says_first_run() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let out = run_quiet(&[], &cx(&temp.0, &|| false));
         assert_eq!(out.code, 0);
         assert_eq!(
@@ -477,7 +457,7 @@ mod tests {
 
     #[test]
     fn status_lists_the_installs() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let cx = cx(&temp.0, &|| false);
         let install = cx.dirs.install("u2");
         std::fs::create_dir_all(&install).unwrap();
@@ -489,7 +469,7 @@ mod tests {
 
     #[test]
     fn hub_without_a_dump_says_where_to_point_it() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let out = run_quiet(&["hub"], &cx(&temp.0, &|| false));
         assert_eq!(out.code, 1);
         assert!(out.stderr.contains("no dump found"), "{}", out.stderr);
@@ -500,7 +480,7 @@ mod tests {
 
     #[test]
     fn hub_reports_a_folder_that_is_not_a_dump() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let folder = temp.0.join("empty");
         std::fs::create_dir_all(&folder).unwrap();
         let mut lines = Vec::new();
@@ -515,7 +495,7 @@ mod tests {
 
     #[test]
     fn client_refuses_a_bad_address_and_needs_both_arguments() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let cx = cx(&temp.0, &|| false);
         let out = run_quiet(&["client", "192.168.1.20", "123456"], &cx);
         assert_eq!(out.code, 1);
@@ -531,7 +511,7 @@ mod tests {
 
     #[test]
     fn steam_needs_its_userdata_and_stops_while_it_is_open() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let out = run_quiet(&["steam"], &cx(&temp.0, &|| false));
         assert_eq!(out.code, 1);
         assert!(out.stderr.contains("no Steam userdata folder"));
@@ -552,7 +532,7 @@ mod tests {
 
     #[test]
     fn unknown_steps_show_the_usage() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let out = run_quiet(&["frob"], &cx(&temp.0, &|| false));
         assert_eq!(out.code, 2);
         assert!(out.stderr.contains("unknown step 'frob'"));
@@ -564,7 +544,7 @@ mod tests {
 
     #[test]
     fn relay_setup_reports_usage_and_never_writes_passwords() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup");
         let c = cx(&temp.0, &|| false);
         assert_eq!(run_quiet(&["relay", "unknown"], &c).code, 2);
         assert_eq!(run_quiet(&["relay", "oauth", "box"], &c).code, 2);
