@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Owner-only files on Windows, without `unsafe` (`crates/core` forbids)...
+//! How it fits: Called by crates/core/src/platform.rs; coordinates with error::{Error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Owner-only files on Windows, without `unsafe` (`crates/core` forbids it).
 //!
 //! The Win32 security API needs raw pointers, which this crate cannot hold. The system's own
@@ -284,6 +288,9 @@ mod imp {
     /// Remove inherited entries from `path`, grant the current user, drop every other trustee
     /// still named in the DACL, and confirm one allow entry for the current user is all that is
     /// left.
+    // Why: crates/core forbids `unsafe`, ruling out Win32 security FFI; we shell out to absolute
+    // System32 `icacls.exe`/`whoami.exe` and explicitly remove default SYSTEM/Administrators ACEs
+    // that NTFS copies from the process token when inheritance is disabled.
     pub fn restrict_to_current_user(path: &Path) -> Result<()> {
         let sid = current_sid()?;
         let path = absolute(path)?;

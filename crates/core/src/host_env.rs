@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The host's library injection, taken out of the environment before...
+//! How it fits: Called by app/src/main.rs, crates/cli/src/main.rs; coordinates with platform::Os.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The host's library injection, taken out of the environment before the launcher starts
 //! anything (SPEC.md M20, roadmap 2.10). Replaces `packaging/bbport-entry.c`, the static entry
 //! program of the Nix AppImage: the app (`uncharted-app`) and the command line
@@ -83,6 +87,9 @@ pub fn apply_to_command(command: &mut Command, changes: &[Change]) {
 /// Cleans this process's own environment, so every program it starts from now on gets the
 /// cleaned one. Call it first thing in `main`, before any thread exists (changing the
 /// environment while another thread reads it is not safe). Returns the changes made.
+// Why: Steam launches non-Steam shortcuts with its own LD_PRELOAD overlay, LD_LIBRARY_PATH runtime,
+// and fossilize Vulkan layers enabled; stripping them early prevents ABI collisions with our
+// packaged libraries while preserving BB_HOST_* copies for crash reports.
 pub fn clean_process() -> Vec<Change> {
     let made = changes(Os::current(), |name| {
         std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Where `uu-recomp` may write.
+//! How it fits: Called by the CLI/build entry points or tests; coordinates with standard library / OS primitives.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! Where `uu-recomp` may write. The library carries the owner's game code, so the output is
 //! never inside a git checkout (it could be committed) or inside the dump.
 
@@ -89,6 +93,9 @@ pub fn git_checkout_of(path: &Path) -> Option<PathBuf> {
 }
 
 /// The resolved output folder, or why it is refused.
+// Why: AOT-recompiled C and object files are derived from the owner's game executable and must
+// never land inside a git working tree (risking accidental commits, M9) or inside the read-only
+// game dump folder.
 pub fn check_output_dir(out: &Path, game_dir: &Path) -> Result<PathBuf, Refused> {
     let out = resolve(out)?;
     if let Some(root) = git_checkout_of(&out) {

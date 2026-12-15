@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Apple AOT recompiler foundation (ADR 0006, #396).
+//! How it fits: Called by the CLI/build entry points or tests; coordinates with mod guard, mod pipeline.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! The Apple AOT recompiler foundation (ADR 0006, #396).
 //!
 //! `build.rs` compiles the vendored bbcpu (the x86-64 interpreter, the arm64 translator and the

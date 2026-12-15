@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: executable -> normalized ELF -> scan -> bbrecomp -> clang ->...
+//! How it fits: Called by the CLI/build entry points or tests; coordinates with tools, core::link::ImportSlot.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! executable -> normalized ELF -> scan -> bbrecomp -> clang -> library, in one output folder.
 //!
 //! ```text

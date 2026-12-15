@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The one error type.
+//! How it fits: Called by app/src/pages_io.rs, crates/core/src/artwork.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The one error type. Every variant has a stable `code()` (the launcher's UI and the CLI's
 //! `--json` match on it) and a plain message (`Display`) a player can read. Replaces the
 //! scripts' `ValueError`, `PkgError`, `TrophyError` and `SystemExit(message)` calls. Built in

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Play (SPEC.md M7, M10, M18): pull the save, start the game with the...
+//! How it fits: Called by app/src/main.rs, app/src/screen.rs; coordinates with error::{Error, games::Game.
+//! What to read next: crates/core/src/run_env.rs and crates/cli/src/commands.rs.
+//!
 //! Play (SPEC.md M7, M10, M18): pull the save, start the game with the device profile and
 //! `run_env`, wait for it to quit, push the save. save-relay does the syncing through `Relay`
 //! (the bundled desktop CLI adapter is in `relay.rs`);
@@ -215,6 +219,9 @@ pub fn parse_loadexec(text: &str) -> Result<LoadExec> {
 /// of U1 only) becomes `0`, so a game that returns to the collection shows its menu. Any other
 /// exit code, or 101 without the file, is returned as it is. The player's `BB_U1_DIRECT=1`
 /// starts U1 with the collection menu's arguments (`eboot.bin ispartofuccollection`).
+// Why: Selecting Uncharted 1, 2, or 3 inside the collection menu triggers PS4 LoadExec (exit 101);
+// supervising that loop in the host launcher instead of exec-ing in-place lets each title start
+// with a fresh address space, its own per-game BB_* fix defaults, and updated chapter fixes.
 pub fn run_until_quit(runner: &dyn Runner, game: Game, session: &Session) -> Result<i32> {
     run_collection(game, session, |title, env, guest| {
         let code = runner.run(title, env, guest)?;
