@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Local save-location metadata (#168, SPEC.md M9).
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with mod guest, mod store_tests.
+//! What to read next: crates/core/src/saves.rs and crates/core/src/logs.rs.
+//!
 //! Local save-location metadata (#168, SPEC.md M9). Only the three player-visible save
 //! strings cross this boundary; no guest buffers, icons, paths or binary metadata do.
 //!
@@ -40,6 +44,9 @@ pub struct SaveParam<'a> {
 /// Writes UTF-8 through a new temporary file in the same folder, closes it, then renames
 /// it over the previous object. On failure the previous object remains and the error is
 /// returned to the caller. This performs no network operations and logs no save text.
+// Why: Writing `where.json` atomically on writable save unmount captures the exact chapter/subtitle
+// the player just reached without touching synced `SAVEDATA0N*` files, so crash reports (#168) and
+// next-launch per-chapter GPU workarounds (#178) know where the player was.
 pub fn commit(saves: &Path, game: &str, param: &SaveParam<'_>) -> io::Result<()> {
     commit_at(saves, game, param, SystemTime::now())
 }
