@@ -1558,3 +1558,34 @@ fn write_json_string(out: &mut String, value: &str) {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod dt_init_tests {
+    use super::*;
+
+    #[test]
+    fn link_modules_rejects_module_without_dt_init() {
+        let main_elf = tests::link_modules::eboot();
+        let mut prx = tests::link_modules::libc();
+        prx.init = None;
+        let main = Module::read(&main_elf.bytes()).unwrap();
+        let module = Module::read(&prx.bytes()).unwrap();
+        let mut image = main_elf.code.clone();
+        image.resize(0x1000, 0);
+        let boot = Boot {
+            entry: 0,
+            flags: 1,
+            segments: vec![[0, 0x1000, 5]],
+            names: Vec::new(),
+            relocations: Vec::new(),
+            image,
+        };
+        let Err(err) = link_modules_with(&main, boot, &[("noinit.prx", module)]) else {
+            panic!("module without DT_INIT was accepted");
+        };
+        assert!(
+            matches!(err, Error::Prepare(ref msg) if msg.contains("init")),
+            "{err:?}"
+        );
+    }
+}

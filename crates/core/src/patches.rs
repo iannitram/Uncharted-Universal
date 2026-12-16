@@ -1337,4 +1337,25 @@ mod tests {
         );
         assert!(eboot_segments(&synthetic_elf(0x1000, 0, 0x40, 0, 120)).is_err());
     }
+
+    #[test]
+    fn zero_based_dynexec_elf_segments_compile_patches() {
+        let segments = eboot_segments(&synthetic_elf(0, 0x20, 0x2000, 120, 160)).unwrap();
+        assert_eq!(segments, vec![(0, 0x2000)]);
+        let parsed = parse(
+            "z.xml",
+            "<Patches><Metadata Name=\"Z\" AppVer=\"01.00\" isEnabled=\"true\"><Line Type=\"bytes\" Address=\"0x401000\" Value=\"90\"/></Metadata></Patches>",
+        )
+        .unwrap();
+        let refs: Vec<&Patch> = parsed.iter().collect();
+        let (writes, notes) = compile(&refs, &segments).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(
+            writes,
+            vec![ByteWrite {
+                offset: 0x1000,
+                bytes: vec![0x90],
+            }]
+        );
+    }
 }

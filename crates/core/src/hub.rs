@@ -2790,4 +2790,35 @@ mod tests {
         assert_eq!(read_peers(&path).unwrap(), vec![other]);
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn single_component_relative_paths_work_for_peers_and_staging_lock() {
+        struct Cleanup {
+            peers: PathBuf,
+            remove_lock: bool,
+        }
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.peers);
+                if self.remove_lock {
+                    let _ = fs::remove_file(STAGING_LOCK);
+                }
+            }
+        }
+        let peers_name = format!("uu-701-peers-{}.json", std::process::id());
+        let staged_name = format!("uu-701-staged-{}", std::process::id());
+        let guard = Cleanup {
+            peers: PathBuf::from(&peers_name),
+            remove_lock: !Path::new(STAGING_LOCK).exists(),
+        };
+        let peer = Peer {
+            device: "handheld".into(),
+            key_hex: "a5".repeat(32),
+        };
+        write_peers(Path::new(&peers_name), std::slice::from_ref(&peer)).unwrap();
+        assert_eq!(read_peers(Path::new(&peers_name)).unwrap(), vec![peer]);
+        let lock = acquire_staging_lock(Path::new(&staged_name)).unwrap();
+        drop(lock);
+        drop(guard);
+    }
 }

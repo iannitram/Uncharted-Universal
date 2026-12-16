@@ -365,4 +365,43 @@ mod tests {
             ))
         );
     }
+
+    #[test]
+    fn revision_check_matches_prepare_gate_and_version_fallback() {
+        let short_ver = good("short-ver", "1.00");
+        assert!(
+            !check(&short_ver.0).unwrap().problems.is_empty(),
+            "1.00 must record a revision problem"
+        );
+
+        let ver_only = good("ver-only", "01.00");
+        let pairs = [("TITLE_ID", "CUSA02320"), ("VERSION", "01.00")];
+        let (mut keys, mut vals, mut entries) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, v) in pairs {
+            let (ko, vo) = (keys.len() as u16, vals.len() as u32);
+            keys.extend_from_slice(k.as_bytes());
+            keys.push(0);
+            vals.extend_from_slice(v.as_bytes());
+            vals.push(0);
+            let len = (v.len() + 1) as u32;
+            entries.extend_from_slice(&ko.to_le_bytes());
+            entries.extend_from_slice(&0x0204u16.to_le_bytes());
+            entries.extend_from_slice(&len.to_le_bytes());
+            entries.extend_from_slice(&len.to_le_bytes());
+            entries.extend_from_slice(&vo.to_le_bytes());
+        }
+        let kb = (20 + entries.len()) as u32;
+        let vb = kb + keys.len() as u32;
+        let mut sfo_bytes = b"\0PSF\x01\x01\0\0".to_vec();
+        for n in [kb, vb, pairs.len() as u32] {
+            sfo_bytes.extend_from_slice(&n.to_le_bytes());
+        }
+        sfo_bytes.extend(entries);
+        sfo_bytes.extend(keys);
+        sfo_bytes.extend(vals);
+        fs::write(ver_only.0.join("sce_sys/param.sfo"), sfo_bytes).unwrap();
+        let report = check(&ver_only.0).unwrap();
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        assert_eq!(report.games[0].app_ver.as_deref(), Some("01.00"));
+    }
 }

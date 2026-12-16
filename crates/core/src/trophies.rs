@@ -1011,4 +1011,25 @@ mod tests {
         let err = TrophyKey::from_hex("0123456789abcdef0123456789abcdeZ").unwrap_err();
         assert!(!err.to_string().contains("0123"));
     }
+
+    #[test]
+    fn parse_xml_enforces_nesting_depth_before_roxmltree_recurses() {
+        let nested = |levels: usize| {
+            format!(
+                "<trophyconf>{}{}</trophyconf>",
+                "<N>".repeat(levels - 1),
+                "</N>".repeat(levels - 1)
+            )
+        };
+        assert!(parse_xml(&nested(64)).is_ok());
+        assert!(matches!(parse_xml(&nested(65)), Err(Error::Trophies(_))));
+        let deep = nested(50_000);
+        let refused = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || matches!(parse_xml(&deep), Err(Error::Trophies(_))))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(refused);
+    }
 }

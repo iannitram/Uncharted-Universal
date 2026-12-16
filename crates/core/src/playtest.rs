@@ -1361,3 +1361,67 @@ fn is_notable_log(line: &str) -> bool {
         || line.contains("Crash:")
         || line.to_ascii_lowercase().contains("fault")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    struct SeqHost(VecDeque<RgbFrame>);
+
+    impl PlaytestHost for SeqHost {
+        fn load_save(&mut self, _section: &Section, _save: Option<&str>) -> Result<()> {
+            Ok(())
+        }
+        fn apply_input(&mut self, _tokens: &str, hold_ms: u64) -> StepOutcome {
+            StepOutcome {
+                elapsed_ms: hold_ms,
+                frame_times_ms: vec![16.6; 6],
+                process_alive: true,
+                audio_started: true,
+                screenshot: self.0.pop_front(),
+                ..StepOutcome::default()
+            }
+        }
+        fn load_checkpoint_image(&mut self, path: &str) -> Result<RgbFrame> {
+            Err(Error::Launch(format!("missing {path}")))
+        }
+    }
+
+    #[test]
+    fn changing_frame_resets_frozen_streak_for_nudge_and_non_consecutive_steps() {
+        let a = RgbFrame::solid(2, 2, 40, 40, 40);
+        let b = RgbFrame::solid(2, 2, 180, 180, 180);
+        let mut nudged = Section::new("nudge", "Nudge Recovery");
+        nudged.steps = vec![ScriptStep::new("ly=0", 100); 3];
+        nudged.budget.max_frozen_frames = 1;
+        nudged.recovery.max_retries = 0;
+        nudged.recovery.nudge_tokens = vec!["cross".into()];
+
+        let mut non_consec = Section::new("gap", "Non-Consecutive");
+        non_consec.steps = vec![ScriptStep::new("ly=0", 100); 4];
+        non_consec.budget.max_frozen_frames = 1;
+        non_consec.recovery.max_retries = 0;
+
+        let route = Route {
+            game: Game::U2,
+            name: "freeze-reset".into(),
+            sections: vec![nudged, non_consec],
+        };
+        let frames = VecDeque::from(vec![
+            a.clone(),
+            a.clone(),
+            a.clone(),
+            b.clone(),
+            a.clone(),
+            a,
+            b.clone(),
+            b,
+        ]);
+        let report = run_route(&mut SeqHost(frames), &route, "v0.1.0", 1);
+        assert_eq!(report.sections[0].status, SectionStatus::Pass);
+        assert_eq!(report.sections[0].frozen_frames, 0);
+        assert_eq!(report.sections[1].status, SectionStatus::Pass);
+        assert_eq!(report.sections[1].frozen_frames, 1);
+    }
+}

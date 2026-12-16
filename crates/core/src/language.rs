@@ -280,4 +280,38 @@ mod tests {
         assert_eq!(read_setting(&file), "it");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn bare_filename_utf8_bom_and_corrupt_settings_preserve_data() {
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let bare_name = format!("uu-702-settings-{}.json", std::process::id());
+        let _guard = Cleanup(PathBuf::from(&bare_name));
+        write_setting(Path::new(&bare_name), "fr").unwrap();
+        assert_eq!(read_setting(Path::new(&bare_name)), "fr");
+
+        let dir = scratch("bom-and-corrupt");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            "\u{feff}{\"start\": \"u2\", \"ui_language\": \"de\"}",
+        )
+        .unwrap();
+        assert_eq!(read_setting(&file), "de");
+        write_setting(&file, "ja").unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved["start"], "u2");
+        assert_eq!(saved["ui_language"], "ja");
+
+        std::fs::write(&file, "{broken json").unwrap();
+        assert!(write_setting(&file, "it").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{broken json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
