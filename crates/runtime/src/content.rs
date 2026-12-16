@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The offline AppContent provider for the configured base-game profile (piece 3.04, the deleted `src/runtime_content.c`).
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with abi::host, super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! The offline AppContent provider for the configured base-game profile (piece 3.04, the deleted
 //! `src/runtime_content.c`). No package or add-on mounting, downloads, entitlement or licence
 //! emulation. `tests/test_content.c`'s cases are this module's tests now; the ones that end the

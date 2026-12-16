@@ -1,5 +1,5 @@
-//! Teaching guide — What it does: `uncharted-run`: the desktop runner (docs/code-map.md "Modules)...
-//! How it fits: Called by the CLI/build entry points or tests; coordinates with uncharted_runtime::loader::entry, uncharted_runtime::loader::{entry::BbGpuConfig.
+//! Teaching guide — What it does: `uncharted-run`: the desktop runner (docs/code-map.md "Modules: crates/runtime").
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with runtime::loader, runtime::loader::entry.
 //! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
 //!
 //! `uncharted-run`: the desktop runner (docs/code-map.md "Modules: crates/runtime").

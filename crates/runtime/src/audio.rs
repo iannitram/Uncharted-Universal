@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: libSceAudioOut on SDL3 audio streams (piece 3.07; order 7 in docs/code-map.md), ported from the deleted...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/audio/device.rs; coordinates with mod device, super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! libSceAudioOut on SDL3 audio streams (piece 3.07; order 7 in docs/code-map.md), ported from
 //! the deleted `src/runtime_audio.c` and `src/runtime_speakers.h`. `tests/test_speakers.c`'s
 //! cases are this module's tests now.
