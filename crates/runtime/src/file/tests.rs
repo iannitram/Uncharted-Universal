@@ -1028,3 +1028,76 @@ fn pread_bounds_and_eof_edge_cases() {
 
     close(fd).unwrap();
 }
+
+#[test]
+fn translate_within_checks_escapes_and_mounts_before_length_limit() {
+    let scratch = Scratch::new("path-max-718");
+    let short_host = scratch.root.join("m");
+    fs::create_dir_all(&short_host).unwrap();
+    let long_mount = b"/very_long_guest_mount_prefix_for_issue_718_escape_check_60b";
+    assert!(mount(long_mount, bytes(&short_host)));
+
+    // 1. A guest path > PATH_MAX - 1 with a trailing `/../secret` past byte 1023 must still be
+    // rejected as EACCES rather than truncated to 1023 bytes before the `..` check.
+    let pad_len = PATH_MAX - long_mount.len() - 1;
+    let mut escape_past_limit = long_mount.to_vec();
+    escape_past_limit.push(b'/');
+    escape_past_limit.extend(std::iter::repeat_n(b'a', pad_len));
+    escape_past_limit.extend_from_slice(b"/../secret");
+    assert!(escape_past_limit.len() > PATH_MAX);
+    assert_eq!(translate(&escape_past_limit), Err(Errno::EACCES));
+
+    // 2. A guest path >= PATH_MAX whose substituted host path fits in < PATH_MAX bytes must
+    // preserve its full suffix instead of silently truncating at byte 1023.
+    let mut valid_long_guest = long_mount.to_vec();
+    valid_long_guest.push(b'/');
+    let body_len = PATH_MAX - long_mount.len() - 4;
+    valid_long_guest.extend(std::iter::repeat_n(b'b', body_len));
+    valid_long_guest.extend_from_slice(b"/end");
+    assert!(valid_long_guest.len() >= PATH_MAX);
+    let mut expected_host = bytes(&short_host).to_vec();
+    expected_host.push(b'/');
+    expected_host.extend(std::iter::repeat_n(b'b', body_len));
+    expected_host.extend_from_slice(b"/end");
+    assert!(expected_host.len() < PATH_MAX);
+    assert_eq!(translate(&valid_long_guest), Ok(expected_host));
+
+    unmount(long_mount);
+
+    // 3. Reading a small file with a large requested byte count into a buffer followed by an
+    // unmapped guard page must stop cleanly at EOF without touching pages past the bytes read.
+    #[cfg(unix)]
+    {
+        fs::write(scratch.user("data/tiny_eof.bin"), [0x5au8; 1024]).unwrap();
+        let fd = open(b"/data/tiny_eof.bin", 0, 0).unwrap();
+        let page = 4096usize;
+        // SAFETY: anonymous 2-page reservation where the second page is PROT_NONE.
+        let base = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                2 * page,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        assert_ne!(base, libc::MAP_FAILED);
+        // SAFETY: guard page immediately after the 4 KiB destination buffer.
+        assert_eq!(
+            unsafe { libc::mprotect(base.cast::<u8>().add(page).cast(), page, libc::PROT_NONE) },
+            0
+        );
+        // SAFETY: the file has 1024 bytes, which fits inside the first writable 4 KiB page.
+        let got = unsafe { read_into(fd, base.cast::<u8>(), 16 * 1024 * 1024, 0) };
+        assert_eq!(got, Ok(1024));
+        // SAFETY: first 1024 bytes were populated from tiny_eof.bin.
+        let slice = unsafe { std::slice::from_raw_parts(base.cast::<u8>(), 1024) };
+        assert!(slice.iter().all(|&b| b == 0x5a));
+        // SAFETY: unmapping the 2-page test allocation.
+        unsafe {
+            libc::munmap(base, 2 * page);
+        }
+        close(fd).unwrap();
+    }
+}

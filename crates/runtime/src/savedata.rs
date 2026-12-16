@@ -245,4 +245,104 @@ mod tests {
         assert!(utc_timestamp(UNIX_EPOCH - Duration::from_secs(1)).is_err());
         assert!(utc_timestamp(UNIX_EPOCH + Duration::from_secs(253_402_300_800)).is_err());
     }
+
+    #[test]
+    fn savedata_commit_pushes_per_chapter_fixes_to_bb_toggle_file_live() {
+        let dir = TempDir::new("live-toggles");
+        let saves = dir.0.join("saves");
+        let toggle_path = dir.0.join("bb_toggles.txt");
+        fs::write(&toggle_path, "5 7\n").unwrap();
+
+        let prev_env = std::env::var_os("BB_TOGGLE_FILE");
+        let prev_m1 = crate::memory::DISABLED_OPTIMIZATIONS.load(Ordering::Acquire);
+        let prev_m2 = crate::memory::DISABLED_OPTIMIZATIONS2.load(Ordering::Acquire);
+        crate::memory::DISABLED_OPTIMIZATIONS.store(5, Ordering::Release);
+        crate::memory::DISABLED_OPTIMIZATIONS2.store(7, Ordering::Release);
+        std::env::set_var("BB_TOGGLE_FILE", &toggle_path);
+
+        struct Restore {
+            prev_env: Option<std::ffi::OsString>,
+            prev_m1: u64,
+            prev_m2: u64,
+        }
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                match &self.prev_env {
+                    Some(v) => std::env::set_var("BB_TOGGLE_FILE", v),
+                    None => std::env::remove_var("BB_TOGGLE_FILE"),
+                }
+                crate::memory::DISABLED_OPTIMIZATIONS.store(self.prev_m1, Ordering::Release);
+                crate::memory::DISABLED_OPTIMIZATIONS2.store(self.prev_m2, Ordering::Release);
+            }
+        }
+        let _restore = Restore {
+            prev_env,
+            prev_m1,
+            prev_m2,
+        };
+
+        // 1. U2 Nepal ("Urban Warfare"): small_buffers=ON (bit 8), tiny_readback=ON (bit 10),
+        // gpu_results=ON (bit 12); preserves mask1=5 and low mask2 bits=7.
+        commit(
+            &saves,
+            "u2",
+            &SaveParam {
+                title: "Uncharted 2",
+                subtitle: "Chapter 5 - Urban Warfare",
+                detail: "",
+            },
+        )
+        .unwrap();
+        let want_nepal = 7 | (1 << 8) | (1 << 10) | (1 << 12);
+        assert_eq!(
+            crate::memory::parse_toggles(&fs::read_to_string(&toggle_path).unwrap()),
+            (5, want_nepal)
+        );
+        assert_eq!(
+            crate::memory::DISABLED_OPTIMIZATIONS2.load(Ordering::Acquire),
+            want_nepal
+        );
+
+        // 2. U2 Borneo: small_buffers=OFF (bit 9), tiny_readback=OFF (bit 11), gpu_results=OFF (bit 13).
+        commit(
+            &saves,
+            "u2",
+            &SaveParam {
+                title: "Uncharted 2",
+                subtitle: "Borneo - Digging Deeper",
+                detail: "",
+            },
+        )
+        .unwrap();
+        let want_borneo = 7 | (1 << 9) | (1 << 11) | (1 << 13);
+        assert_eq!(
+            crate::memory::parse_toggles(&fs::read_to_string(&toggle_path).unwrap()),
+            (5, want_borneo)
+        );
+        assert_eq!(
+            crate::memory::DISABLED_OPTIMIZATIONS2.load(Ordering::Acquire),
+            want_borneo
+        );
+
+        // 3. U1 Chapter 3 ("A Surprising Find"): clears U2 bits, sets copy64_eop=ON (bit 14).
+        commit(
+            &saves,
+            "u1",
+            &SaveParam {
+                title: "A Surprising Find",
+                subtitle: "",
+                detail: "",
+            },
+        )
+        .unwrap();
+        let want_u1_ch3 = 7 | (1 << 14);
+        assert_eq!(
+            crate::memory::parse_toggles(&fs::read_to_string(&toggle_path).unwrap()),
+            (5, want_u1_ch3)
+        );
+        assert_eq!(
+            crate::memory::DISABLED_OPTIMIZATIONS2.load(Ordering::Acquire),
+            want_u1_ch3
+        );
+    }
 }
