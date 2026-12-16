@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `cpu_patch` on a CPU that has BMI1, LZCNT and MOVBE (the port of `tests/test_cpu_patch.c`): each case runs natively...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with patch_util::host.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! `cpu_patch` on a CPU that has BMI1, LZCNT and MOVBE (the port of `tests/test_cpu_patch.c`):
 //! each case runs natively, then rewritten (`BB_CPU_PATCH=all`), from the same registers, flags
 //! and memory; the results must match in every register, the defined flags and memory.

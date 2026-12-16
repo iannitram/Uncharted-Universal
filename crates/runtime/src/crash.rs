@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: One-line runtime crash records consumed by `crates/core::logs::crash_line` (#168).
+//! How it fits: Called by crates/runtime/src/lib.rs, crates/runtime/src/loader/cli.rs; coordinates with super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! One-line runtime crash records consumed by `crates/core::logs::crash_line` (#168).
 //!
 //! Emits at most one `Crash:` line per process, including async-signal-safe emission from the

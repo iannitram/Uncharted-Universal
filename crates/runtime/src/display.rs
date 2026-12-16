@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The games' display configuration (piece 3.04, the deleted `src/runtime_display.c`): one init function per executable...
+//! How it fits: Called by crates/runtime/src/lib.rs, crates/runtime/src/loader/entry.rs; coordinates with abi::host, super::RuntimeDisplaySize.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! The games' display configuration (piece 3.04, the deleted `src/runtime_display.c`): one init
 //! function per executable stores the screen size (1920x1080), the aspect ratio (16:9 as a
 //! float) and the sizes derived from it into a global settings block that the whole renderer
