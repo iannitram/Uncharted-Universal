@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The launcher's own log, bug reports and crash help (SPEC.md M1-M3, M9; issues #168-#170).
+//! How it fits: Called by app/src/main.rs, app/src/play.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The launcher's own log, bug reports and crash help (SPEC.md M1-M3, M9; issues #168-#170).
 //! `redact` keeps game paths, user names and hex keys out of every log and report; the `Crash:`
 //! line and the `known_issues.json` matcher turn a failed run into a plain sentence; the
