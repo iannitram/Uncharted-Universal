@@ -756,4 +756,73 @@ mod tests {
         store().vfs = true;
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn save_icon_validates_buffer_size_and_data_size_bounds() {
+        let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
+        let root = std::env::temp_dir().join(format!("uu-saveicon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        *TEST_USER.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(root.to_str().unwrap().to_owned());
+        store().vfs = false;
+
+        let (initialize, terminate): (Call1, unsafe extern "sysv64" fn() -> i32);
+        let (mount2, umount, save_icon_fn): (
+            Call2,
+            Call1,
+            unsafe extern "sysv64" fn(*const u8, *const u8) -> i32,
+        );
+        // SAFETY: each symbol matches its guest System V signature.
+        unsafe {
+            initialize = std::mem::transmute(symbol("sceSaveDataInitialize"));
+            terminate = std::mem::transmute(symbol("sceSaveDataTerminate"));
+            mount2 = std::mem::transmute(symbol("sceSaveDataMount2"));
+            umount = std::mem::transmute(symbol("sceSaveDataUmount"));
+            save_icon_fn = std::mem::transmute(symbol("sceSaveDataSaveIcon"));
+        }
+
+        let name = dir("SAVEDATA01A");
+        let mut mount = [0u8; 64];
+        mount[..4].copy_from_slice(&1i32.to_le_bytes());
+        mount[8..16].copy_from_slice(&(name.as_ptr() as u64).to_le_bytes());
+        mount[24..28].copy_from_slice(&4u32.to_le_bytes());
+        let mut mnt_res = [0u8; 64];
+
+        // 128-byte backing allocation so even an unfixed reader of 128 bytes cannot fault in-test.
+        let png_bytes = [0x89u8; 128];
+        let mut icon = [0u8; 24];
+        icon[0..8].copy_from_slice(&(png_bytes.as_ptr() as u64).to_le_bytes());
+        // buffer_size = 64, data_size = 128 (> buffer_size) -> must return ERR_PARAMETER.
+        icon[8..16].copy_from_slice(&64u64.to_le_bytes());
+        icon[16..24].copy_from_slice(&128u64.to_le_bytes());
+
+        // SAFETY: all pointers reference live stack buffers.
+        unsafe {
+            assert_eq!(initialize(std::ptr::null()), 0);
+            assert_eq!(mount2(mount.as_ptr(), mnt_res.as_mut_ptr()), 0);
+            assert_eq!(
+                save_icon_fn(mnt_res.as_ptr(), icon.as_ptr()),
+                ERR_PARAMETER,
+                "data_size > buffer_size must fail with ERR_PARAMETER"
+            );
+
+            // Huge data_size (> isize::MAX) with matching huge buffer_size must also fail cleanly.
+            let huge = (isize::MAX as u64) + 1;
+            icon[8..16].copy_from_slice(&huge.to_le_bytes());
+            icon[16..24].copy_from_slice(&huge.to_le_bytes());
+            assert_eq!(save_icon_fn(mnt_res.as_ptr(), icon.as_ptr()), ERR_PARAMETER);
+
+            // Valid icon save (`data_size <= buffer_size`) succeeds.
+            icon[8..16].copy_from_slice(&64u64.to_le_bytes());
+            icon[16..24].copy_from_slice(&32u64.to_le_bytes());
+            assert_eq!(save_icon_fn(mnt_res.as_ptr(), icon.as_ptr()), 0);
+
+            assert_eq!(umount(mnt_res.as_ptr()), 0);
+            assert_eq!(terminate(), 0);
+        }
+
+        *TEST_USER.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        store().vfs = true;
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

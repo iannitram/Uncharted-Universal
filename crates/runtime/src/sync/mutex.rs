@@ -1012,4 +1012,102 @@ mod tests {
         // The report prints through C stdio; here it must only run.
         report();
     }
+
+    #[test]
+    fn cond_destroy_refuses_unawakened_waiters_and_survives_awakened_waiters() {
+        let lock_fn = guest!(HandleOp, b"9UK1vLZQft4#p#J");
+        let unlock_fn = guest!(HandleOp, b"tn3VlD0hG60#p#J");
+        let cond_init_fn = guest!(Init, b"2Tb92quprl0#p#J");
+        let cond_destroy_fn = guest!(HandleOp, b"g+PZd2hiacg#p#J");
+        let mutex_destroy_fn = guest!(HandleOp, b"2Of0f+3mhhE#p#J");
+        let wait_fn = guest!(CondWait, b"WKAXJ4XBPQ4#p#J");
+        let broadcast_fn = guest!(HandleOp, b"JGgj7Uvrl+A#p#J");
+
+        // 1. Destroying a condvar while an unawakened waiter is blocked must return EBUSY
+        // (`0x8002_0010`) rather than freeing GuestCond under the parked waiter.
+        let mut init_c = 0usize;
+        assert_eq!(cond_init_fn(&mut init_c, null_mut(), c"c725".as_ptr()), 0);
+        let shared: &'static [AtomicUsize; 4] = Box::leak(Box::new([
+            AtomicUsize::new(init_c),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+            AtomicUsize::new(0),
+        ]));
+        let waiter = std::thread::spawn(move || {
+            let [c, m, ready, parked] = shared;
+            assert_eq!(lock_fn(m.as_ptr()), 0);
+            parked.store(1, Ordering::SeqCst);
+            while ready.load(Ordering::SeqCst) == 0 {
+                assert_eq!(wait_fn(c.as_ptr(), m.as_ptr()), 0);
+            }
+            assert_eq!(unlock_fn(m.as_ptr()), 0);
+        });
+        let [c, m, ready, parked] = shared;
+        loop {
+            assert_eq!(lock_fn(m.as_ptr()), 0);
+            if parked.load(Ordering::SeqCst) == 1 {
+                break;
+            }
+            assert_eq!(unlock_fn(m.as_ptr()), 0);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            hex(cond_destroy_fn(c.as_ptr())),
+            0x8002_0010,
+            "destroy_cond must return EBUSY while unawakened waiter is blocked"
+        );
+
+        // 2. Once all waiters are awakened by broadcast, immediate destroy_cond (even before
+        // unlocking `m` while awakened waiters are still exiting `wait_until`) is legal POSIX and
+        // must succeed without use-after-free.
+        ready.store(1, Ordering::SeqCst);
+        assert_eq!(broadcast_fn(c.as_ptr()), 0);
+        assert_eq!(cond_destroy_fn(c.as_ptr()), 0);
+        assert_eq!(c.load(Ordering::Acquire), 0);
+        assert_eq!(unlock_fn(m.as_ptr()), 0);
+        waiter.join().unwrap();
+        assert_eq!(mutex_destroy_fn(m.as_ptr()), 0);
+
+        // 3. Repeat broadcast + immediate destroy_cond under contention across multiple threads.
+        for _ in 0..40 {
+            let mut c_raw = 0usize;
+            assert_eq!(cond_init_fn(&mut c_raw, null_mut(), c"race".as_ptr()), 0);
+            let group: &'static [AtomicUsize; 4] = Box::leak(Box::new([
+                AtomicUsize::new(c_raw),
+                AtomicUsize::new(0),
+                AtomicUsize::new(0),
+                AtomicUsize::new(0),
+            ]));
+            let threads: Vec<_> = (0..3)
+                .map(|_| {
+                    std::thread::spawn(move || {
+                        let [cw, mw, go, cnt] = group;
+                        assert_eq!(lock_fn(mw.as_ptr()), 0);
+                        cnt.fetch_add(1, Ordering::SeqCst);
+                        while go.load(Ordering::SeqCst) == 0 {
+                            assert_eq!(wait_fn(cw.as_ptr(), mw.as_ptr()), 0);
+                        }
+                        assert_eq!(unlock_fn(mw.as_ptr()), 0);
+                    })
+                })
+                .collect();
+            let [cw, mw, go, cnt] = group;
+            loop {
+                assert_eq!(lock_fn(mw.as_ptr()), 0);
+                if cnt.load(Ordering::SeqCst) == 3 {
+                    break;
+                }
+                assert_eq!(unlock_fn(mw.as_ptr()), 0);
+                std::thread::yield_now();
+            }
+            go.store(1, Ordering::SeqCst);
+            assert_eq!(broadcast_fn(cw.as_ptr()), 0);
+            assert_eq!(unlock_fn(mw.as_ptr()), 0);
+            assert_eq!(cond_destroy_fn(cw.as_ptr()), 0);
+            for th in threads {
+                th.join().unwrap();
+            }
+            assert_eq!(mutex_destroy_fn(mw.as_ptr()), 0);
+        }
+    }
 }
