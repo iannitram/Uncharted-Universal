@@ -1,12 +1,65 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// #155: the DLSS / frame generation gate, its BB_FORCE_FRAME_GEN override, and the size checks
-// that keep ultrawide (3440x1440) sizes away from the NVIDIA driver unless it can take them.
+// #155 & #780: the DLSS / frame generation gate, BB_FORCE_FRAME_GEN override, size checks,
+// and packaged bin/ DLSS/XeSS library discovery under root uncharted-run.
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include "bbport_dlss_policy.h"
 
 using namespace BbDlssPolicy;
+
+static void touch_file(const std::filesystem::path& p) {
+    std::filesystem::create_directories(p.parent_path());
+    std::ofstream out(p, std::ios::binary);
+    out << "stub";
+}
+
+static void test_library_discovery() {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("bbport-dlss-policy-paths-" + std::to_string(stamp));
+    std::filesystem::remove_all(root);
+    const auto bin_dir = root / "bin";
+    const auto build_dir = root / "build";
+    const auto override_dir = root / "override";
+
+    touch_file(bin_dir / "bbport_dlss.dll");
+    touch_file(bin_dir / "nvngx_dlss.dll");
+    touch_file(bin_dir / "libxess.dll");
+    std::filesystem::create_directories(build_dir);
+    std::filesystem::create_directories(override_dir);
+
+    const auto has_win_dlss = [](const std::filesystem::path& dir) {
+        std::error_code ec;
+        return std::filesystem::is_regular_file(dir / "bbport_dlss.dll", ec) &&
+               std::filesystem::is_regular_file(dir / "nvngx_dlss.dll", ec);
+    };
+
+    // Package-root launcher ($dest/uncharted-run.exe) finds $dest/bin/.
+    assert(ResolveDlssDirectory(root, nullptr, has_win_dlss) == bin_dir);
+    assert(ResolveDlssDirectory(root, "", has_win_dlss) == bin_dir);
+    assert(ResolveLibraryFile(root, nullptr, "libxess.dll") == bin_dir / "libxess.dll");
+
+    // Sibling subdir ($dest/build/) finds $dest/bin/ via parent_path() / "bin".
+    assert(ResolveDlssDirectory(build_dir, nullptr, has_win_dlss) == bin_dir);
+    assert(ResolveLibraryFile(build_dir, nullptr, "libxess.dll") == bin_dir / "libxess.dll");
+
+    // Direct bin launch ($dest/bin/bb-probe.exe) finds $dest/bin/ immediately.
+    assert(ResolveDlssDirectory(bin_dir, nullptr, has_win_dlss) == bin_dir);
+    assert(ResolveLibraryFile(bin_dir, nullptr, "libxess.dll") == bin_dir / "libxess.dll");
+
+    // Explicit BB_DLSS_DIR / BB_XESS_DLL takes precedence on both Windows and Linux.
+    assert(ResolveDlssDirectory(root, override_dir.string().c_str(), has_win_dlss) == override_dir);
+    const auto override_xess = override_dir / "custom_xess.dll";
+    assert(ResolveLibraryFile(root, override_xess.string().c_str(), "libxess.dll") ==
+           override_xess);
+
+    std::filesystem::remove_all(root);
+}
 
 int main() {
     // The override: only "1", default off.
@@ -58,6 +111,9 @@ int main() {
     assert(FrameGenSizeProblem(3440, 1440, 1720, 720, 3440, 0));
     assert(FrameGenSizeProblem(0, 0, 0, 0));
     assert(FrameGenSizeProblem(20000, 1440, 100, 100));
+
+    // #780: packaged bin/ DLSS and XeSS discovery.
+    test_library_discovery();
 
     std::puts("dlss-policy-test: PASS");
     return 0;
