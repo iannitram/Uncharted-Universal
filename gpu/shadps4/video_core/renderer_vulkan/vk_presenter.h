@@ -175,6 +175,10 @@ private:
     struct StereoHistory {
         VmaAllocation allocation{};
         vk::Image image{};
+        vk::ImageView view{};
+        VmaAllocation composite_allocation{};
+        vk::Image composite_image{};
+        vk::ImageView composite_view{};
         u32 width{0};
         u32 height{0};
         bool valid{false};

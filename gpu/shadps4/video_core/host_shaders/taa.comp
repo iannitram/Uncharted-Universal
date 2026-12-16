@@ -19,14 +19,19 @@ layout(push_constant) uniform Params {
     vec4 previous_z;
 };
 
+vec4 sanitizeTap(vec4 t) {
+    if (any(isnan(t.rgb)) || any(isinf(t.rgb))) t.rgb = vec3(0.0);
+    return t;
+}
+
 vec4 fetchLinear(sampler2D tex, vec2 position) {
     ivec2 p = ivec2(floor(position));
     vec2 f = fract(position);
     ivec2 bound = textureSize(tex, 0) - 1;
-    return mix(mix(texelFetch(tex, clamp(p, ivec2(0), bound), 0),
-                   texelFetch(tex, clamp(p + ivec2(1,0), ivec2(0), bound), 0), f.x),
-               mix(texelFetch(tex, clamp(p + ivec2(0,1), ivec2(0), bound), 0),
-                   texelFetch(tex, clamp(p + ivec2(1,1), ivec2(0), bound), 0), f.x), f.y);
+    return mix(mix(sanitizeTap(texelFetch(tex, clamp(p, ivec2(0), bound), 0)),
+                   sanitizeTap(texelFetch(tex, clamp(p + ivec2(1,0), ivec2(0), bound), 0)), f.x),
+               mix(sanitizeTap(texelFetch(tex, clamp(p + ivec2(0,1), ivec2(0), bound), 0)),
+                   sanitizeTap(texelFetch(tex, clamp(p + ivec2(1,1), ivec2(0), bound), 0)), f.x), f.y);
 }
 
 // Compare depths in the SAME camera, with tolerance proportional to view distance.
@@ -107,6 +112,7 @@ void main() {
         }
     vec3 current = (variant & 8u) != 0u ? untonemap(filtered / filter_weight)
                                          : fetchLinear(color_tex, current_pos).rgb;
+    if (any(isnan(current)) || any(isinf(current))) current = vec3(0.0);
     rgb_lo = min(rgb_lo, current);
     rgb_hi = max(rgb_hi, current);
     lo = min(lo, toYCoCg(tonemap(current)));
