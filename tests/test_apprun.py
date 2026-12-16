@@ -25,7 +25,7 @@ STEAM = {
 
 
 def rust_list(const):
-    """The names in a `pub const <const>: &[&str] = &[...]` of host_env.rs."""
+    """The names in a `pub const <const>: &[&str] = &[...];` of host_env.rs."""
     text = HOST_ENV.read_text(encoding='utf-8')
     body = re.search(r'pub const ' + const + r': &\[&str\] = &\[(.*?)\];', text, re.S).group(1)
     return re.findall(r'"([A-Za-z0-9_]+)"', body)
@@ -54,11 +54,18 @@ class AppRunEnvironmentTests(unittest.TestCase):
             stand_in.write_bytes(f'#!/bin/sh\necho "program={program}"\necho "args=$*"\nenv\n'.encode())
             stand_in.chmod(0o755)
         (self.dir / 'AppRun').chmod(0o755)
+        getconf = self.dir / 'getconf'
+        getconf.write_bytes(b'#!/bin/sh\necho "glibc 2.38"\n')
+        getconf.chmod(0o755)
 
     def run_apprun(self, *args, extra=None):
         environ = {key: value for key, value in os.environ.items()
                    if not key.startswith('BB_') and not key.startswith('DISABLE_VK_LAYER_')}
-        environ.update(HOME=str(self.dir), XDG_DATA_HOME=str(self.dir / 'data'))
+        environ.update(
+            HOME=str(self.dir),
+            XDG_DATA_HOME=str(self.dir / 'data'),
+            PATH=f"{self.dir}{os.pathsep}{environ.get('PATH', '/usr/bin:/bin')}",
+        )
         environ.update(STEAM)
         environ.update(extra or {})
         result = subprocess.run(['sh', './AppRun', *args], cwd=self.dir, env=environ,
