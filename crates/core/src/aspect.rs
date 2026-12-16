@@ -1,5 +1,5 @@
-//! Teaching guide — What it does: Aspect math for resolution independence (M21): the render size that...
-//! How it fits: Called by android/apk/src/display.rs, crates/core/src/lib.rs; coordinates with error::{Error, render_size::{MAX_SIZE.
+//! Teaching guide — What it does: Aspect math for resolution independence (M21): the render size that fills a screen, the 16:9 HUD safe area, the...
+//! How it fits: Called by crates/core/src/lib.rs, crates/core/src/render_size.rs; coordinates with error, render_size.
 //! What to read next: crates/core/src/render_size.rs and crates/runtime/src/display.rs.
 //!
 //! Aspect math for resolution independence (M21): the render size that fills a screen, the

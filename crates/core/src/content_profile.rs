@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The offline AppContent metadata the game asks for through `sceAppContentAppParamGetInt`: the four user-defined...
+//! How it fits: Called by crates/core/src/lib.rs, crates/core/src/prepare.rs; coordinates with error, sfo::SfoValue.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The offline AppContent metadata the game asks for through `sceAppContentAppParamGetInt`:
 //! the four user-defined parameters, the SKU, no add-ons. Replaces `scripts/content_profile.py`
 //! (the SKU is a probe setting, not a licence check).

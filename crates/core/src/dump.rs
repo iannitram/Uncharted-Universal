@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The early check on the player's dump, before any prepare (SPEC.md M11; issue #172 folds in): folder layout, whether...
+//! How it fits: Called by app/src/firstrun.rs, app/src/firstrun/tests.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The early check on the player's dump, before any prepare (SPEC.md M11; issue #172 folds in):
 //! folder layout, whether it is decrypted, which games and revisions it holds. Only file names,
 //! `param.sfo` and each executable's header (a SELF's entry table) are read; nothing is copied,

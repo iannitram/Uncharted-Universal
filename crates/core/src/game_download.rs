@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Stage 7.04 (`#525`): pure-Rust resumable per-game asset downloader.
+//! How it fits: Called by crates/core/src/lib.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Stage 7.04 (`#525`): pure-Rust resumable per-game asset downloader.
 //!
 //! Downloads a game's prepared files from the owner's Dropbox App folder through
