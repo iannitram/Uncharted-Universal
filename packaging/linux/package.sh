@@ -8,6 +8,7 @@
 # LINUX_BUILD (e.g. 0.3.1-linux.4) is written into the package for the launcher's update check.
 set -euo pipefail
 cd -- "$(dirname -- "$0")/../.."
+ROOT=$PWD
 # shellcheck source=packaging/rust_faces.sh
 source packaging/rust_faces.sh
 [[ -f out/bb-probe && -f out/gpu/libbbgpu.so && -f out/bb-gpu-capabilities ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
@@ -16,7 +17,7 @@ python=${PYTHON:-python3}
 
 dest=out/stage/uncharted-linux
 rm -rf -- out/stage
-mkdir -p "$dest/bin/gpu" "$dest/bin/lib" "$dest/licenses"
+mkdir -p "$dest/bin/gpu" "$dest/bin/lib" "$dest/licenses" "$dest/share/icons/hicolor/256x256/apps"
 for face in "${faces[@]}"; do strip --strip-debug -o "$dest/$face" "$faces_dir/$face"; done
 strip --strip-debug -o "$dest/bin/bb-probe" out/bb-probe
 strip --strip-debug -o "$dest/bin/bb-gpu-capabilities" out/bb-gpu-capabilities
@@ -49,10 +50,12 @@ ldd out/bb-probe out/gpu/libbbgpu.so out/bb-gpu-capabilities | awk '/=> \// {pri
     done
 cp LICENSE "$dest/"
 cp README.md "$dest/README.md"
+cp crates/core/data/icons/uncharted.ico "$dest/uncharted.ico"
+cp crates/core/data/icons/uncharted.png "$dest/share/icons/hicolor/256x256/apps/uncharted-linux.png"
 echo "${LINUX_BUILD:-}" > "$dest/LINUX_BUILD"
 # A custom build that must never update itself to an official release (NO_UPDATE_CHECK=1).
 if [[ ${NO_UPDATE_CHECK:-0} == 1 ]]; then : > "$dest/NO_UPDATE_CHECK"; fi
-for license in gpu/third_party/httplib/LICENSE:cpp-httplib crates/core/data/fonts/OFL.txt:Cinzel packaging/save-relay/LICENSE:save-relay; do
+for license in gpu/third_party/httplib/LICENSE:cpp-httplib packaging/save-relay/LICENSE:save-relay; do
     if [[ -f ${license%%:*} ]]; then cp "${license%%:*}" "$dest/licenses/${license##*:}-LICENSE.txt"; fi
 done
 if [[ -n ${SAVE_RELAY_BIN:-} && -f ${SAVE_RELAY_BIN} ]]; then
@@ -73,6 +76,7 @@ done
 "$python" packaging/licence_check.py linux "$dest/licenses" "${bundled[@]}"
 # The crates statically linked into the Rust faces.
 "$python" packaging/rust_licences.py "$dest/licenses/rust-crates.txt"
+bash "$ROOT/tools/check_no_game_data.sh" "$dest"
 mkdir -p dist
 tar -C out/stage -czf dist/uncharted-linux.tar.gz uncharted-linux
 
@@ -86,6 +90,7 @@ chmod +x "$appdir/AppRun"
 cp packaging/linux/uncharted-linux.desktop "$appdir/"
 cp crates/core/data/icons/uncharted.png "$appdir/uncharted-linux.png"
 cp crates/core/data/icons/uncharted.png "$appdir/.DirIcon"
+bash "$ROOT/tools/check_no_game_data.sh" "$appdir"
 tool=${APPIMAGETOOL:-out/appimagetool-1.9.1}
 if [[ -z ${APPIMAGETOOL:-} && ! -x $tool ]]; then
     curl -fsSL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
