@@ -1514,4 +1514,44 @@ mod tests {
         let deck_off = |name: &str| (name == "BB_RENDER_720P").then(|| "0".to_owned());
         assert!(should_auto_render_size(false, &deck_off));
     }
+
+    #[test]
+    fn benchmark_quit_hook_ignores_clean_and_loadexec_exits_and_marks_abnormal_exit_crashed() {
+        let dir = std::env::temp_dir().join(format!(
+            "uu-bench-quit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let report = dir.join("benchmark.json");
+        let mut session = crate::benchmark_run::session_from(Some("60"), Some("u1"), &dir, [])
+            .unwrap()
+            .unwrap();
+        let start = crate::pad::EntryScript::DONE_MS * 1_000;
+        session.pad(0);
+        session.frame(start, 1024).unwrap();
+        session.frame(start + 16_667, 1024).unwrap();
+        super::notify_benchmark_on_quit(0);
+        super::notify_benchmark_on_quit_with(0, || session.crash().unwrap());
+        assert!(
+            !report.exists(),
+            "clean exit 0 must not write a crash benchmark report"
+        );
+        super::notify_benchmark_on_quit(101);
+        super::notify_benchmark_on_quit_with(101, || session.crash().unwrap());
+        assert!(
+            !report.exists(),
+            "LoadExec exit 101 must not write a crash benchmark report"
+        );
+        super::notify_benchmark_on_quit_with(1, || session.crash().unwrap());
+        let text = std::fs::read_to_string(&report).unwrap();
+        assert!(
+            text.contains("\"ended\":\"crash\""),
+            "unexpected report: {text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
