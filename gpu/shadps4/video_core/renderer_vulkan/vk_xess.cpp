@@ -9,6 +9,7 @@
 #include <optional>
 #include <string_view>
 
+#include "bbport_dlss_policy.h"
 #include "video_core/renderer_vulkan/vk_xess.h"
 
 #ifdef _WIN32
@@ -85,17 +86,19 @@ using LogCallback = void (*)(const char*, int);
 using SetLoggingFn = XessResult (*)(XessContext, int, LogCallback);
 
 std::filesystem::path ExecutableDirectory() {
-    std::wstring path(MAX_PATH, L'\0');
+    std::error_code error;
+    std::wstring path(32768, L'\0');
     const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
+    if (length == 0 || length >= path.size()) {
+        return std::filesystem::current_path(error);
+    }
     path.resize(length);
     return std::filesystem::path{path}.parent_path();
 }
 
 std::filesystem::path LibraryPath() {
-    if (const char* file = std::getenv("BB_XESS_DLL"); file && file[0]) {
-        return std::filesystem::path{file};
-    }
-    return ExecutableDirectory() / L"libxess.dll";
+    return BbDlssPolicy::ResolveLibraryFile(ExecutableDirectory(), std::getenv("BB_XESS_DLL"),
+                                            L"libxess.dll");
 }
 
 void XessLog(const char* message, int level) {
@@ -160,7 +163,10 @@ Xess* Xess::Get() {
 }
 
 Xess::Xess() : impl{std::make_unique<Impl>()} {
-    const auto path = LibraryPath();
+    std::error_code path_error;
+    const auto raw_path = LibraryPath();
+    const auto abs_path = std::filesystem::absolute(raw_path, path_error);
+    const auto& path = (!path_error && !abs_path.empty()) ? abs_path : raw_path;
     // The DLL's own dependencies (the Visual C++ runtime) are searched next to it first.
     impl->module = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!impl->module) {

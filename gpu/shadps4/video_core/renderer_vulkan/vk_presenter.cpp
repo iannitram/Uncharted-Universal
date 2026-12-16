@@ -194,8 +194,13 @@ void Presenter::DestroyStereoPrev() {
 }
 
 void Presenter::EnsureStereoPrev(u32 width, u32 height, vk::CommandBuffer cmdbuf) {
-    if (stereo_prev.image && stereo_prev.width == width && stereo_prev.height == height) {
+    const auto action = BbStereo::PlanStereoPrev(
+        static_cast<bool>(stereo_prev.image), stereo_prev.width, stereo_prev.height, width, height);
+    if (action == BbStereo::PrevImageAction::Keep) {
         return;
+    }
+    if (action == BbStereo::PrevImageAction::WaitAndRecreate) {
+        present_scheduler.WaitSubmitted();
     }
     DestroyStereoPrev();
     if (width == 0 || height == 0) {
@@ -814,16 +819,18 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         }
     };
 
-    // bbport: a minimized window has no pixels on Windows (0x0); keep the swapchain and skip
-    // presenting until the window is restored.
-    if (window.GetWidth() == 0 || window.GetHeight() == 0) {
+    // bbport: a minimized window has no pixels on Windows (0x0); snapshot dimensions once to
+    // avoid racing asynchronous SDL resize events on bb:window (#784).
+    const u32 win_w = window.GetWidth();
+    const u32 win_h = window.GetHeight();
+    if (!BbStereo::CanPresentExtent(win_w, win_h)) {
         free_frame();
         return;
     }
 
     // Recreate the swapchain if the window was resized.
-    if (window.GetWidth() != swapchain.GetWidth() || window.GetHeight() != swapchain.GetHeight()) {
-        swapchain.Recreate(window.GetWidth(), window.GetHeight());
+    if (win_w != swapchain.GetWidth() || win_h != swapchain.GetHeight()) {
+        swapchain.Recreate(win_w, win_h);
     }
 
     // bbport: frame generation: the generated frames first, then the game's own, evenly
@@ -893,7 +900,12 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
 
 bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 latency_id) {
     if (!swapchain.AcquireNextImage()) {
-        swapchain.Recreate(window.GetWidth(), window.GetHeight());
+        const u32 win_w = window.GetWidth();
+        const u32 win_h = window.GetHeight();
+        if (!BbStereo::CanPresentExtent(win_w, win_h)) {
+            return false;
+        }
+        swapchain.Recreate(win_w, win_h);
         if (!swapchain.AcquireNextImage()) {
             // User resizes the window too fast and GPU can't keep up. Skip this frame.
             LOG_WARNING(Render_Vulkan, "Skipping frame!");
@@ -1112,8 +1124,12 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
     // Present to swapchain.
     {
         std::scoped_lock submit_lock{Scheduler::submit_mutex};
-        if (!swapchain.Present(latency_id) && window.GetWidth() != 0 && window.GetHeight() != 0) {
-            swapchain.Recreate(window.GetWidth(), window.GetHeight());
+        if (!swapchain.Present(latency_id)) {
+            const u32 win_w = window.GetWidth();
+            const u32 win_h = window.GetHeight();
+            if (BbStereo::CanPresentExtent(win_w, win_h)) {
+                swapchain.Recreate(win_w, win_h);
+            }
         }
     }
     return true;
@@ -1159,18 +1175,10 @@ Frame* Presenter::GetRenderFrame() {
 }
 
 void Presenter::SetExpectedGameSize(s32 width, s32 height) {
-    if (width <= 0 || height <= 0) {
-        return; // no surface (minimized window): keep the last frame size
-    }
-    const float ratio = (float)width / (float)height;
-
-    expected_frame_height = height;
-    expected_frame_width = width;
-    if (ratio > expected_ratio) {
-        expected_frame_width = static_cast<s32>(height * expected_ratio);
-    } else {
-        expected_frame_height = static_cast<s32>(width / expected_ratio);
-    }
+    const auto next = BbStereo::ExpectedGameExtent(
+        width, height, expected_ratio, expected_frame_width, expected_frame_height);
+    expected_frame_width = next.width;
+    expected_frame_height = next.height;
 }
 
 } // namespace Vulkan

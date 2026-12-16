@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 // (both the port and the MIT-licensed bbport_dlss bridge include it)
-// bbport: the pure decisions around DLSS and DLSS Frame Generation (#155), kept free of Vulkan
-// and NGX so a unit test can run them (tests/test_dlss_policy.cpp). nvoglv64.dll, where the
+// bbport: the pure decisions around DLSS and DLSS Frame Generation (#155, #780), kept free of
+// Vulkan and NGX so a unit test can run them (tests/test_dlss_policy.cpp). nvoglv64.dll, where the
 // museum crashes of Supermedo/uncharted_pc#641 and #290 fault, is NVIDIA's Vulkan driver on
 // Windows as much as its OpenGL one (the Vulkan ICD manifest names it), so those faults are most
 // likely the driver rejecting what the port handed it (the site is not found yet): sizes it
@@ -11,7 +11,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <filesystem>
 
 namespace BbDlssPolicy {
 
@@ -90,6 +92,59 @@ inline const char* FrameGenSizeProblem(uint32_t w, uint32_t h, uint32_t render_w
         return "the picture before the UI differs in size from the frame";
     }
     return nullptr;
+}
+
+/// Ordered search directories for packaged upscaler libraries (#780):
+/// 1) `exe_dir` (e.g. `$dest/bin/` when launched directly from `bin/`)
+/// 2) `exe_dir / "bin"` (e.g. `$dest/bin/` when launched from package root `$dest/uncharted-run`)
+/// 3) `exe_dir.parent_path() / "bin"` (e.g. sibling build/launch directory)
+/// 4) `exe_dir.parent_path()` (matching `vk_fsr4.cpp`)
+inline std::array<std::filesystem::path, 4> LibrarySearchDirectories(
+    const std::filesystem::path& exe_dir) {
+    const auto parent = exe_dir.parent_path();
+    return {
+        exe_dir,
+        exe_dir / "bin",
+        parent.empty() ? std::filesystem::path{} : parent / "bin",
+        parent,
+    };
+}
+
+/// Resolves the directory containing the DLSS bridge and NGX runtime (#780).
+/// An explicit non-empty `env_dir` (`BB_DLSS_DIR`) takes precedence on all platforms.
+template <typename HasFilesFn>
+inline std::filesystem::path ResolveDlssDirectory(const std::filesystem::path& exe_dir,
+                                                  const char* env_dir, HasFilesFn&& has_files) {
+    if (env_dir && env_dir[0] != '\0') {
+        return std::filesystem::path{env_dir};
+    }
+    for (const auto& candidate : LibrarySearchDirectories(exe_dir)) {
+        if (!candidate.empty() && has_files(candidate)) {
+            return candidate;
+        }
+    }
+    return exe_dir;
+}
+
+/// Resolves a single dynamic library file (such as `libxess.dll`) across `exe_dir` and `bin/`
+/// (#780). An explicit non-empty `env_file` (`BB_XESS_DLL`) takes precedence.
+inline std::filesystem::path ResolveLibraryFile(const std::filesystem::path& exe_dir,
+                                                const char* env_file,
+                                                const std::filesystem::path& filename) {
+    if (env_file && env_file[0] != '\0') {
+        return std::filesystem::path{env_file};
+    }
+    std::error_code error;
+    for (const auto& dir : LibrarySearchDirectories(exe_dir)) {
+        if (dir.empty()) {
+            continue;
+        }
+        const auto candidate = dir / filename;
+        if (std::filesystem::is_regular_file(candidate, error)) {
+            return candidate;
+        }
+    }
+    return exe_dir / filename;
 }
 
 } // namespace BbDlssPolicy
