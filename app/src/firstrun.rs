@@ -31,7 +31,7 @@ use text_entry::{Edit, Editor, EditorView};
 
 /// How many steps the page counts: how to set up, the files or the hub, preparing or pulling,
 /// Steam.
-pub const STEPS: usize = 4;
+pub const STEPS: usize = 5;
 
 /// A key the first-run page reads: an [`Input`] of the Continue screen, a typed digit (the
 /// pairing code) or Backspace.
@@ -491,9 +491,21 @@ impl FirstRun {
         }
     }
 
-    /// Enter in the text field: a dump folder, or a hub's address.
-    pub fn field(&mut self, text: &str) -> Job {
-        let text = text.trim();
+    /// Enter in the text field: a dump folder, a hub's address, or a Nextcloud field.
+    /// Passwords are never trimmed so leading/trailing spaces survive (`#685`).
+    pub fn field(&mut self, raw_text: &str) -> Job {
+        if matches!(
+            self.step,
+            Step::Nextcloud {
+                active: NextcloudField::Password,
+                ..
+            }
+        ) {
+            self.edit_field(raw_text);
+            self.error.clear();
+            return Job::None;
+        }
+        let text = raw_text.trim();
         match &self.step {
             Step::PickDump { .. } if text.is_empty() => {
                 self.error = "Type the folder that holds the game files.".into();
@@ -1050,7 +1062,7 @@ impl FirstRun {
                 "Checking the files".to_owned(),
                 vec![format!("Checking {}...", folder.display())],
             ),
-            Step::Report { lines, .. } => (2, "The files".to_owned(), lines.clone()),
+            Step::Report { lines, .. } => (3, "The files".to_owned(), lines.clone()),
             Step::Preparing { plan, index, game } => (
                 3,
                 "Preparing".to_owned(),
@@ -1079,7 +1091,7 @@ impl FirstRun {
                 }],
             ),
             Step::Code { hub, .. } => (
-                2,
+                3,
                 format!("Pair with {}", hub.label),
                 vec!["Type the six-digit code the hub shows.".to_owned()],
             ),
@@ -1121,7 +1133,7 @@ impl FirstRun {
                 }],
             ),
             Step::SaveSync { .. } => (
-                4,
+                if self.steam { 5 } else { 4 },
                 "Save sync".to_owned(),
                 vec![
                     "Sync your saves across devices with Save Relay, or skip for now and play on \
@@ -1135,7 +1147,7 @@ impl FirstRun {
                 password,
                 ..
             } => (
-                4,
+                if self.steam { 5 } else { 4 },
                 "Nextcloud sign-in".to_owned(),
                 vec![
                     format!(
@@ -1165,7 +1177,7 @@ impl FirstRun {
                 ],
             ),
             Step::SaveSyncBusy { service, .. } => (
-                4,
+                if self.steam { 5 } else { 4 },
                 format!("Signing in to {}", service.name()),
                 vec!["Storing credentials in your system credential store...".to_owned()],
             ),
@@ -1190,9 +1202,13 @@ impl FirstRun {
                 if let Some(code) = &challenge.user_code {
                     lines.push(format!("Code: {code}"));
                 }
-                (4, format!("{} sign-in", challenge.service.name()), lines)
+                (
+                    if self.steam { 5 } else { 4 },
+                    format!("{} sign-in", challenge.service.name()),
+                    lines,
+                )
             }
-            Step::Done { lines } => (4, "All set".to_owned(), lines.clone()),
+            Step::Done { lines } => (0, "All set".to_owned(), lines.clone()),
         };
         let (code, code_cursor) = match &self.step {
             Step::Code { digits, .. } => (
@@ -1247,11 +1263,14 @@ impl FirstRun {
         if lines.is_empty() {
             lines.push(String::new());
         }
+        let total_steps = if self.steam { STEPS } else { STEPS - 1 };
         FirstRunView {
             step: if self.standalone_save_sync {
                 "Save sync".to_owned()
+            } else if number == 0 {
+                "Setup complete".to_owned()
             } else {
-                format!("Step {number} of {STEPS}")
+                format!("Step {number} of {total_steps}")
             },
             title,
             lines,
