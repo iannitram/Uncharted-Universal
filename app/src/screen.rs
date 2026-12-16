@@ -212,6 +212,9 @@ pub struct Screen {
     overlay: Overlay,
     /// The open sync conflict of each game, by index into `games`.
     conflicts: Vec<Option<SideBySide>>,
+    /// Conflict currently being resolved via `Command::Keep`, kept so offline/error responses can
+    /// restore the conflict and any pending `Start` (`#688`).
+    resolving: Vec<Option<(SideBySide, Option<Start>)>>,
     status: String,
 }
 
@@ -238,12 +241,14 @@ impl Screen {
         assert!(!games.is_empty(), "the Continue screen needs a game");
         let current = opening_game(&games, last_started);
         let conflicts = vec![None; games.len()];
+        let resolving = vec![None; games.len()];
         let mut screen = Screen {
             games,
             current,
             focus: Focus::actions(0),
             overlay: Overlay::None,
             conflicts,
+            resolving,
             status: status.to_owned(),
         };
         screen.focus = screen.default_focus();
@@ -277,6 +282,7 @@ impl Screen {
         let focused = self.focused_button();
         self.games = games;
         self.conflicts.resize(self.games.len(), None);
+        self.resolving.resize(self.games.len(), None);
         self.current = self.games.iter().position(|g| g.game == game).unwrap_or(0);
         if self.focused_button() != focused {
             self.focus = self.default_focus();
@@ -284,11 +290,41 @@ impl Screen {
     }
 
     /// save-relay found a conflict for `game`. When that game is shown and nothing else is
-    /// open, the prompt opens at once, focus on the newer side. The save-relay pull that calls
-    /// this comes with 9.01; until then only the tests raise a conflict.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// open, the prompt opens at once, focus on the newer side.
     pub fn set_conflict(&mut self, game: Game, pair: SideBySide) {
+        self.set_conflict_with_start(game, pair, None);
+    }
+
+    /// Record a conflict for `game`, optionally carrying the `Start` that triggered a pre-launch
+    /// pull conflict so resolving immediately launches the game (`#688`, `#857`).
+    pub fn set_conflict_with_start(&mut self, game: Game, pair: SideBySide, start: Option<Start>) {
         let Some(index) = self.games.iter().position(|g| g.game == game) else {
+            return;
+        };
+        let server = pair.server_is_newer;
+        self.resolving[index] = None;
+        self.conflicts[index] = Some(pair);
+        if index == self.current && self.overlay == Overlay::None {
+            self.overlay = Overlay::Conflict { server, start };
+        }
+    }
+
+    /// Mark an in-flight `Command::Keep` resolution settled (`#688`).
+    pub fn conflict_resolved(&mut self, game: Game) {
+        if let Some(index) = self.games.iter().position(|g| g.game == game) {
+            self.resolving[index] = None;
+        }
+    }
+
+    /// Restore an in-flight conflict after an offline/failed `Command::Keep`, preserving any
+    /// pending `Start` (`#688`).
+    pub fn restore_conflict(&mut self, game: Game, replacement: Option<SideBySide>) {
+        let Some(index) = self.games.iter().position(|g| g.game == game) else {
+            return;
+        };
+        let prev = self.resolving[index].take();
+        let pending_start = prev.as_ref().and_then(|(_, s)| *s);
+        let Some(pair) = replacement.or_else(|| prev.map(|(p, _)| p)) else {
             return;
         };
         let server = pair.server_is_newer;
@@ -296,9 +332,20 @@ impl Screen {
         if index == self.current && self.overlay == Overlay::None {
             self.overlay = Overlay::Conflict {
                 server,
-                start: None,
+                start: pending_start,
             };
         }
+    }
+
+    /// Route an external play request (such as AfterCrash `Play again`) through `start_or_ask` so
+    /// an unresolved save conflict prompts first rather than being bypassed (`#688`).
+    pub fn request_start(&mut self, start: Start) -> Command {
+        if let Some(index) = self.games.iter().position(|g| g.game == start.game) {
+            if self.current != index {
+                self.change_game(index);
+            }
+        }
+        self.start_or_ask(start)
     }
 
     /// The game was started: input is ignored until [`Screen::finished`].
@@ -525,17 +572,20 @@ impl Screen {
             }
             Input::Activate => {
                 let keep = if server { Keep::Server } else { Keep::Local };
-                self.conflicts[self.current] = None;
+                let taken = self.conflicts[self.current].take();
                 self.overlay = Overlay::None;
                 return match start {
                     Some(start) => Command::Start(Start {
                         keep: Some(keep),
                         ..start
                     }),
-                    None => Command::Keep {
-                        game: self.current_game(),
-                        keep,
-                    },
+                    None => {
+                        self.resolving[self.current] = taken.map(|p| (p, None));
+                        Command::Keep {
+                            game: self.current_game(),
+                            keep,
+                        }
+                    }
                 };
             }
             // Decide later: the conflict stays, and Continue and Play ask again.

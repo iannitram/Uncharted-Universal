@@ -172,7 +172,7 @@ fn empty_values_become_the_devices_defaults() {
     let stored = vm.stored();
     assert_eq!(stored.device_profile, "auto");
     assert_eq!(stored.frame_rate, "60");
-    assert_eq!(stored.render_resolution, "1920x1080");
+    assert_eq!(stored.render_resolution, "auto");
     assert_eq!(stored.anti_aliasing, "dlss");
     assert_eq!(stored.upscale_preset, "quality");
     assert_eq!(stored.frame_generation, "off");
@@ -202,7 +202,7 @@ fn choices_offer_only_what_the_gpu_and_profile_allow() {
     assert_eq!(values(Choice::FrameGeneration), ["off"]);
     assert_eq!(
         values(Choice::Resolution),
-        ["1280x720", "1600x900", "1920x1080"]
+        ["auto", "1280x720", "1600x900", "1920x1080"]
     );
     let notes = vm.view().notes;
     assert!(notes.contains(&"GPU: Synthetic RDNA 2".to_owned()));
@@ -656,4 +656,25 @@ fn untuned_fit_preserves_saved_dlss_fsr4_and_frame_generation_on_unrelated_save(
     let vm_fsr = SettingsVm::new(fsr_stored, desktop(), None);
     assert_eq!(vm_fsr.stored().anti_aliasing, "fsr4");
     assert_eq!(vm_fsr.stored().frame_generation, "fsr3");
+}
+
+#[test]
+fn tuned_emits_save_when_clamping_unsupported_settings() {
+    let stored = Stored {
+        device_profile: "desktop".into(),
+        frame_rate: "60".into(),
+        render_resolution: "3840x2160".into(),
+        anti_aliasing: "dlss".into(),
+        upscale_preset: "quality".into(),
+        frame_generation: "dlss".into(),
+        ..Stored::default()
+    };
+    let mut vm = SettingsVm::new(stored, desktop(), None);
+    let small_amd = probe("amd", "rdna2", "Synthetic RDNA 2", 4_096, 60);
+    let SettingsCommand::Save(clamped) = vm.tuned(Ok((small_amd, Bench::default()))) else {
+        panic!("expected SettingsCommand::Save when tuning clamps unsupported settings");
+    };
+    assert_eq!(clamped.render_resolution, "1920x1080");
+    assert_eq!(clamped.anti_aliasing, "off");
+    assert_eq!(clamped.frame_generation, "off");
 }
