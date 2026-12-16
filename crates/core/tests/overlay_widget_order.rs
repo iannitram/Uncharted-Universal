@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Guard for Issue #153: no overlay widget is evaluated in an unspecified order.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Guard for Issue #153: no overlay widget is evaluated in an unspecified order.
 //!
 //! The Windows CLANG64 build read `v` before `ImGui::Checkbox(label, &v)` ran in

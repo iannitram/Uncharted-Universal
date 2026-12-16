@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Default-off guard for Uncharted 3 readback flags (Issue #191).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game, core::launch.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Default-off guard for Uncharted 3 readback flags (Issue #191).
 //!
 //! Enforces the 2026-11-02 owner ruling ("Keep ours off until measured"): both

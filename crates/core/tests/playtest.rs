@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Unit/integration test suite in `crates/core/tests/playtest.rs` verifying `crates/core/tests` contracts.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::error::Result, core::games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 use std::collections::{BTreeMap, VecDeque};
 use uncharted_core::error::Result;
 use uncharted_core::games::Game;

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `render_size` patches on synthetic byte fixtures: ports of `tests/test_render_res.py` and...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::error::Error, core::games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `render_size` patches on synthetic byte fixtures: ports of `tests/test_render_res.py` and
 //! `tests/test_render_720p.py` (issue #277). No game bytes; the fixtures are built here.
 

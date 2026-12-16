@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The hub service (roadmap 4.05) on loopback: one listener takes a pairing and then bundle pulls, telling a device it...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::bundle, core::error::Error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The hub service (roadmap 4.05) on loopback: one listener takes a pairing and then bundle
 //! pulls, telling a device it never paired, or one asking for a target it does not serve, why it
 //! gets nothing. An unknown opening packet is refused before anything else is read. Every file

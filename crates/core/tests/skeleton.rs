@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The skeleton links, its stubs say "not built yet" with a stable code, and the filled-in constant data reads back.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::artwork, core::error::Error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The skeleton links, its stubs say "not built yet" with a stable code, and the filled-in
 //! constant data reads back. Delete a case here when its module is built (its own tests
 //! replace it).

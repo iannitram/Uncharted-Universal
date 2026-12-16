@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The settings picker for the three display cards (`uncharted_core::tune`, issue #174).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::tune.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The settings picker for the three display cards (`uncharted_core::tune`, issue #174).
 
 use uncharted_core::tune::{pick, Bench, Card, Cards, Device, Vendor};

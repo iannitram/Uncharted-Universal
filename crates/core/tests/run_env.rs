@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Launch environment assembly, including the explicit game-render size heap settings.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game, core::platform::Os.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Launch environment assembly, including the explicit game-render size heap settings.
 
 use std::collections::BTreeMap;

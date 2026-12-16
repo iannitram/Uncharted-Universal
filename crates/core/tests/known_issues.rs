@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Known-issue list and crash matcher (`uncharted_core::logs`, issue #169).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game, core::logs.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Known-issue list and crash matcher (`uncharted_core::logs`, issue #169).
 
 use std::fs;

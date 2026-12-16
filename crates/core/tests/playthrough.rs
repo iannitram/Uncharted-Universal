@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The playthrough log: one JSON line per run (`uncharted_core::logs`, issue #170).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game, core::logs.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The playthrough log: one JSON line per run (`uncharted_core::logs`, issue #170).
 
 use std::collections::BTreeSet;
