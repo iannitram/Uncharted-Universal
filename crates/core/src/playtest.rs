@@ -1218,6 +1218,8 @@ fn record_step_telemetry(
                 .is_some_and(|d| d < FREEZE_DIFF_EPSILON)
             {
                 *frozen_frames += 1;
+            } else {
+                *frozen_frames = 0;
             }
         }
         *prev_shot = Some(shot.clone());

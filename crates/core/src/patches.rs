@@ -564,19 +564,19 @@ pub fn eboot_segments(elf: &[u8]) -> Result<Vec<(u64, u64)>> {
         let absolute_end = vaddr
             .checked_add(memsz)
             .ok_or_else(|| patch_error("ELF loadable segment address range overflows"))?;
-        let start = vaddr
-            .checked_sub(EBOOT_BASE)
-            .ok_or_else(|| patch_error("ELF loadable segment starts below EBOOT_BASE"))?;
-        let end = absolute_end
-            .checked_sub(EBOOT_BASE)
-            .ok_or_else(|| patch_error("ELF loadable segment address range overflows"))?;
         if memsz == 0 {
             continue;
         }
-        segments.push((start, end));
+        segments.push((vaddr, absolute_end));
     }
     if segments.is_empty() {
         return Err(patch_error("ELF has no non-empty loadable segments"));
+    }
+    if segments.iter().all(|&(start, _)| start >= EBOOT_BASE) {
+        for (start, end) in &mut segments {
+            *start -= EBOOT_BASE;
+            *end -= EBOOT_BASE;
+        }
     }
     segments.sort_unstable();
     Ok(segments)
@@ -1335,7 +1335,10 @@ mod tests {
         assert!(
             eboot_segments(&synthetic_elf(EBOOT_BASE + 0x1000, 0x20, 0x40, 2000, 120)).is_err()
         );
-        assert!(eboot_segments(&synthetic_elf(0x1000, 0, 0x40, 0, 120)).is_err());
+        assert_eq!(
+            eboot_segments(&synthetic_elf(0x1000, 0, 0x40, 0, 120)).unwrap(),
+            vec![(0x1000, 0x1040)]
+        );
     }
 
     #[test]

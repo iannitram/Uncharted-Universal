@@ -119,8 +119,8 @@ pub fn read_setting(settings_file: &Path) -> String {
     let Ok(text) = std::fs::read_to_string(settings_file) else {
         return String::new();
     };
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&text)
-    else {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(text) else {
         return String::new();
     };
     match map.get(SETTING_KEY).and_then(|value| value.as_str()) {
@@ -137,18 +137,22 @@ pub fn write_setting(settings_file: &Path, setting: &str) -> Result<()> {
             "The launcher has no interface language \"{setting}\"."
         )));
     }
-    let mut map = match std::fs::read_to_string(settings_file)
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-    {
-        Some(serde_json::Value::Object(map)) => map,
-        _ => serde_json::Map::new(),
+    let mut map = match std::fs::read_to_string(settings_file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+        Err(e) => return Err(e.into()),
+        Ok(text) => match text.strip_prefix('\u{feff}').unwrap_or(&text).trim() {
+            "" => serde_json::Map::new(),
+            body => match serde_json::from_str::<serde_json::Value>(body) {
+                Ok(serde_json::Value::Object(map)) => map,
+                _ => return Err(Error::Io("settings.json is not a valid JSON object".into())),
+            },
+        },
     };
     map.insert(
         SETTING_KEY.to_owned(),
         serde_json::Value::String(setting.to_owned()),
     );
-    if let Some(parent) = settings_file.parent() {
+    if let Some(parent) = settings_file.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
     let text = serde_json::to_string_pretty(&serde_json::Value::Object(map))
@@ -274,10 +278,10 @@ mod tests {
         }
         let error = write_setting(&file, "ru").unwrap_err();
         assert_eq!(error.code(), "unsupported");
-        // A damaged file is replaced, not kept.
+        // A damaged file is refused rather than wiped.
         std::fs::write(&file, "not json").unwrap();
-        write_setting(&file, "it").unwrap();
-        assert_eq!(read_setting(&file), "it");
+        assert!(write_setting(&file, "it").is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "not json");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

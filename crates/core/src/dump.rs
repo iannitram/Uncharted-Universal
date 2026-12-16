@@ -5,7 +5,7 @@
 
 use crate::error::{Error, Result};
 use crate::games::Game;
-use crate::sfo::{self, APP_VER, TITLE_ID};
+use crate::sfo::{self, TITLE_ID};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -90,7 +90,7 @@ pub fn check(folder: &Path) -> Result<DumpReport> {
             "param.sfo has an unrecognized CUSA title ID.".into(),
         ));
     }
-    let app_ver = sfo::text(&values, APP_VER).map(str::to_owned);
+    let app_ver = sfo::app_version(&values).map(str::to_owned);
 
     let mut problems = Vec::new();
     let mut games = Vec::new();
@@ -125,15 +125,21 @@ pub fn check(folder: &Path) -> Result<DumpReport> {
         });
     }
     if let Some(ver) = app_ver.as_deref() {
-        if ver == "01.02" || ver == "1.02" {
-            problems.push("This dump is version 1.02; the port expects version 1.00 and does not support the merged update.".into());
-        } else if ver != "01.00" && ver != "1.00" {
-            problems.push(format!(
-                "This dump is version {ver}; the port expects version 1.00."
-            ));
+        if !Game::ALL
+            .into_iter()
+            .any(|game| crate::games::check_revision(game, ver).is_ok())
+        {
+            if ver == "01.02" || ver == "1.02" {
+                problems.push("This dump is version 1.02; the port expects version 01.00 and does not support the merged update.".into());
+            } else {
+                let expected = crate::games::supported(Game::U1).join(", ");
+                problems.push(format!(
+                    "This dump is version {ver}; the port expects version {expected}."
+                ));
+            }
         }
     } else {
-        problems.push("param.sfo is missing APP_VER.".into());
+        problems.push("param.sfo is missing APP_VER and VERSION.".into());
     }
     for name in ["sce_sys", "u1data", "u2data", "u3data"] {
         if !folder.join(name).is_dir() {

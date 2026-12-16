@@ -611,7 +611,7 @@ fn dt_sce_tags_have_the_documented_values() {
 fn module_reader_reads_jump_slots_then_other_relocations_by_raw_tag() {
     let mut source = synthetic(
         &[0xc3],
-        b" ",
+        b"\0",
         &[(0, 0x03, 1, 0, 0)],
         &[(0x08, 8, 0x30), (0x10, 7, 0)],
         &[],
@@ -1027,6 +1027,7 @@ pub(crate) mod link_modules {
             code: (1u8..=16).collect(),
             memsz: 0x800,
             flags: 5,
+            init: Some(0),
             ids: vec![
                 (DT_SCE_EXPORT_LIB, 0, 1, "libSceFios2"),
                 (DT_SCE_MODULE_INFO, 0, 1, "libSceFios2"),

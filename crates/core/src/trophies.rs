@@ -46,6 +46,7 @@ const HEADER_SIZE: usize = 0x60;
 const ENTRY_FIELDS: usize = 52;
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_XML_NODES: u32 = 100_000;
+const MAX_XML_DEPTH: usize = 64;
 
 /// The trophy file and the NP communication id of a game: `GAMES` in `trophies.py`. The id is
 /// looked for in `npbind.dat` first, then here.
@@ -612,6 +613,56 @@ pub struct TrophyXml {
     pub trophies: BTreeMap<u32, Trophy>,
 }
 
+fn precheck_xml_depth(xml: &str) -> Result<()> {
+    let (bytes, mut depth, mut at) = (xml.as_bytes(), 0usize, 0usize);
+    let skip_past = |from: usize, needle: &[u8]| -> Result<usize> {
+        bytes[from..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|o| from + o + needle.len())
+            .ok_or_else(|| trophy_error("trophy text is malformed XML"))
+    };
+    while let Some(offset) = bytes[at..].iter().position(|&b| b == b'<') {
+        let (start, rest) = (at + offset, &bytes[at + offset..]);
+        at = if rest.starts_with(b"<!--") {
+            skip_past(start + 4, b"-->")?
+        } else if rest.starts_with(b"<![CDATA[") {
+            skip_past(start + 9, b"]]>")?
+        } else if rest.starts_with(b"<?") {
+            skip_past(start + 2, b"?>")?
+        } else if rest.starts_with(b"<!") {
+            skip_past(start + 2, b">")?
+        } else if rest.starts_with(b"</") {
+            depth = depth.saturating_sub(1);
+            skip_past(start + 2, b">")?
+        } else {
+            let (mut quote, mut prev, mut end) = (None, 0u8, None);
+            for (o, &b) in bytes[start + 1..].iter().enumerate() {
+                match quote {
+                    Some(q) if b == q => quote = None,
+                    None if b == b'"' || b == b'\'' => quote = Some(b),
+                    None if b == b'>' => {
+                        end = Some((start + 1 + o + 1, prev == b'/'));
+                        break;
+                    }
+                    _ => {}
+                }
+                prev = b;
+            }
+            let (next, self_closing) =
+                end.ok_or_else(|| trophy_error("trophy text is malformed XML"))?;
+            if depth + 1 > MAX_XML_DEPTH {
+                return Err(trophy_error("trophy XML is nested too deeply"));
+            }
+            if !self_closing {
+                depth += 1;
+            }
+            next
+        };
+    }
+    Ok(())
+}
+
 /// Parse a decrypted TROPCONF or TROP XML. A trophy without a numeric id is skipped. Bad XML
 /// is `Error::Trophies`. `roxmltree` runs with DTDs off and a node limit, as in `patches`.
 pub fn parse_xml(text: &str) -> Result<TrophyXml> {
@@ -619,6 +670,7 @@ pub fn parse_xml(text: &str) -> Result<TrophyXml> {
         return Err(trophy_error("trophy text exceeds the 8 MiB limit"));
     }
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    precheck_xml_depth(text)?;
     let options = ParsingOptions {
         allow_dtd: false,
         nodes_limit: MAX_XML_NODES,

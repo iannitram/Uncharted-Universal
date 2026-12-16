@@ -1348,14 +1348,16 @@ fn link_modules_with(
             count += 1;
         }
         fs_patched += patch_fs_loads(&mut image, &m.program_headers, base) as u64;
-        let init = m.tags.get(&DT_INIT).copied().unwrap_or(0);
+        let init = m
+            .tags
+            .get(&DT_INIT)
+            .and_then(|init| base.checked_add(*init))
+            .ok_or_else(|| err("has no init address"))?;
         table.push(Placed {
             file: filename.to_string(),
             base,
             size: modsize,
-            init: base
-                .checked_add(init)
-                .ok_or_else(|| err("invalid init address"))?,
+            init,
             tls_address: tls.map_or(0, |t| base + t.vaddr),
             tls_memsz: tls.map_or(0, |t| t.memsz),
             tls_filesz: tls.map_or(0, |t| t.filesz),

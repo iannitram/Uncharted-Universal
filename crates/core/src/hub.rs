@@ -681,6 +681,13 @@ pub fn write_peers(path: &Path, peers: &[Peer]) -> Result<()> {
         .map_err(|_| Error::Hub("could not encode paired-device storage".into()))?;
     let parent = path
         .parent()
+        .map(|p| {
+            if p.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                p
+            }
+        })
         .ok_or_else(|| Error::Hub("paired-device path has no parent directory".into()))?;
     fs::create_dir_all(parent)?;
     let parent_meta = fs::symlink_metadata(parent)?;
@@ -1527,6 +1534,13 @@ fn prepare_staging_root(root: &Path) -> Result<()> {
 fn acquire_staging_lock(root: &Path) -> Result<fs::File> {
     let parent = root
         .parent()
+        .map(|p| {
+            if p.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                p
+            }
+        })
         .ok_or_else(|| Error::Hub("game-data staging root has no parent".into()))?;
     let parent_meta = fs::symlink_metadata(parent)?;
     if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {

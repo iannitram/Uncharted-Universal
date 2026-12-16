@@ -46,6 +46,7 @@ impl Display {
         ]
         .iter()
         .any(|s| !s.is_empty())
+            || (!self.stereo_mode.is_empty() && self.stereo_mode != "off")
     }
 }
 
