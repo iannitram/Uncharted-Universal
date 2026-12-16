@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Synthetic Metal probe (feasibility plan step 4, #408, #211).
+// How it fits: Called by cargo test / CMake / unittest test runners; coordinates with TargetConditionals.h, sys/mman.h.
+// What to read next: docs/code-map.md and build.sh.
 // Synthetic Metal probe (feasibility plan step 4, #408, #211).
 //
 // Provenance: authored here from Apple's Metal documentation. It contains no game data and no code from any peer.

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: A local fake server for apple/tests/relay_host_test.sh.
+# How it fits: Called by apple/tests/relay_host_test.sh; coordinates with http.server, json.
+# What to read next: docs/code-map.md and build.sh.
 """A local fake server for apple/tests/relay_host_test.sh. Writes its port to the file named in argv[1].
 
   GET  /ok          200 "hello"

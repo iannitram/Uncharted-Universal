@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Retiring C header declaring `red_zone_*` exports from `crates/runtime/src/red_zone.rs` for `src/probe.c`.
+ * How it fits: Called by src/probe.c; coordinates with stddef.h, stdint.h.
+ * What to read next: crates/runtime/src/loader/entry.rs and docs/code-map.md. */
 /* Guest leaf functions' red zone on Windows: Rust (crates/runtime/src/red_zone.rs, 3.14); src/red_zone.c
  * was deleted in 3.17e. Declared here for src/probe.c until bb-probe is retired (3.16, #443). */
 #ifndef RED_ZONE_H

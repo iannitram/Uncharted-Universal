@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Further synthetic cases (included by test_nojit.c).
+ * How it fits: Called by tests/apple_nojit/test_nojit.c; coordinates with standard library / OS primitives.
+ * What to read next: docs/code-map.md and build.sh. */
 /* Further synthetic cases (included by test_nojit.c). Every expected value is worked by hand from
  * the Intel SDM instruction pages (comment on each case); none is taken from running an
  * interpreter. Scratch memory mem[] is filled with mem[i] = i + 1 where a case says "seq".

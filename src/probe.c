@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Retiring C x86-64 ELF loader (`bb-probe`) kept only until its 7 remaining gameplay binary patches port to `uncharted-run` (`#619`, `#911`).
+ * How it fits: Called by gpu/CMakeLists.txt, build.sh; coordinates with stdint.h, stdio.h.
+ * What to read next: crates/runtime/src/loader/entry.rs and docs/code-map.md. */
 /* Minimal x86-64 native loader experiment. Not a PS4 emulator or game port. */
 #define _GNU_SOURCE
 #include <stdint.h>
