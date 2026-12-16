@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# Teaching guide — What it does: shellcheck shell=bash Sourced by the package scripts (packaging/linux/package.sh, packaging/windows/package.sh)...
+# How it fits: Called by packaging/linux/package.sh, packaging/macos/bundle.sh; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Sourced by the package scripts (packaging/linux/package.sh, packaging/windows/package.sh,
 # packaging/macos/bundle.sh) from the repository root: builds the Rust faces in release mode and
 # sets `faces` (their program names) and `faces_dir` (the folder they are in). The three ship

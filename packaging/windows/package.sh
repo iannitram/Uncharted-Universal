@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Builds dist/uncharted-windows/ (and dist/uncharted-windows.zip): uncharted-app.exe (the Rust launcher, roadmap 2.10)...
+# How it fits: Called by packaging/windows/dll_imports.py, tests/test_linux_system_libraries.py; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Builds dist/uncharted-windows/ (and dist/uncharted-windows.zip): uncharted-app.exe (the Rust
 # launcher, roadmap 2.10) with uncharted-universal.exe (the command line; Steam shortcuts run
 # `uncharted-universal.exe play u1`, in place of Play Uncharted.exe) and uncharted-run.exe,

@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Draws the Bloodborne icon (a blood moon over gothic spires) as .ico and .png.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with PIL, sys.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """Draws the Bloodborne icon (a blood moon over gothic spires) as .ico and .png. Needs Pillow.
 usage: make_icon.py launcher/bloodborne.ico launcher/bloodborne.png"""
 import sys

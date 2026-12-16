@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: The licences of the Rust crates linked into the shipped programs (roadmap 2.10).
+# How it fits: Called by apple/build_ios.sh, packaging/linux/package.sh; coordinates with argparse, hashlib.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """The licences of the Rust crates linked into the shipped programs (roadmap 2.10).
 
 The release packages carry `uncharted-app`, `uncharted-universal` and `uncharted-run`; the

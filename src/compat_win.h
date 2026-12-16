@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Retiring MinGW-w64 POSIX header shims used only by `src/probe.c` on Windows.
+ * How it fits: Called by src/runtime.h; coordinates with stdint.h, stddef.h.
+ * What to read next: crates/runtime/src/loader/entry.rs and docs/code-map.md. */
 /* Windows (MSYS2 CLANG64, MinGW-w64 + winpthreads) counterparts of the POSIX calls the
  * runtime uses. Included through runtime.h after the C library headers, so the macros below
  * only replace calls in this project's own sources. Paths are UTF-8: the executable's
