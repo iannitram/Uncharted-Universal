@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: address-space reservation for Common::SlotVector (gpu/shadps4/common/slot_vector.h), after upstream...
+// How it fits: Called by CLI/launcher/build entry points; coordinates with cstddef, common/assert.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: address-space reservation for Common::SlotVector (gpu/shadps4/common/slot_vector.h),
 // after upstream shadPS4's src/common/slot_vector.cpp. Reserved pages cost no memory until
 // committed, so a SlotVector can keep every entry at a fixed address.

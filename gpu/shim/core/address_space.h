@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: address-space operations the video core needs, backed by the runtime's VMA table (crates/runtime/src/memory.rs).
+// How it fits: Called by gpu/shim/core/memory.h; coordinates with boost/icl/interval_set.hpp, common/enum.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: address-space operations the video core needs, backed by the
 // runtime's VMA table (crates/runtime/src/memory.rs).
 #pragma once

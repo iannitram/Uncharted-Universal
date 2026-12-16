@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: the NaN guard on colour outputs, shared by the shader recompiler and the shader cache.
+// How it fits: Called by gpu/shim/bbport_core_boundary.h, tests/test_nan_guard.cpp; coordinates with cstdlib.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: the NaN guard on colour outputs, shared by the shader recompiler and the shader cache.
 #pragma once
 

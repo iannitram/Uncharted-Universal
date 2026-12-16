@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: see log.h.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cstdio, cstdlib.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: see log.h.
 #include <cstdio>
 #include <cstdlib>

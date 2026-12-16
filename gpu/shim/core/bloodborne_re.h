@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport co-op: the Bloodborne summon helpers from shadp2p's bloodborne_re.h.
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp; coordinates with cstdint, optional.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport co-op: the Bloodborne summon helpers from shadp2p's bloodborne_re.h. Seamless
 // co-op (host placement) is not ported yet; these keep the header value between requests.
 #pragma once

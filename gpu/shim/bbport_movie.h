@@ -1,4 +1,7 @@
 #pragma once
+// Teaching guide — What it does: Ported from BilalReloaded's Uncharted: The Nathan Drake Collection PC port...
+// How it fits: Called by gpu/shim/bbport_core_boundary.h, gpu/shim/bbport_movie.cpp; coordinates with cstddef, cstdint.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // Ported from BilalReloaded's Uncharted: The Nathan Drake Collection PC port
 // (github.com/bc160201983/Uncharted-The-Nathan-Drake-Collection-PC-port, GPL-2.0-or-later,
 // gpu/shim/gow3_movie.h), for the render resolution patch (scripts/render_res.py).

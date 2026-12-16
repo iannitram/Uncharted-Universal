@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Declares `BB_WRITE_LOG` guest memory-write ring-buffer diagnostics for crash triage.
+// How it fits: Called by gpu/shim/bbgpu.cpp, gpu/shim/bbport_core_boundary.h; coordinates with cstdint.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: BB_WRITE_LOG=1 — a ring of the writes the GPU emulation makes to guest memory (fences,
 // WriteData, buffer and image downloads), dumped when the guest faults: which of them landed
 // where the guest's data got corrupted. Diagnostic only.

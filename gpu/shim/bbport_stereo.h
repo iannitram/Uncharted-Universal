@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+// Teaching guide — What it does: True for modes that composite left and right eyes into a single output frame.
+// How it fits: Called by gpu/shim/bbport_core_boundary.h, tests/test_stereo.cpp; coordinates with bbport_settings.h, algorithm.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 
 #include "bbport_settings.h"
 

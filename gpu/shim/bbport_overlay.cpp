@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Renders the in-game ImGui HUD, live settings/profile controls, and M21 restart banner.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_overlay.h, algorithm.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_overlay.h"
 
 #include <algorithm>
@@ -559,7 +562,7 @@ void Menu() {
     Hint(T("Up to 1: the anti-aliasing's own sharpening (RCAS). Above 1 adds another RCAS pass. "
            "Ctrl+click the slider to type an exact value.",
            "До 1 — резкость самого сглаживания (RCAS). Выше 1 добавляется ещё один проход RCAS. "
-           "Ctrl+клик по ползунку — ввести точное значение."));
+           "Ctrl+клик по ползунку — ввести точное значени."));
     ImGui::EndDisabled();
     Checkbox(T("Sub-pixel jitter", "Субпиксельный сдвиг (jitter)"), s.jitter);
     Hint(T("Shifts the scene by a fraction of a pixel each frame so detail builds up over several "

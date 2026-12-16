@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: frame-pacing helpers shared by VideoOut (flip rate, 60 Hz movie vblank pacing) and Vulkan::Presenter...
+// How it fits: Called by gpu/shim/bbport_core_boundary.h, tests/test_video_pacing.cpp; coordinates with algorithm, chrono.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: frame-pacing helpers shared by VideoOut (flip rate, 60 Hz movie vblank pacing) and
 // Vulkan::Presenter (frame-generation interval tracking across cutscene/menu transitions).
 #pragma once

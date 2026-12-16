@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Parses and persists `BbSettings` from `BB_*` env vars and INI files and applies device graphics profiles.
+// How it fits: Called by gpu/CMakeLists.txt, build.sh; coordinates with bbport_settings.h, algorithm.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_settings.h"
 
 #include <algorithm>

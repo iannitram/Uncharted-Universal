@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Declares the in-game ImGui overlay (`BbOverlay`): FPS/RAM/VRAM HUD, graphics menu, and M21 resize banner.
+// How it fits: Called by gpu/shim/bbgpu.cpp, gpu/shim/bbport_core_boundary.h; coordinates with string, vector.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: in-game settings menu (Dear ImGui), drawn by the presenter into the swapchain image
 // after the game frame, at display resolution. Insert (keyboard) or L3+R3 (gamepad) opens it;
 // while it is open the game gets no pad/keyboard input. Settings live in bbport_settings.h.

@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: optimizations that can be switched off while the game runs (BB_TOGGLE_FILE, see)...
+// How it fits: Called by gpu/shim/bbgpu.cpp, gpu/shim/bbport_copy.cpp; coordinates with atomic, csetjmp.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: optimizations that can be switched off while the game runs (BB_TOGGLE_FILE,
 // see crates/runtime/src/memory.rs), to find which one changes rendering without restarting.
 #pragma once

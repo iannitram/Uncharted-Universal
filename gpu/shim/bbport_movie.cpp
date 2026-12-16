@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Ported from BilalReloaded's Uncharted PC port (gpu/shim/gow3_movie.cpp): movie frames at a patched render resolution.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with bbport_movie.h, ../bbgpu.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // Ported from BilalReloaded's Uncharted PC port (gpu/shim/gow3_movie.cpp): movie frames at a
 // patched render resolution. See bbport_movie.h.
 #include "bbport_movie.h"
