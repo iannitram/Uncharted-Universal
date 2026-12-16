@@ -1,5 +1,5 @@
-//! Teaching guide — What it does: Owner-only files on Windows, without `unsafe` (`crates/core` forbids)...
-//! How it fits: Called by crates/core/src/platform.rs; coordinates with error::{Error.
+//! Teaching guide — What it does: Owner-only files on Windows, without `unsafe` (`crates/core` forbids it).
+//! How it fits: Called by crates/core/src/platform.rs; coordinates with error.
 //! What to read next: crates/core/src/lib.rs and docs/code-map.md.
 //!
 //! Owner-only files on Windows, without `unsafe` (`crates/core` forbids it).

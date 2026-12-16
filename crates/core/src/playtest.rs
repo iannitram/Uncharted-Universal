@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Scripted and agent-driven playthrough runner and per-build health reports (#15).
+//! How it fits: Called by crates/cli/src/commands.rs, crates/cli/src/commands/tests.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Scripted and agent-driven playthrough runner and per-build health reports (#15).
 //!
 //! Pure-Rust route definition (`Route`, `Section`, `ScriptStep`), recovery-capable step runner

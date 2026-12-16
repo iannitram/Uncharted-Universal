@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The `.pkg` extractor: entry table, bounded copies, overlap refusal.
+//! How it fits: Called by crates/core/src/lib.rs; coordinates with error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The `.pkg` extractor: entry table, bounded copies, overlap refusal. Unpacks the container
 //! only; a package from PSN or a disc is encrypted (drm type 0x0F), and decrypting it needs
 //! console keys, which are out of scope and never in this crate (SPEC.md M9). Encrypted entries
