@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching header (vendored shadPS4 + bbport deltas): Vulkan draw/dispatch recorder, resource binder,
+// and M21b UI safe-area anchor caller. Read next: gpu/shadps4/video_core/renderer_vulkan/vk_presenter.h.
 
 #pragma once
 

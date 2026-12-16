@@ -1,5 +1,5 @@
 // Teaching guide — What it does: Implements `gpu/bbgpu.h` C ABI: SDL window thread, Liverpool/VideoOut startup, M21 display callbacks, and fault hooks.
-// How it fits: Called by the CLI/build entry points or tests; coordinates with bbport_write_log.h, bbport_overlay.h.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with bbport_write_log.h, bbport_overlay.h.
 // What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_write_log.h"
 // bbport: glue between the C loader and the vendored shadPS4 video core.

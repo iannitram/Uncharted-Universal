@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Implements GPU copy/readback helpers and staging synchronizers bridging guest memory and Vulkan.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_copy.h, bbport_threads.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_copy.h"
 #include "bbport_threads.h"
 

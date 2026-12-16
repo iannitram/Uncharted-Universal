@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+// Teaching guide — What it does: NVIDIA/Linux GPU capability and `BB_FRAME_STATS` performance diagnostic helpers (`#122`).
+// How it fits: Called by gpu/shim/bbport_core_boundary.h, tests/test_nv_perf_diag.cpp; coordinates with cstdint, cstdio.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 
 #include <cstdint>
 #include <cstdio>

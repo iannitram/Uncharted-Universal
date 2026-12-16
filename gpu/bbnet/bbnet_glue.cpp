@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Bridges shadPS4 `network`/`np`/`shadnet` co-op libraries to host sockets and runtime user settings (`BB_ONLINE`).
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with chrono, condition_variable.
+// What to read next: gpu/bbgpu.h and docs/shadps4-triage.md.
 // bbport co-op: what the network and NP libraries from shadp2p need from the rest of
 // shadPS4, implemented on top of the bbport runtime, and their registration.
 

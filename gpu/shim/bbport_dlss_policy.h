@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+// Teaching guide — What it does: (both the port and the MIT-licensed bbport_dlss bridge include it) bbport: the pure decisions around DLSS and DLSS...
+// How it fits: Called by gpu/dlss_bridge/bbport_dlss_bridge.cpp, tests/test_dlss_policy.cpp; coordinates with algorithm, cstdint.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // (both the port and the MIT-licensed bbport_dlss bridge include it)
 // bbport: the pure decisions around DLSS and DLSS Frame Generation (#155), kept free of Vulkan
 // and NGX so a unit test can run them (tests/test_dlss_policy.cpp). nvoglv64.dll, where the

@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching header (vendored shadPS4 + bbport deltas): guest-to-Vulkan image/sampler cache, tile
+// detiler, and M16 controller button-prompt replacer. Read next: docs/shadps4-triage.md.
 
 #pragma once
 
