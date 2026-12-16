@@ -181,6 +181,7 @@ mod guest {
     pub(super) const DIALOG_ALREADY_INITIALIZED: i32 = code(0x80B8_0004);
     pub(super) const DIALOG_NOT_FINISHED: i32 = code(0x80B8_0005);
     pub(super) const DIALOG_ARG_NULL: i32 = code(0x80B8_0006);
+    pub(super) const PLAYGO_NOT_INITIALIZED: i32 = code(0x80B2_0002);
     pub(super) const PLAYGO_BAD_HANDLE: i32 = code(0x80B2_0009);
     pub(super) const PLAYGO_BAD_POINTER: i32 = code(0x80B2_000A);
     pub(super) const PLAYGO_BAD_SIZE: i32 = code(0x80B2_000B);
@@ -1344,6 +1345,9 @@ mod guest {
     }
 
     extern "sysv64" fn playgo_open(handle: *mut i32, _param: *const c_void) -> i32 {
+        if PLAYGO_CHUNKS.load(Ordering::Acquire) < 0 {
+            return PLAYGO_NOT_INITIALIZED;
+        }
         // SAFETY: the guest passes null or its handle.
         let Some(handle) = (unsafe { handle.as_mut() }) else {
             return PLAYGO_BAD_POINTER;
@@ -1363,6 +1367,10 @@ mod guest {
         count: u32,
         out: *mut u32,
     ) -> i32 {
+        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire);
+        if chunks < 0 {
+            return PLAYGO_NOT_INITIALIZED;
+        }
         if !playgo_check(handle) {
             return PLAYGO_BAD_HANDLE;
         }
@@ -1372,7 +1380,7 @@ mod guest {
         if !ids.is_null() && count == 0 {
             return PLAYGO_BAD_SIZE;
         }
-        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire) as u32;
+        let chunks = chunks as u32;
         let n = if ids.is_null() {
             chunks
         } else {
@@ -1394,6 +1402,10 @@ mod guest {
         count: u32,
         loci: *mut i8,
     ) -> i32 {
+        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire);
+        if chunks < 0 {
+            return PLAYGO_NOT_INITIALIZED;
+        }
         if !playgo_check(handle) {
             return PLAYGO_BAD_HANDLE;
         }
@@ -1403,7 +1415,6 @@ mod guest {
         if count == 0 {
             return PLAYGO_BAD_SIZE;
         }
-        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire);
         for i in 0..count as usize {
             // SAFETY: the guest's lists hold `count` entries each.
             unsafe {
@@ -2331,8 +2342,42 @@ mod tests {
             assert_eq!(term(), 0);
         }
 
+        static PLAYGO_PREINIT_DONE: (std::sync::Mutex<bool>, std::sync::Condvar) =
+            (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+        #[test]
+        fn playgo_before_initialize_returns_not_initialized() {
+            struct SignalDone;
+            impl Drop for SignalDone {
+                fn drop(&mut self) {
+                    let (lock, cvar) = &PLAYGO_PREINIT_DONE;
+                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    cvar.notify_all();
+                }
+            }
+            let _signal = SignalDone;
+            type Open = extern "sysv64" fn(*mut i32, *const c_void) -> i32;
+            let (mut handle, mut count, mut loci) = (0, 0u32, [0i8; 1]);
+            // SAFETY: `scePlayGoOpen` has signature `Open`.
+            let open: Open = unsafe { function("scePlayGoOpen") };
+            assert_eq!(open(&mut handle, std::ptr::null()) as u32, 0x80B2_0002);
+            assert_eq!(handle, 0);
+            assert_eq!(
+                playgo_chunk_ids(1, std::ptr::null_mut(), 0, &mut count) as u32,
+                0x80B2_0002
+            );
+            assert_eq!(
+                playgo_locus(1, [0u16].as_ptr(), 1, loci.as_mut_ptr()) as u32,
+                0x80B2_0002
+            );
+        }
+
         #[test]
         fn playgo_reports_everything_installed() {
+            let (lock, cvar) = &PLAYGO_PREINIT_DONE;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _ =
+                cvar.wait_timeout_while(guard, std::time::Duration::from_millis(50), |done| !*done);
             type Open = extern "sysv64" fn(*mut i32, *const c_void) -> i32;
             type Speed = extern "sysv64" fn(i32, *mut i32) -> i32;
             type Progress = extern "sysv64" fn(i32, *const u16, u32, *mut [u64; 2]) -> i32;

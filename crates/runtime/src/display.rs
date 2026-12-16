@@ -734,7 +734,8 @@ pub fn patch(image: &mut [u8], var: &dyn Fn(&str) -> Option<String>, log: &mut d
         i += 1;
     }
     let movie = env_mb(var, "BB_GAME_MOVIE_MB");
-    if movie > 4 {
+    // Movie sites take a sign-extended 32-bit immediate, so keep sizes in 5..=2047 MiB.
+    if (5..2048).contains(&movie) {
         let places = patch_movie_slots(image, (movie as u32) << 20);
         log(&format!(
             "Display: movie frame buffers {movie} MiB: {places} places"
@@ -1636,6 +1637,24 @@ mod tests {
             &[("BB_GAME_RES", "2560x1440"), ("BB_GAME_MOVIE_MB", "4")],
         );
         assert_eq!(image, original);
+    }
+
+    #[test]
+    fn movie_frame_buffers_never_wrap_to_zero_on_large_mb() {
+        for raw in ["4096", "8192", "2048", "999999999999"] {
+            let mut image = movie_image();
+            let _ = run(
+                &mut image,
+                &[("BB_GAME_RES", "2560x1440"), ("BB_GAME_MOVIE_MB", raw)],
+            );
+            for at in [0x14, 0x43, 0x4f, 0xa3] {
+                let value = get(&image, at);
+                assert!(
+                    (MOVIE_FRAME..0x8000_0000).contains(&value),
+                    "BB_GAME_MOVIE_MB={raw} wrote {value:#x} at {at:#x}"
+                );
+            }
+        }
     }
 
     #[test]
