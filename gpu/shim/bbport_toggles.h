@@ -101,9 +101,30 @@ enum : std::uint64_t {
     RecycledImages = 32, ///< images remade by format reuse the Vulkan images freed that way
     TrackedStreamReads = 64, ///< (bit set) stream buffer reads go to the barrier tracker again
     BindStateCache = 128, ///< skip redundant pipeline, vertex-input, VB, and IB binds
+    // Live per-chapter fix overrides (#881, crates/runtime/src/memory.rs CHAPTER_*):
+    // when neither On nor Off is set, the startup BB_* environment default applies.
+    ChapterSmallBuffersOn = 1ull << 8,
+    ChapterSmallBuffersOff = 1ull << 9,
+    ChapterTinyReadbackOn = 1ull << 10,
+    ChapterTinyReadbackOff = 1ull << 11,
+    ChapterGpuResultsOn = 1ull << 12,
+    ChapterGpuResultsOff = 1ull << 13,
+    ChapterCopy64EopOn = 1ull << 14,
+    ChapterCopy64EopOff = 1ull << 15,
 };
 inline bool Disabled2(std::uint64_t bit) {
     return (__atomic_load_n(&runtime_disabled_optimizations2, __ATOMIC_RELAXED) & bit) != 0;
+}
+inline bool ChapterOverride(std::uint64_t on_bit, std::uint64_t off_bit, bool env_default) {
+    const std::uint64_t mask2 =
+        __atomic_load_n(&runtime_disabled_optimizations2, __ATOMIC_RELAXED);
+    if ((mask2 & on_bit) != 0) {
+        return true;
+    }
+    if ((mask2 & off_bit) != 0) {
+        return false;
+    }
+    return env_default;
 }
 } // namespace BbToggle
 

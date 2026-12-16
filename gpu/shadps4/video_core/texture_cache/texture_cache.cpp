@@ -124,11 +124,13 @@ void TextureCache::ProcessDownloadImages(bool flush_tiny) {
 // blurred while aiming. Images of at most 4x4 pixels (1x1 of any tiling, else linear) the GPU
 // writes are now copied back after each use without waiting. BB_TINY_READBACK=0: off.
 bool TextureCache::TinyReadback(const Image& image) {
-    static const bool enabled = [] {
+    static const bool env_enabled = [] {
         // On for Uncharted 2 (run.py): its aim blur; elsewhere it costs ~13% (U3 square).
         const char* env = std::getenv("BB_TINY_READBACK");
         return env && env[0] == '1';
     }();
+    const bool enabled = BbToggle::ChapterOverride(
+        BbToggle::ChapterTinyReadbackOn, BbToggle::ChapterTinyReadbackOff, env_enabled);
     return IsTinyReadbackInfo(image.info, enabled);
 }
 
