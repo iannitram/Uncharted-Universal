@@ -1217,4 +1217,91 @@ mod tests {
         assert_eq!(parse_guest_mxcsr(""), 0);
         assert_eq!(parse_guest_mxcsr("not-hex"), 0);
     }
+
+    unsafe extern "sysv64" fn worker_self_detach(arg: *mut c_void) -> *mut c_void {
+        let me = thread_self();
+        assert!(!me.is_null());
+        let _ = thread_detach(me);
+        arg
+    }
+
+    #[test]
+    fn attr_destroy_and_thread_create_join_detach_races() {
+        // 1. Detaching an already-joined thread must fail with EINVAL (err(22)) under LOCK.
+        unsafe {
+            let mut t: *mut GuestThread = null_mut();
+            assert_eq!(
+                thread_create(
+                    &mut t,
+                    null_mut(),
+                    Some(worker_return),
+                    5usize as *mut c_void,
+                    c"join-then-detach".as_ptr(),
+                ),
+                0
+            );
+            let mut res: *mut c_void = null_mut();
+            assert_eq!(thread_join(t.cast(), &mut res), 0);
+            assert_eq!(res as usize, 12);
+            assert_eq!(
+                thread_detach(t.cast()),
+                err(22),
+                "detaching an already-joined thread must return EINVAL"
+            );
+        }
+
+        // 2. Concurrent attr_destroy on the same attribute slot must unlink once and never
+        // double-free: exactly one racer returns 0 and the other returns err(22).
+        for _ in 0..80 {
+            let mut attr: *mut ThreadAttr = null_mut();
+            unsafe {
+                assert_eq!(attr_init(&mut attr), 0);
+            }
+            let slot_addr = (&mut attr as *mut *mut ThreadAttr) as usize;
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let b1 = barrier.clone();
+            let h1 = std::thread::spawn(move || {
+                b1.wait();
+                unsafe { attr_destroy(slot_addr as *mut *mut ThreadAttr) }
+            });
+            let b2 = barrier.clone();
+            let h2 = std::thread::spawn(move || {
+                b2.wait();
+                unsafe { attr_destroy(slot_addr as *mut *mut ThreadAttr) }
+            });
+            let r1 = h1.join().unwrap();
+            let r2 = h2.join().unwrap();
+            assert!(
+                (r1 == 0 && r2 == err(22)) || (r1 == err(22) && r2 == 0),
+                "unexpected concurrent attr_destroy results: ({r1:#x}, {r2:#x})"
+            );
+            assert!(attr.is_null());
+        }
+
+        // 3. Concurrent thread_create where the child immediately calls scePthreadDetach(self)
+        // while the parent/sibling observes `*out`.
+        for _ in 0..30 {
+            let slot = std::sync::Arc::new(AtomicUsize::new(0));
+            let slot_reader = slot.clone();
+            let reader = std::thread::spawn(move || {
+                while slot_reader.load(Ordering::Acquire) == 0 {
+                    std::thread::yield_now();
+                }
+                let t = slot_reader.load(Ordering::Acquire) as *mut c_void;
+                let rc = unsafe { thread_detach(t) };
+                assert!(rc == 0 || rc == err(22));
+            });
+            unsafe {
+                let rc = thread_create(
+                    slot.as_ptr().cast::<*mut GuestThread>(),
+                    null_mut(),
+                    Some(worker_self_detach),
+                    null_mut(),
+                    c"race-detach".as_ptr(),
+                );
+                assert_eq!(rc, 0);
+            }
+            reader.join().unwrap();
+        }
+    }
 }
