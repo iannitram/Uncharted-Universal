@@ -1,5 +1,5 @@
 //! Teaching guide — What it does: `uncharted-universal`: the launcher without its window.
-//! How it fits: Called by the CLI/build entry points or tests; coordinates with mod args, mod commands.
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with mod args, mod commands.
 //! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
 //!
 //! `uncharted-universal`: the launcher without its window. The Steam shortcut in Game Mode runs

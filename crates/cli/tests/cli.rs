@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Smoke run of the built `uncharted-universal` binary: every command once, with its exit status, on a synthetic dump...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! Smoke run of the built `uncharted-universal` binary: every command once, with its exit
 //! status, on a synthetic dump in a temp folder (no game files, no Steam, no network).
 

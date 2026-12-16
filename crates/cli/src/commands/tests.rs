@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Per-command tests on temp-dir fixtures (no real dump, no Steam, no network).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with crate, fixtures.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! Per-command tests on temp-dir fixtures (no real dump, no Steam, no network). A command whose
 //! core function is still a stub is tested up to that call: its arguments, folders and plans.
 

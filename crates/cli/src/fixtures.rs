@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Test fixtures: temporary folders and a synthetic dump (a `param.sfo` and three tiny fake ELF headers; never a byte)...
+//! How it fits: Called by crates/cli/src/commands/tests.rs, crates/cli/src/main.rs; coordinates with core::games::Game.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! Test fixtures: temporary folders and a synthetic dump (a `param.sfo` and three tiny fake
 //! ELF headers; never a byte of a real game).
 

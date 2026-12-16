@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: One function per command.
+//! How it fits: Called by crates/cli/src/main.rs; coordinates with crate, args.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! One function per command. Each parses its own arguments (`args`), calls `uncharted_core`
 //! and turns the result into text and an exit status (`Outcome`); none has logic of its own
 //! beyond choosing folders and printing.
@@ -342,6 +346,9 @@ fn device_strings(ctx: &Ctx) -> (String, String) {
 
 /// While `uncharted-run.exe` is still a probe until 3.17 (#443), Windows Play prefers the
 /// packaged native loader (`bin/bb-probe.exe` or `bb-probe.exe` beside `exe`) when present.
+// Why: During the Stage 3.17 strangler cutover from C `bb-probe` to pure-Rust `uncharted-run`,
+// Windows packages still stage `bin/bb-probe.exe` carrying the 7 remaining inline patches (#911);
+// checking sibling binaries in deterministic order keeps dev and packaged layouts working.
 fn resolve_runtime(exe: &Path, os: Os) -> PathBuf {
     if os == Os::Windows {
         if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
