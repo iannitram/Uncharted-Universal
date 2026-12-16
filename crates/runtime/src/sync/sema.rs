@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Kernel semaphores (`sceKernel*Sema`, the deleted `src/runtime_sema.c`): 32-bit ids that are never reused, counted...
+//! How it fits: Called by crates/runtime/src/sync.rs; coordinates with abi::host, super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Kernel semaphores (`sceKernel*Sema`, the deleted `src/runtime_sema.c`): 32-bit ids that are
 //! never reused, counted tokens and FIFO waiters. A waiter whose request fits the count is served
 //! even when an earlier, larger request still waits (no tokens are taken in part).

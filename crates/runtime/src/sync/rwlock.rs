@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Rwlocks behind the PS4's pointer-to-handle ABI (`scePthreadRwlock*`, the deleted `src/runtime_rwlock.c`).
+//! How it fits: Called by crates/runtime/src/sync.rs; coordinates with abi::host, super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Rwlocks behind the PS4's pointer-to-handle ABI (`scePthreadRwlock*`, the deleted
 //! `src/runtime_rwlock.c`). A guest rwlock variable holds a handle: 0 is a statically initialized
 //! rwlock, created on first lock, 1 a destroyed one, anything else an rwlock made here. Handles
