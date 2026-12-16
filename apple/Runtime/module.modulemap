@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Clang module map exposing `crates/runtime/include/uncharted_runtime.h` as `UnchartedRuntime` to Swift on iOS.
+ * How it fits: Called by apple/build_ios.sh, apple/tests/relay_host_test.sh; coordinates with standard library / OS primitives.
+ * What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs. */
 // The runtime staticlib's C header (crates/runtime/include/uncharted_runtime.h) as a Swift module.
 // apple/build_ios.sh passes -I apple/Runtime and links libuncharted_runtime.a by full path.
 module UnchartedRuntimeC {

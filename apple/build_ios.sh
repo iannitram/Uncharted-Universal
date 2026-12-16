@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Build the per-game iOS apps (#409, ROADMAP 8.05): one thin UIKit app each for Uncharted 1, 2 and 3, with no Xcode...
+# How it fits: Called by apple/tests/app_smoke_sim.sh, .github/workflows/apple-ios.yml; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 # Build the per-game iOS apps (#409, ROADMAP 8.05): one thin UIKit app each for Uncharted 1, 2 and 3,
 # with no Xcode project: cargo builds the runtime staticlib, swiftc compiles apple/ios/App and links it
 # together with the pinned Save Relay library, and this script writes the bundle.

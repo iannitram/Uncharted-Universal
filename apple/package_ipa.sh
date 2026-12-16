@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Package one iphoneos app as an unsigned-for-distribution .ipa for SideStore (#409).
+# How it fits: Called by apple/tests/package_ipa_test.sh, .github/workflows/apple-ios.yml; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 # Package one iphoneos app as an unsigned-for-distribution .ipa for SideStore (#409). The app is signed
 # ad hoc with no entitlements; SideStore replaces that with the owner's free Apple ID signature when it
 # installs. Adapted from the ACNH-Universal packager (MIT, same owner).

@@ -1,5 +1,5 @@
-// Teaching guide — What it does: Which game this app is, read from the Info.plist that...
-// How it fits: Called by the CLI/build entry points or tests; coordinates with standard library / OS primitives.
+// Teaching guide — What it does: Which game this app is, read from the Info.plist that apple/build_ios.sh writes from games.json.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
 // What to read next: apple/build_ios.sh and crates/runtime/src/memory/apple.rs.
 import Foundation
 

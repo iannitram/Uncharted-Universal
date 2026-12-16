@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Unit/integration test suite in `app/src/vm/settings/tests.rs` verifying `app/src/vm/settings` contracts.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Launch smoke for one app in the iOS Simulator (#409): build it for the Simulator, install it on a device named...
+# How it fits: Called by .github/workflows/apple-ios.yml; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 # Launch smoke for one app in the iOS Simulator (#409): build it for the Simulator, install it on a device
 # named UU-ios-shell, launch it, check it is still running after a few seconds and that it wrote its first
 # log line (game, version and the runtime ABI it linked). Local and CI (non-blocking); never a real device.
