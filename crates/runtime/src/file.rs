@@ -259,7 +259,15 @@ struct Mount {
     read_only: bool,
 }
 
+#[derive(Clone)]
+struct OverlayEntry {
+    rel_lower: String,
+    components: Vec<String>,
+    source: PathBuf,
+}
+
 static MOUNTS: Mutex<Vec<Mount>> = Mutex::new(Vec::new());
+static OVERLAY: Mutex<Vec<OverlayEntry>> = Mutex::new(Vec::new());
 /// `runtime_file_user_dir`: "user" until [`configure`] sets it.
 static USER_ROOT: AtomicPtr<c_char> = AtomicPtr::new(c"user".as_ptr().cast_mut());
 
@@ -312,6 +320,7 @@ pub fn configure(app0: &[u8], user: &[u8]) {
         // One small leak per call: the loader configures once, and C keeps the pointer.
         USER_ROOT.store(root.into_raw(), Ordering::Release);
     }
+    load_mod_overlay_from_env();
     mount(b"/app0", app0);
     mount(b"/hostapp", app0);
     make_dir(&host_path(user));
@@ -322,6 +331,194 @@ pub fn configure(app0: &[u8], user: &[u8]) {
         make_dir(&host_path(&path));
         mount(format!("/{name}").as_bytes(), &path);
     }
+}
+
+fn unescape_json_str(raw: &str) -> Option<(String, &str)> {
+    let bytes = raw.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return None;
+    }
+    let mut out = String::new();
+    let mut chars = raw[1..].char_indices();
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => return Some((out, &raw[1 + idx + 1..])),
+            '\\' => {
+                let (_, esc) = chars.next()?;
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000c}'),
+                    'u' => {
+                        let mut hex = String::with_capacity(4);
+                        for _ in 0..4 {
+                            hex.push(chars.next()?.1);
+                        }
+                        let code = u32::from_str_radix(&hex, 16).ok()?;
+                        out.push(char::from_u32(code)?);
+                    }
+                    other => out.push(other),
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+fn parse_overlay_json(text: &str) -> Vec<OverlayEntry> {
+    let mut entries = Vec::new();
+    let Some(files_pos) = text.find("\"files\"") else {
+        return entries;
+    };
+    let mut rest = &text[files_pos + 7..];
+    while let Some(obj_start) = rest.find('{') {
+        rest = &rest[obj_start + 1..];
+        let mut game_rel: Option<String> = None;
+        let mut src_path: Option<String> = None;
+        loop {
+            rest = rest.trim_start();
+            if let Some(after) = rest.strip_prefix('}') {
+                rest = after;
+                break;
+            }
+            if let Some(after) = rest.strip_prefix(',') {
+                rest = after;
+                continue;
+            }
+            let Some((key, after_key)) = unescape_json_str(rest) else {
+                break;
+            };
+            let after_colon = after_key
+                .trim_start()
+                .strip_prefix(':')
+                .unwrap_or("")
+                .trim_start();
+            let Some((val, after_val)) = unescape_json_str(after_colon) else {
+                break;
+            };
+            match key.as_str() {
+                "path" => game_rel = Some(val),
+                "source" => src_path = Some(val),
+                _ => {}
+            }
+            rest = after_val;
+        }
+        if let (Some(rel), Some(source)) = (game_rel, src_path) {
+            let components: Vec<String> = rel
+                .split(['/', '\\'])
+                .filter(|part| !part.is_empty() && *part != ".")
+                .map(str::to_owned)
+                .collect();
+            if !components.is_empty() && !components.iter().any(|c| c == "..") {
+                let normalized = components.join("/");
+                entries.push(OverlayEntry {
+                    rel_lower: normalized.to_ascii_lowercase(),
+                    components,
+                    source: PathBuf::from(source),
+                });
+            }
+        }
+    }
+    entries
+}
+
+fn load_mod_overlay_from_env() {
+    let loaded = std::env::var_os("BB_MOD_OVERLAY")
+        .filter(|v| !v.is_empty())
+        .and_then(|path| fs::read_to_string(path).ok())
+        .map(|text| parse_overlay_json(&text))
+        .unwrap_or_default();
+    *lock(&OVERLAY) = loaded;
+}
+
+/// Normalized path relative to `/app0` (`""` for `/app0` or `/hostapp` root, `"u1data/a.bin"` for
+/// `/app0/u1data/a.bin`), or `None` when `guest` is not a game mount path or contains `..`.
+fn game_rel_path(guest: &[u8]) -> Option<String> {
+    if !game_path(guest) {
+        return None;
+    }
+    let text = std::str::from_utf8(guest).ok()?;
+    let stripped = if let Some(rest) = text.strip_prefix("/app0") {
+        rest
+    } else if let Some(rest) = text.strip_prefix("/hostapp") {
+        rest
+    } else {
+        text
+    };
+    let mut parts = Vec::new();
+    for comp in stripped.split(['/', '\\']) {
+        if comp.is_empty() || comp == "." {
+            continue;
+        }
+        if comp == ".." {
+            return None;
+        }
+        parts.push(comp);
+    }
+    Some(parts.join("/"))
+}
+
+fn overlay_file_source(guest: &[u8]) -> Option<PathBuf> {
+    let rel = game_rel_path(guest)?;
+    if rel.is_empty() {
+        return None;
+    }
+    let lower = rel.to_ascii_lowercase();
+    let overlay = lock(&OVERLAY);
+    overlay
+        .iter()
+        .find(|e| e.rel_lower == lower)
+        .map(|e| e.source.clone())
+}
+
+fn overlay_dir_children(guest: &[u8]) -> Vec<(Vec<u8>, u8)> {
+    let Some(rel) = game_rel_path(guest) else {
+        return Vec::new();
+    };
+    let prefix: Vec<String> = if rel.is_empty() {
+        Vec::new()
+    } else {
+        rel.split('/').map(|s| s.to_ascii_lowercase()).collect()
+    };
+    let overlay = lock(&OVERLAY);
+    let mut out: Vec<(Vec<u8>, u8)> = Vec::new();
+    for entry in overlay.iter() {
+        if entry.components.len() <= prefix.len() {
+            continue;
+        }
+        if !entry
+            .components
+            .iter()
+            .take(prefix.len())
+            .zip(&prefix)
+            .all(|(a, b)| a.eq_ignore_ascii_case(b))
+        {
+            continue;
+        }
+        let child = &entry.components[prefix.len()];
+        let kind = if entry.components.len() == prefix.len() + 1 {
+            DT_REG
+        } else {
+            DT_DIR
+        };
+        if let Some((_, existing_kind)) = out
+            .iter_mut()
+            .find(|(name, _)| name.eq_ignore_ascii_case(child.as_bytes()))
+        {
+            if kind == DT_DIR {
+                *existing_kind = DT_DIR;
+            }
+        } else {
+            out.push((child.as_bytes().to_vec(), kind));
+        }
+    }
+    out
 }
 
 fn make_dir(path: &Path) {
@@ -481,6 +678,7 @@ struct Directory {
     /// The next entry `getdirentries` returns.
     position: usize,
     host: PathBuf,
+    virtual_dir: bool,
 }
 
 enum Kind {
@@ -507,6 +705,7 @@ enum Target {
     Stdio(ManuallyDrop<File>),
     File(Arc<OpenFile>),
     Directory(PathBuf),
+    VirtualDirectory,
 }
 
 fn target(fd: c_int) -> Result<Target> {
@@ -521,6 +720,7 @@ fn target(fd: c_int) -> Result<Target> {
         .ok_or(Errno::EBADF)?;
     Ok(match &slot.kind {
         Kind::File(file) => Target::File(Arc::clone(file)),
+        Kind::Directory(directory) if directory.virtual_dir => Target::VirtualDirectory,
         Kind::Directory(directory) => Target::Directory(directory.host.clone()),
     })
 }
@@ -644,12 +844,13 @@ pub fn open(guest: &[u8], flags: c_int, mode: c_int) -> Result<c_int> {
         return Err(Errno::EROFS);
     }
     let host = translate(guest)?;
-    let path = host_path(&host);
+    let path = overlay_file_source(guest).unwrap_or_else(|| host_path(&host));
+    let overlay_children = overlay_dir_children(guest);
     let mut flags = flags;
     // O_CREAT on a read-only mount opens an existing file for reading, as FreeBSD does (the
     // games read their sound configuration this way); only creating a new file fails.
     if ro && flags & O_CREAT != 0 {
-        if fs::metadata(&path).is_err() {
+        if fs::metadata(&path).is_err() && overlay_children.is_empty() {
             return Err(Errno::EROFS);
         }
         flags &= !O_CREAT;
@@ -662,13 +863,39 @@ pub fn open(guest: &[u8], flags: c_int, mode: c_int) -> Result<c_int> {
             if flags & (O_ACCMODE | O_CREAT | O_TRUNC) != 0 {
                 return Err(Errno::EISDIR);
             }
-            let entries = list_directory(&path).map_err(|e| not_found(guest, e.into()))?;
+            let mut entries = list_directory(&path).map_err(|e| not_found(guest, e.into()))?;
+            for (child_name, child_kind) in overlay_children {
+                if !entries
+                    .iter()
+                    .any(|(existing, _)| existing.eq_ignore_ascii_case(&child_name))
+                {
+                    entries.push((child_name, child_kind));
+                }
+            }
             let directory = Directory {
                 entries,
                 position: 0,
                 host: path.clone(),
+                virtual_dir: false,
             };
             (Kind::Directory(directory), found.len())
+        }
+        Err(ref e) if e.kind() == io::ErrorKind::NotFound && !overlay_children.is_empty() => {
+            if flags & O_CREAT != 0 && flags & O_EXCL != 0 {
+                return Err(Errno::EEXIST);
+            }
+            if flags & (O_ACCMODE | O_CREAT | O_TRUNC) != 0 {
+                return Err(Errno::EISDIR);
+            }
+            let mut entries = vec![(b".".to_vec(), DT_DIR), (b"..".to_vec(), DT_DIR)];
+            entries.extend(overlay_children);
+            let directory = Directory {
+                entries,
+                position: 0,
+                host: path.clone(),
+                virtual_dir: true,
+            };
+            (Kind::Directory(directory), 0)
         }
         Ok(_) if flags & O_DIRECTORY != 0 => return Err(Errno::ENOTDIR),
         Err(e) if flags & O_DIRECTORY != 0 => return Err(not_found(guest, e.into())),
@@ -833,7 +1060,7 @@ pub unsafe fn read_into(fd: c_int, dst: *mut u8, size: u64, offset: i64) -> Resu
         return Err(Errno::EFAULT);
     }
     let result = match &target {
-        Target::Directory(_) => Err(io::ErrorKind::IsADirectory.into()),
+        Target::Directory(_) | Target::VirtualDirectory => Err(io::ErrorKind::IsADirectory.into()),
         Target::Stdio(file) => {
             let mut file: &File = file;
             // SAFETY: forwarded from the caller.
@@ -1043,7 +1270,7 @@ pub unsafe fn write_from(fd: c_int, src: *const u8, size: u64, offset: Option<i6
     let buffer = unsafe { std::slice::from_raw_parts(src, len) };
     let written = match (&target, offset) {
         // A directory's host descriptor was read-only (Linux) or none (Windows).
-        (Target::Directory(_), _) => return Err(Errno::EBADF),
+        (Target::Directory(_) | Target::VirtualDirectory, _) => return Err(Errno::EBADF),
         (Target::Stdio(file), None) => {
             let mut file: &File = file;
             file.write(buffer)
@@ -1152,6 +1379,15 @@ pub struct GuestStat {
 const _: () = assert!(std::mem::size_of::<GuestStat>() == 120);
 
 impl GuestStat {
+    fn virtual_directory() -> Self {
+        Self {
+            mode: 0o040555,
+            nlink: 2,
+            blksize: 4096,
+            ..Self::default()
+        }
+    }
+
     #[cfg(unix)]
     fn from_metadata(metadata: &Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
@@ -1216,6 +1452,7 @@ pub fn fstat(fd: c_int) -> Result<GuestStat> {
         Target::File(file) => file.description.file().metadata()?,
         // A directory is a listing: stat the path it was opened with.
         Target::Directory(host) => fs::metadata(host).map_err(|_| Errno::EBADF)?,
+        Target::VirtualDirectory => return Ok(GuestStat::virtual_directory()),
     };
     Ok(GuestStat::from_metadata(&metadata))
 }
@@ -1223,8 +1460,19 @@ pub fn fstat(fd: c_int) -> Result<GuestStat> {
 /// The guest `stat` of guest path `guest`.
 pub fn stat(guest: &[u8]) -> Result<GuestStat> {
     let host = translate(guest)?;
-    let metadata = fs::metadata(host_path(&host))?;
-    Ok(GuestStat::from_metadata(&metadata))
+    if let Some(src) = overlay_file_source(guest) {
+        let metadata = fs::metadata(src)?;
+        return Ok(GuestStat::from_metadata(&metadata));
+    }
+    match fs::metadata(host_path(&host)) {
+        Ok(metadata) => Ok(GuestStat::from_metadata(&metadata)),
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound && !overlay_dir_children(guest).is_empty() =>
+        {
+            Ok(GuestStat::virtual_directory())
+        }
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// FreeBSD `getdirentries`: the entries from the directory's position into `buffer`, each
@@ -1309,7 +1557,7 @@ pub fn ftruncate(fd: c_int, size: i64) -> Result<()> {
     match target {
         Target::Stdio(file) => file.set_len(size)?,
         Target::File(file) => file.description.file().set_len(size)?,
-        Target::Directory(_) => return Err(Errno::EINVAL),
+        Target::Directory(_) | Target::VirtualDirectory => return Err(Errno::EINVAL),
     }
     Ok(())
 }
@@ -1328,15 +1576,39 @@ pub fn fsync(fd: c_int) -> Result<()> {
     match target(fd)? {
         Target::Stdio(file) => file.sync_all()?,
         Target::File(file) => file.description.file().sync_all()?,
-        Target::Directory(_) => {}
+        Target::Directory(_) | Target::VirtualDirectory => {}
     }
     Ok(())
 }
 
 /// POSIX `access`: `mode` is F_OK (0) or R_OK (4), W_OK (2), X_OK (1) together.
 pub fn access(guest: &[u8], mode: c_int) -> Result<()> {
+    let ro = read_only_mount(guest);
     let host = translate(guest)?;
-    host_access(&host_path(&host), mode)
+    if let Some(src) = overlay_file_source(guest) {
+        if mode & 2 != 0 {
+            return Err(if ro { Errno::EROFS } else { Errno::EACCES });
+        }
+        return host_access(&src, mode & !2);
+    }
+    let path = host_path(&host);
+    match host_access(&path, mode) {
+        Ok(()) => {
+            if ro && (mode & 2 != 0) {
+                Err(Errno::EROFS)
+            } else {
+                Ok(())
+            }
+        }
+        Err(Errno::ENOENT) if !overlay_dir_children(guest).is_empty() => {
+            if mode & 2 != 0 {
+                Err(if ro { Errno::EROFS } else { Errno::EACCES })
+            } else {
+                Ok(())
+            }
+        }
+        Err(e) => Err(e),
+    }
 }
 
 #[cfg(unix)]
