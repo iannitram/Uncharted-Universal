@@ -8,7 +8,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use windows_sys::Win32::Foundation::{
-    GetLastError, SetLastError, ERROR_COMMITMENT_LIMIT, ERROR_COMMITMENT_MINIMUM,
+    CloseHandle, GetLastError, SetLastError, ERROR_COMMITMENT_LIMIT, ERROR_COMMITMENT_MINIMUM,
     ERROR_NOT_ENOUGH_MEMORY, ERROR_NO_SYSTEM_RESOURCES, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
 };
 use windows_sys::Win32::System::Memory::{
@@ -167,11 +167,9 @@ impl WinHost {
     }
 
     fn view_map(&self, r: &HostRegion, protect: u32) {
-        let initial = if protect == PAGE_NOACCESS {
-            PAGE_READWRITE
-        } else {
-            protect
-        };
+        // Map every view with PAGE_EXECUTE_READWRITE so AllocationProtect never caps later
+        // VirtualProtect upgrades (e.g. RW -> RX/RWX or split-view protection restores).
+        let initial = PAGE_EXECUTE_READWRITE;
         let sec = self.section.load(Ordering::Acquire) as HANDLE;
         // SAFETY: placeholder `[r.start, r.end)` was carved out and `sec` covers `r.phys`.
         let mapped = unsafe {
@@ -192,7 +190,7 @@ impl WinHost {
         }
         if initial != protect {
             let mut old = 0u32;
-            // SAFETY: restoring PAGE_NOACCESS on the newly mapped view.
+            // SAFETY: applying requested page protection on the newly mapped RWX view.
             let ok = unsafe {
                 VirtualProtect(
                     r.start as *const c_void,
@@ -207,17 +205,20 @@ impl WinHost {
         }
     }
 
-    fn carve_host(&self, regions: &mut Vec<HostRegion>, a: u64, b: u64) -> usize {
+    fn carve_host(&self, regions: &mut Vec<HostRegion>, a: u64, b: u64) -> Option<usize> {
+        if a >= b {
+            return None;
+        }
         let first = region_index(regions, a);
         if first == regions.len() || regions[first].start > a {
-            win_fail("guest range outside the reservation", a, b - a);
+            return None;
         }
         let mut last = first;
         while last < regions.len() && regions[last].start < b {
             last += 1;
         }
-        if regions[last - 1].end < b {
-            win_fail("guest range outside the reservation", a, b - a);
+        if last == first || regions[last - 1].end < b {
+            return None;
         }
         let lo = regions[first].start;
         let hi = regions[last - 1].end;
@@ -226,7 +227,7 @@ impl WinHost {
         let keep_left = left.mapped && lo < a;
         let keep_right = right.mapped && b < hi;
         if first == last - 1 && !left.mapped && lo == a && hi == b {
-            return first;
+            return Some(first);
         }
         let mut runs = Vec::new();
         if keep_left {
@@ -302,7 +303,7 @@ impl WinHost {
                 regions[at].phys = left.phys;
                 regions[at].mapped = true;
                 let region = regions[at];
-                self.view_map(&region, PAGE_READWRITE);
+                self.view_map(&region, PAGE_EXECUTE_READWRITE);
             }
             at += 1;
         }
@@ -332,13 +333,13 @@ impl WinHost {
                 regions[at + 1].phys = right.phys + (b - right.start);
                 regions[at + 1].mapped = true;
                 let region = regions[at + 1];
-                self.view_map(&region, PAGE_READWRITE);
+                self.view_map(&region, PAGE_EXECUTE_READWRITE);
             }
         }
         for run in runs {
-            if run.protect != PAGE_READWRITE {
+            if run.protect != PAGE_EXECUTE_READWRITE {
                 let mut old = 0u32;
-                // SAFETY: restoring prior page protections on the split views.
+                // SAFETY: restoring prior page protections on the split RWX views.
                 let ok = unsafe {
                     VirtualProtect(
                         run.start as *const c_void,
@@ -352,7 +353,7 @@ impl WinHost {
                 }
             }
         }
-        at
+        Some(at)
     }
 }
 
@@ -393,6 +394,8 @@ impl Host for WinHost {
         // SAFETY: mapping the whole section as the host backing view.
         let view = unsafe { MapViewOfFile(sec, FILE_MAP_ALL_ACCESS, 0, 0, bytes as usize) };
         if view.Value.is_null() {
+            // SAFETY: `sec` is owned here and not yet stored in `self.section`.
+            unsafe { CloseHandle(sec) };
             return false;
         }
         self.section.store(sec as usize, Ordering::Release);
@@ -452,8 +455,13 @@ impl Host for WinHost {
     }
 
     fn map(&self, address: u64, size: u64, prot: i32, reserved: bool, phys: u64) -> bool {
+        let Some(end) = address.checked_add(size) else {
+            return false;
+        };
         let mut regions = self.regions.lock().unwrap_or_else(PoisonError::into_inner);
-        let idx = self.carve_host(&mut regions, address, address + size);
+        let Some(idx) = self.carve_host(&mut regions, address, end) else {
+            return false;
+        };
         if reserved {
             return true;
         }
@@ -465,9 +473,11 @@ impl Host for WinHost {
     }
 
     fn unmap(&self, address: u64, size: u64) -> bool {
+        let Some(end) = address.checked_add(size) else {
+            return false;
+        };
         let mut regions = self.regions.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = self.carve_host(&mut regions, address, address + size);
-        true
+        self.carve_host(&mut regions, address, end).is_some()
     }
 
     fn protect(&self, address: u64, size: u64, prot: i32) -> bool {
