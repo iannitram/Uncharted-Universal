@@ -1114,6 +1114,24 @@ mod runtime_boot {
         segments: &[super::super::Segment],
         enable_red_zone: bool,
     ) {
+        let code_ranges: Vec<[u64; 2]> = segments
+            .iter()
+            .filter(|s| (s.flags & 1) != 0)
+            .map(|s| [s.address, s.size])
+            .collect();
+        // SAFETY: caller guarantees `image_base..image_base+image_size` is mapped and writable.
+        unsafe {
+            crate::cpu_patch::cpu_patch_image(
+                image_base as usize as *mut u8,
+                image_size,
+                code_ranges.as_ptr(),
+                code_ranges.len(),
+            );
+        }
+
+        // Last code patch (`crates/runtime/src/red_zone.rs`): runs after `cpu_patch_image` so
+        // short BMI1/LZCNT/MOVBE prologue instructions rewrite before red-zone thunks displace
+        // neighbouring instructions (#1025).
         if enable_red_zone {
             let rz_segs: Vec<crate::red_zone::RedZoneSegment> = segments
                 .iter()
@@ -1132,21 +1150,6 @@ mod runtime_boot {
                     rz_segs.len(),
                 );
             }
-        }
-
-        let code_ranges: Vec<[u64; 2]> = segments
-            .iter()
-            .filter(|s| (s.flags & 1) != 0)
-            .map(|s| [s.address, s.size])
-            .collect();
-        // SAFETY: caller guarantees `image_base..image_base+image_size` is mapped and writable.
-        unsafe {
-            crate::cpu_patch::cpu_patch_image(
-                image_base as usize as *mut u8,
-                image_size,
-                code_ranges.as_ptr(),
-                code_ranges.len(),
-            );
         }
     }
 }
