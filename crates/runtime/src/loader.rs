@@ -621,7 +621,7 @@ pub unsafe extern "C" fn runtime_patch_u2_convoy_sink(image: *mut u8, image_size
     }
     let Ok(len) = usize::try_from(image_size) else {
         return;
-    };
+    }
     // SAFETY: caller guarantees `[image, image + len)` is mapped and writable.
     let bytes = unsafe { std::slice::from_raw_parts_mut(image, len) };
     if let Some(patch_offset) = patch_u2_convoy_sink_in_slice(bytes, convoy_sink_enabled()) {
@@ -766,5 +766,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hits, vec![0, 4]);
+    }
+
+    #[test]
+    fn parse_args_accepts_mods_overlay_option() {
+        let args: Vec<String> = [
+            "boot-linked.bin",
+            "--app0",
+            "/dump",
+            "--mods",
+            "/install/overlay.json",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let cmd = parse_args(&args).expect("parse_args should accept --mods <overlay.json>");
+        assert!(matches!(cmd, Command::Boot(_)));
+    }
+
+    #[test]
+    fn probe_c_accepts_mods_flag_and_bb_restart_exit() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .expect("workspace root");
+        let probe_c = root.join("src/probe.c");
+        let text = std::fs::read_to_string(&probe_c).expect("read src/probe.c");
+        assert!(
+            text.contains("\"--mods\""),
+            "src/probe.c must accept --mods <overlay.json> for Windows bb-probe.exe launches"
+        );
+        assert!(
+            text.contains("BB_MOD_OVERLAY"),
+            "src/probe.c must propagate --mods into BB_MOD_OVERLAY before runtime_file_configure"
+        );
+        assert!(
+            text.contains("BB_RESTART_EXIT"),
+            "src/probe.c runtime_restart must honor BB_RESTART_EXIT supervision exit code"
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::process::Command::new("gcc")
+                .current_dir(root)
+                .args([
+                    "-std=c11",
+                    "-fsyntax-only",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pthread",
+                    "-I.",
+                    "-Isrc",
+                    "-Iinclude",
+                    "src/probe.c",
+                ])
+                .status()
+                .expect("run gcc -fsyntax-only on src/probe.c");
+            assert!(status.success(), "gcc -fsyntax-only failed on src/probe.c");
+        }
     }
 }

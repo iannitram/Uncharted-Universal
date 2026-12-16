@@ -1028,3 +1028,115 @@ fn pread_bounds_and_eof_edge_cases() {
 
     close(fd).unwrap();
 }
+
+#[test]
+fn configure_applies_bb_mod_overlay_json_to_app0_reads() {
+    let guard = lock(&LOCK);
+    let root = std::env::temp_dir().join(format!("uu-file-{}-overlay-json", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let game_dir = root.join("game");
+    let user_dir = root.join("user");
+    let mod_dir = root.join("mod-src");
+    fs::create_dir_all(game_dir.join("dvdroot_ps4/u1data")).unwrap();
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(game_dir.join("dvdroot_ps4/u1data/actor.bin"), b"original").unwrap();
+    let mod_actor = mod_dir.join("actor.bin");
+    let mod_extra = mod_dir.join("extra.bin");
+    fs::write(&mod_actor, b"replaced-by-mod").unwrap();
+    fs::write(&mod_extra, b"added-by-mod").unwrap();
+
+    let overlay_path = root.join("overlay.json");
+    let overlay_json = format!(
+        "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"dvdroot_ps4/u1data/actor.bin\", \"source\": \"{}\" }},\n    {{ \"path\": \"dvdroot_ps4/u1data/extra.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
+        game_dir.display(),
+        mod_actor.display(),
+        mod_extra.display()
+    );
+    fs::write(&overlay_path, overlay_json).unwrap();
+    std::env::set_var("BB_MOD_OVERLAY", &overlay_path);
+    configure(bytes(&game_dir), bytes(&user_dir));
+    std::env::remove_var("BB_MOD_OVERLAY");
+
+    assert_eq!(
+        read_all(b"/app0/dvdroot_ps4/u1data/actor.bin"),
+        b"replaced-by-mod"
+    );
+    assert_eq!(
+        read_all(b"/hostapp/dvdroot_ps4/u1data/extra.bin"),
+        b"added-by-mod"
+    );
+    let dir_fd = open(b"/app0/dvdroot_ps4/u1data", O_DIRECTORY, 0).unwrap();
+    let names: Vec<Vec<u8>> = list(dir_fd).into_iter().map(|e| e.3).collect();
+    close(dir_fd).unwrap();
+    assert!(names.contains(&b"actor.bin".to_vec()));
+    assert!(names.contains(&b"extra.bin".to_vec()));
+
+    let _ = fs::remove_dir_all(&root);
+    drop(guard);
+}
+
+#[test]
+fn mod_overlay_synthesizes_virtual_directories_for_open_stat_fstat_getdents_and_access() {
+    let guard = lock(&LOCK);
+    let root = std::env::temp_dir().join(format!("uu-file-{}-virtual-mod-dir", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let game_dir = root.join("game");
+    let user_dir = root.join("user");
+    let mod_dir = root.join("mod-src");
+    // Only `dvdroot_ps4` exists in the base dump; `custom_sub/nested` exists solely in OVERLAY.
+    fs::create_dir_all(game_dir.join("dvdroot_ps4")).unwrap();
+    fs::create_dir_all(&mod_dir).unwrap();
+    let mod_leaf = mod_dir.join("hero.bin");
+    fs::write(&mod_leaf, b"virtual-tree-payload").unwrap();
+
+    let overlay_path = root.join("overlay.json");
+    let overlay_json = format!(
+        "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"dvdroot_ps4/custom_sub/nested/hero.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
+        game_dir.display(),
+        mod_leaf.display()
+    );
+    fs::write(&overlay_path, overlay_json).unwrap();
+    std::env::set_var("BB_MOD_OVERLAY", &overlay_path);
+    configure(bytes(&game_dir), bytes(&user_dir));
+    std::env::remove_var("BB_MOD_OVERLAY");
+
+    for vdir in [
+        &b"/app0/dvdroot_ps4/custom_sub"[..],
+        b"/hostapp/dvdroot_ps4/custom_sub",
+        b"dvdroot_ps4/custom_sub",
+        b"/app0/dvdroot_ps4/custom_sub/nested",
+    ] {
+        let st = stat(vdir).unwrap();
+        assert_eq!(
+            st.mode & 0o170000,
+            0o040000,
+            "stat mode for {}",
+            shown(vdir)
+        );
+        assert_eq!(access(vdir, 0), Ok(()));
+        assert_eq!(access(vdir, 5), Ok(()));
+        assert!(matches!(access(vdir, 2), Err(Errno::EROFS | Errno::EACCES)));
+    }
+
+    let fd = open(b"/app0/dvdroot_ps4/custom_sub", O_DIRECTORY, 0).unwrap();
+    assert_eq!(fstat(fd).unwrap().mode & 0o170000, 0o040000);
+    let entries = list(fd);
+    close(fd).unwrap();
+    assert!(entries.iter().any(|e| e.3 == b"." && e.2 == DT_DIR));
+    assert!(entries.iter().any(|e| e.3 == b".." && e.2 == DT_DIR));
+    assert!(entries.iter().any(|e| e.3 == b"nested" && e.2 == DT_DIR));
+
+    let nested_fd = open(b"/hostapp/dvdroot_ps4/custom_sub/nested", 0, 0).unwrap();
+    let nested_entries = list(nested_fd);
+    close(nested_fd).unwrap();
+    assert!(nested_entries
+        .iter()
+        .any(|e| e.3 == b"hero.bin" && e.2 == DT_REG));
+    assert_eq!(
+        read_all(b"/app0/dvdroot_ps4/custom_sub/nested/hero.bin"),
+        b"virtual-tree-payload"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+    drop(guard);
+}

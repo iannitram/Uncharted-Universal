@@ -1491,3 +1491,163 @@ fn playtest_validate_and_report_commands() {
     assert_eq!(exec(&["playtest"], &ctx()).code, USAGE);
     assert_eq!(exec(&["playtest", "unknown", "x"], &ctx()).code, USAGE);
 }
+
+#[test]
+fn prepare_compiles_patches_from_default_data_patches_dir_without_bb_patches_dir() {
+    let dir = TempDir::new("prepare-default-patches");
+    let dump = fixtures::preparable_dump("prepare-default-patches-dump", "01.00");
+    let ctx = home(dir.path());
+    let dirs = AppDirs::new(&vars(&ctx).unwrap());
+    let default_patches = dirs.data.join("patches");
+    fs::create_dir_all(&default_patches).unwrap();
+    fs::write(default_patches.join("u1.xml"), fixtures::PATCH_XML_U1).unwrap();
+
+    let out = exec(
+        &[
+            "prepare",
+            "u1",
+            "--dump",
+            &dump.path().display().to_string(),
+        ],
+        &ctx,
+    );
+    assert_eq!(out.code, OK, "{}", out.stderr);
+    let install = dirs.install("u1");
+    assert!(
+        install.join("patches.bin").is_file(),
+        "prepare should compile patches.bin from <data>/patches when BB_PATCHES_DIR is unset"
+    );
+}
+
+#[test]
+fn prepare_resolves_saved_language_and_standalone_trophy00_pack() {
+    let dir = TempDir::new("prepare-standalone-trophy");
+    let dump = fixtures::standalone_preparable_dump(
+        "prepare-u2-standalone",
+        "CUSA03289",
+        "u2data",
+        "01.00",
+    );
+    fixtures::write_synthetic_trp(dump.path(), "trophy00.trp", "NPWR09799_00");
+
+    let mut ctx = home(dir.path());
+    ctx = set(ctx, "BB_TROPHY_KEY", fixtures::TEST_TROPHY_KEY_HEX);
+    let dirs = AppDirs::new(&vars(&ctx).unwrap());
+    uncharted_core::language::write_setting(&dirs.settings(), "es").unwrap();
+
+    let out = exec(
+        &[
+            "prepare",
+            "u2",
+            "--dump",
+            &dump.path().display().to_string(),
+        ],
+        &ctx,
+    );
+    assert_eq!(out.code, OK, "{}", out.stderr);
+    let trophy_cache = dirs.install("u2").join("trophy");
+    let cached = uncharted_core::trophies::read_cache(&trophy_cache)
+        .expect("standalone trophy00.trp should be prepared into <install>/trophy/trophies.txt");
+    assert!(
+        cached.trophies.iter().any(|t| t.name == "Primer Paso"),
+        "trophy cache should honor saved Spanish ui_language (lang=3), got: {:?}",
+        cached.trophies
+    );
+}
+
+#[test]
+fn update_command_backs_up_saves_rebuilds_install_and_honors_build_metadata() {
+    let dir = TempDir::new("update-cmd");
+    let dump = fixtures::preparable_dump("update-cmd-dump", "01.00");
+    let mut ctx = home(dir.path());
+    let bundle = dir.path().join("bundle");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::write(bundle.join("LINUX_BUILD"), "v0.3.15-linux.42\n").unwrap();
+    fs::write(bundle.join("NO_UPDATE_CHECK"), "").unwrap();
+    ctx.exe = bundle.join("uncharted-universal");
+
+    let prep = exec(
+        &[
+            "prepare",
+            "u1",
+            "--dump",
+            &dump.path().display().to_string(),
+        ],
+        &ctx,
+    );
+    assert_eq!(prep.code, OK, "{}", prep.stderr);
+
+    let v = vars(&ctx).unwrap();
+    let dirs = AppDirs::new(&v);
+    let user_dir = saves::user_dir(ctx.os, &v, &dirs.install("u1")).unwrap();
+    let slot1 = saves::slot_dir(&user_dir, Game::U1, 1);
+    fs::create_dir_all(slot1.join("SAVEDATA010")).unwrap();
+    fs::write(slot1.join("SAVEDATA010/USR-DATA"), b"chapter-5-save").unwrap();
+
+    let out = exec(&["update", "u1"], &ctx);
+    assert_eq!(out.code, OK, "{}", out.stderr);
+    assert!(out.stdout.contains("v0.3.15-linux.42"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("NO_UPDATE_CHECK") || out.stdout.contains("disabled"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(
+        fs::read(slot1.join("SAVEDATA010/USR-DATA")).unwrap(),
+        b"chapter-5-save"
+    );
+    let backups = dirs.data.join("backups").join("u1");
+    assert!(
+        backups.is_dir() && fs::read_dir(&backups).unwrap().count() >= 1,
+        "update should create a save backup under <data>/backups/u1"
+    );
+}
+
+#[test]
+fn runtime_runner_sets_bb_restart_command_for_child_process() {
+    let dir = TempDir::new("runner-restart-env");
+    let install = dir.path().join("install-u1");
+    let dump = dir.path().join("dump-u1");
+    fs::create_dir_all(&install).unwrap();
+    fs::create_dir_all(&dump).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"boot").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+
+    let runner = RuntimeRunner {
+        program: PathBuf::from("/usr/bin/uncharted-run"),
+        loader: Some(ChildRunner {
+            program: PathBuf::new(),
+            game_dirs: BTreeMap::from([(Game::U1, dump)]),
+            prepared_dirs: BTreeMap::from([(Game::U1, install.clone())]),
+            paths: Paths::in_data_dir(&install),
+            timeout: "0".into(),
+            extra_args: Vec::new(),
+        }),
+        extra_args: vec!["--cpu-only".into()],
+        relay_prompt_stdio: false,
+        host: Vec::new(),
+    };
+    let cmd = runner.command_for(Game::U1, &[], None).unwrap();
+    let envs: BTreeMap<String, Option<String>> = cmd
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|val| val.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    let restart = envs
+        .get("BB_RESTART_COMMAND")
+        .and_then(|v| v.as_deref())
+        .unwrap_or("");
+    assert!(
+        restart.contains("uncharted-run") && restart.contains("boot-linked.bin"),
+        "RuntimeRunner::command_for should populate BB_RESTART_COMMAND, got: {restart:?}"
+    );
+    assert_eq!(
+        envs.get("BB_RESTART_EXIT").and_then(|v| v.as_deref()),
+        Some("102"),
+        "RuntimeRunner::command_for should export BB_RESTART_EXIT=102"
+    );
+}
