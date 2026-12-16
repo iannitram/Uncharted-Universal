@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Independent backend smoke test: command submission and readback, no game graphics.
+ * How it fits: Called by gpu/CMakeLists.txt; coordinates with vulkan/vulkan.h, stdint.h.
+ * What to read next: docs/code-map.md and build.sh. */
 /* Independent backend smoke test: command submission and readback, no game graphics. A test of
  * the gpu/ build (vulkan-smoke-test in gpu/CMakeLists.txt, piece 3.01; it was bb-probe
  * --vulkan-only). Needs a Vulkan device: CI runs it on Mesa lavapipe. */

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/* Teaching guide — What it does: bbport: fsr4cap.exe — runs AMD's FSR 4 upscaler DLL through the FidelityFX API on D3D12 (under Wine/Proton with)...
+ * How it fits: Called by CLI/launcher/build entry points; coordinates with windows.h, d3d12.h.
+ * What to read next: tools/check_no_game_data.sh and build.sh. */
 // bbport: fsr4cap.exe — runs AMD's FSR 4 upscaler DLL through the FidelityFX API on D3D12 (under
 // Wine/Proton with vkd3d-proton) on synthetic inputs, for recording what it does (docs/upscaler.md,
 // FSR 4.1.1). Step 1: list the upscaler versions, create a context with a chosen version, run
@@ -64,7 +67,7 @@ static ID3D12Resource* Texture(DXGI_FORMAT format, UINT w, UINT h, bool uav) {
         .MipLevels = 1,
         .Format = format,
         .SampleDesc = {1, 0},
-        .Flags = uav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
+        .Flags = uav ? D3D12_RESOURCE_FLAG_ALLOW_UNORDEREDACCESS : D3D12_RESOURCE_FLAG_NONE,
     };
     ID3D12Resource* r;
     CHECK(ID3D12Device_CreateCommittedResource(device, &heap, D3D12_HEAP_FLAG_NONE, &desc,

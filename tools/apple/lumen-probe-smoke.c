@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+/* Teaching guide — What it does: Uncharted-Universal #408 probe: minimal Vulkan C smoke test against a static libvulkan-1 (the lumen-emu Metal adapter).
+ * How it fits: Called by CLI/launcher/build entry points; coordinates with stdio.h, stdlib.h.
+ * What to read next: tools/check_no_game_data.sh and build.sh. */
 // Uncharted-Universal #408 probe: minimal Vulkan C smoke test against a static libvulkan-1
 // (the lumen-emu Metal adapter). Authored here; links the adapter, does not contain it.
 // Steps: instance, physical device, properties/features/extension report (including the ones

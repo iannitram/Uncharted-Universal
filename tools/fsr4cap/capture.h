@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: D3D12 call recorder for fsr4cap.exe (capture.c, rootsig.c).
+// How it fits: Called by gpu/shim/window.cpp, tools/fsr4cap/capture.c; coordinates with stdio.h, d3d12.h.
+// What to read next: tools/check_no_game_data.sh and build.sh.
 // bbport: D3D12 call recorder for fsr4cap.exe (capture.c, rootsig.c).
 #pragma once
 #include <stdio.h>

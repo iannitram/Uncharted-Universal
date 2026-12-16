@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Decode collector .dds files (BC1, BC4, RGBA8) to PNG on a grey background, no dependencies.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with re.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Decode collector .dds files (BC1, BC4, RGBA8) to PNG on a grey background, no dependencies.
 Usage: python -I dds_view.py <out_dir> <file.dds>...   Prints the size and format of each."""
 import re, struct, sys, zlib, os

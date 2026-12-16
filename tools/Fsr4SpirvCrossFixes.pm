@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Shared Perl module applying SPIRV-Cross GLSL/HLSL fixups for FSR 4 shader translation.
+# How it fits: Called by tools/fsr4_optimize.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # tools/Fsr4SpirvCrossFixes.pm: corrections to spirv-cross GLSL of the FSR 4 v07 passes,
 # shared by the rewrite scripts (fsr4_post_lds.pl, fsr4_pass11_guard.pl).
 package Fsr4SpirvCrossFixes;

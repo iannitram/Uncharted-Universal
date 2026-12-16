@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Run a prepared game (tools/try.py first) and follow a script of inputs and screenshots.
+# How it fits: Called by tools/install_test_save.py; coordinates with os, pathlib.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Run a prepared game (tools/try.py first) and follow a script of inputs and screenshots.
 
 Usage: python tools/drive.py u1 "wait 25; shot title; press cross; wait 5; shot menu"

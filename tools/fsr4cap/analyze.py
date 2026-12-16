@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Analyzes captured D3D12/SPIR-V FSR 4 pass dispatches and tensor dimensions.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with os.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # bbport: summarizes an fsr4cap capture (capture/trace.txt): per dispatch of one frame the shader
 # name (from the DXIL), groups, bindings and the first words of its constant buffer.
 #   analyze.py <capture dir> [frame] [words]

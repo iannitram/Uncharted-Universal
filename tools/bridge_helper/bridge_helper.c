@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: bbport: Wine side of the memory bridge test (tools/bridge_helper).
+ * How it fits: Called by CLI/launcher/build entry points; coordinates with windows.h, stdio.h.
+ * What to read next: tools/check_no_game_data.sh and build.sh. */
 /* bbport: Wine side of the memory bridge test (tools/bridge_helper). Built with MinGW, run under
  * Proton's Wine. Imports a Vulkan buffer the native process exported as an opaque fd (inherited
  * fd number on the command line) through VK_KHR_external_memory_win32, checks the native

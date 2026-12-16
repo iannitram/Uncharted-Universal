@@ -1,4 +1,7 @@
 #!/usr/bin/env perl
+# Teaching guide — What it does: Perl post-processor rewriting LDS barrier/layout patterns in translated FSR 4 compute shaders.
+# How it fits: Called by tools/fsr4_optimize.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # fsr4_post_lds.pl < post.comp > post_lds.comp
 # bbport: rewrites a decompiled FSR 4 v07 post pass (spirv-cross GLSL) for RDNA3.
 #

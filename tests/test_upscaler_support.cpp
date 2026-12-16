@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Saved FSR 4 choices must be safe before the first rendered frame on older GPUs.
+// How it fits: Called by gpu/CMakeLists.txt, build.sh; coordinates with cassert, chrono.
+// What to read next: docs/code-map.md and build.sh.
 // Saved FSR 4 choices must be safe before the first rendered frame on older GPUs.
 #include <cassert>
 #include <chrono>

@@ -1,4 +1,7 @@
 #!/usr/bin/env perl
+# Teaching guide — What it does: Perl guard patching out-of-bounds dispatch indexing in FSR 4 Pass 11 shaders.
+# How it fits: Called by tools/fsr4_optimize.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # fsr4_pass11_guard.pl < pass11.comp > pass11_guard.comp
 # bbport: fixes a data race in FSR 4 v07 model pass 11 (decoder, 1/4 -> 1/2 resolution).
 #

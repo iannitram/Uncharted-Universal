@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Fails when a folder, an .app, an .ipa or a .zip holds what looks like game data (decision #23: no game files in the)...
+# How it fits: Called by apple/check_ios.sh, packaging/macos/bundle.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # Fails when a folder, an .app, an .ipa or a .zip holds what looks like game data (decision #23:
 # no game files in the repo, a package, a commit or CI). Usage:
 #

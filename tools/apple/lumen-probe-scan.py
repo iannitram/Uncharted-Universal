@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Scans shadPS4 SPIR-V/shader features against `lumen-emu` Metal adapter coverage for ADR 0006 Route A.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with re.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # Usage: lumen-probe-scan.py SRC_ROOT [VULKAN_FUNCS_HPP]
 # Prints each vk* function called under SRC_ROOT and how many files call it.
 # VULKAN_FUNCS_HPP defaults to /opt/homebrew/include/vulkan/vulkan_funcs.hpp.

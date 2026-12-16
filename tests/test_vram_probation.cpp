@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_vram_probation.cpp` verifying `tests` contracts.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with common/interval_set.h, video_core/buffer_cache/arena_probation.h.
+// What to read next: docs/code-map.md and build.sh.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

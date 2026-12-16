@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: tools/fsr4_optimize.sh: builds fixed/faster variants of FSR 4 v07 passes into fsr4_shaders/opt/ (vk_fsr4.cpp prefers)...
+# How it fits: Called by tools/fetch_fsr4_assets.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # tools/fsr4_optimize.sh: builds fixed/faster variants of FSR 4 v07 passes into
 # fsr4_shaders/opt/ (vk_fsr4.cpp prefers files there; BB_FSR4_OPT=0 uses the originals):
 #   *_post.spv    stores through shared memory, bit-exact, ~3.5x faster (fsr4_post_lds.pl);

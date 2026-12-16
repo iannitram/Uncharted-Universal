@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Extracts FSR 4 weights, constant buffers, and shader blobs from local capture dumps.
+# How it fits: Called by tools/fsr4cap/build_assets.sh; coordinates with glob.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # bbport: builds the FSR 4.1.1 asset set for vk_fsr411.cpp from fsr4cap captures
 # (capture_<render>_<output> directories written by capture_all.sh).
 #
