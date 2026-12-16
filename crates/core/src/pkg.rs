@@ -6,9 +6,10 @@
 
 use crate::error::{Error, Result};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 pub const MAGIC: [u8; 4] = *b"\x7fCNT";
 pub const HEADER_SIZE: u64 = 0x1000;
@@ -28,6 +29,65 @@ pub trait Source {
     fn size(&self) -> u64;
     /// Fill `buf` from `offset`; reading past the end is `Error::Pkg("package is cut short")`.
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()>;
+}
+
+/// File-backed [`Source`] for inspecting or extracting an on-disk `.pkg` container.
+pub struct FileSource {
+    file: Mutex<File>,
+    len: u64,
+}
+
+impl FileSource {
+    /// Open `path` read-only and record its byte length.
+    pub fn open(path: &Path) -> Result<Self> {
+        let file = File::open(path).map_err(|_| pkg("cannot open package file"))?;
+        let len = file
+            .metadata()
+            .map_err(|_| pkg("cannot inspect package file"))?
+            .len();
+        Ok(Self {
+            file: Mutex::new(file),
+            len,
+        })
+    }
+}
+
+impl Source for FileSource {
+    fn size(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<()> {
+        let end = offset
+            .checked_add(u64::try_from(buf.len()).map_err(|_| pkg("read size overflow"))?)
+            .ok_or_else(|| pkg("package offset overflow"))?;
+        if end > self.len {
+            return Err(pkg("package is cut short"));
+        }
+        let mut guard = self
+            .file
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .seek(SeekFrom::Start(offset))
+            .map_err(|_| pkg("package seek failed"))?;
+        guard.read_exact(buf).map_err(|e| match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => pkg("package is cut short"),
+            _ => pkg("package read failed"),
+        })
+    }
+}
+
+/// Inspect the `.pkg` header and entry table of an on-disk file via [`FileSource`].
+pub fn analyse_path(path: &Path) -> Result<Info> {
+    let source = FileSource::open(path)?;
+    analyse(&source)
+}
+
+/// Extract every unencrypted named game entry from an on-disk `.pkg` file under `out`.
+pub fn extract_path(path: &Path, out: &Path) -> Result<Report> {
+    let source = FileSource::open(path)?;
+    extract(&source, out)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -732,5 +792,24 @@ mod tests {
         let out = temp_path();
         assert!(extract(&src, &out).is_err());
         assert!(!out.exists());
+    }
+
+    #[test]
+    fn file_source_analyses_and_extracts_on_disk_package() {
+        let src = fixture(&[("sce_sys/icon0.png", b"png-bytes", 0)], 0x1a);
+        let dir = temp_path();
+        fs::create_dir_all(&dir).unwrap();
+        let pkg_file = dir.join("sample.pkg");
+        fs::write(&pkg_file, &src.0).unwrap();
+        let info = analyse_path(&pkg_file).unwrap();
+        assert_eq!(info.header.content_type, 0x1a);
+        let out = dir.join("extracted");
+        let report = extract_path(&pkg_file, &out).unwrap();
+        assert_eq!(report.extracted, 1);
+        assert_eq!(
+            fs::read(out.join("sce_sys/icon0.png")).unwrap(),
+            b"png-bytes"
+        );
+        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -12,7 +12,7 @@ use std::fmt;
 /// The one error type; see the module docs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// A stub (skeleton only); the string names the function, `"<module>::<fn>"`.
+    /// A feature or command not compiled into this build (e.g. `hub` when built without `hub`).
     NotBuilt(&'static str),
     /// A folder the rules need is not set (an environment variable, the install folder).
     Env(String),
@@ -110,9 +110,4 @@ impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Error {
         Error::Io(e.to_string())
     }
-}
-
-/// The body of a stub whose signature returns `Result`: `not_built("sfo::parse")`.
-pub fn not_built<T>(what: &'static str) -> Result<T> {
-    Err(Error::NotBuilt(what))
 }

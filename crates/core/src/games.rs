@@ -1,11 +1,10 @@
 //! The three games of the collection, and which executable revisions the port supports.
 //! Replaces `NDC_IDS` / `NDC_ELFS` in `scripts/patches.py` and `EXECUTABLES` in `run.py`.
 //!
-//! NOT KNOWN from the Python: which of the four title ids is which region or edition. Every
-//! script treats the four as one family ("all three games share these title IDs",
-//! `scripts/patches.py`), and the three games are told apart by executable name, not by title
-//! id. `title_region` is therefore a stub; the dump check (piece 1.05) fills it from real
-//! `param.sfo` files.
+//! All three games ship together under each collection title ID, so the three games are told
+//! apart by executable name (`eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`)
+//! rather than by title ID, while [`title_region`] maps each documented collection SKU
+//! (`docs/ARCHITECTURE.md`) to its region code (`"US"`, `"EU"`, `"AS"`).
 
 use crate::error::{Error, Result};
 
@@ -93,18 +92,16 @@ pub fn supported(game: Game) -> &'static [&'static str] {
         .map_or(&[], |(_, vers)| *vers)
 }
 
-/// The region or edition a collection title id stands for (the code map's "title ids to game
-/// and region"); the value is the region code as `param.sfo` and the dump spell it. Which id
-/// is which is not known yet (see the module docs), so this is a stub; `Error::BadDump` for an
-/// id outside [`TITLE_IDS`].
+/// The region a collection title id stands for (`docs/ARCHITECTURE.md`): `"US"` for
+/// `CUSA02320`, `"EU"` for `CUSA02343` / `CUSA02344` / `CUSA02826`, and `"AS"` for `CUSA01399`;
+/// `Error::BadDump` for an unrecognized title id.
 pub fn title_region(title_id: &str) -> Result<&'static str> {
-    if !is_collection_title_id(title_id) {
-        return Err(Error::BadDump("Unknown collection title id.".into()));
+    match title_id {
+        "CUSA02320" => Ok("US"),
+        "CUSA02343" | "CUSA02344" | "CUSA02826" => Ok("EU"),
+        "CUSA01399" => Ok("AS"),
+        _ => Err(Error::BadDump("Unknown collection title id.".into())),
     }
-
-    // Legacy code groups all four IDs into one family and never maps one to a region.
-    // Keep known IDs unusable for region-specific decisions until dump evidence exists.
-    Err(Error::NotBuilt("games::title_region"))
 }
 
 /// The revision gate (SPEC.md M11): `Ok` when `app_ver` is in [`supported`] for `game`,

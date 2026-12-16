@@ -1,11 +1,13 @@
 //! The early check on the player's dump, before any prepare (SPEC.md M11; issue #172 folds in):
 //! folder layout, whether it is decrypted, which games and revisions it holds. Only file names,
-//! `param.sfo` and each executable's header (a SELF's entry table) are read; nothing is copied,
-//! uploaded or logged (M9). Replaces the checks scattered through `run.py` (`locate`, `find_executable`) and `launcher/` start-up code.
+//! `param.sfo`, `.pkg` headers (`pkg::analyse_path`), and each executable's header (a SELF's
+//! entry table) are read; nothing is copied, uploaded or logged (M9). Replaces the checks
+//! scattered through `run.py` (`locate`, `find_executable`) and `launcher/` start-up code.
 
 use crate::error::{Error, Result};
 use crate::games::Game;
-use crate::sfo::{self, APP_VER, TITLE_ID};
+use crate::pkg;
+use crate::sfo::{self, TITLE_ID};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,7 +19,7 @@ pub struct FoundGame {
     /// The folder holding that game's executable (a collection dump has all three in one folder;
     /// a game dumped on its own has its own: `BB_GAME_DIR_U1` .. `_U3` in `run.py`).
     pub folder: PathBuf,
-    /// `APP_VER` from `sce_sys/param.sfo`, if readable.
+    /// `APP_VER` (or `VERSION` fallback) from `sce_sys/param.sfo`, if readable.
     pub app_ver: Option<String>,
 }
 
@@ -62,84 +64,284 @@ pub struct DumpReport {
     pub problems: Vec<String>,
 }
 
-/// Check a dump folder. Every problem, even a folder that is no dump at all (no executable of
-/// any game), is one plain sentence in `problems`. A
-/// revision the port does not support is listed in `problems` and left to
+fn cusa_from_content_id(content_id: &str) -> Option<String> {
+    let bytes = content_id.as_bytes();
+    for window in bytes.windows(9) {
+        if window.starts_with(b"CUSA") && window[4..].iter().all(u8::is_ascii_digit) {
+            return std::str::from_utf8(window).ok().map(str::to_owned);
+        }
+    }
+    None
+}
+
+fn looks_like_pkg_file(path: &Path) -> bool {
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pkg"))
+    {
+        return true;
+    }
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 4];
+    file.read_exact(&mut head).is_ok() && head == pkg::MAGIC
+}
+
+fn pkg_files_in_dir(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.is_file() && looks_like_pkg_file(path))
+        .collect();
+    found.sort();
+    found
+}
+
+fn inspect_pkg_files(paths: &[PathBuf]) -> DumpReport {
+    let mut title_id = None;
+    let mut problems = Vec::new();
+    for path in paths {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        match pkg::analyse_path(path) {
+            Ok(info) => {
+                if title_id.is_none() {
+                    title_id = cusa_from_content_id(&info.header.content_id);
+                }
+                let encrypted_entries = info
+                    .entries
+                    .iter()
+                    .filter(|e| {
+                        e.id >= pkg::STRUCTURAL_ID_MAX && e.flags & pkg::FLAG_ENCRYPTED != 0
+                    })
+                    .count();
+                let cid = if info.header.content_id.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", info.header.content_id)
+                };
+                if info.header.drm_type != 0 || encrypted_entries > 0 {
+                    problems.push(format!(
+                        "{name}{cid} is an unextracted, encrypted PS4 .pkg container; install and dump the decrypted game folder from your console instead."
+                    ));
+                } else {
+                    problems.push(format!(
+                        "{name}{cid} is an unextracted PS4 .pkg container ({} entries); unpack it into a game dump folder before preparing.",
+                        info.header.entry_count
+                    ));
+                }
+            }
+            Err(Error::Pkg(reason)) => {
+                problems.push(format!(
+                    "{name} is an unusable PS4 .pkg container: {reason}."
+                ));
+            }
+            Err(err) => {
+                problems.push(format!("{name} could not be inspected as a .pkg: {err}"));
+            }
+        }
+    }
+    DumpReport {
+        title_id,
+        games: Vec::new(),
+        decrypted: false,
+        problems,
+    }
+}
+
+fn is_standalone_cusa_id(title_id: &str) -> bool {
+    title_id.len() == 9
+        && title_id.starts_with("CUSA")
+        && title_id[4..].bytes().all(|b| b.is_ascii_digit())
+        && title_id != "CUSA00000"
+}
+
+fn game_data_folder(game: Game) -> &'static str {
+    match game {
+        Game::U1 => "u1data",
+        Game::U2 => "u2data",
+        Game::U3 => "u3data",
+    }
+}
+
+fn check_executable(
+    folder: &Path,
+    exe_name: &str,
+    decrypted: &mut bool,
+    problems: &mut Vec<String>,
+) -> Result<bool> {
+    let path = folder.join(exe_name);
+    if !path.is_file() {
+        problems.push(format!("The dump is missing {exe_name}."));
+        return Ok(false);
+    }
+    let mut header = [0; 4];
+    let mut file = File::open(&path)?;
+    let count = file.read(&mut header)?;
+    if count == 4 && header == PS4_SELF_MAGIC {
+        // A fake-signed SELF (fSELF) stores every segment plain, and `prepare::load_image`
+        // reads it like an ELF; only a SELF with an encrypted or compressed segment fails.
+        if !self_is_plain(&mut file) {
+            *decrypted = false;
+            problems.push(format!(
+                "{exe_name} is still an encrypted PS4 SELF; use a decrypted ELF dump."
+            ));
+        }
+    } else if count != 4 || &header != b"\x7fELF" {
+        *decrypted = false;
+        problems.push(format!("{exe_name} is not a decrypted ELF."));
+    }
+    Ok(true)
+}
+
+/// Check a dump folder (or an unextracted `.pkg` file). Every problem, even a folder that is no
+/// dump at all (no executable of any game, or an unextracted `.pkg`), is one plain sentence in
+/// `problems`. A revision the port does not support is listed in `problems` and left to
 /// `games::check_revision` to refuse at prepare.
 pub fn check(folder: &Path) -> Result<DumpReport> {
-    // A dump's collection family must be known before inspecting executable files. Refuse
-    // missing or unusable SFO metadata before constructing a report, so callers can fail the
-    // preparation gate without guessing which collection this folder belongs to.
+    if folder.is_file() {
+        if looks_like_pkg_file(folder) {
+            return Ok(inspect_pkg_files(&[folder.to_path_buf()]));
+        }
+        return Err(Error::BadDump(
+            "The dump is missing sce_sys/param.sfo.".into(),
+        ));
+    }
+
+    // A dump's collection family must be known before inspecting executable files. When
+    // `sce_sys/param.sfo` is missing, inspect any unextracted `.pkg` files in the folder via
+    // `pkg::analyse_path` first so the user gets an actionable `.pkg` diagnostic (#868).
     let param = folder.join("sce_sys").join("param.sfo");
-    let data = fs::read(&param).map_err(|error| {
-        Error::BadDump(
-            match error.kind() {
-                std::io::ErrorKind::NotFound => "The dump is missing sce_sys/param.sfo.",
-                _ => "sce_sys/param.sfo is damaged or unreadable.",
+    let data = match fs::read(&param) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let pkgs = pkg_files_in_dir(folder);
+            if !pkgs.is_empty() {
+                return Ok(inspect_pkg_files(&pkgs));
             }
-            .into(),
-        )
-    })?;
+            return Err(Error::BadDump(
+                "The dump is missing sce_sys/param.sfo.".into(),
+            ));
+        }
+        Err(_) => {
+            return Err(Error::BadDump(
+                "sce_sys/param.sfo is damaged or unreadable.".into(),
+            ))
+        }
+    };
     let values = sfo::parse(&data)
         .map_err(|_| Error::BadDump("sce_sys/param.sfo is damaged or unreadable.".into()))?;
     let title_id = sfo::text(&values, TITLE_ID)
         .ok_or_else(|| Error::BadDump("param.sfo is missing the CUSA title ID.".into()))?
         .to_owned();
-    if !crate::games::is_collection_title_id(&title_id) {
-        return Err(Error::BadDump(
-            "param.sfo has an unrecognized CUSA title ID.".into(),
-        ));
-    }
-    let app_ver = sfo::text(&values, APP_VER).map(str::to_owned);
+
+    let is_collection_id = crate::games::title_region(&title_id).is_ok();
+    let present_data: Vec<Game> = Game::ALL
+        .into_iter()
+        .filter(|&game| folder.join(game_data_folder(game)).is_dir())
+        .collect();
+
+    // Determine whether this folder is a single-game standalone/split dump or a full collection
+    // dump, aligning with `prepare::locate` / `prepare::executable_in` (#868).
+    let single_game: Option<(Game, String)> = if !is_collection_id {
+        if is_standalone_cusa_id(&title_id) && present_data.len() == 1 {
+            let game = present_data[0];
+            let exe = crate::prepare::executable_in(folder, game);
+            Some((game, exe))
+        } else {
+            return Err(Error::BadDump(
+                "param.sfo has an unrecognized CUSA title ID.".into(),
+            ));
+        }
+    } else if present_data.len() == 1 {
+        let game = present_data[0];
+        let own_exe = game.executable();
+        let has_only_own_exe = folder.join(own_exe).is_file()
+            && Game::ALL
+                .into_iter()
+                .filter(|&other| other != game)
+                .all(|other| !folder.join(other.executable()).is_file());
+        has_only_own_exe.then(|| (game, own_exe.to_owned()))
+    } else {
+        None
+    };
+
+    let app_ver = sfo::app_version(&values).map(str::to_owned);
 
     let mut problems = Vec::new();
     let mut games = Vec::new();
     let mut decrypted = true;
-    for game in Game::ALL {
-        let path = folder.join(game.executable());
-        if !path.is_file() {
-            problems.push(format!("The dump is missing {}.", game.executable()));
-            continue;
-        }
-        let mut header = [0; 4];
-        let mut file = File::open(&path)?;
-        let count = file.read(&mut header)?;
-        if count == 4 && header == PS4_SELF_MAGIC {
-            // A fake-signed SELF (fSELF) stores every segment plain, and `prepare::load_image`
-            // reads it like an ELF; only a SELF with an encrypted or compressed segment fails.
-            if !self_is_plain(&mut file) {
-                decrypted = false;
-                problems.push(format!(
-                    "{} is still an encrypted PS4 SELF; use a decrypted ELF dump.",
-                    game.executable()
-                ));
-            }
-        } else if count != 4 || &header != b"\x7fELF" {
-            decrypted = false;
-            problems.push(format!("{} is not a decrypted ELF.", game.executable()));
-        }
-        games.push(FoundGame {
-            game,
-            folder: folder.to_path_buf(),
-            app_ver: None,
-        });
-    }
-    if let Some(ver) = app_ver.as_deref() {
-        if ver == "01.02" || ver == "1.02" {
-            problems.push("This dump is version 1.02; the port expects version 1.00 and does not support the merged update.".into());
-        } else if ver != "01.00" && ver != "1.00" {
-            problems.push(format!(
-                "This dump is version {ver}; the port expects version 1.00."
-            ));
+
+    if let Some((game, exe_name)) = &single_game {
+        if check_executable(folder, exe_name, &mut decrypted, &mut problems)? {
+            games.push(FoundGame {
+                game: *game,
+                folder: folder.to_path_buf(),
+                app_ver: None,
+            });
         }
     } else {
-        problems.push("param.sfo is missing APP_VER.".into());
-    }
-    for name in ["sce_sys", "u1data", "u2data", "u3data"] {
-        if !folder.join(name).is_dir() {
-            problems.push(format!("The dump is missing the {name} folder."));
+        for game in Game::ALL {
+            if check_executable(folder, game.executable(), &mut decrypted, &mut problems)? {
+                games.push(FoundGame {
+                    game,
+                    folder: folder.to_path_buf(),
+                    app_ver: None,
+                });
+            }
         }
     }
+
+    if games.is_empty() {
+        let pkgs = pkg_files_in_dir(folder);
+        if !pkgs.is_empty() {
+            let pkg_report = inspect_pkg_files(&pkgs);
+            decrypted = false;
+            problems.extend(pkg_report.problems);
+        }
+    }
+
+    if let Some(ver) = app_ver.as_deref() {
+        if !Game::ALL
+            .into_iter()
+            .any(|game| crate::games::check_revision(game, ver).is_ok())
+        {
+            if ver == "01.02" || ver == "1.02" {
+                problems.push(
+                    "This dump is version 1.02; the port expects version 01.00 and does not support the merged update."
+                        .into(),
+                );
+            } else {
+                let expected = crate::games::supported(Game::U1).join(", ");
+                problems.push(format!(
+                    "This dump is version {ver}; the port expects version {expected}."
+                ));
+            }
+        }
+    } else {
+        problems.push("param.sfo is missing APP_VER and VERSION.".into());
+    }
+
+    if let Some((game, _)) = single_game {
+        for name in ["sce_sys", game_data_folder(game)] {
+            if !folder.join(name).is_dir() {
+                problems.push(format!("The dump is missing the {name} folder."));
+            }
+        }
+    } else {
+        for name in ["sce_sys", "u1data", "u2data", "u3data"] {
+            if !folder.join(name).is_dir() {
+                problems.push(format!("The dump is missing the {name} folder."));
+            }
+        }
+    }
+
     for found in &mut games {
         found.app_ver = app_ver.clone();
     }

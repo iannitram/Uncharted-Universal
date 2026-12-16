@@ -616,10 +616,6 @@ pub fn locate(game: Game, env: impl Fn(&str) -> Option<String>) -> Result<(PathB
     Ok((folder, name.into()))
 }
 
-/// The collection's own title ids (`COLLECTION_TITLE_IDS` in `prepare.py`): there
-/// `eboot.bin` is Uncharted 1.
-const COLLECTION_TITLE_IDS: [&str; 3] = ["CUSA02343", "CUSA02320", "CUSA02344"];
-
 /// `collection_folder` in `prepare.py`: the folder holds the collection (its `eboot.bin` is
 /// Uncharted 1), not a game dumped on its own. An unreadable `param.sfo` is not a collection.
 fn collection_folder(folder: &Path) -> bool {
@@ -630,7 +626,7 @@ fn collection_folder(folder: &Path) -> bool {
         .ok()
         .and_then(|bytes| sfo::parse(&bytes).ok())
         .is_some_and(|values| {
-            sfo::text(&values, sfo::TITLE_ID).is_some_and(|id| COLLECTION_TITLE_IDS.contains(&id))
+            sfo::text(&values, sfo::TITLE_ID).is_some_and(|id| games::title_region(id).is_ok())
         })
 }
 
@@ -641,7 +637,7 @@ fn uses_own_eboot(folder: &Path, name: &str) -> bool {
 
 /// The executable `prepare` reads in `folder`: the game's own name, else the folder's
 /// `eboot.bin` for a game dumped on its own (the rule [`locate`] applies).
-fn executable_in(folder: &Path, game: Game) -> String {
+pub(crate) fn executable_in(folder: &Path, game: Game) -> String {
     let name = game.executable();
     if uses_own_eboot(folder, name) {
         "eboot.bin".into()
