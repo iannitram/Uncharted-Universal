@@ -734,3 +734,43 @@ fn conflict_tab_toggles_side_and_tie_is_not_marked_newer() {
     };
     assert!(!server);
 }
+
+#[test]
+fn pre_launch_conflict_and_restore_conflict_preserve_pending_start() {
+    let mut screen = screen_on(Game::U2, three([0, 1, 0]));
+    let pending = Start {
+        game: Game::U2,
+        slot: Some(1),
+        keep: None,
+    };
+    screen.set_conflict_with_start(Game::U2, pair(Game::U2, true), Some(pending));
+    assert_eq!(screen.view(&clock()).overlay.code(), 3);
+    assert_eq!(
+        screen.handle(Input::Activate),
+        Command::Start(Start {
+            game: Game::U2,
+            slot: Some(1),
+            keep: Some(Keep::Server),
+        })
+    );
+
+    // Background conflict whose Keep fails offline restores the conflict prompt cleanly.
+    screen.set_conflict(Game::U2, pair(Game::U2, false));
+    assert_eq!(
+        screen.handle(Input::Activate),
+        Command::Keep {
+            game: Game::U2,
+            keep: Keep::Local,
+        }
+    );
+    screen.restore_conflict(Game::U2, None);
+    assert_eq!(screen.view(&clock()).overlay.code(), 3);
+    assert_eq!(
+        screen.request_start(Start {
+            game: Game::U2,
+            slot: None,
+            keep: None,
+        }),
+        Command::None
+    );
+}
