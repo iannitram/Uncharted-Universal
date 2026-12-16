@@ -50,6 +50,7 @@ pub fn dispatch(command: &str, args: &[String], ctx: &Ctx) -> Outcome {
         "generate-art" => generate_art(args),
         "setup" => Ok(crate::setup::run_with_ctx(args, ctx)),
         "playtest" => playtest(args),
+        "update" => update(args, ctx),
         other => unreachable!("dispatch is only called with a listed command, not {other}"),
     };
     done.unwrap_or_else(|early| early)
@@ -165,60 +166,71 @@ fn write_report(out: &mut Outcome, folder: &Path, report: &DumpReport) {
 
 // ---- prepare ----
 
-fn prepare(args: &[String], ctx: &Ctx) -> Done {
-    let p = parsed("prepare", args, &["dump"], 1)?;
-    let game = game_arg("prepare", &p)?;
-    let install = AppDirs::new(&core("prepare", vars(ctx))?).install(game.key());
-    let dump = match p.flag("dump") {
-        Some(folder) => PathBuf::from(folder),
-        None => core("prepare", prepare::locate(game, |name| ctx.var(name)))?.0,
-    };
-    // Third-party patches come from BB_PATCHES_DIR, as in `run.py` and `patches` above; none
-    // set writes no patch file.
-    let patches = match ctx.var("BB_PATCHES_DIR").map(PathBuf::from) {
-        Some(dir) => {
-            let config = ctx
-                .var("BB_PATCHES_CONFIG")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| dir.join("patches.json"));
-            let selection = core("prepare", read_selection(&config))?;
-            Some(prepare::PatchSource { dir, selection })
-        }
-        None => None,
-    };
+fn prepare_game_into_install(
+    command: &str,
+    game: Game,
+    dump: &Path,
+    dirs: &AppDirs,
+    ctx: &Ctx,
+    out: &mut Outcome,
+) -> std::result::Result<prepare::InstallManifest, Outcome> {
+    let install = dirs.install(game.key());
+    let bundled_root = ctx.exe.parent().filter(|p| !p.as_os_str().is_empty());
+    let patches = core(
+        command,
+        uncharted_core::setup::resolve_patch_source(dirs, |name| ctx.var(name), bundled_root),
+    )?;
     let options = PrepareOptions {
         patches,
         ..PrepareOptions::default()
     };
-    let manifest = core("prepare", prepare::prepare(&dump, &install, game, &options))?;
+    let manifest = core(command, prepare::prepare(dump, &install, game, &options))?;
     // Play finds the dump (`--app0`) through this note when no BB_GAME_DIR is set, as after
     // the launcher's first run (#666). Best effort: an unwritable config only loses the note.
-    let _ =
-        uncharted_core::setup::remember_dump(&AppDirs::new(&core("prepare", vars(ctx))?), &dump);
-    let mut out = Outcome::default();
-    if ctx
+    let _ = uncharted_core::setup::remember_dump(dirs, dump);
+    let trophy_key = if ctx
         .var(uncharted_core::trophies::KEY_VAR)
         .is_some_and(|v| !v.trim().is_empty())
     {
         match uncharted_core::trophies::TrophyKey::from_env(|name| ctx.var(name)) {
-            Ok(key) => {
-                let trophy_dir = install.join("trophy");
-                if let Err(err) =
-                    uncharted_core::trophies::prepare(&dump, game, &trophy_dir, 1, false, &key)
-                {
-                    // Trophies are optional: warn and continue.
-                    out.note(format!(
-                        "uncharted-universal prepare: trophies skipped ({err})"
-                    ));
-                }
-            }
+            Ok(key) => Some(key),
             Err(err) => {
                 out.note(format!(
-                    "uncharted-universal prepare: trophies skipped ({err})"
+                    "uncharted-universal {command}: trophies skipped ({err})"
                 ));
+                None
             }
         }
+    } else {
+        uncharted_core::trophies::key_from_env_or_config(&dirs.config, |name| ctx.var(name))
+    };
+    if let Some(key) = trophy_key {
+        let trophy_dir = install.join("trophy");
+        let lang = uncharted_core::trophies::resolve_lang(&dirs.settings(), |name| ctx.var(name));
+        let own = uncharted_core::trophies::is_standalone_dump(dump, game);
+        if let Err(err) =
+            uncharted_core::trophies::prepare(dump, game, &trophy_dir, lang, own, &key)
+        {
+            // Trophies are optional: warn and continue.
+            out.note(format!(
+                "uncharted-universal {command}: trophies skipped ({err})"
+            ));
+        }
     }
+    Ok(manifest)
+}
+
+fn prepare(args: &[String], ctx: &Ctx) -> Done {
+    let p = parsed("prepare", args, &["dump"], 1)?;
+    let game = game_arg("prepare", &p)?;
+    let dirs = AppDirs::new(&core("prepare", vars(ctx))?);
+    let install = dirs.install(game.key());
+    let dump = match p.flag("dump") {
+        Some(folder) => PathBuf::from(folder),
+        None => core("prepare", prepare::locate(game, |name| ctx.var(name)))?.0,
+    };
+    let mut out = Outcome::default();
+    let manifest = prepare_game_into_install("prepare", game, &dump, &dirs, ctx, &mut out)?;
     out.line(format!(
         "prepared {} ({} {}) into {}: {} files",
         game.name(),
@@ -226,6 +238,100 @@ fn prepare(args: &[String], ctx: &Ctx) -> Done {
         manifest.app_ver,
         install.display(),
         manifest.files.len()
+    ));
+    Ok(out)
+}
+
+// ---- update ----
+
+fn update_stamp(backups: &Path) -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let base = format!("update-{secs}");
+    if !backups.join(&base).exists() {
+        return base;
+    }
+    for n in 1..10_000u32 {
+        let candidate = format!("{base}-{n}");
+        if !backups.join(&candidate).exists() {
+            return candidate;
+        }
+    }
+    format!("{base}-{}", std::process::id())
+}
+
+fn update(args: &[String], ctx: &Ctx) -> Done {
+    let p = parsed("update", args, &["dump"], 1)?;
+    let game = game_arg("update", &p)?;
+    let v = core("update", vars(ctx))?;
+    let dirs = AppDirs::new(&v);
+    let install = dirs.install(game.key());
+    let dump = match p.flag("dump") {
+        Some(folder) => PathBuf::from(folder),
+        None => match uncharted_core::setup::dump_folder(game, |name| ctx.var(name), Some(&dirs)) {
+            Some(found) => found,
+            None => core("update", prepare::locate(game, |name| ctx.var(name)))?.0,
+        },
+    };
+    let default_user = core("update", saves::user_dir(ctx.os, &v, &install))?;
+    let user_dir = ctx
+        .var("BB_USER_DIR")
+        .map(PathBuf::from)
+        .unwrap_or(default_user);
+    let save_root = saves::relay_saves_dir(&user_dir, game);
+    if !save_root.exists() {
+        core("update", fs::create_dir_all(&save_root).map_err(Into::into))?;
+    }
+    let backups = dirs.data.join("backups").join(game.key());
+    let stamp = update_stamp(&backups);
+
+    let bundle_dir = ctx
+        .exe
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let meta = uncharted_core::update::BuildMetadata::discover(bundle_dir, |name| ctx.var(name));
+
+    let mut out = Outcome::default();
+    let mut manifest_out: Option<prepare::InstallManifest> = None;
+    let mut early_err: Option<Outcome> = None;
+    let updated = core(
+        "update",
+        uncharted_core::update::update(game, &save_root, &backups, &stamp, &mut || {
+            match prepare_game_into_install("update", game, &dump, &dirs, ctx, &mut out) {
+                Ok(m) => {
+                    manifest_out = Some(m);
+                    Ok(())
+                }
+                Err(outcome) => {
+                    let msg = outcome.stderr.trim().to_owned();
+                    early_err = Some(outcome);
+                    Err(Error::Prepare(msg))
+                }
+            }
+        }),
+    );
+    let updated = match updated {
+        Ok(u) => u,
+        Err(err_outcome) => return Err(early_err.unwrap_or(err_outcome)),
+    };
+    if let Some(build) = &meta.linux_build {
+        out.line(format!("build: {build}"));
+    }
+    if meta.update_check_disabled {
+        out.line("update check: disabled (NO_UPDATE_CHECK)");
+    }
+    let files_count = manifest_out.as_ref().map_or(0, |m| m.files.len());
+    out.line(format!(
+        "updated {} into {} ({} files; backup: {}; synced save files: {} -> {})",
+        game.name(),
+        install.display(),
+        files_count,
+        updated.backup.display(),
+        updated.files_before,
+        updated.files_after
     ));
     Ok(out)
 }
@@ -477,9 +583,10 @@ impl RuntimeRunner {
         if !loader.game_dirs.contains_key(&game) {
             return Err(no_dump_folder(game));
         }
-        let mut args = loader.args(game, guest_argv)?;
+        let mut args = loader.args_with_env(game, env, guest_argv)?;
         args.extend(self.extra_args.iter().map(Into::into));
-        Ok(self.with_args(args, env))
+        let enriched = ChildRunner::enrich_env(&self.program, &args, env, Os::current());
+        Ok(self.with_args(args, &enriched))
     }
 
     /// The command without loader arguments: `guest_argv`, the `--guest-argv` file after a
@@ -649,9 +756,24 @@ fn play(args: &[String], ctx: &Ctx) -> Done {
     let choose = |phase: &str, cards: &SideBySide| {
         choose_keep(chosen.take(), interactive, stdio, phase, cards)
     };
+    let u1_direct = plan
+        .player_env
+        .get("BB_U1_DIRECT")
+        .is_some_and(|v| v == "1");
     let played = core(
         "play",
-        launch::play(adapter, &runner, game, &plan.session(ctx.os), &choose),
+        launch::play_with_env(
+            adapter,
+            &runner,
+            game,
+            &plan.paths,
+            u1_direct,
+            |title| {
+                let refreshed = play_plan(title, ctx)?;
+                refreshed.session(ctx.os).env(title)
+            },
+            &choose,
+        ),
     )?;
     let mut out = Outcome::default();
     out.line(format!("before play: {}", describe(&played.pulled, false)));
