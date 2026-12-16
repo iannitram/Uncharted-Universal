@@ -1,66 +1,105 @@
 #!/bin/sh
-# Teaching guide — What it does: Build bbcpu (linked, never vendored or edited) and the synthetic harness, then run it.
+# SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Build vendored bbcpu + Zydis (apple/vendor/) and the synthetic interpreter harness, then run it (#1016).
 # How it fits: Called by tests/apple_metal/run.sh, tools/restart.sh; coordinates with standard library / OS primitives.
 # What to read next: docs/code-map.md and build.sh.
-# Build bbcpu (linked, never vendored or edited) and the synthetic harness, then run it.
-#   run.sh host [report.json] [--require-supported]   macOS arm64, interpreter forced (BB_JIT=0)
+#   run.sh host [report.json] [--require-supported]   host interpreter forced (BB_JIT=0 / BB_CPU=interp)
 #   run.sh sim  [report.json] [--require-supported]   iOS Simulator arm64, no-JIT build, via simctl spawn
-# bbcpu comes from $BBCPU_DIR if set, else is cloned at the pinned revision into a cache under
-# $TMPDIR (outside any checkout). Zydis v4.1.1 (MIT) is cloned there too; both builds use our own
-# compile lines, so bbcpu's build.sh is not needed.
+# Sources come from vendored apple/vendor/bbcpu and apple/vendor/zydis by default (overridable via
+# BBCPU_DIR and ZYDIS_DIR); no network access is used.
 set -eu
 REV=3f9b6c1a11d5a443ee2e556a0d1f3aec4a73f0ca
-ZYDIS=v4.1.1
 mode=${1:-host}; shift 2>/dev/null || true
-out=${1:-nojit-report.json}; shift 2>/dev/null || true
+if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then
+  out=$1; shift
+else
+  out=${TMPDIR:-/tmp}/nojit-report.json
+fi
 d=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$d/../.." && pwd)
+mkdir -p "$(dirname "$out")"
 out=$(cd "$(dirname "$out")" && pwd)/$(basename "$out")
-cache=${TMPDIR:-/tmp}/nojit-cache
-mkdir -p "$cache"
 
-if [ -n "${BBCPU_DIR:-}" ]; then bb=$BBCPU_DIR; else
-  bb=$cache/bbcpu
-  if [ ! -d "$bb/.git" ]; then
-    git clone -q https://github.com/bloodborne-native/bbcpu.git "$bb"
-  fi
-  git -C "$bb" -c advice.detachedHead=false checkout -q "$REV"
-fi
-got=$(git -C "$bb" rev-parse HEAD)
-[ "$got" = "$REV" ] || { echo "run.sh: bbcpu is at $got, need $REV" >&2; exit 1; }
+bb=${BBCPU_DIR:-$repo/apple/vendor/bbcpu}
+zy=${ZYDIS_DIR:-$repo/apple/vendor/zydis}
+[ -f "$bb/src/cpu/bbcpu.h" ] || { echo "run.sh: missing vendored bbcpu at $bb" >&2; exit 1; }
+[ -f "$zy/include/Zydis/Zydis.h" ] || { echo "run.sh: missing vendored zydis at $zy" >&2; exit 1; }
 
-zy=$cache/zydis
-if [ ! -d "$zy/.git" ]; then
-  git -c advice.detachedHead=false clone -q --recursive --depth 1 -b "$ZYDIS" \
-    https://github.com/zyantific/zydis.git "$zy"
-fi
+w=$(mktemp -d "${TMPDIR:-/tmp}/nojit-build-$mode.XXXXXX")
+trap 'rm -rf "$w"' EXIT
 
-case $mode in
-  host) sdk=macosx; tgt=arm64-apple-macos14.0; tname=arm64-apple-darwin ;;
-  sim)  sdk=iphonesimulator; tgt=arm64-apple-ios17.0-simulator; tname=$tgt ;;
-  *) echo "usage: run.sh host|sim [report] [--require-supported]" >&2; exit 2 ;;
-esac
-sysroot=$(xcrun --sdk $sdk --show-sdk-path)
-w=$cache/build-$mode
-rm -rf "$w"; mkdir -p "$w"
-CC="xcrun --sdk $sdk clang -target $tgt -isysroot $sysroot"
+host_os=$(uname -s)
+host_arch=$(uname -m)
 inc="-I$zy/include -I$zy/dependencies/zycore/include -I$zy/src"
 zdef="-DZYDIS_STATIC_BUILD -DZYCORE_STATIC_BUILD"
+c_std="-std=c11"
+extra_cflags=""
+extra_libs=""
+run_interp_env=""
+
+if [ "$host_os" = "Darwin" ]; then
+  case $mode in
+    host)
+      sdk=macosx
+      if [ "$host_arch" = "x86_64" ]; then
+        tgt=x86_64-apple-macos14.0
+        tname=x86_64-apple-darwin
+        extra_cflags="-DBB_HAVE_BBCPU=1"
+        run_interp_env="interp"
+      else
+        tgt=arm64-apple-macos14.0
+        tname=arm64-apple-darwin
+      fi
+      ;;
+    sim)
+      sdk=iphonesimulator
+      tgt=arm64-apple-ios17.0-simulator
+      tname=$tgt
+      ;;
+    *) echo "usage: run.sh host|sim [report] [--require-supported]" >&2; exit 2 ;;
+  esac
+  sysroot=$(xcrun --sdk "$sdk" --show-sdk-path)
+  CC_CMD="xcrun --sdk $sdk clang -target $tgt -isysroot $sysroot"
+else
+  case $mode in
+    host)
+      tname="${host_arch}-$(printf '%s' "$host_os" | tr '[:upper:]' '[:lower:]')"
+      CC_CMD=${CC:-cc}
+      c_std="-std=gnu11"
+      zdef="$zdef -D_GNU_SOURCE"
+      extra_cflags="-DBB_HAVE_BBCPU=1"
+      extra_libs="-Wl,-z,noexecstack -Wl,--as-needed -latomic -lm -ldl -lpthread"
+      run_interp_env="interp"
+      ;;
+    sim)
+      echo "run.sh: sim mode requires macOS with Xcode Simulator" >&2
+      exit 2
+      ;;
+    *) echo "usage: run.sh host|sim [report] [--require-supported]" >&2; exit 2 ;;
+  esac
+fi
 
 # Compile jobs one at a time (8 GB machine).
 n=0
 for s in $(find "$zy/src" "$zy/dependencies/zycore/src" -name '*.c' | sort); do
   n=$((n + 1))
-  $CC -std=c11 -O2 $inc $zdef -c "$s" -o "$w/z${n}_$(basename "$s").o"
+  $CC_CMD $c_std -O2 $inc $zdef -c "$s" -o "$w/z${n}_$(basename "$s").o"
 done
 for s in "$bb"/src/cpu/*.c "$bb"/src/cpu/hostcall.S; do
-  $CC -std=gnu11 -O2 -Wno-unused-parameter $inc $zdef -c "$s" -o "$w/b_$(basename "$s").o"
+  $CC_CMD -std=gnu11 -O2 $extra_cflags -Wno-unused-parameter $inc $zdef -c "$s" -o "$w/b_$(basename "$s").o"
 done
-$CC -std=c11 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \
-  -I"$bb/src" -DBBCPU_REVISION="\"$REV\"" -DNOJIT_TARGET="\"$tname\"" \
-  "$d/test_nojit.c" "$d/backend_bbcpu.c" "$w"/*.o -o "$w/nojit_test"
+$CC_CMD $c_std -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \
+  $extra_cflags $zdef -I"$bb/src" -DBBCPU_REVISION="\"$REV\"" -DNOJIT_TARGET="\"$tname\"" \
+  "$d/test_nojit.c" "$d/backend_bbcpu.c" "$w"/*.o $extra_libs -o "$w/nojit_test"
 
 case $mode in
-  host) BB_JIT=0 "$w/nojit_test" "$out" "$@" ;;
+  host)
+    if [ -n "$run_interp_env" ]; then
+      BB_CPU="$run_interp_env" BB_JIT=0 "$w/nojit_test" "$out" "$@"
+    else
+      BB_JIT=0 "$w/nojit_test" "$out" "$@"
+    fi
+    ;;
   sim)
     dev=$(xcrun simctl list devices booted | sed -n 's/.*(\([0-9A-F-]\{36\}\)) (Booted).*/\1/p' | head -1)
     booted_here=

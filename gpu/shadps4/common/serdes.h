@@ -6,7 +6,13 @@
 #include "common/assert.h"
 #include "common/types.h"
 
+#include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Serialization {
@@ -42,7 +48,7 @@ struct Archive {
     }
 
     void Advance(size_t size) {
-        ASSERT_MSG(offset + size <= container.size(),
+        ASSERT_MSG(size <= Remaining(),
                    "Invalid or corrupted deserialization container/shader cache");
         offset += size;
     }
@@ -61,10 +67,10 @@ struct Archive {
     }
 
     Archive() = default;
-    explicit Archive(std::vector<u8>&& v) : container{v} {}
+    explicit Archive(std::vector<u8>&& v) : container{std::move(v)} {}
 
 private:
-    u32 offset{};
+    size_t offset{};
     std::vector<u8> container{};
 
     friend struct Writer;
@@ -74,8 +80,13 @@ private:
 struct Writer {
     template <typename T>
     void Write(const T* ptr, size_t size) {
-        if (ar.offset + size >= ar.container.size()) {
-            ar.Grow(size);
+        if (size == 0) {
+            return;
+        }
+        ASSERT_MSG(size <= SIZE_MAX - ar.offset,
+                   "Invalid or corrupted serialization write size");
+        if (ar.offset + size > ar.container.size()) {
+            ar.Grow((ar.offset + size) - ar.container.size());
         }
         std::memcpy(ar.CurrPtr(), reinterpret_cast<const void*>(ptr), size);
         ar.Advance(size);
@@ -116,55 +127,75 @@ struct Reader {
         if (!CanRead(size)) {
             return false;
         }
-        std::memcpy(reinterpret_cast<void*>(ptr), ar.CurrPtr(), size);
-        ar.Advance(size);
+        if (size > 0) {
+            std::memcpy(reinterpret_cast<void*>(ptr), ar.CurrPtr(), size);
+            ar.Advance(size);
+        }
         return true;
     }
 
     template <typename T>
-        requires(!Container<T>)
+        requires(!Container<T> && std::is_trivially_copyable_v<T>)
     [[nodiscard]] bool TryRead(T& value) {
         return TryRead(&value, sizeof(value));
     }
 
     [[nodiscard]] bool TryRead(Container auto& v) {
+        const size_t saved_offset = ar.offset;
         size_t num_elements{};
         if (!TryRead(num_elements)) {
             return false;
         }
-        using ValueType = typename std::remove_reference_t<decltype(v)>::value_type;
+        using ContainerType = std::remove_reference_t<decltype(v)>;
+        using ValueType = typename ContainerType::value_type;
         if constexpr (!Container<ValueType>) {
-            if (num_elements > ar.Remaining() / (sizeof(ValueType) ? sizeof(ValueType) : 1)) {
+            constexpr size_t min_elem_bytes = sizeof(ValueType) ? sizeof(ValueType) : 1;
+            if (num_elements > ar.Remaining() / min_elem_bytes) {
+                ar.offset = saved_offset;
                 return false;
             }
-        } else if (num_elements > ar.Remaining()) {
+        } else if (num_elements > ar.Remaining() / sizeof(size_t)) {
+            ar.offset = saved_offset;
             return false;
         }
-        v.clear();
+        ContainerType tmp{};
         for (size_t i = 0; i < num_elements; ++i) {
-            v.emplace_back();
-            if (!TryRead(v.back())) {
+            tmp.emplace_back();
+            if (!TryRead(tmp.back())) {
+                ar.offset = saved_offset;
+                return false;
+            }
+        }
+        v = std::move(tmp);
+        return true;
+    }
+
+    [[nodiscard]] bool TryRead(std::string& s) {
+        const size_t saved_offset = ar.offset;
+        size_t length{};
+        if (!TryRead(length) || !CanRead(length)) {
+            ar.offset = saved_offset;
+            return false;
+        }
+        s.clear();
+        if (length > 0) {
+            s.resize(length);
+            if (!TryRead(s.data(), length)) {
+                ar.offset = saved_offset;
                 return false;
             }
         }
         return true;
     }
 
-    [[nodiscard]] bool TryRead(std::string& s) {
-        size_t length{};
-        if (!TryRead(length) || !CanRead(length)) {
-            return false;
-        }
-        s.resize(length);
-        return TryRead(s.data(), length);
-    }
-
     template <typename T>
     void Read(T* ptr, size_t size) {
-        ASSERT_MSG(ar.offset + size <= ar.container.size(),
+        ASSERT_MSG(size <= ar.Remaining(),
                    "Invalid or corrupted deserialization container/shader cache");
-        std::memcpy(reinterpret_cast<void*>(ptr), ar.CurrPtr(), size);
-        ar.Advance(size);
+        if (size > 0) {
+            std::memcpy(reinterpret_cast<void*>(ptr), ar.CurrPtr(), size);
+            ar.Advance(size);
+        }
     }
 
     template <typename T>
@@ -177,7 +208,7 @@ struct Reader {
     void Read(auto& v) {
         size_t num_elements{};
         Read(num_elements);
-        for (int i = 0; i < num_elements; ++i) {
+        for (size_t i = 0; i < num_elements; ++i) {
             v.emplace_back();
             Read(v.back());
         }

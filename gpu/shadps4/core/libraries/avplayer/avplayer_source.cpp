@@ -21,6 +21,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include "bbport_movie.h"
 #include "common/support/avdec.h"
 
 extern "C" int runtime_file_translate(const char* guest, char* out, size_t size);
@@ -685,10 +686,13 @@ Frame AvPlayerSource::PrepareVideoFrame(GuestBuffer buffer, const AVFrame& frame
                                 .height = height,
                                 .aspect_ratio = (float)av_q2d(frame.sample_aspect_ratio),
                                 .crop_left_offset = u32(frame.crop_left),
-                                .crop_right_offset = u32(frame.crop_right + (pitch - frame.width)),
+                                .crop_right_offset = u32(
+                                    frame.crop_right +
+                                    BbMovie::FrameCropOffset(width, static_cast<u32>(frame.width))),
                                 .crop_top_offset = u32(frame.crop_top),
-                                .crop_bottom_offset =
-                                    u32(frame.crop_bottom + (height - frame.height)),
+                                .crop_bottom_offset = u32(
+                                    frame.crop_bottom +
+                                    BbMovie::FrameCropOffset(height, static_cast<u32>(frame.height))),
                                 .pitch = pitch,
                                 .luma_bit_depth = 8,
                                 .chroma_bit_depth = 8,
