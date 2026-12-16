@@ -190,6 +190,7 @@ ProfilePreset PresetForProfile(int effective_profile, bool fsr3_validated, bool 
                                bool dlss_supported);
 void ApplyProfile(int profile);
 void EnforceProfileConstraints(int effective_profile);
+void SyncFrameTiming();
 bool ProfileAllowsUpscaler(int effective_profile, int upscaler);
 bool ProfileAllowsFrameGen(int effective_profile, int frame_gen);
 bool ProfileAllowsFrameRate(int effective_profile, int vblank_hz);

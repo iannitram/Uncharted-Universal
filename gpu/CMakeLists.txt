@@ -403,6 +403,7 @@ target_include_directories(shader-scalar-64-test PRIVATE shim "${BB_SHADPS4_CORE
 target_link_libraries(shader-scalar-64-test PRIVATE bbgpu)
 add_executable(image-sample-dref-grad-test EXCLUDE_FROM_ALL ../tests/test_image_sample_dref_grad.cpp ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(image-sample-dref-grad-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}" ${SHADER_INCLUDE} third_party/gcn/include)
+target_compile_options(image-sample-dref-grad-test PRIVATE -UNDEBUG)
 target_link_libraries(image-sample-dref-grad-test PRIVATE bbgpu)
 add_executable(ui-composition-test EXCLUDE_FROM_ALL ../tests/test_ui_composition.cpp)
 target_compile_options(ui-composition-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
