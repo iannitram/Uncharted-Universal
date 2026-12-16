@@ -75,6 +75,8 @@ fn commit_at(saves: &Path, game: &str, param: &SaveParam<'_>, at: SystemTime) ->
     let result = written.and_then(|()| fs::rename(&temporary, saves.join("where.json")));
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
+    } else {
+        crate::memory::apply_chapter_toggles(game, param.title, param.subtitle);
     }
     result
 }
@@ -133,6 +135,9 @@ fn utc_timestamp(at: SystemTime) -> io::Result<String> {
 }
 
 #[cfg(test)]
+pub(crate) static TEST_COMMIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod store_tests;
 
 #[cfg(test)]
@@ -160,6 +165,9 @@ mod tests {
 
     #[test]
     fn savedata_commit_reads_back_only_the_five_allowed_fields_and_overwrites() {
+        let _guard = TEST_COMMIT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = TempDir::new("commit");
         let saves = dir.0.join("fake saves 演習");
         for game in ["u1", "u2", "u3"] {
@@ -204,6 +212,9 @@ mod tests {
 
     #[test]
     fn savedata_failed_commit_keeps_the_previous_location() {
+        let _guard = TEST_COMMIT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = TempDir::new("failure");
         let param = SaveParam::default();
         commit(&dir.0, "u1", &param).unwrap();
@@ -248,6 +259,9 @@ mod tests {
 
     #[test]
     fn savedata_commit_pushes_per_chapter_fixes_to_bb_toggle_file_live() {
+        let _guard = TEST_COMMIT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = TempDir::new("live-toggles");
         let saves = dir.0.join("saves");
         let toggle_path = dir.0.join("bb_toggles.txt");

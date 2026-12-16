@@ -1278,7 +1278,7 @@ impl PolledSdlHost {
         pad.buttons = (pad.buttons & !(1 << button)) | (u32::from(down) << button);
     }
 
-    fn stage_axis(&self, id: u32, axis: i32, value: i16) {
+    fn stage_axis(&self, id: PadId, axis: i32, value: i16) {
         self.state().staged_pads.get_mut(&id).unwrap().axes[axis as usize] = value;
     }
 }
@@ -1690,4 +1690,20 @@ fn pad_read_never_returns_one_with_uninitialized_data_when_closed_concurrently()
     }
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     closer.join().unwrap();
+
+    // Deterministic TOCTOU verification: close handle 1 inside `input_sample()` after `pad_read`
+    // passed its initial `handle_ok(1)` check and dropped `PAD`.
+    let _ = close_fn(1);
+    let h = open_fn(1, 0, 0, std::ptr::null());
+    assert!(h > 0);
+    *super::host::gpu::SAMPLE_HOOK.lock().unwrap() = Some(Box::new(move || {
+        assert_eq!(close_fn(h), 0);
+    }));
+    let mut raw = [0xAAu8; std::mem::size_of::<PadData>()];
+    let rc = read_fn(h, raw.as_mut_ptr().cast::<PadData>(), 1);
+    assert!(
+        rc < 0,
+        "pad_read must return error when closed during input_sample, got {rc}"
+    );
+    assert_eq!(&raw[..], &[0xAAu8; std::mem::size_of::<PadData>()]);
 }

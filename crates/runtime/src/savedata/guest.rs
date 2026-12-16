@@ -437,12 +437,21 @@ pub(super) mod abi {
             return ERR_PARAMETER;
         }
         // SAFETY: as above, and the mount point is null or 16 bytes.
-        let (size, point) = unsafe { (field::<u64>(icon, 16), mount_point(point)) };
+        let (buffer_size, size, point) = unsafe {
+            (
+                field::<u64>(icon, 8),
+                field::<u64>(icon, 16),
+                mount_point(point),
+            )
+        };
+        if size > buffer_size || size > isize::MAX as u64 {
+            return ERR_PARAMETER;
+        }
         let point = point.unwrap_or_default();
         if !store.mounted(&point) {
             return ERR_NOT_MOUNTED;
         }
-        // SAFETY: the guest's icon buffer holds `data_size` bytes.
+        // SAFETY: `size <= buffer_size` and `size <= isize::MAX`, and `buffer` is non-null.
         let data = unsafe { std::slice::from_raw_parts(buffer, size as usize) };
         store.save_icon(&point, data)
     }
@@ -667,6 +676,9 @@ mod tests {
 
     #[test]
     fn a_game_saves_closes_and_finds_it_again() {
+        let _commit_guard = crate::savedata::TEST_COMMIT_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let _serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
         let root = std::env::temp_dir().join(format!("uu-saveabi-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
