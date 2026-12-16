@@ -89,7 +89,7 @@ inline constexpr bool IsAnaglyph(int stereo_mode) {
 /// True for modes that composite left and right eyes into a single output frame.
 inline constexpr bool IsComposed(int stereo_mode) {
     return stereo_mode == BbSettings::StereoSideBySide ||
-            stereo_mode == BbSettings::StereoTopBottom || IsAnaglyph(stereo_mode);
+           stereo_mode == BbSettings::StereoTopBottom || IsAnaglyph(stereo_mode);
 }
 
 /// Returns the color component write mask for `eye` (0 = left/Red, 1 = right/Cyan+Alpha) (#1031).
