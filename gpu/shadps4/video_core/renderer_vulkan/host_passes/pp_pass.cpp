@@ -3,6 +3,7 @@
 
 #include "video_core/renderer_vulkan/host_passes/pp_pass.h"
 
+#include "bbport_stereo.h"
 #include "common/assert.h"
 #include "core/emulator_settings.h"
 #include "video_core/host_shaders/fs_tri_vert.h"
@@ -123,22 +124,6 @@ void PostProcessingPass::Create(vk::Device device, const vk::Format surface_form
         .rasterizationSamples = vk::SampleCountFlagBits::e1,
     };
 
-    const std::array attachments{
-        vk::PipelineColorBlendAttachmentState{
-            .blendEnable = false,
-            .colorWriteMask = vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
-                              vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA,
-        },
-    };
-
-    const vk::PipelineColorBlendStateCreateInfo color_blending{
-        .logicOpEnable = false,
-        .logicOp = vk::LogicOp::eCopy,
-        .attachmentCount = attachments.size(),
-        .pAttachments = attachments.data(),
-        .blendConstants = std::array{1.0f, 1.0f, 1.0f, 1.0f},
-    };
-
     const std::array dynamic_states{
         vk::DynamicState::eViewport,
         vk::DynamicState::eScissor,
@@ -149,24 +134,45 @@ void PostProcessingPass::Create(vk::Device device, const vk::Format surface_form
         .pDynamicStates = dynamic_states.data(),
     };
 
-    const vk::GraphicsPipelineCreateInfo pipeline_info{
-        .pNext = &pipeline_rendering_ci,
-        .stageCount = shaders_ci.size(),
-        .pStages = shaders_ci.data(),
-        .pVertexInputState = &vertex_input_info,
-        .pInputAssemblyState = &input_assembly,
-        .pViewportState = &viewport_info,
-        .pRasterizationState = &raster_state,
-        .pMultisampleState = &multisampling,
-        .pColorBlendState = &color_blending,
-        .pDynamicState = &dynamic_info,
-        .layout = *pipeline_layout,
+    const auto make_pipeline = [&](vk::ColorComponentFlags write_mask) {
+        const std::array attachments{
+            vk::PipelineColorBlendAttachmentState{
+                .blendEnable = false,
+                .colorWriteMask = write_mask,
+            },
+        };
+        const vk::PipelineColorBlendStateCreateInfo color_blending{
+            .logicOpEnable = false,
+            .logicOp = vk::LogicOp::eCopy,
+            .attachmentCount = attachments.size(),
+            .pAttachments = attachments.data(),
+            .blendConstants = std::array{1.0f, 1.0f, 1.0f, 1.0f},
+        };
+        const vk::GraphicsPipelineCreateInfo pipeline_info{
+            .pNext = &pipeline_rendering_ci,
+            .stageCount = shaders_ci.size(),
+            .pStages = shaders_ci.data(),
+            .pVertexInputState = &vertex_input_info,
+            .pInputAssemblyState = &input_assembly,
+            .pViewportState = &viewport_info,
+            .pRasterizationState = &raster_state,
+            .pMultisampleState = &multisampling,
+            .pColorBlendState = &color_blending,
+            .pDynamicState = &dynamic_info,
+            .layout = *pipeline_layout,
+        };
+        return Check<"create post process pipeline">(
+            device.createGraphicsPipelineUnique(/*pipeline_cache*/ {}, pipeline_info));
     };
 
-    pipeline = Check<"create post process pipeline">(device.createGraphicsPipelineUnique(
-        /*pipeline_cache*/ {}, pipeline_info));
+    pipeline = make_pipeline(vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+                             vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA);
+    anaglyph_red_pipeline = make_pipeline(
+        vk::ColorComponentFlags{BbStereo::EyeChannelMask(BbSettings::StereoAnaglyph, 0)});
+    anaglyph_cyan_pipeline = make_pipeline(
+        vk::ColorComponentFlags{BbStereo::EyeChannelMask(BbSettings::StereoAnaglyph, 1)});
 
-    // Once pipeline is compiled, we don't need the shader module anymore
+    // Once pipelines are compiled, we don't need the shader modules anymore
     device.destroyShaderModule(vs_module);
     device.destroyShaderModule(fs_module);
 
@@ -273,6 +279,89 @@ void PostProcessingPass::Render(vk::CommandBuffer cmdbuf, vk::ImageView input,
         .imageMemoryBarrierCount = 1,
         .pImageMemoryBarriers = &post_barrier,
     });
+
+    if (EmulatorSettings.IsVkHostMarkersEnabled()) {
+        cmdbuf.endDebugUtilsLabelEXT();
+    }
+}
+
+void PostProcessingPass::RenderAnaglyph(vk::CommandBuffer cmdbuf, vk::ImageView left_input,
+                                        vk::ImageView right_input, vk::ImageView output_view,
+                                        vk::Extent2D extent) {
+    if (EmulatorSettings.IsVkHostMarkersEnabled()) {
+        cmdbuf.beginDebugUtilsLabelEXT(vk::DebugUtilsLabelEXT{
+            .pLabelName = "Host/Stereo anaglyph",
+        });
+    }
+
+    const vk::ClearValue clear_black{
+        .color = vk::ClearColorValue{std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}},
+    };
+    const std::array<vk::RenderingAttachmentInfo, 1> attachments{{
+        {
+            .imageView = output_view,
+            .imageLayout = vk::ImageLayout::eColorAttachmentOptimal,
+            .loadOp = vk::AttachmentLoadOp::eClear,
+            .storeOp = vk::AttachmentStoreOp::eStore,
+            .clearValue = clear_black,
+        },
+    }};
+    const vk::RenderingInfo rendering_info{
+        .renderArea{
+            .extent = extent,
+        },
+        .layerCount = 1,
+        .colorAttachmentCount = attachments.size(),
+        .pColorAttachments = attachments.data(),
+    };
+
+    const std::array viewports = {
+        vk::Viewport{
+            .width = static_cast<float>(extent.width),
+            .height = static_cast<float>(extent.height),
+            .minDepth = 0.0f,
+            .maxDepth = 1.0f,
+        },
+    };
+    // hdr = 1 selects the exact passthrough branch in post_process.frag (frame images are already
+    // post-processed into RGBA8 UNORM).
+    const Settings passthrough{.gamma = 1.0f, .hdr = 1u, .srgb_input = 0u};
+
+    cmdbuf.beginRendering(rendering_info);
+    cmdbuf.setViewport(0, viewports);
+    cmdbuf.setScissor(0, vk::Rect2D{.extent = extent});
+    cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(Settings),
+                         &passthrough);
+
+    const auto draw_eye = [&](vk::Pipeline eye_pipeline, vk::ImageView view) {
+        if (!view) {
+            return;
+        }
+        vk::DescriptorImageInfo image_info{
+            .sampler = *sampler,
+            .imageView = view,
+            .imageLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+        };
+        const std::array set_writes{
+            vk::WriteDescriptorSet{
+                .dstSet = VK_NULL_HANDLE,
+                .dstBinding = 0,
+                .dstArrayElement = 0,
+                .descriptorCount = 1,
+                .descriptorType = vk::DescriptorType::eCombinedImageSampler,
+                .pImageInfo = &image_info,
+            },
+        };
+        cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, eye_pipeline);
+        cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, *pipeline_layout, 0,
+                                    set_writes);
+        cmdbuf.draw(3, 1, 0, 0);
+    };
+
+    draw_eye(*anaglyph_red_pipeline, left_input);
+    draw_eye(*anaglyph_cyan_pipeline, right_input);
+
+    cmdbuf.endRendering();
 
     if (EmulatorSettings.IsVkHostMarkersEnabled()) {
         cmdbuf.endDebugUtilsLabelEXT();
