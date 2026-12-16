@@ -94,6 +94,22 @@ class AppRunEnvironmentTests(unittest.TestCase):
         self.assertNotIn('LD_PRELOAD', seen)
         self.assertEqual(seen.get('BB_HOST_LD_PRELOAD'), 'earlier.so')
 
+    def test_older_glibc_is_refused_with_plain_message(self):
+        getconf = self.dir / 'getconf'
+        getconf.write_bytes(b'#!/bin/sh\necho "glibc 2.36"\n')
+        getconf.chmod(0o755)
+        environ = {key: value for key, value in os.environ.items()
+                   if not key.startswith('BB_') and not key.startswith('DISABLE_VK_LAYER_')}
+        environ.update(
+            HOME=str(self.dir),
+            XDG_DATA_HOME=str(self.dir / 'data'),
+            PATH=f"{self.dir}{os.pathsep}{environ.get('PATH', '/usr/bin:/bin')}",
+        )
+        result = subprocess.run(['sh', './AppRun', 'play', 'u1'], cwd=self.dir, env=environ,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('glibc 2.38 or later; this one has 2.36', result.stderr)
+
 
 class AppRunListsTests(unittest.TestCase):
     def test_names_match_host_env(self):
