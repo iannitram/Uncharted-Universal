@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: the game window.
+// How it fits: Called by gpu/shim/bbgpu.cpp, gpu/shim/window.cpp; coordinates with atomic, mutex.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: the game window. Created by the VideoOut driver on first open; the
 // event pump runs on the port's window thread (see window.cpp).
 #pragma once

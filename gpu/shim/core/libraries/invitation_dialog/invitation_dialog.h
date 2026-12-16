@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport co-op: the session invitation event types from shadPS4's invitation_dialog.h (the dialog itself is not)...
+// How it fits: Called by CLI/launcher/build entry points; coordinates with cstddef, common/types.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport co-op: the session invitation event types from shadPS4's invitation_dialog.h
 // (the dialog itself is not ported; Bloodborne's co-op uses bells, not invitations).
 #pragma once

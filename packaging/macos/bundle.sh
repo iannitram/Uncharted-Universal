@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Builds the macOS app bundle, out/stage/Uncharted Universal.app, and dist/uncharted-macos.zip (roadmap 2.10).
+# How it fits: Called by .github/workflows/build.yml; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Builds the macOS app bundle, out/stage/Uncharted Universal.app, and dist/uncharted-macos.zip
 # (roadmap 2.10). It is the Mac 1.0 app, arm64 only (Apple silicon), and the release job of
 # build.yml publishes the zip. It is signed ad hoc: docs/apple/signing.md says why and what

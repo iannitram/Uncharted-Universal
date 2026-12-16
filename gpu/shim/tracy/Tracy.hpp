@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: profiler disabled; Tracy macros compile to nothing.
+// How it fits: Called by gpu/shim/common/debug.h, gpu/shim/tracy/TracyVulkan.hpp; coordinates with cstddef, cstdint.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: profiler disabled; Tracy macros compile to nothing.
 #pragma once
 #include <cstddef>

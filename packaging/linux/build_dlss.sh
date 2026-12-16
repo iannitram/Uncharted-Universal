@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Linux fork: NVIDIA DLSS (DLAA) for the Linux build.
+# How it fits: Called by packaging/windows/package.sh, .github/workflows/build.yml; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Linux fork: NVIDIA DLSS (DLAA) for the Linux build. Fetches the NVIDIA DLSS SDK (headers, the
 # static NGX loader and the Linux DLSS library; github.com/NVIDIA/DLSS, NVIDIA's license), builds
 # the bridge (gpu/dlss_bridge) as libbbport_dlss.so and puts both in out/dlss, where

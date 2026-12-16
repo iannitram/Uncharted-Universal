@@ -1,5 +1,5 @@
 #pragma once
-// Teaching guide — What it does: Keeps signals sent while io_context::run() is active pending for the...
+// Teaching guide — What it does: Keeps signals sent while io_context::run() is active pending for the next pass.
 // How it fits: Called by gpu/shim/bbgpu.cpp, tests/test_equeue_request_gate.cpp; coordinates with condition_variable, mutex.
 // What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 

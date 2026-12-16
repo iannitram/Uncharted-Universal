@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: shadPS4 registers HLE functions with LIB_FUNCTION(nid, library, version, module, fn).
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp, gpu/shim/bbgpu.cpp; coordinates with string, common/assert.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: shadPS4 registers HLE functions with LIB_FUNCTION(nid, library,
 // version, module, fn). Here the registrations fill a table that the C
 // loader queries by NID (see bbgpu.cpp: bbgpu_resolve).

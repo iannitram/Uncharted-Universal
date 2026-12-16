@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Fetch the pinned Save Relay iOS library (apple/ios/components.lock.json) and print its folder.
+# How it fits: Called by apple/build_ios.sh, apple/tests/relay_host_test.sh; coordinates with hashlib, json.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """Fetch the pinned Save Relay iOS library (apple/ios/components.lock.json) and print its folder.
 
   packaging/ios/fetch_save_relay.py <cache dir>         the release zip, checked against the lock's SHA256

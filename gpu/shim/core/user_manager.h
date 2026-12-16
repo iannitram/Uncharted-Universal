@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport co-op: shadPS4's user list, reduced to the one user the runtime logs in (id 1).
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp, gpu/shim/core/user_settings.h; coordinates with array, cstdlib.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport co-op: shadPS4's user list, reduced to the one user the runtime logs in (id 1).
 // The shadNet account comes from the launcher through BB_SHADNET_NPID / BB_SHADNET_PASSWORD.
 #pragma once

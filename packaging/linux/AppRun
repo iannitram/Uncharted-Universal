@@ -1,4 +1,7 @@
 #!/bin/sh
+# Teaching guide — What it does: AppImage entry point: the launcher, with its writable data outside the read-only image.
+# How it fits: Called by packaging/linux/package.sh, tests/test_apprun.py; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # AppImage entry point: the launcher, with its writable data outside the read-only image.
 # No argument opens uncharted-app (the Rust launcher, roadmap 2.10). The command line's
 # commands go to uncharted-universal: the Steam shortcut `steam-add` writes is

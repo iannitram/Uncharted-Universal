@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Emulator-side stand-in for the PS4 system software UI ("ShellUI") invitation notification.
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp; coordinates with string, common/types.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

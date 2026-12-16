@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport co-op: the pthread calls the NP libraries make (NpCommon threads, mutexes and condition variables).
+// How it fits: Called by android/synthetic/fex_smoke.cpp, gpu/bbnet/bbnet_glue.cpp; coordinates with common/types.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport co-op: the pthread calls the NP libraries make (NpCommon threads, mutexes and
 // condition variables). Threads are real guest threads from the C runtime, because the
 // matching and signaling threads call the game's callbacks; mutexes and condition variables

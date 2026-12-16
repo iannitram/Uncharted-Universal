@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: FSR 4 benchmark outside the game.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with array, cstdio.
+// What to read next: gpu/bbgpu.h and docs/shadps4-triage.md.
 // bbport: FSR 4 benchmark outside the game. Runs the v07 INT8 provider (the same assets and
 // provider as vk_fsr4.cpp) on synthetic inputs and prints GPU time per pass (BB_FSR4_PROFILE)
 // and, with --stats, the driver's statistics of every pass (BB_FSR4_STATS).

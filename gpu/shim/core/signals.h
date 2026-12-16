@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: fault-handler registry.
+// How it fits: Called by gpu/shim/bbgpu.cpp; coordinates with compare, set.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: fault-handler registry. The C loader's SIGSEGV handler calls
 // bbgpu_handle_fault() first; registered handlers run in priority order.
 #pragma once

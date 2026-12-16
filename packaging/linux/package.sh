@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Linux fork: builds dist/uncharted-linux.tar.gz and the AppImage after `bash build.sh`.
+# How it fits: Called by packaging/windows/dll_imports.py, tests/test_linux_system_libraries.py; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Linux fork: builds dist/uncharted-linux.tar.gz and the AppImage after `bash build.sh`. The
 # AppImage opens uncharted-app, the Rust launcher (roadmap 2.10), with uncharted-universal (the
 # command line Steam shortcuts run: `play u1`) and uncharted-run beside it; the three clean
