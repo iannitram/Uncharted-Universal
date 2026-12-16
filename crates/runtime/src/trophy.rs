@@ -806,8 +806,7 @@ static STATE: Mutex<Global> = Mutex::new(Global {
     },
 });
 
-/// The library's one lock, held for ever
-y call (and while the notice is shown, as in C).
+/// The library's one lock, held for every call (and while the notice is shown, as in C).
 fn state() -> MutexGuard<'static, Global> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
