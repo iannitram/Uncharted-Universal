@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: #155: the DLSS / frame generation gate, its BB_FORCE_FRAME_GEN override, and the size checks that keep ultrawide...
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cassert, cstdio.
+// What to read next: docs/code-map.md and build.sh.
 // #155: the DLSS / frame generation gate, its BB_FORCE_FRAME_GEN override, and the size checks
 // that keep ultrawide (3440x1440) sizes away from the NVIDIA driver unless it can take them.
 #include <cassert>

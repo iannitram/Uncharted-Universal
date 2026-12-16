@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Boundary and delta-isolation checks for gpu/shadps4 vs gpu/shim (#198).
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with pathlib, re.
+# What to read next: docs/code-map.md and build.sh.
 """Boundary and delta-isolation checks for gpu/shadps4 vs gpu/shim (#198)."""
 
 from pathlib import Path

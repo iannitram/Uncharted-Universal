@@ -1,3 +1,6 @@
+# Teaching guide — What it does: The Linux package's guard on the Rust faces (packaging/linux/system_libraries.sh): every library a face names itself...
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with paths, subprocess.
+# What to read next: docs/code-map.md and build.sh.
 """The Linux package's guard on the Rust faces (packaging/linux/system_libraries.sh): every
 library a face names itself must be a system library. Checked against the real `readelf -d` and
 `ldd` output of uncharted-app, built in a Debian 13 container as CI's chroot builds it

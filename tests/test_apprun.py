@@ -1,3 +1,6 @@
+# Teaching guide — What it does: The AppImage entry point (packaging/linux/AppRun): it cleans the host's library injection out of the environment for...
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with os, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """The AppImage entry point (packaging/linux/AppRun): it cleans the host's library injection out
 of the environment for every path, the classic launcher's included, as packaging/bbport-entry.c
 did, with the names of crates/core host_env. Run with stand-in programs that print their

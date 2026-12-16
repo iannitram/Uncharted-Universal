@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Unit tests for tools/verify_fsr4_assets.py.
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with hashlib, json.
+# What to read next: docs/code-map.md and build.sh.
 """Unit tests for tools/verify_fsr4_assets.py."""
 
 import hashlib

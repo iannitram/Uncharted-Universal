@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Renderer tests have no guest process.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cstdlib, chrono.
+// What to read next: docs/code-map.md and build.sh.
 #include <cstdlib>
 #include <chrono>
 #include <cstdint>
@@ -37,4 +40,3 @@ int32_t runtime_thread_join_spawned(void*, void**) { std::abort(); }
 int runtime_benchmark_active() { return 0; }
 void runtime_benchmark_frame(std::uint64_t) {}
 }
-

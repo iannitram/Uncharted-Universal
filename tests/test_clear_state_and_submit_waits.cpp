@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Verify CLEAR_STATE register defaults from shadPS4 #5668 (9ac8b23bdc).
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/amdgpu/regs.h, video_core/renderer_vulkan/vk_scheduler.h.
+// What to read next: docs/code-map.md and build.sh.
 
 #include "video_core/amdgpu/regs.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_android_vulkan_loader.cpp` verifying `tests` contracts.
+// How it fits: Called by cargo test / CMake / unittest test runners; coordinates with android/driver_loader.h, cassert.
+// What to read next: docs/code-map.md and build.sh.
 #include "android/driver_loader.h"
 
 #include <cassert>

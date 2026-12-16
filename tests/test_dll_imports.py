@@ -1,3 +1,6 @@
+# Teaching guide — What it does: packaging/windows/dll_imports.py (#625): fake import tables, no llvm-objdump or Windows needed.
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with importlib.util, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """packaging/windows/dll_imports.py (#625): fake import tables, no llvm-objdump or Windows needed."""
 from paths import ROOT
 import importlib.util

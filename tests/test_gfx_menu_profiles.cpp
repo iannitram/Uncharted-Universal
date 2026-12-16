@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit tests for Issue #10: per-device graphics profiles, constraints, persistence, and restart flags.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cassert, chrono.
+// What to read next: docs/code-map.md and build.sh.
 // Unit tests for Issue #10: per-device graphics profiles, constraints, persistence, and restart flags.
 #include <cassert>
 #include <chrono>

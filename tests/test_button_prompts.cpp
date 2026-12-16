@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Unit test for ButtonPrompts (roadmap 3.23, #439): - Builds the ps4_sheet icon sheet for Keyboard, Xbox, and Nintendo...
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cassert, cstdlib.
+// What to read next: docs/code-map.md and build.sh.
 // Unit test for ButtonPrompts (roadmap 3.23, #439):
 // - Builds the ps4_sheet icon sheet for Keyboard, Xbox, and Nintendo styles and verifies distinct
 //   output, and Original returns an empty patch list.

@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
+/* Teaching guide — What it does: tests/recomp/host.c: a minimal bbcpu host for the recompiler tests (crates/recomp/tests/e2e.rs).
+ * How it fits: Called by cargo test / CMake / unittest test runners; coordinates with cpu/bbcpu.h, inttypes.h.
+ * What to read next: docs/code-map.md and build.sh. */
 /* tests/recomp/host.c: a minimal bbcpu host for the recompiler tests (crates/recomp/tests/e2e.rs).
  *
  *   uu-recomp-host ELF [--patch OFFSET:BYTE]... [--import OFFSET]... -- CALL...

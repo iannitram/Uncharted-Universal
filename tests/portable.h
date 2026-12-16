@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Small portability helpers shared by the C tests, so the same test sources build on Linux and on the MSYS2 CLANG64...
+// How it fits: Called by tests/test_file_mods.c; coordinates with stdio.h, stdlib.h.
+// What to read next: docs/code-map.md and build.sh.
 /* Small portability helpers shared by the C tests, so the same test sources build
  * on Linux and on the MSYS2 CLANG64 toolchain (packaging/windows/README.md).
  *

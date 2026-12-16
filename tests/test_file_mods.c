@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: The C side's link check of crates/runtime's file module (piece 3.09; src/runtime_file.c is gone): a linked mod...
+ * How it fits: Called by build.sh; coordinates with ../crates/runtime/include/uncharted_runtime.h, assert.h.
+ * What to read next: docs/code-map.md and build.sh. */
 #define _GNU_SOURCE /* mkdtemp and symlink under -std=c11 (portable.h) */
 /* The C side's link check of crates/runtime's file module (piece 3.09; src/runtime_file.c is
  * gone): a linked mod overlay and writable saves, through the exported C helpers and the guest
@@ -54,7 +57,7 @@ int main(void) {
     char root[BB_TEST_PATH_MAX] = "/tmp/bbport-mod-files-XXXXXX"; /* mkdtemp's template */
     assert(bb_mkdtemp(root));
     char game[BB_TEST_PATH_MAX + 64], user[BB_TEST_PATH_MAX + 64];
-    char source[BB_TEST_PATH_MAX + 64], link[BB_TEST_PATH_MAX + 64];
+    char source[BB_TEST_PATH_MAX + 64], link[BB_TEST_PATH_PATH_MAX];
     snprintf(game, sizeof(game), "%s/game", root);
     snprintf(user, sizeof(user), "%s/user", root);
     snprintf(source, sizeof(source), "%s/mod.dcx", root);

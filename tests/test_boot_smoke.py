@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Boot smoke test of the loader with crates/runtime linked in (piece 3.01).
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with os, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """Boot smoke test of the loader with crates/runtime linked in (piece 3.01).
 
 A synthetic x86-64 image (no game bytes) boots the way the eboot starts: it calls the libc
