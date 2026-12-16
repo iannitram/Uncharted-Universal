@@ -129,15 +129,14 @@ impl Folders {
         self.dirs.config.join(settings_file::SETTINGS_FILE)
     }
 
-    /// The game's saves folder, where the runtime writes `where.json`.
+    fn user_dir(&self, game: Game) -> PathBuf {
+        load::user_dir(Os::current(), &self.vars, &self.dirs.install(game.key()))
+            .unwrap_or_else(|_| self.dirs.data.join("user"))
+    }
+
+    /// The game's active save-slot folder, where the runtime writes `where.json` (`#670`, `#686`).
     fn saves(&self, game: Game) -> PathBuf {
-        saves::save_root(
-            game,
-            Os::current(),
-            &self.vars,
-            &self.dirs.install(game.key()),
-        )
-        .unwrap_or_else(|_| self.dirs.data.join("user").join(game.name()))
+        saves::relay_saves_dir(&self.user_dir(game), game)
     }
 
     fn context(&self) -> Context {
@@ -208,6 +207,15 @@ impl Host for AppHost<'_> {
 /// when `UNCHARTED_FLEET_RECORDS` is set, overriding `<config>/fleet.txt` (roadmap 4.04).
 const FLEET_RECORDS_VAR: &str = "UNCHARTED_FLEET_RECORDS";
 const FLEET_FILE: &str = "fleet.txt";
+
+fn load_fleet_records(config: Option<&Path>) -> Vec<uncharted_core::fleet::DeviceRecord> {
+    if let Some(path) = std::env::var_os(FLEET_RECORDS_VAR) {
+        return uncharted_core::fleet::read_records(Path::new(&path)).unwrap_or_default();
+    }
+    config
+        .and_then(|c| uncharted_core::fleet::read_records(&c.join(FLEET_FILE)).ok())
+        .unwrap_or_default()
+}
 
 fn load_fleet(config: Option<&Path>) -> FleetVm {
     if let Some(path) = std::env::var_os(FLEET_RECORDS_VAR) {
@@ -611,8 +619,6 @@ fn apply_trophies(window: &AppWindow, vm: &TrophiesVm, pictures: &mut Pictures) 
     window.set_trophy_title(page.title.as_str().into());
     window.set_trophy_summary(page.summary.as_str().into());
     window.set_trophy_empty(page.empty_text.as_str().into());
-    window.set_trophy_focus(vm.focused() as i32);
-    window.set_trophy_back_index(vm.back_index() as i32);
     window.set_trophy_rows(ModelRc::new(VecModel::from(
         page.rows
             .iter()
@@ -633,6 +639,8 @@ fn apply_trophies(window: &AppWindow, vm: &TrophiesVm, pictures: &mut Pictures) 
             })
             .collect::<Vec<_>>(),
     )));
+    window.set_trophy_back_index(vm.back_index() as i32);
+    window.set_trophy_focus(vm.focused() as i32);
 }
 
 /// What the window shows over the Continue screen.
@@ -751,6 +759,7 @@ impl Ui {
             }
             None => window.set_mode(0),
         }
+        window.invoke_follow_focus();
     }
 
     /// Open the first-run page; `only` is the game whose Set up button opened it.
@@ -825,6 +834,56 @@ impl Ui {
         self.lang.borrow().texts.clone()
     }
 
+    fn clear_run_mark(&self) {
+        if let Some(folders) = &self.folders {
+            let _ = std::fs::remove_file(folders.dirs.logs().join(after_crash::RUN_MARK));
+        }
+    }
+
+    /// Handle completion of a `play` child process (`#669`, `#686`).
+    /// Skips `after_crash::after_run` (so no spurious `Ended::Ok` is appended to
+    /// `playthrough.jsonl`) when the run aborted on a pre-launch conflict or failed with a
+    /// non-zero status and no `Crash:` line, and opens `AfterCrashPage` visibly for non-conflict
+    /// start/launch failures.
+    fn finish_run(&self, game: Game, ok: bool, had_conflict: bool, failure_detail: &str) -> bool {
+        if had_conflict {
+            self.clear_run_mark();
+            return false;
+        }
+        let has_crash_line = self
+            .folders
+            .as_ref()
+            .and_then(|f| logs::last_crash(&f.dirs.logs()))
+            .is_some();
+        if !ok && !has_crash_line {
+            self.clear_run_mark();
+            let chapter = self
+                .folders
+                .as_ref()
+                .and_then(|f| logs::load_where(&f.saves(game).join(logs::WHERE_FILE)))
+                .map(|w| w.location());
+            let crash_msg = if failure_detail.trim().is_empty() {
+                format!("{} failed to start.", game.name())
+            } else {
+                failure_detail.to_owned()
+            };
+            let run = AfterCrash {
+                game,
+                chapter,
+                crash: crash_msg,
+                known: None,
+            };
+            *self.crash.borrow_mut() = Some(Crash {
+                focus: CrashFocus::new(run.buttons().len()),
+                run,
+                note: String::new(),
+            });
+            self.redraw();
+            return true;
+        }
+        self.run_ended(game)
+    }
+
     /// The after-run step for `game`: the after-crash screen when it crashed. `true` when the
     /// screen is up.
     fn run_ended(&self, game: Game) -> bool {
@@ -869,12 +928,20 @@ impl Ui {
                 }
                 Command::None
             }
-            // The screen stays up until the game has started (`begin`).
-            Pressed::Playing => Command::Start(Start {
-                game: run.game,
-                slot: None,
-                keep: None,
-            }),
+            // Route through `Screen::request_start` so an unresolved conflict asks first (#688);
+            // otherwise the after-crash screen stays up until `begin` succeeds.
+            Pressed::Playing => {
+                let cmd = self.screen.borrow_mut().request_start(Start {
+                    game: run.game,
+                    slot: None,
+                    keep: None,
+                });
+                if cmd == Command::None {
+                    *self.crash.borrow_mut() = None;
+                }
+                self.redraw();
+                cmd
+            }
             Pressed::Home => {
                 *self.crash.borrow_mut() = None;
                 self.redraw();
@@ -1102,7 +1169,10 @@ impl Ui {
             Effect::None => {}
             Effect::Focus(index) => window.set_about_focus(index as i32),
             Effect::FleetFocus(index) => window.set_fleet_focus(index as i32),
-            Effect::CrashFocus(index) => window.set_crash_focus(index as i32),
+            Effect::CrashFocus(index) => {
+                window.set_crash_focus(index as i32);
+                window.invoke_follow_focus();
+            }
             Effect::Press(index) => return Cmd::Screen(self.press(index)),
             Effect::Scroll(steps) => window.invoke_scroll_about(steps),
             Effect::Close => {
@@ -1180,11 +1250,15 @@ struct Place {
 
 fn places(os: Os, vars: &Vars) -> Vec<Place> {
     let dirs = AppDirs::new(vars);
+    let migrate = std::env::var_os("BB_SAVEDATA_DIRS").is_none();
     Game::ALL
         .into_iter()
         .filter_map(|game| {
             let install = dirs.install(game.key());
-            let user_dir = saves::user_dir(os, vars, &install).ok()?;
+            let user_dir = load::user_dir(os, vars, &install).ok()?;
+            if migrate && user_dir.is_dir() {
+                let _ = saves::migrate_windows_slots(&user_dir);
+            }
             Some(Place {
                 game,
                 dump: load::dump_dir(game, |k| std::env::var(k).ok(), Some(&dirs)),
@@ -1195,7 +1269,12 @@ fn places(os: Os, vars: &Vars) -> Vec<Place> {
         .collect()
 }
 
+#[cfg(test)]
 fn load_all(places: &[Place]) -> Vec<GameData> {
+    load_all_from(places, None)
+}
+
+fn load_all_from(places: &[Place], config: Option<&Path>) -> Vec<GameData> {
     if places.is_empty() {
         return Game::ALL
             .into_iter()
@@ -1205,16 +1284,19 @@ fn load_all(places: &[Place]) -> Vec<GameData> {
             })
             .collect();
     }
+    let records = load_fleet_records(config);
+    let os = Os::current();
+    let device_name = pages_io::detected_profile(os).name;
     places
         .iter()
         .map(|p| {
             let mut data = load::game_data(p.game, &p.install, &p.user_dir, p.dump.as_deref());
-            // This device's own record and the fleet's records come with the fleet (1.23,
-            // 4.04); until then no card names a build, so there is nothing to compare.
+            let bundle = load::bundle_of(&p.install);
+            let here = load::local_record(&records, device_name, os, bundle.as_ref());
             data.warning = data
                 .saves
                 .first()
-                .and_then(|s| load::warning_for(None, &[], &s.card));
+                .and_then(|s| load::warning_for(here.as_ref(), &records, &s.card));
             data
         })
         .collect()
@@ -1271,7 +1353,41 @@ fn extract_conflict_event(
     None
 }
 
-/// The status line after a run of the play command.
+/// Detect the final game title played when an in-collection `LoadExec` switched titles mid-run
+/// (`#686`): inspect CLI summary/executable lines in `stdout`/`stderr`, then `<install>/out/guest-argv.txt`.
+fn detected_played_game(
+    started: Game,
+    install: Option<&Path>,
+    stdout: &[u8],
+    stderr: &[u8],
+) -> Game {
+    for stream in [stderr, stdout] {
+        let text = String::from_utf8_lossy(stream);
+        for line in text.lines().rev() {
+            let trimmed = line.trim();
+            for candidate in Game::ALL {
+                if trimmed.starts_with(&format!("{} quit with exit status", candidate.name()))
+                    || trimmed.contains(candidate.executable())
+                {
+                    return candidate;
+                }
+            }
+        }
+    }
+    if let Some(install) = install {
+        if let Ok(argv) = std::fs::read_to_string(install.join("out").join("guest-argv.txt")) {
+            for candidate in Game::ALL {
+                if argv.contains(candidate.executable()) {
+                    return candidate;
+                }
+            }
+        }
+    }
+    started
+}
+
+/// The status line after a run of the play command (`#669`: skip trailing `before play:` /
+/// `after play:` relay progress lines so the actual failure surfaces).
 fn run_status(game: Game, result: &std::io::Result<std::process::Output>) -> String {
     match result {
         Err(err) => format!("Could not start {}: {err}", cli_path().display()),
@@ -1281,7 +1397,10 @@ fn run_status(game: Game, result: &std::io::Result<std::process::Output>) -> Str
             .rev()
             .map(str::trim)
             .find(|l| {
-                !l.is_empty() && uncharted_core::relay::parse_conflict_event_with_phase(l).is_none()
+                !l.is_empty()
+                    && !l.starts_with("before play:")
+                    && !l.starts_with("after play:")
+                    && uncharted_core::relay::parse_conflict_event_with_phase(l).is_none()
             })
             .map(str::to_owned)
             .unwrap_or_else(|| {
@@ -1456,7 +1575,11 @@ fn main() -> Result<(), slint::PlatformError> {
         .map(|path| settings_store::load(path).button_prompts)
         .unwrap_or_default();
     let last = config.as_deref().and_then(load::last_started);
-    let screen = Screen::new(load_all(&places.borrow()), last, &status);
+    let screen = Screen::new(
+        load_all_from(&places.borrow(), config.as_deref()),
+        last,
+        &status,
+    );
     let ui = Rc::new(Ui {
         screen: RefCell::new(screen),
         shown: RefCell::new(Shown::Continue),
@@ -1477,31 +1600,58 @@ fn main() -> Result<(), slint::PlatformError> {
     // A finished game run comes back from its thread through this channel, the hardware probe
     // through the second, the first run's jobs through the third, and Save Relay status /
     // conflict resolution through the fourth and fifth.
-    let (done_tx, done_rx) = mpsc::channel::<(
+    type DoneRun = (
+        Start,
         Game,
+        bool,
         String,
         Option<(Game, String, uncharted_core::savecard::SideBySide)>,
-    )>();
+    );
+    let (done_tx, done_rx) = mpsc::channel::<DoneRun>();
     let (probe_tx, probe_rx) = mpsc::channel::<Result<String, String>>();
     let (event_tx, event_rx) = mpsc::channel::<firstrun::Event>();
     let relay_available = work::desktop_relay().program.is_file();
     let relay_configured = Rc::new(Cell::new(false));
-    let (relay_tx, relay_rx) = mpsc::channel::<(bool, String)>();
+    let (relay_tx, relay_rx) = mpsc::channel::<(
+        bool,
+        String,
+        Vec<(Game, uncharted_core::savecard::SideBySide)>,
+    )>();
     let (sign_out_tx, sign_out_rx) = mpsc::channel::<Result<(), String>>();
     let (keep_tx, keep_rx) =
         mpsc::channel::<(Game, Keep, Result<uncharted_core::launch::Sync, String>)>();
     let refresh_relay = {
         let relay_tx = relay_tx.clone();
+        let places = places.clone();
         move || {
             let relay = work::desktop_relay();
             if relay.program.is_file() {
                 let tx = relay_tx.clone();
+                let targets: Vec<(Game, u8, PathBuf)> = places
+                    .borrow()
+                    .iter()
+                    .filter(|p| p.install.is_dir())
+                    .map(|p| {
+                        let slot = saves::selected(&p.user_dir, p.game);
+                        let dir = saves::relay_saves_dir(&p.user_dir, p.game);
+                        (p.game, slot, dir)
+                    })
+                    .collect();
                 std::thread::spawn(move || {
+                    use uncharted_core::launch::{Relay, Sync};
                     use uncharted_core::relay::RelaySetup;
                     let status = relay.status().map_err(|e| firstrun::message(&e));
                     let configured = status.as_ref().is_ok_and(|s| s.configured);
                     let line = relay_status_line(true, status);
-                    let _ = tx.send((configured, line));
+                    let mut pulled_conflicts = Vec::new();
+                    if configured {
+                        for (game, slot, dir) in targets {
+                            if let Ok(Sync::Conflict(pair)) = relay.pull(game, slot, &dir, None) {
+                                pulled_conflicts.push((game, *pair));
+                            }
+                        }
+                    }
+                    let _ = tx.send((configured, line, pulled_conflicts));
                 });
             }
         }
@@ -1604,7 +1754,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .map(
                         |game| match places.borrow().iter().find(|p| p.game == game) {
                             Some(place) => load::trophies_of(game, &place.install, &place.user_dir),
-                            None => load::trophies_of(game, Path::new(""), Path::new("")),
+                            None => load::empty_trophies(game),
                         },
                     )
                     .collect();
@@ -1651,7 +1801,11 @@ fn main() -> Result<(), slint::PlatformError> {
                         return;
                     }
                 }
-                ui.screen.borrow_mut().set_status(&keep_status(game, keep));
+                let mut screen = ui.screen.borrow_mut();
+                screen.restore_conflict(game, None);
+                screen
+                    .set_status("Save sync is unavailable; choose again when Save Relay is ready.");
+                drop(screen);
                 ui.redraw();
             }
             Cmd::Screen(Command::Start(start)) => {
@@ -1666,9 +1820,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         return;
                     }
                 }
+                if let Some(place) = place {
+                    let _ = std::fs::remove_file(place.install.join("out").join("guest-argv.txt"));
+                }
                 if let Some(config) = &config {
                     let _ = load::remember_started(config, start.game);
                 }
+                let install_dir = place.map(|p| p.install.clone());
                 let args = play::with_run_args(play_args(&start), &run_args);
                 let Some(child) = ui.begin(&start, &cli_path(), &args) else {
                     return;
@@ -1687,6 +1845,16 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                         None => child.wait_with_output(),
                     };
+                    let played_game = match &result {
+                        Ok(out) => detected_played_game(
+                            start.game,
+                            install_dir.as_deref(),
+                            &out.stdout,
+                            &out.stderr,
+                        ),
+                        Err(_) => start.game,
+                    };
+                    let ok = result.as_ref().is_ok_and(|out| out.status.success());
                     let conflict = result
                         .as_ref()
                         .ok()
@@ -1695,9 +1863,9 @@ fn main() -> Result<(), slint::PlatformError> {
                         Some((conflict_game, _, _)) => {
                             format!("Two saves of {} need your choice.", conflict_game.name())
                         }
-                        None => run_status(start.game, &result),
+                        None => run_status(played_game, &result),
                     };
-                    let _ = done.send((start.game, status, conflict));
+                    let _ = done.send((start, played_game, ok, status, conflict));
                 });
             }
             Cmd::Saves(SavesCommand::RelaySignIn) => {
@@ -1739,7 +1907,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     vm.set_status(&status);
                 }
                 // The Continue screen shows the active slot too.
-                ui.screen.borrow_mut().reload(load_all(&places));
+                ui.screen
+                    .borrow_mut()
+                    .reload(load_all_from(&places, config.as_deref()));
                 ui.redraw();
             }
             Cmd::Settings(SettingsCommand::Save(stored)) => {
@@ -1810,7 +1980,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(cx) = &cx {
                     *places.borrow_mut() = self::places(os, &cx.vars);
                 }
-                let games = load_all(&places.borrow());
+                let games = load_all_from(
+                    &places.borrow(),
+                    cx.as_ref().map(|c| c.dirs.config.as_path()),
+                );
                 ui.screen.borrow_mut().reload(games);
                 refresh_relay();
                 ui.redraw();
@@ -1849,37 +2022,58 @@ fn main() -> Result<(), slint::PlatformError> {
         slint::TimerMode::Repeated,
         Duration::from_millis(16),
         move || {
-            if let Ok((game, status, conflict)) = done_rx.try_recv() {
-                let games = load_all(&places.borrow());
+            if let Ok((started, played_game, ok, status, conflict)) = done_rx.try_recv() {
+                let games = load_all_from(&places.borrow(), config.as_deref());
                 let mut screen = ui.screen.borrow_mut();
                 screen.reload(games);
                 screen.finished(&status);
+                let had_conflict = conflict.is_some();
                 if let Some((conflict_game, phase, pair)) = conflict {
+                    let pending = (phase == "pull").then_some(Start {
+                        keep: None,
+                        ..started
+                    });
                     conflict_phases.borrow_mut().insert(conflict_game, phase);
-                    screen.set_conflict(conflict_game, pair);
+                    screen.set_conflict_with_start(conflict_game, pair, pending);
                 }
                 drop(screen);
                 ui.redraw();
-                ui.run_ended(game);
+                ui.finish_run(played_game, ok, had_conflict, &status);
             }
             if let Ok((game, keep, res)) = keep_rx.try_recv() {
+                let settled = matches!(
+                    res,
+                    Ok(uncharted_core::launch::Sync::Done(_)
+                        | uncharted_core::launch::Sync::LocalOnly(_))
+                );
                 let (status, still_conflict) = keep_result_status(game, keep, res);
-                let games = load_all(&places.borrow());
+                let games = load_all_from(&places.borrow(), config.as_deref());
                 let mut screen = ui.screen.borrow_mut();
                 screen.reload(games);
                 screen.set_status(&status);
-                if let Some(pair) = still_conflict {
-                    screen.set_conflict(game, pair);
-                } else {
+                if settled {
+                    screen.conflict_resolved(game);
                     conflict_phases.borrow_mut().remove(&game);
+                } else {
+                    screen.restore_conflict(game, still_conflict);
                 }
                 drop(screen);
                 ui.redraw();
             }
-            if let Ok((configured, line)) = relay_rx.try_recv() {
+            if let Ok((configured, line, pulled_conflicts)) = relay_rx.try_recv() {
                 relay_configured.set(configured);
                 *relay_status.borrow_mut() = line.clone();
-                ui.screen.borrow_mut().set_status(&line);
+                let games = load_all_from(&places.borrow(), config.as_deref());
+                let mut screen = ui.screen.borrow_mut();
+                screen.reload(games);
+                screen.set_status(&line);
+                for (conflict_game, pair) in pulled_conflicts {
+                    conflict_phases
+                        .borrow_mut()
+                        .insert(conflict_game, "pull".into());
+                    screen.set_conflict(conflict_game, pair);
+                }
+                drop(screen);
                 if let Shown::Saves(vm) = &mut *ui.shown.borrow_mut() {
                     vm.set_relay(&line);
                     vm.set_relay_account(relay_available, configured);
@@ -1915,8 +2109,13 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                     tuned
                 });
-                if let Shown::Settings(vm) = &mut *ui.shown.borrow_mut() {
-                    vm.tuned(result);
+                let save_cmd = if let Shown::Settings(vm) = &mut *ui.shown.borrow_mut() {
+                    vm.tuned(result)
+                } else {
+                    SettingsCommand::None
+                };
+                if !matches!(save_cmd, SettingsCommand::None) {
+                    run(Cmd::Settings(save_cmd));
                 }
                 ui.redraw();
             }
@@ -2282,7 +2481,7 @@ mod tests {
         ui.open_first(None, true);
         assert_eq!(window.get_mode(), 1);
         assert_eq!(window.get_page(), 0);
-        assert_eq!(window.get_fr_step(), "Step 1 of 4");
+        assert_eq!(window.get_fr_step(), "Step 1 of 5");
         assert_eq!(window.get_fr_options().row_count(), 3);
         assert_eq!(window.get_fr_focus(), 0);
 
@@ -2347,7 +2546,7 @@ mod tests {
             seen.borrow().last(),
             Some(Job::PairPull { code, .. }) if code == "123459"
         ));
-        assert_eq!(window.get_fr_step(), "Step 3 of 4");
+        assert_eq!(window.get_fr_step(), "Step 3 of 5");
         assert!(window.get_fr_options().row_count() == 0);
 
         // A failed pull returns to the code; B, B, B leaves for the Continue screen.
@@ -3505,6 +3704,88 @@ mod tests {
         assert!(
             !slint_src.contains("focused: i == root.trophy-current"),
             "Trophies game tabs still draw focus accent ring simultaneously with focused control"
+        );
+    }
+
+    #[test]
+    fn failed_start_without_crash_line_shows_failure_page_and_writes_no_ended_ok() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = AppWindow::new().unwrap();
+        let temp = load::tests::Temp::new();
+        let vars = Vars {
+            home: temp.0.join("home"),
+            data: temp.0.join("data"),
+            config: temp.0.join("config"),
+        };
+        let dirs = AppDirs::new(&vars);
+        let logs = dirs.logs();
+        after_crash::mark_started(&logs, Game::U2).unwrap();
+        std::fs::write(
+            logs.join(RUN_LOG),
+            "before play: Save Relay needs setup; using local saves.\n             Uncharted 2 quit with exit status 1\n             after play: Save Relay needs setup; using local saves.\n",
+        )
+        .unwrap();
+
+        let games: Vec<GameData> = Game::ALL.into_iter().map(GameData::empty).collect();
+        let ui = Rc::new(Ui {
+            screen: RefCell::new(Screen::new(games, None, NO_RELAY)),
+            shown: RefCell::new(Shown::Continue),
+            lang: RefCell::new(Lang::new("en".into(), None, None)),
+            prompt_choice: Cell::default(),
+            last_pad: Cell::default(),
+            about: RefCell::default(),
+            fleet: RefCell::default(),
+            crash: RefCell::default(),
+            folders: Some(Folders { vars, dirs }),
+            window: window.as_weak(),
+            pictures: RefCell::default(),
+            now: Box::new(|| 1_794_519_000),
+            offset: Box::new(|_| 0),
+            first: RefCell::new(None),
+        });
+        wire(&window, &ui, Rc::new(|_| {}), Rc::new(|_| {}));
+
+        assert!(ui.finish_run(
+            Game::U2,
+            false,
+            false,
+            "Uncharted 2 quit with exit status 1"
+        ));
+        assert_eq!(window.get_page(), CRASH_PAGE);
+        assert!(window
+            .get_crash_detail()
+            .contains("Uncharted 2 quit with exit status 1"));
+        assert!(
+            !logs.join(logs::PLAYTHROUGH_FILE).exists(),
+            "failed start without Crash: line must not write spurious Ended::Ok"
+        );
+        assert_eq!(after_crash::unfinished(&logs), None);
+    }
+
+    #[test]
+    fn detected_played_game_attributes_loadexec_switches_to_final_title() {
+        let temp = load::tests::Temp::new();
+        let install = temp.0.join("u1");
+        std::fs::create_dir_all(install.join("out")).unwrap();
+
+        assert_eq!(
+            detected_played_game(
+                Game::U1,
+                Some(&install),
+                b"",
+                b"Uncharted 2 quit with exit status 1\n",
+            ),
+            Game::U2
+        );
+
+        std::fs::write(
+            install.join("out").join("guest-argv.txt"),
+            "/app0/big3-ps4_Shipping.elf\nbig3-ps4_Shipping.elf\nispartofuccollection\n",
+        )
+        .unwrap();
+        assert_eq!(
+            detected_played_game(Game::U1, Some(&install), b"", b""),
+            Game::U3
         );
     }
 }

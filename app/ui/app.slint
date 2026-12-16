@@ -135,12 +135,12 @@ component Picture inherits Rectangle {
         source: root.source;
         image-fit: contain;
     }
-    if root.label != "": Text {
+    if !(root.has-source && root.source.width > 0) && root.label != "": Text {
         width: parent.width;
         height: parent.height;
         text: root.label;
         color: Theme.text;
-        font-size: root.has-source ? root.unit * 1.4 : root.unit * 2.2;
+        font-size: root.unit * 2.2;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -218,12 +218,14 @@ component Prompt inherits Rectangle {
 }
 
 component FocusList inherits Flickable {
+    in property <length> fallback-height: 0px;
     public function reveal(top: length, row-height: length) {
+        let view-height = self.height > 0px ? self.height : self.fallback-height;
         if (top < -self.content-y) {
             self.content-y = -top;
-        } else if (top + row-height > -self.content-y + self.height) {
-            self.content-y = clamp(self.height - top - row-height,
-                min(0px, self.height - self.content-height), 0px);
+        } else if (view-height > 0px && top + row-height > -self.content-y + view-height) {
+            self.content-y = clamp(view-height - top - row-height,
+                min(0px, view-height - self.content-height), 0px);
         }
     }
 }
@@ -237,20 +239,21 @@ component Hint inherits Text {
 component LauncherButton inherits Rectangle {
     in property <string> label;
     in property <bool> focused;
+    in property <length> unit: 16px;
     callback activated();
 
-    height: 56px;
-    min-width: 160px;
-    border-radius: 8px;
+    min-height: self.unit * 3.0;
+    min-width: label-text.preferred-width + self.unit * 2.2;
+    border-radius: self.unit * 0.45;
     border-width: focused ? 3px : 1px;
-    border-color: focused ? #f2b134 : #5a6270;
-    background: focused ? #2d3544 : #1f2430;
+    border-color: focused ? Theme.accent : Theme.edge;
+    background: focused ? Theme.button-focused : Theme.button;
     accessible-role: button;
     accessible-label: root.label;
-    Text {
+    label-text := Text {
         text: root.label;
-        color: white;
-        font-size: 18px;
+        color: Theme.text;
+        font-size: root.unit * 1.1;
     }
     TouchArea {
         clicked => { root.activated(); }
@@ -268,42 +271,43 @@ export struct FleetRow {
 component FleetRowView inherits Rectangle {
     in property <FleetRow> device;
     in property <bool> focused;
+    in property <length> unit: 16px;
     callback activated();
 
-    border-radius: 8px;
+    border-radius: self.unit * 0.45;
     border-width: focused ? 3px : 1px;
-    border-color: focused ? #f2b134 : #2d3544;
-    background: focused ? #2d3544 : #1a1f2a;
+    border-color: focused ? Theme.accent : #2d3544;
+    background: focused ? Theme.button-focused : Theme.panel;
     HorizontalLayout {
-        padding: 12px;
-        spacing: 16px;
+        padding: root.unit * 0.75;
+        spacing: root.unit;
         VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 4px;
+            spacing: root.unit * 0.25;
             Text {
                 text: root.device.name;
-                color: white;
-                font-size: 18px;
+                color: Theme.text;
+                font-size: root.unit * 1.1;
             }
             Text {
                 text: root.device.detail;
                 color: #c3cad6;
-                font-size: 14px;
+                font-size: root.unit * 0.9;
             }
         }
         VerticalLayout {
             alignment: center;
-            spacing: 4px;
+            spacing: root.unit * 0.25;
             Text {
                 text: root.device.sync;
                 color: #c3cad6;
-                font-size: 14px;
+                font-size: root.unit * 0.9;
                 horizontal-alignment: right;
             }
             Text {
                 text: root.device.free;
-                color: #8a93a3;
-                font-size: 14px;
+                color: Theme.dim;
+                font-size: root.unit * 0.9;
                 horizontal-alignment: right;
             }
         }
@@ -314,30 +318,34 @@ component FleetRowView inherits Rectangle {
 }
 
 component Heading inherits Text {
-    color: #f2b134;
-    font-size: 20px;
+    in property <length> unit: 16px;
+    color: Theme.accent;
+    font-size: self.unit * 1.25;
     font-weight: 700;
 }
 
 component Body inherits Text {
+    in property <length> unit: 16px;
     color: #c8cdd6;
-    font-size: 14px;
+    font-size: self.unit * 0.9;
     wrap: word-wrap;
 }
 
 component Licences inherits VerticalLayout {
     in property <[LicenceRow]> rows;
-    spacing: 6px;
+    in property <length> unit: 16px;
+    spacing: self.unit * 0.4;
     for row in root.rows: VerticalLayout {
         Text {
             text: row.name + "  ·  " + row.licence;
-            color: white;
-            font-size: 14px;
+            color: Theme.text;
+            font-size: root.unit * 0.9;
             wrap: word-wrap;
         }
         Body {
+            unit: root.unit;
             text: row.role;
-            color: #8a93a3;
+            color: Theme.dim;
         }
     }
 }
@@ -346,24 +354,25 @@ component Licences inherits VerticalLayout {
 component MenuButton inherits Rectangle {
     in property <string> label;
     in property <bool> focused;
+    in property <length> unit: 16px;
     callback activated();
 
-    min-height: 56px;
-    border-radius: 8px;
+    min-height: max(self.unit * 2.8, btn-text.preferred-height + self.unit * 1.0);
+    border-radius: self.unit * 0.45;
     border-width: focused ? 3px : 1px;
-    border-color: focused ? #f2b134 : #5a6270;
-    background: focused ? #2d3544 : #1f2430;
+    border-color: focused ? Theme.accent : Theme.edge;
+    background: focused ? Theme.button-focused : Theme.button;
     accessible-role: button;
     accessible-label: root.label;
-    Text {
+    btn-text := Text {
         text: root.label;
-        color: white;
-        font-size: 18px;
+        color: Theme.text;
+        font-size: root.unit * 1.05;
         wrap: word-wrap;
         horizontal-alignment: center;
         vertical-alignment: center;
-        x: 12px;
-        width: parent.width - 24px;
+        x: root.unit * 0.75;
+        width: parent.width - root.unit * 1.5;
     }
     TouchArea {
         clicked => { root.activated(); }
@@ -382,56 +391,89 @@ component AfterCrashPage inherits Rectangle {
     in property <string> note;
     in property <[string]> buttons;
     in property <int> focused-index;
+    in property <length> unit: 16px;
     callback activate(int);
 
-    border-radius: 12px;
-    background: #1a1f2a;
-    VerticalLayout {
-        padding: 24px;
-        spacing: 12px;
-        alignment: start;
-        Text {
-            text: root.heading;
-            color: #f2b134;
-            font-size: 28px;
-            font-weight: 700;
-            wrap: word-wrap;
+    border-radius: self.unit * 0.75;
+    background: Theme.panel;
+    clip: true;
+
+    public function reset-scroll() {
+        crash-list.content-y = 0px;
+    }
+
+    public function follow-focus() {
+        if (root.focused-index <= 0) {
+            crash-list.content-y = 0px;
+        } else if (root.focused-index < root.buttons.length) {
+            crash-list.reveal(
+                crash-header.preferred-height + root.unit * 1.85 + root.focused-index * (root.unit * 3.45),
+                root.unit * 3.8);
         }
-        Text {
-            text: root.game;
-            color: white;
-            font-size: 22px;
-            wrap: word-wrap;
-        }
-        Text {
-            text: root.chapter;
-            color: #c8cfda;
-            font-size: 18px;
-            wrap: word-wrap;
-        }
-        Text {
-            text: root.summary;
-            color: white;
-            font-size: 18px;
-            wrap: word-wrap;
-        }
-        Text {
-            text: root.detail;
-            color: #8a93a3;
-            font-size: 14px;
-            wrap: word-wrap;
-        }
-        for label[index] in root.buttons: MenuButton {
-            label: label;
-            focused: root.focused-index == index;
-            activated => { root.activate(index); }
-        }
-        Text {
-            text: root.note;
-            visible: root.note != "";
-            color: #c8cfda;
-            font-size: 16px;
-            wrap: word-wrap;
+    }
+
+    changed heading => {
+        root.reset-scroll();
+    }
+
+    crash-list := FocusList {
+        width: parent.width;
+        height: parent.height;
+        fallback-height: root.height;
+        content-height: crash-body.preferred-height;
+
+        crash-body := VerticalLayout {
+            width: crash-list.width;
+            padding: root.unit * 1.2;
+            spacing: root.unit * 0.65;
+            alignment: start;
+            crash-header := VerticalLayout {
+                spacing: root.unit * 0.5;
+                Text {
+                    text: root.heading;
+                    color: Theme.accent;
+                    font-size: root.unit * 1.65;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.game;
+                    color: Theme.text;
+                    font-size: root.unit * 1.3;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.chapter;
+                    color: #c8cfda;
+                    font-size: root.unit * 1.05;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.summary;
+                    color: Theme.text;
+                    font-size: root.unit * 1.05;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.detail;
+                    color: Theme.dim;
+                    font-size: root.unit * 0.9;
+                    wrap: word-wrap;
+                }
+            }
+            for label[index] in root.buttons: MenuButton {
+                label: label;
+                unit: root.unit;
+                focused: root.focused-index == index;
+                activated => { root.activate(index); }
+            }
+            Text {
+                text: root.note;
+                visible: root.note != "";
+                color: #c8cfda;
+                font-size: root.unit;
+                wrap: word-wrap;
+            }
         }
     }
 }
@@ -446,92 +488,102 @@ component AboutPage inherits Rectangle {
     // Which button has focus (`AboutFocus`).
     in property <PromptHints> hints;
     in property <int> focused-index;
+    in property <length> unit: 16px;
     // A click on button <int>: 0 Back.
     callback clicked(int);
 
     // Up and down on the controller: one step is a few lines.
     public function scroll(steps: int) {
-        view.content-y = clamp(view.content-y + steps * 64px, min(0px, view.visible-height - view.content-height), 0px);
+        view.content-y = clamp(view.content-y + steps * root.unit * 4, min(0px, view.visible-height - view.content-height), 0px);
     }
 
     VerticalLayout {
-        spacing: 16px;
+        spacing: root.unit;
 
         view := ScrollView {
             vertical-stretch: 1;
             VerticalLayout {
-                padding: 8px;
-                spacing: 12px;
+                padding: root.unit * 0.5;
+                spacing: root.unit * 0.75;
 
                 Text {
                     text: @tr("About");
-                    color: white;
-                    font-size: 28px;
+                    color: Theme.text;
+                    font-size: root.unit * 1.75;
                     font-weight: 700;
                 }
                 Body {
+                    unit: root.unit;
                     text: root.product + "  ·  " + @tr("Version {}", root.version);
                 }
                 Body {
+                    unit: root.unit;
                     text: @tr("Uncharted Universal is free software under the GNU General Public License, version 2 only.");
                 }
 
-                Heading { text: @tr("Patches"); }
+                Heading { unit: root.unit; text: @tr("Patches"); }
                 if root.patches.length == 0: Body {
+                    unit: root.unit;
                     text: @tr("No patches yet: the patches of a prepared game are listed here.");
                 }
                 for patch in root.patches: VerticalLayout {
                     Text {
                         text: patch.name + (patch.author == "" ? "" : "  ·  " + patch.author);
-                        color: patch.available ? white : #8a93a3;
-                        font-size: 14px;
+                        color: patch.available ? Theme.text : Theme.dim;
+                        font-size: root.unit * 0.9;
                         wrap: word-wrap;
                     }
                     Body {
+                        unit: root.unit;
                         text: patch.status;
-                        color: patch.available ? #9fd49f : #8a93a3;
+                        color: patch.available ? #9fd49f : Theme.dim;
                     }
                 }
 
-                Heading { text: @tr("Licences"); }
-                Licences { rows: root.shipped; }
+                Heading { unit: root.unit; text: @tr("Licences"); }
+                Licences { unit: root.unit; rows: root.shipped; }
                 Body {
+                    unit: root.unit;
                     text: @tr("Each bundled library's licence text is in the licenses folder next to the app.");
                 }
 
-                Heading { text: @tr("Learned from"); }
+                Heading { unit: root.unit; text: @tr("Learned from"); }
                 Body {
+                    unit: root.unit;
                     text: @tr("Studied for how they work; no code was copied from them.");
                 }
-                Licences { rows: root.learned; }
+                Licences { unit: root.unit; rows: root.learned; }
 
-                Heading { text: @tr("Built with Slint"); }
+                Heading { unit: root.unit; text: @tr("Built with Slint"); }
                 // Slint's royalty-free licence asks for this notice on the About screen.
                 Body {
+                    unit: root.unit;
                     text: @tr("This application is built with Slint, used under the Slint Royalty-free Desktop, Mobile, and Web Applications licence (https://slint.dev).");
                 }
                 HorizontalLayout {
                     alignment: start;
                     AboutSlint {
-                        max-width: 320px;
+                        max-width: root.unit * 20;
                     }
                 }
             }
         }
 
         HorizontalLayout {
-            spacing: 16px;
+            spacing: root.unit;
             alignment: space-between;
             LauncherButton {
+                unit: root.unit;
                 label: @tr("Back");
                 focused: root.focused-index == 0;
                 activated => { root.clicked(0); }
             }
             Body {
+                unit: root.unit;
                 vertical-alignment: center;
                 horizontal-alignment: right;
                 text: @tr("Up and down scroll. {} chooses, {} goes back.", root.hints.confirm, root.hints.back);
-                color: #8a93a3;
+                color: Theme.dim;
             }
         }
     }
@@ -672,7 +724,19 @@ export component AppWindow inherits Window {
     in property <int> trophy-focus;
     in property <int> trophy-back-index;
 
-    function follow-focus() {
+    property <int> last-page: -1;
+    property <int> last-trophy-game: -1;
+    public function follow-focus() {
+        if (root.page != root.last-page) {
+            list.content-y = 0px;
+            trophy-list.content-y = 0px;
+            after-crash.reset-scroll();
+            root.last-page = root.page;
+            root.last-trophy-game = root.trophy-current;
+        } else if (root.page == 6 && root.trophy-current != root.last-trophy-game) {
+            trophy-list.content-y = 0px;
+            root.last-trophy-game = root.trophy-current;
+        }
         if (root.page == 1) {
             list.reveal(root.page-row * (root.unit * 3.4) +
                 (root.page-row >= root.save-slots.length ? backups-heading.height + root.unit * 0.4 : 0px),
@@ -682,13 +746,25 @@ export component AppWindow inherits Window {
                 root.page-row == 0 ? settings-cards.y : root.page-row == 1 ? settings-tune.y :
                     settings-tune.y + settings-tune.height + root.unit * (0.4 + (root.page-row - 2) * 2.9),
                 root.page-row == 0 ? settings-cards.height : root.page-row == 1 ? settings-tune.height : root.unit * 2.5);
+        } else if (root.page == 5) {
+            after-crash.follow-focus();
+        } else if (root.page == 6 && root.trophy-focus >= 0 && root.trophy-focus < root.trophy-rows.length) {
+            trophy-list.reveal(root.trophy-focus * (root.unit * 4.7), root.unit * 4.2);
         }
     }
     changed page-row => {
         root.follow-focus();
     }
+    changed trophy-current => {
+        root.follow-focus();
+    }
+    changed trophy-focus => {
+        root.follow-focus();
+    }
+    changed crash-focus => {
+        root.follow-focus();
+    }
     changed page => {
-        list.content-y = 0;
         root.follow-focus();
     }
 
@@ -1780,10 +1856,11 @@ export component AppWindow inherits Window {
 
         // About, from the page row; Slint's royalty-free licence notice is on it.
         about := AboutPage {
-            x: 24px;
-            y: 24px;
-            width: root.width - 48px;
-            height: root.height - 48px;
+            x: root.unit * 1.5;
+            y: root.unit * 1.5;
+            width: root.width - root.unit * 3;
+            height: root.height - root.unit * 3;
+            unit: root.unit;
             visible: root.page == 3;
             version: root.version;
             patches: root.patches;
@@ -1802,26 +1879,27 @@ export component AppWindow inherits Window {
             y: 0;
             width: root.width;
             height: root.height;
-            padding: 24px;
-            spacing: 12px;
+            padding: root.unit * 1.5;
+            spacing: root.unit * 0.75;
 
             Text {
                 text: @tr("Fleet");
-                color: white;
-                font-size: 26px;
+                color: Theme.text;
+                font-size: root.unit * 1.6;
+                font-weight: 700;
             }
 
             if root.fleet-warning != "": Rectangle {
-                border-radius: 8px;
+                border-radius: root.unit * 0.5;
                 background: #4a3410;
                 border-width: 1px;
-                border-color: #f2b134;
+                border-color: Theme.accent;
                 HorizontalLayout {
-                    padding: 12px;
+                    padding: root.unit * 0.75;
                     Text {
                         text: root.fleet-warning;
                         color: #ffe2a8;
-                        font-size: 16px;
+                        font-size: root.unit;
                         wrap: word-wrap;
                     }
                 }
@@ -1833,8 +1911,9 @@ export component AppWindow inherits Window {
                 fleet-items := VerticalLayout {
                     width: fleet-list.width;
                     alignment: start;
-                    spacing: 8px;
+                    spacing: root.unit * 0.5;
                     for row[i] in root.fleet-rows: FleetRowView {
+                        unit: root.unit;
                         device: row;
                         focused: root.fleet-focus == i;
                         changed focused => {
@@ -1844,8 +1923,8 @@ export component AppWindow inherits Window {
                     }
                     if root.fleet-empty != "": Text {
                         text: root.fleet-empty;
-                        color: #8a93a3;
-                        font-size: 16px;
+                        color: Theme.dim;
+                        font-size: root.unit;
                         wrap: word-wrap;
                     }
                 }
@@ -1854,7 +1933,7 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 alignment: start;
                 LauncherButton {
-                    width: 160px;
+                    unit: root.unit;
                     label: root.prompt-hints.back + "  " + @tr("Back");
                     focused: root.fleet-focus == root.fleet-back-index;
                     activated => { root.clicked(8, root.fleet-back-index); }
@@ -1864,11 +1943,12 @@ export component AppWindow inherits Window {
 
         // The after-crash screen (2.07), after a run that crashed; the first run, while open,
         // takes all input, so the screen waits under it.
-        AfterCrashPage {
-            x: 24px;
-            y: 24px;
-            width: root.width - 48px;
-            height: root.height - 48px;
+        after-crash := AfterCrashPage {
+            x: root.unit;
+            y: root.unit;
+            width: root.width - root.unit * 2;
+            height: root.height - root.unit * 2;
+            unit: root.unit;
             visible: root.page == 5 && root.mode == 0;
             heading: root.crash-heading;
             game: root.crash-game;
@@ -1882,116 +1962,144 @@ export component AppWindow inherits Window {
         }
 
         // Trophies (achievements), from the page row.
-        if root.page == 6: VerticalLayout {
+        Rectangle {
+            visible: root.page == 6;
             x: 0;
             y: 0;
             width: root.width;
             height: root.height;
-            padding: 24px;
-            spacing: 12px;
+            background: Theme.page;
+            TouchArea { }
+            VerticalLayout {
+                padding: root.unit;
+                spacing: root.unit * 0.65;
 
-            HorizontalLayout {
-                spacing: 12px;
-                alignment: space-between;
                 Text {
                     text: root.trophy-title != "" ? root.trophy-title : @tr("Trophies");
-                    color: white;
-                    font-size: 26px;
-                    vertical-alignment: center;
+                    color: Theme.text;
+                    font-size: root.unit * 1.6;
+                    font-weight: 700;
                 }
+
+                // The game strip: LB / RB change game, marked with Theme.edge like Continue and Saves.
                 HorizontalLayout {
-                    spacing: 8px;
-                    for name[i] in root.trophy-games: LauncherButton {
-                        label: name;
-                        focused: i == root.trophy-current;
-                        activated => { root.page-clicked(-1, i); }
+                    spacing: root.unit * 0.6;
+                    Hint {
+                        unit: root.unit;
+                        text: root.prompt-hints.prev;
+                        vertical-alignment: center;
                     }
-                }
-            }
-
-            if root.trophy-summary != "": Text {
-                text: root.trophy-summary;
-                color: #f2b134;
-                font-size: 16px;
-            }
-
-            trophy-list := FocusList {
-                vertical-stretch: 1;
-                content-height: trophy-items.preferred-height;
-                trophy-items := VerticalLayout {
-                    width: trophy-list.width;
-                    alignment: start;
-                    spacing: 8px;
-                    for row[i] in root.trophy-rows: Rectangle {
-                        height: 68px;
-                        border-radius: 8px;
-                        background: root.trophy-focus == i ? #2d3544 : #1a1f2a;
-                        border-width: root.trophy-focus == i ? 2px : 1px;
-                        border-color: root.trophy-focus == i ? #f2b134 : #3a4252;
-                        opacity: row.unlocked ? 1.0 : 0.7;
-
+                    for name[i] in root.trophy-games: Rectangle {
+                        horizontal-stretch: 1;
+                        min-height: root.unit * 2;
+                        border-radius: root.unit * 0.3;
+                        background: i == root.trophy-current ? Theme.button-focused : transparent;
+                        border-width: i == root.trophy-current ? 2px : 0px;
+                        border-color: Theme.edge;
+                        accessible-role: button;
+                        accessible-label: name;
+                        Text {
+                            text: name;
+                            color: i == root.trophy-current ? Theme.text : Theme.dim;
+                            font-size: root.unit * 1.1;
+                            font-weight: i == root.trophy-current ? 700 : 400;
+                        }
                         TouchArea {
-                            clicked => { root.page-clicked(i, 0); }
-                        }
-
-                        HorizontalLayout {
-                            padding: 10px;
-                            spacing: 12px;
-                            Rectangle {
-                                width: 48px;
-                                height: 48px;
-                                border-radius: 6px;
-                                background: #12151c;
-                                clip: true;
-                                if row.has-icon: Image {
-                                    width: 48px;
-                                    height: 48px;
-                                    source: row.icon;
-                                    image-fit: contain;
-                                }
-                            }
-                            VerticalLayout {
-                                horizontal-stretch: 1;
-                                alignment: center;
-                                spacing: 2px;
-                                Text {
-                                    text: row.grade != "" ? row.name + "  ·  " + row.grade : row.name;
-                                    color: row.unlocked ? #ffffff : #c5cbd6;
-                                    font-size: 16px;
-                                    font-weight: 600;
-                                    overflow: elide;
-                                }
-                                if row.detail != "": Text {
-                                    text: row.detail;
-                                    color: #8a93a3;
-                                    font-size: 13px;
-                                    overflow: elide;
-                                }
-                            }
-                            Text {
-                                text: row.when;
-                                color: row.unlocked ? #f2b134 : #8a93a3;
-                                font-size: 14px;
-                                vertical-alignment: center;
-                            }
+                            clicked => { root.page-clicked(-1, i); }
                         }
                     }
-                    if root.trophy-empty != "": Text {
-                        text: root.trophy-empty;
-                        color: #8a93a3;
-                        font-size: 16px;
-                        wrap: word-wrap;
+                    Hint {
+                        unit: root.unit;
+                        text: root.prompt-hints.next;
+                        vertical-alignment: center;
                     }
                 }
-            }
 
-            HorizontalLayout {
-                alignment: start;
-                LauncherButton {
-                    width: 160px;
-                    label: root.prompt-hints.back + "  " + @tr("Back");
-                    focused: root.trophy-focus == root.trophy-back-index;
-                    activated => { root.page-clicked(-3, 0); }
+                if root.trophy-summary != "": Text {
+                    text: root.trophy-summary;
+                    color: Theme.accent;
+                    font-size: root.unit;
+                }
+
+                trophy-list := FocusList {
+                    vertical-stretch: 1;
+                    fallback-height: max(root.unit * 5, root.height - root.unit * 14);
+                    content-height: max(trophy-items.preferred-height, root.trophy-rows.length * (root.unit * 4.7));
+                    trophy-items := VerticalLayout {
+                        width: trophy-list.width;
+                        alignment: start;
+                        spacing: root.unit * 0.5;
+                        for row[i] in root.trophy-rows: Rectangle {
+                            height: root.unit * 4.2;
+                            border-radius: root.unit * 0.5;
+                            background: root.trophy-focus == i ? Theme.button-focused : Theme.panel;
+                            border-width: root.trophy-focus == i ? 2px : 1px;
+                            border-color: root.trophy-focus == i ? Theme.accent : Theme.edge;
+                            opacity: row.unlocked ? 1.0 : 0.7;
+
+                            TouchArea {
+                                clicked => { root.page-clicked(i, 0); }
+                            }
+
+                            HorizontalLayout {
+                                padding: root.unit * 0.6;
+                                spacing: root.unit * 0.75;
+                                Rectangle {
+                                    width: root.unit * 3;
+                                    height: root.unit * 3;
+                                    border-radius: root.unit * 0.35;
+                                    background: Theme.page;
+                                    clip: true;
+                                    if row.has-icon: Image {
+                                        width: parent.width;
+                                        height: parent.height;
+                                        source: row.icon;
+                                        image-fit: contain;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: root.unit * 0.15;
+                                    Text {
+                                        text: row.grade != "" ? row.name + "  ·  " + row.grade : row.name;
+                                        color: row.unlocked ? Theme.text : #c5cbd6;
+                                        font-size: root.unit;
+                                        font-weight: 600;
+                                        overflow: elide;
+                                    }
+                                    if row.detail != "": Text {
+                                        text: row.detail;
+                                        color: Theme.dim;
+                                        font-size: root.unit * 0.85;
+                                        overflow: elide;
+                                    }
+                                }
+                                Text {
+                                    text: row.when;
+                                    color: row.unlocked ? Theme.accent : Theme.dim;
+                                    font-size: root.unit * 0.9;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        if root.trophy-empty != "": Text {
+                            text: root.trophy-empty;
+                            color: Theme.dim;
+                            font-size: root.unit;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: start;
+                    LauncherButton {
+                        unit: root.unit;
+                        label: root.prompt-hints.back + "  " + @tr("Back");
+                        focused: root.trophy-focus == root.trophy-back-index;
+                        activated => { root.page-clicked(-3, 0); }
+                    }
                 }
             }
         }
