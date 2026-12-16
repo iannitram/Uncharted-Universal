@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Android `JobService` entry stub intended to resume interrupted game downloads (`#852`).
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
 package org.uncharted.universal;
 
 import android.app.job.JobParameters;

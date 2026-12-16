@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Per-APK game identity (`u1`/`u2`/`u3`), install marker paths, and Save Relay JSON manifest builder.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
 package org.uncharted.universal;
 
 import android.content.Context;

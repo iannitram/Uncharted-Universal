@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Ported to Java from iannitram/save-relay (MIT), bindings/android/src/main/kotlin/org/saverelay/SaveRelay.kt.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
 // Ported to Java from iannitram/save-relay (MIT), bindings/android/src/main/kotlin/org/saverelay/SaveRelay.kt.
 // Linked into libuncharted_android_apk.so via android/apk/native/save_relay_jni.c.
 package org.saverelay;
