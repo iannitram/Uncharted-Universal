@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Uncharted 2, chapter 22 "The Monastery", tower-2 sniper fight fix (#430).
+//! How it fits: Called by crates/runtime/src/pad.rs, crates/runtime/src/pad/hooks.rs; coordinates with super::hooks::GuestRegs.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! Uncharted 2, chapter 22 "The Monastery", tower-2 sniper fight fix (#430).
 //!
 //! Adapted from Mevlock/uncharted_pc-dev (`e8d4a6b`, `fc5be37`, `f0458df`, `76781d2`, GPL-2.0):
@@ -113,6 +117,9 @@ fn sniper_name(sid: u32) -> Option<&'static str> {
 
 /// Returns `Some(distance_inside_m)` when `pos` is on the tunnel side of `entrance-tunnel-door-1`
 /// (or up to 1 m out on the bridge side) within 30 m horizontally and 8 m vertically.
+// Why: In Uncharted 2 Chapter 22 (Monastery), running above 30 FPS advances the tunnel-gate close
+// check before the final bridge sniper finishes spawning, soft-locking progression; holding the
+// gate flag until the wave clears preserves native gameplay pacing (#430).
 pub(crate) fn is_inside_tunnel_plane(pos: [f32; 3]) -> Option<f32> {
     let dx = pos[0] - GATE_POS[0];
     let dz = pos[2] - GATE_POS[2];

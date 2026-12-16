@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: One pad read of `src/runtime_pad.c`: the gamepad in use, the keyboard and mouse, the mirrored-key filter, the...
+//! How it fits: Called by crates/runtime/src/pad.rs, crates/runtime/src/pad/device_tests.rs; coordinates with super, super::ControllerInfo.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! One pad read of `src/runtime_pad.c`: the gamepad in use, the keyboard and mouse, the
 //! mirrored-key filter, the scripted input (`BB_PAD_FILE`, record and replay) and the
 //! `BB_BENCHMARK` path that replaces all of it.
@@ -1143,6 +1147,9 @@ impl Pad {
     }
 
     /// `scePadReadState`: one sample.
+    // Why: Guest games poll pad state from worker threads that do not pump the SDL window loop;
+    // refreshing SDL gamepad state and suppressing Steam desktop mirrored keyboard events here prevents
+    // dropped sticks and double button presses in Game Mode (#119).
     pub fn read_state(&mut self, handle: i32) -> Result<PadData, i32> {
         match self.handle_ok(handle) {
             0 => {

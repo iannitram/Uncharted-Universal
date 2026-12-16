@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The guest callback table of `src/runtime_pad.c` (`runtime_guest_callbacks`): host functions the loader runs at the...
+//! How it fits: Called by crates/runtime/src/loader/hooks.rs, crates/runtime/src/pad.rs; coordinates with super, super::camera.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! The guest callback table of `src/runtime_pad.c` (`runtime_guest_callbacks`): host functions
 //! the loader runs at the start of matching guest functions (`probe.c`), and the byte patches
 //! the same table carries. The guest code is found by `pattern`, not by a fixed address, so
@@ -711,7 +715,8 @@ static GUEST_CALLBACKS: [GuestCallback; 44] = [
         c"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec 88 01 00 00 \
           49 89 d7 48 89 f3 49 89 fe 4c 8b 25 ?? ?? ?? ?? 49 8b 04 24 \
           48 89 45 d0 80 bb f4 01 00 00 00",
-        0x0, 6, u1_cover_camera),
+    
+    0x0, 6, u1_cover_camera),
     // Raw mouse (mouse_raw=1), build 102: U2 aim controller and cover camera update
     hook(c"U2 aim controller (raw mouse)",
         c"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec 18 01 00 00 \

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: What `cpu_patch` and `red_zone` (piece 3.14) share: the guest image as bytes that may be rewritten, the instruction...
+//! How it fits: Called by crates/runtime/src/cpu_patch.rs, crates/runtime/src/cpu_patch/tests.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! What `cpu_patch` and `red_zone` (piece 3.14) share: the guest image as bytes that may be
 //! rewritten, the instruction decoder, a bit set of branch targets and thunk memory within rel32
 //! reach of the image. The C code used Zydis and `mmap`/`VirtualAlloc` for these.

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The bindings of `input.ini` (`BB_INPUT_CONFIG`, written by the launcher): - `key.<action>=<key or mouse...
+//! How it fits: Called by crates/runtime/src/pad.rs, crates/runtime/src/pad/apple.rs; coordinates with super::camera::CameraInput, super::host::Host.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! The bindings of `input.ini` (`BB_INPUT_CONFIG`, written by the launcher):
 //!
 //! - `key.<action>=<key or mouse name>[|<second>]`: SDL key names ("Space", "Left Shift", "W"),
