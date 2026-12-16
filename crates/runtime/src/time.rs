@@ -253,6 +253,15 @@ mod tests {
         assert_eq!(i64::from(now.minutes_west), -utc_offset(now.seconds) / 60);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_utc_offset_handles_epoch_and_pre_epoch_timestamps() {
+        let expected = utc_offset(86_400);
+        for seconds in [-86_400, 0, 1_800] {
+            assert_eq!(utc_offset(seconds), expected, "seconds={seconds}");
+        }
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn guest_gettimeofday_fills_the_guest_layout() {

@@ -10,7 +10,7 @@
 //!
 //! Every function here is an explicit contract; unknown functions still stop. The plain parts
 //! ([`language`], [`utf16_to_utf8`], [`utf8_to_utf16`], [`online_symbol`]) build for every
-//! target; the guest functions (x86-64 only) are found by symbol name through the NID table, as
+//! target; the guest functions (x86-64 only) sit behind them and are found by symbol name through the NID table, as
 //! `RUNTIME_LOOKUP` found them. With `BB_ONLINE=1` (co-op, loader build) network and PSN imports
 //! go to the GPU library's online versions first.
 
@@ -2327,8 +2327,42 @@ mod tests {
             assert_eq!(term(), 0);
         }
 
+        static PLAYGO_PREINIT_DONE: (std::sync::Mutex<bool>, std::sync::Condvar) =
+            (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+        #[test]
+        fn playgo_before_initialize_returns_not_initialized() {
+            struct SignalDone;
+            impl Drop for SignalDone {
+                fn drop(&mut self) {
+                    let (lock, cvar) = &PLAYGO_PREINIT_DONE;
+                    *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    cvar.notify_all();
+                }
+            }
+            let _signal = SignalDone;
+            type Open = extern "sysv64" fn(*mut i32, *const c_void) -> i32;
+            let (mut handle, mut count, mut loci) = (0, 0u32, [0i8; 1]);
+            // SAFETY: `scePlayGoOpen` has signature `Open`.
+            let open: Open = unsafe { function("scePlayGoOpen") };
+            assert_eq!(open(&mut handle, std::ptr::null()) as u32, 0x80B2_0002);
+            assert_eq!(handle, 0);
+            assert_eq!(
+                playgo_chunk_ids(1, std::ptr::null_mut(), 0, &mut count) as u32,
+                0x80B2_0002
+            );
+            assert_eq!(
+                playgo_locus(1, [0u16].as_ptr(), 1, loci.as_mut_ptr()) as u32,
+                0x80B2_0002
+            );
+        }
+
         #[test]
         fn playgo_reports_everything_installed() {
+            let (lock, cvar) = &PLAYGO_PREINIT_DONE;
+            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _ =
+                cvar.wait_timeout_while(guard, std::time::Duration::from_millis(50), |done| !*done);
             type Open = extern "sysv64" fn(*mut i32, *const c_void) -> i32;
             type Speed = extern "sysv64" fn(i32, *mut i32) -> i32;
             type Progress = extern "sysv64" fn(i32, *const u16, u32, *mut [u64; 2]) -> i32;

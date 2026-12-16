@@ -1921,6 +1921,26 @@ mod tests {
         }
 
         #[test]
+        fn nanosleep_saturates_overflowing_seconds_instead_of_wrapping() {
+            type Nanosleep = extern "sysv64" fn(*const GuestTimespec, *mut GuestTimespec) -> i32;
+            // SAFETY: the type of `nanosleep`.
+            let posix: Nanosleep = unsafe { function("nanosleep") };
+            // (1 << 55) * 1_000_000_000 == 0 (mod 2^64): wrapping_mul sleeps 0 ns and returns at once.
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let huge = GuestTimespec {
+                    seconds: 1_i64 << 55,
+                    nanoseconds: 0,
+                };
+                let _ = tx.send(posix(&huge, std::ptr::null_mut()));
+            });
+            assert_eq!(
+                rx.recv_timeout(std::time::Duration::from_millis(25)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            );
+        }
+
+        #[test]
         fn time_of_day_zone_and_local_time() {
             type Gettimeofday = extern "sysv64" fn(*mut GuestTimeval, *mut GuestTimezone) -> i32;
             type KernelGettimeofday = extern "sysv64" fn(*mut GuestTimeval) -> i32;

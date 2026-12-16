@@ -1635,6 +1635,24 @@ mod tests {
     }
 
     #[test]
+    fn movie_frame_buffers_never_wrap_to_zero_on_large_mb() {
+        for raw in ["4096", "8192", "2048", "999999999999"] {
+            let mut image = movie_image();
+            let _ = run(
+                &mut image,
+                &[("BB_GAME_RES", "2560x1440"), ("BB_GAME_MOVIE_MB", raw)],
+            );
+            for at in [0x14, 0x43, 0x4f, 0xa3] {
+                let value = get(&image, at);
+                assert!(
+                    (MOVIE_FRAME..0x8000_0000).contains(&value),
+                    "BB_GAME_MOVIE_MB={raw} wrote {value:#x} at {at:#x}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_site_at_the_very_end_is_not_read_past_the_image() {
         // The slot search looks 66 bytes ahead; the last position checked is 65 bytes from the
         // end, so its final store would be one byte past the image: it never matches.

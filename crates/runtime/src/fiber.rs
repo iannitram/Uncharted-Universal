@@ -912,4 +912,59 @@ mod tests {
         }
         assert_eq!(initial_fiber_fpu(0), (expected_mxcsr, expected_fpucw));
     }
+
+    #[test]
+    fn attach_context_on_running_fiber_leaves_context_and_stack_untouched() {
+        type State = (
+            *mut GuestFiber,
+            AlignedStack,
+            AlignedStack,
+            (i32, i32),
+            (*mut u8, u64),
+        );
+        unsafe extern "sysv64" fn while_running(arg: u64, _: u64) {
+            let s = unsafe { &mut *(arg as *mut State) };
+            let (f, b1, len) = (
+                s.0 as usize,
+                s.1 .0.as_mut_ptr() as usize,
+                s.1 .0.len() as u64,
+            );
+            let r1 = std::thread::spawn(move || unsafe {
+                let (f, b) = (f as *mut GuestFiber, b1 as *mut c_void);
+                fiber_run_with(f, b, len, 0, null_mut())
+            })
+            .join()
+            .unwrap();
+            let r2 =
+                unsafe { fiber_switch_with(s.0, s.2 .0.as_mut_ptr().cast(), len, 0, null_mut()) };
+            s.3 = (r1, r2);
+            s.4 = unsafe { ((*s.0).addr_context, (*s.0).size_context) };
+            unsafe {
+                (*s.0).addr_context = null_mut();
+                (*s.0).size_context = 0;
+                let _ = fiber_return_to_thread(0, null_mut());
+            }
+        }
+        let mut fiber = MaybeUninit::<GuestFiber>::uninit();
+        let f = fiber.as_mut_ptr();
+        let (b1, b2) = (
+            AlignedStack([0xa5; 64 * 1024]),
+            AlignedStack([0x5a; 64 * 1024]),
+        );
+        let mut s: Box<State> = Box::new((f, b1, b2, (0, 0), (null_mut(), 0)));
+        unsafe {
+            let (entry, arg) = (Some(while_running as FiberEntry), (&raw mut *s) as u64);
+            assert_eq!(
+                fiber_initialize(f, c"b".as_ptr(), entry, arg, null_mut(), 0, ptr::null(), 0),
+                0
+            );
+            assert_eq!(fiber_run(f, 0, null_mut()), 0);
+        }
+        assert_eq!(s.3, (FIBER_ERROR_STATE, FIBER_ERROR_STATE));
+        assert_eq!(s.4, (null_mut(), 0));
+        assert_eq!(
+            (&s.1 .0[..8], &s.2 .0[..8]),
+            (&[0xa5; 8][..], &[0x5a; 8][..])
+        );
+    }
 }
