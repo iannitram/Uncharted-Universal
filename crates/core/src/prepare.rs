@@ -649,7 +649,7 @@ fn collection_folder(folder: &Path) -> bool {
         .ok()
         .and_then(|bytes| sfo::parse(&bytes).ok())
         .is_some_and(|values| {
-            sfo::text(&values, sfo::TITLE_ID).is_some_and(games::is_collection_title_id)
+            sfo::text(&values, sfo::TITLE_ID).is_some_and(|id| games::title_region(id).is_ok())
         })
 }
 
@@ -660,7 +660,7 @@ fn uses_own_eboot(folder: &Path, name: &str) -> bool {
 
 /// The executable `prepare` reads in `folder`: the game's own name, else the folder's
 /// `eboot.bin` for a game dumped on its own (the rule [`locate`] applies).
-fn executable_in(folder: &Path, game: Game) -> String {
+pub(crate) fn executable_in(folder: &Path, game: Game) -> String {
     let name = game.executable();
     if uses_own_eboot(folder, name) {
         "eboot.bin".into()
