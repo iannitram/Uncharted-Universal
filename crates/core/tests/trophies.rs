@@ -413,3 +413,28 @@ fn the_three_sets() {
         assert_eq!(set.trophies[0].grade, Grade::Platinum);
     }
 }
+
+#[test]
+fn resolve_lang_and_is_standalone_dump_follow_saved_language_and_trophy00_layout() {
+    let dir = TempDir::new("resolve-lang-own");
+    let settings = dir.0.join("settings.json");
+    uncharted_core::language::write_setting(&settings, "es").unwrap();
+    assert_eq!(trophies::resolve_lang(&settings, |_| None), 3);
+    assert_eq!(
+        trophies::resolve_lang(&settings, |k| (k == "BB_LANGUAGE").then(|| "0".into())),
+        0
+    );
+
+    let standalone_u2 = dir.0.join("u2-standalone");
+    std::fs::create_dir_all(standalone_u2.join("sce_sys/trophy")).unwrap();
+    std::fs::write(standalone_u2.join("eboot.bin"), b"elf").unwrap();
+    std::fs::write(standalone_u2.join("sce_sys/trophy/trophy00.trp"), b"trp").unwrap();
+    assert!(trophies::is_standalone_dump(&standalone_u2, Game::U2));
+
+    let collection = dir.0.join("collection");
+    std::fs::create_dir_all(collection.join("u2data")).unwrap();
+    std::fs::write(collection.join("eboot.bin"), b"elf").unwrap();
+    std::fs::write(collection.join("big2-ps4_Shipping.elf"), b"elf").unwrap();
+    assert!(!trophies::is_standalone_dump(&collection, Game::U1));
+    assert!(!trophies::is_standalone_dump(&collection, Game::U2));
+}

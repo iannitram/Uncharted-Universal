@@ -16,3 +16,5 @@ Local modifications (all marked "uu-local" in the source):
     upstream's values as defaults, so a host can set its own with -D (feasibility gate 2).
   - cpu.c (SENTINEL), record.c (SENTINEL), recomp.c (FRAME_BASE) and jit_arm64.c (the thread sentinel, two
     uses) use those macros instead of the constants, and include bbcpu_config.h.
+  - src/cpu/bbcpu.h narrows default BB_HAVE_BBCPU to defined(__APPLE__) && defined(__aarch64__) (matching
+    crates/recomp/build.rs so x86_64 Apple builds use the inline stubs unless BB_HAVE_BBCPU is set, #1016).

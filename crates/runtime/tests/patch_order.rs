@@ -50,7 +50,7 @@ fn map_rwx_low(len: usize) -> *mut u8 {
         // SAFETY: anonymous private mapping probing unmapped low addresses for synthetic code.
         let p = unsafe {
             libc::mmap(
-                hint as *mut libc_void,
+                hint as *mut libc::c_void,
                 len,
                 libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,

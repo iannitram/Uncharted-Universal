@@ -39,7 +39,7 @@ fi
 export BB_DATA_DIR="${BB_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/uncharted-linux}"
 mkdir -p "$BB_DATA_DIR"
 case ${1-} in
-    check|prepare|play|steam-add|patches|hub|fleet|generate-art|setup|playtest|help|--help|-h)
+    check|prepare|play|steam-add|patches|hub|fleet|generate-art|setup|playtest|update|help|--help|-h)
         exec "$here/uncharted-universal" "$@" ;;
 esac
 exec "$here/uncharted-app" "$@"

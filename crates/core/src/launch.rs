@@ -13,10 +13,10 @@
 //! `docs/code-map.md` calls the second trait `Game`; it is `Runner` here because `games::Game`
 //! is the enum of the three games.
 //!
-//! `ChildRunner::args` passes the prepared boot image, content profile and trophies (the CLI's
-//! `RuntimeRunner` uses it, #666). Not here yet: `run.py`'s render-size image, patch files and
-//! cheats, `BB_RESTART_COMMAND`, and the Windows no-console flag (`std::os` stays out of this
-//! module; the app is a window app).
+//! `ChildRunner::args` and `ChildRunner::args_with_env` pass the prepared boot image (selecting
+//! pre-baked `boot-res-<W>x<H>.bin` when present), content profile, `--patches` (`patches.bin`,
+//! `cheats.bin`, `render-720p.bin`), `--mods` (`overlay.json`), trophies, and `BB_RESTART_EXIT` /
+//! `BB_RESTART_COMMAND` (the CLI's `RuntimeRunner` uses it, #666, #866, #870, #879).
 
 use crate::error::{Error, Result};
 use crate::games::Game;
@@ -35,6 +35,11 @@ use std::process::{Command, Stdio};
 /// `run.py`'s `LOADEXEC_EXIT`: the exit code of a run whose game asked to start another
 /// executable (`runtime_services.c`); `play` then starts that game.
 pub const LOADEXEC_EXIT: i32 = 101;
+
+/// Clean supervisor restart exit code (`BB_RESTART_EXIT=102`): `runtime_restart()` exits with
+/// this code when supervised by the launcher so `play` re-runs the same title with recomputed
+/// arguments and environment before pushing saves once on final game exit (#879).
+pub const RESTART_EXIT: i32 = 102;
 
 /// What one save-relay pull or push did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,6 +166,8 @@ impl Session<'_> {
         for (name, value) in defaults {
             env.entry(name.to_owned()).or_insert(value);
         }
+        env.entry("BB_RESTART_EXIT".to_owned())
+            .or_insert_with(|| RESTART_EXIT.to_string());
         env.insert("BB_LOADEXEC_FILE".to_owned(), text(paths.loadexec_file()));
         env.insert("BB_EXE".to_owned(), game.executable().to_owned());
 
@@ -223,29 +230,53 @@ pub fn parse_loadexec(text: &str) -> Result<LoadExec> {
 // supervising that loop in the host launcher instead of exec-ing in-place lets each title start
 // with a fresh address space, its own per-game BB_* fix defaults, and updated chapter fixes.
 pub fn run_until_quit(runner: &dyn Runner, game: Game, session: &Session) -> Result<i32> {
-    run_collection(game, session, |title, env, guest| {
-        let code = runner.run(title, env, guest)?;
-        Ok((code, code))
-    })
-}
-
-fn run_collection<T>(
-    game: Game,
-    session: &Session,
-    mut run: impl FnMut(Game, &[(String, String)], Option<&Path>) -> Result<(i32, T)>,
-) -> Result<T> {
-    let loadexec = session.paths.loadexec_file();
-    let guest_file = session.paths.guest_argv_file();
-    let mut game = game;
-    let mut guest: Option<PathBuf> = None;
-    let mut switched = false;
-    // `BB_U1_DIRECT=1` (Linux fork experiment): start eboot.bin the way the collection menu
-    // starts a game, to boot Uncharted 1 past the menu.
     let direct = session
         .player_env
         .get("BB_U1_DIRECT")
         .is_some_and(|v| v == "1");
-    let mut first_argv = (game == Game::U1 && direct).then(|| {
+    run_collection_with(
+        game,
+        session.paths,
+        direct,
+        |title| session.env(title),
+        |title, mut env, guest, recompute_env| loop {
+            let code = runner.run(title, &env, guest)?;
+            if code != RESTART_EXIT {
+                return Ok((code, code));
+            }
+            env = recompute_env(title)?;
+        },
+    )
+}
+
+fn apply_switched_menu_flag(env: &mut [(String, String)], switched: bool) {
+    if switched {
+        for (name, value) in env.iter_mut() {
+            if name == "BB_SKIP_COLLECTION_MENU" && value == "1" {
+                *value = "0".to_owned();
+            }
+        }
+    }
+}
+
+fn run_collection_with<T>(
+    game: Game,
+    paths: &Paths,
+    u1_direct: bool,
+    mut build_env: impl FnMut(Game) -> Result<Vec<(String, String)>>,
+    mut run: impl FnMut(
+        Game,
+        Vec<(String, String)>,
+        Option<&Path>,
+        &mut dyn FnMut(Game) -> Result<Vec<(String, String)>>,
+    ) -> Result<(i32, T)>,
+) -> Result<T> {
+    let loadexec = paths.loadexec_file();
+    let guest_file = paths.guest_argv_file();
+    let mut game = game;
+    let mut guest: Option<PathBuf> = None;
+    let mut switched = false;
+    let mut first_argv = (game == Game::U1 && u1_direct).then(|| {
         vec![
             "/app0/eboot.bin".to_owned(),
             "eboot.bin".to_owned(),
@@ -257,16 +288,14 @@ fn run_collection<T>(
             write_guest_argv(&guest_file, &argv)?;
             guest = Some(guest_file.clone());
         }
-        let mut env = session.env(game)?;
-        if switched {
-            for (name, value) in env.iter_mut() {
-                if name == "BB_SKIP_COLLECTION_MENU" && value == "1" {
-                    *value = "0".to_owned();
-                }
-            }
-        }
+        let mut make_for_title = |title: Game| -> Result<Vec<(String, String)>> {
+            let mut env = build_env(title)?;
+            apply_switched_menu_flag(&mut env, switched);
+            Ok(env)
+        };
+        let env = make_for_title(game)?;
         remove_if_present(&loadexec)?;
-        let (code, result) = run(game, &env, guest.as_deref())?;
+        let (code, result) = run(game, env, guest.as_deref(), &mut make_for_title)?;
         if code != LOADEXEC_EXIT || !loadexec.is_file() {
             return Ok(result);
         }
@@ -307,45 +336,86 @@ pub fn play(
     session: &Session,
     choose: &dyn Fn(&str, &SideBySide) -> Result<Keep>,
 ) -> Result<Played> {
-    run_collection(game, session, |title, env, guest| {
-        let user = env
-            .iter()
-            .find(|(key, _)| key == "BB_USER_DIR")
-            .map(|(_, value)| Path::new(value))
-            .unwrap_or(&session.paths.user_dir);
-        // Snapshot the namespace before play: changing the selection while a game runs must
-        // not upload this title's save to a different slot on exit or a conflict retry.
-        let folder = if relay.requires_save_mapping() {
-            saves::mapped_save_dir(title, env)?
-        } else {
-            user.to_path_buf()
-        };
-        // Use the runtime's snapshotted slot folder even if the selection changed since
-        // its environment was built. Custom mappings retain the explicit selection.
-        let slot = (1..=saves::MOST)
-            .find(|&number| saves::slot_dir(user, title, number) == folder)
-            .unwrap_or_else(|| saves::selected(user, title));
-        let pulled = sync(
-            |keep| relay.pull(title, slot, &folder, keep),
-            choose,
-            "pull",
-        )?;
-        let exit_code = runner.run(title, env, guest)?;
-        let pushed = sync(
-            |keep| relay.push(title, slot, &folder, keep),
-            choose,
-            "push",
-        )?;
-        Ok((
-            exit_code,
-            Played {
-                game: title,
-                pulled,
+    let direct = session
+        .player_env
+        .get("BB_U1_DIRECT")
+        .is_some_and(|v| v == "1");
+    play_with_env(
+        relay,
+        runner,
+        game,
+        session.paths,
+        direct,
+        |title| session.env(title),
+        choose,
+    )
+}
+
+/// [`play`] with a dynamic environment builder called on the initial start and on every
+/// in-game `RESTART_EXIT` (`102`) or `LOADEXEC_EXIT` (`101`), so CLI `play` can re-read
+/// `settings.json` and `<save_dir>/where.json` across restarts while pulling once before the
+/// first run and pushing once after final exit.
+pub fn play_with_env(
+    relay: &dyn Relay,
+    runner: &dyn Runner,
+    game: Game,
+    paths: &Paths,
+    u1_direct: bool,
+    build_env: impl FnMut(Game) -> Result<Vec<(String, String)>>,
+    choose: &dyn Fn(&str, &SideBySide) -> Result<Keep>,
+) -> Result<Played> {
+    run_collection_with(
+        game,
+        paths,
+        u1_direct,
+        build_env,
+        |title, mut env, guest, recompute_env| {
+            let user_buf = env
+                .iter()
+                .find(|(key, _)| key == "BB_USER_DIR")
+                .map(|(_, value)| PathBuf::from(value))
+                .unwrap_or_else(|| paths.user_dir.clone());
+            // Snapshot the namespace before play: changing the selection while a game runs must
+            // not upload this title's save to a different slot on exit or a conflict retry.
+            let folder = if relay.requires_save_mapping() {
+                saves::mapped_save_dir(title, &env)?
+            } else {
+                user_buf.clone()
+            };
+            // Use the runtime's snapshotted slot folder even if the selection changed since
+            // its environment was built. Custom mappings retain the explicit selection.
+            let slot = (1..=saves::MOST)
+                .find(|&number| saves::slot_dir(&user_buf, title, number) == folder)
+                .unwrap_or_else(|| saves::selected(&user_buf, title));
+            let pulled = sync(
+                |keep| relay.pull(title, slot, &folder, keep),
+                choose,
+                "pull",
+            )?;
+            let exit_code = loop {
+                let code = runner.run(title, &env, guest)?;
+                if code != RESTART_EXIT {
+                    break code;
+                }
+                remove_if_present(&paths.loadexec_file())?;
+                env = recompute_env(title)?;
+            };
+            let pushed = sync(
+                |keep| relay.push(title, slot, &folder, keep),
+                choose,
+                "push",
+            )?;
+            Ok((
                 exit_code,
-                pushed,
-            },
-        ))
-    })
+                Played {
+                    game: title,
+                    pulled,
+                    exit_code,
+                    pushed,
+                },
+            ))
+        },
+    )
 }
 
 /// One pull or push: once as it is, once more with the player's answer to a conflict.
@@ -401,13 +471,26 @@ impl ChildRunner {
     /// `--content-profile`, `--app0`, `--user`, `--timeout`, `--trophies` when cached, then
     /// `--guest-argv` after a switch, then the player's arguments.
     pub fn args(&self, game: Game, guest_argv: Option<&Path>) -> Result<Vec<OsString>> {
+        self.args_with_env(game, &[], guest_argv)
+    }
+
+    /// Build the runtime argument vector for `game` using launch `env` to select a pre-baked
+    /// `boot-res-<W>x<H>.bin` image when present (#870), wire `--patches` (`patches.bin`,
+    /// `cheats.bin`, `render-720p.bin`), and build/pass `--mods <overlay.json>` (#866).
+    pub fn args_with_env(
+        &self,
+        game: Game,
+        env: &[(String, String)],
+        guest_argv: Option<&Path>,
+    ) -> Result<Vec<OsString>> {
         let app0 = self
             .game_dirs
             .get(&game)
             .ok_or_else(|| Error::Launch(format!("no game folder is set for {}", game.name())))?;
         let out = self.prepared_dir(game);
+        let boot = crate::render_size::select_boot_image(&out, env);
         let mut args: Vec<OsString> = vec![
-            out.join("boot-linked.bin").into(),
+            boot.into(),
             "--content-profile".into(),
             out.join("content.bin").into(),
             "--app0".into(),
@@ -417,6 +500,81 @@ impl ChildRunner {
             "--timeout".into(),
             self.timeout.clone().into(),
         ];
+
+        let lookup = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+        let exe_path = {
+            let candidate = app0.join(game.executable());
+            if candidate.is_file() {
+                candidate
+            } else {
+                app0.join("eboot.bin")
+            }
+        };
+
+        // Up to 4 `--patches` files (`patches.bin`, `cheats.bin`, `render-720p.bin`).
+        let mut patch_files: Vec<PathBuf> = Vec::new();
+        let patches_bin = out.join(crate::prepare::PATCHES_FILE);
+        if patches_bin.is_file() {
+            patch_files.push(patches_bin);
+        }
+        let cheats_bin = out.join(crate::cheats::CHEATS_FILE);
+        if let Some(bb_cheats) = lookup("BB_CHEATS") {
+            let _ = crate::cheats::sync_cheats_bin(&exe_path, &cheats_bin, game, Some(bb_cheats));
+        }
+        if cheats_bin.is_file() {
+            patch_files.push(cheats_bin);
+        }
+        if lookup("BB_RENDER_720P") == Some("1") {
+            let deck_bin = out.join(crate::render_size::DECK_720P_FILE);
+            if !deck_bin.is_file() {
+                if let Ok(elf) = fs::read(&exe_path) {
+                    if let Ok(bytes) = crate::render_size::to_deck_720p_bin(&elf) {
+                        let _ = fs::write(&deck_bin, bytes);
+                    }
+                }
+            }
+            if deck_bin.is_file() {
+                patch_files.push(deck_bin);
+            }
+        }
+        for pf in patch_files.into_iter().take(4) {
+            args.push("--patches".into());
+            args.push(pf.into());
+        }
+
+        // Mod overlay (`--mods <install>/overlay.json`).
+        let mods_enabled = lookup("BB_MODS") != Some("0");
+        let mods_dir = lookup("BB_MODS_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                let in_out = out.join("mods");
+                if in_out.is_dir() {
+                    in_out
+                } else {
+                    self.paths.data_dir.join("mods")
+                }
+            });
+        let overlay_path = out.join("overlay.json");
+        if app0.is_dir() {
+            let config_path = if out.join("mods.json").is_file() {
+                out.join("mods.json")
+            } else {
+                mods_dir.join("mods.json")
+            };
+            if let Ok(cfg) = crate::mods::ModConfig::load(&config_path) {
+                if let Ok(layers) = crate::mods::layers(app0, &mods_dir, &cfg, mods_enabled) {
+                    if !layers.is_empty() || overlay_path.is_file() {
+                        let _ = crate::mods::build_overlay(app0, &overlay_path, &layers);
+                    }
+                }
+            }
+        }
+        if mods_enabled && overlay_path.is_file() {
+            args.push("--mods".into());
+            args.push(overlay_path.into());
+        }
+
         if let Some(dir) = [out.join("trophy"), self.paths.data_dir.join("trophy")]
             .into_iter()
             .find(|dir| dir.join(crate::trophies::CACHE_FILE).is_file())
@@ -431,14 +589,64 @@ impl ChildRunner {
         args.extend(self.extra_args.iter().cloned());
         Ok(args)
     }
+
+    /// Format a standalone `BB_RESTART_COMMAND` string for `program` + `args` on `os`.
+    pub fn format_restart_command(program: &Path, args: &[OsString], os: Os) -> String {
+        let quote = |raw: &str| -> String {
+            if os == Os::Windows {
+                if !raw.is_empty() && !raw.contains([' ', '\t', '"']) {
+                    return raw.to_owned();
+                }
+                let escaped = raw.replace('"', "\\\"");
+                format!("\"{escaped}\"")
+            } else {
+                if !raw.is_empty()
+                    && raw
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_./:=+@".contains(&b))
+                {
+                    return raw.to_owned();
+                }
+                format!("'{}'", raw.replace('\'', "'\\''"))
+            }
+        };
+        std::iter::once(quote(&program.to_string_lossy()))
+            .chain(args.iter().map(|a| quote(&a.to_string_lossy())))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Enrich `env` with `BB_RESTART_EXIT=102`, `BB_RESTART_COMMAND`, and `BB_MOD_OVERLAY`
+    /// (when `--mods <path>` is present in `args`), preserving any explicit caller values.
+    pub fn enrich_env(
+        program: &Path,
+        args: &[OsString],
+        env: &[(String, String)],
+        os: Os,
+    ) -> Vec<(String, String)> {
+        let mut map: BTreeMap<String, String> = env.iter().cloned().collect();
+        map.entry("BB_RESTART_EXIT".to_owned())
+            .or_insert_with(|| RESTART_EXIT.to_string());
+        map.entry("BB_RESTART_COMMAND".to_owned())
+            .or_insert_with(|| Self::format_restart_command(program, args, os));
+        if let Some(overlay) = args
+            .windows(2)
+            .find(|w| w[0] == "--mods")
+            .map(|w| w[1].to_string_lossy().into_owned())
+        {
+            map.entry("BB_MOD_OVERLAY".to_owned()).or_insert(overlay);
+        }
+        map.into_iter().collect()
+    }
 }
 
 impl Runner for ChildRunner {
     fn run(&self, game: Game, env: &[(String, String)], guest_argv: Option<&Path>) -> Result<i32> {
-        let args = self.args(game, guest_argv)?;
+        let args = self.args_with_env(game, env, guest_argv)?;
+        let child_env = Self::enrich_env(&self.program, &args, env, Os::current());
         let status = Command::new(&self.program)
             .args(args)
-            .envs(env.iter().map(|(k, v)| (k, v)))
+            .envs(child_env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .status()
             .map_err(|e| {

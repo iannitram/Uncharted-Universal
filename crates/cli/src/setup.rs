@@ -223,18 +223,20 @@ fn hub(args: &[&str], cx: &Cx, progress: &mut dyn FnMut(&str)) -> Outcome {
         };
     }
     let total = plan.len();
-    let results = setup::prepare_all(
-        &plan,
-        &cx.dirs,
-        &PrepareOptions::default(),
-        |index, game| {
-            progress(&format!(
-                "preparing {} ({} of {total})",
-                game.name(),
-                index + 1
-            ))
-        },
-    );
+    let bundled_root = cx.app_exe.parent().filter(|p| !p.as_os_str().is_empty());
+    let patches = setup::resolve_patch_source(&cx.dirs, cx.env, bundled_root).unwrap_or(None);
+    let options = PrepareOptions {
+        patches,
+        ..PrepareOptions::default()
+    };
+    let results = setup::prepare_all(&plan, &cx.dirs, &options, |index, game| {
+        progress(&format!(
+            "preparing {} ({} of {total})",
+            game.name(),
+            index + 1
+        ))
+    });
+    setup::prepare_trophies_for_results(&plan, &results, &cx.dirs, cx.env);
     let mut failed = false;
     for prepared in &results {
         match &prepared.result {
@@ -297,7 +299,8 @@ fn client(addr: &str, code: &str, cx: &Cx, progress: &mut dyn FnMut(&str)) -> Ou
     }
 }
 
-/// Add the launcher to Steam.\nfn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
+/// Add the launcher to Steam.
+fn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
     let Some(userdata) = setup::userdata(cx.os, &cx.vars) else {
         return fail("Steam is not installed for this user: no Steam userdata folder".into());
     };
@@ -638,5 +641,43 @@ mod tests {
             b"BBPROBE2 u3"
         );
         assert!(setup::has_peers(&client_cx.dirs));
+    }
+
+    #[test]
+    fn hub_compiles_patches_and_prepares_trophy_cache_in_saved_language() {
+        let temp = Temp::new();
+        let dump = crate::fixtures::preparable_dump("hub-patches-trophies", "01.00");
+        crate::fixtures::write_synthetic_trp(dump.path(), "trophy01.trp", "NPWR09798_00");
+
+        let env_fn = |name: &str| -> Option<String> {
+            (name == "BB_TROPHY_KEY").then(|| crate::fixtures::TEST_TROPHY_KEY_HEX.to_owned())
+        };
+        let mut c = cx(&temp.0, &|| false);
+        c.env = &env_fn;
+
+        let patches_dir = c.dirs.data.join("patches");
+        std::fs::create_dir_all(&patches_dir).unwrap();
+        std::fs::write(patches_dir.join("u1.xml"), crate::fixtures::PATCH_XML_U1).unwrap();
+        uncharted_core::language::write_setting(&c.dirs.settings(), "es").unwrap();
+
+        let out = run_quiet(&["hub", dump.path().to_str().unwrap(), "u1"], &c);
+        assert_eq!(
+            out.code, 0,
+            "stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+
+        let install = c.dirs.install("u1");
+        assert!(
+            install.join("patches.bin").is_file(),
+            "setup hub should compile patches.bin when <data>/patches holds patch XMLs"
+        );
+        let cached = uncharted_core::trophies::read_cache(&install.join("trophy")).expect(
+            "setup hub should prepare <install>/trophy/trophies.txt when BB_TROPHY_KEY is set",
+        );
+        assert!(
+            cached.trophies.iter().any(|t| t.name == "Primer Paso"),
+            "setup hub should prepare trophies in saved Spanish ui_language"
+        );
     }
 }

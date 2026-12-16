@@ -806,7 +806,8 @@ pub mod windows {
     }
 }
 
-#[cfg(any(target_os = "linux", test))]\nfn dirent64_tids(buf: &[u8]) -> Vec<i32> {
+#[cfg(any(target_os = "linux", test))]
+fn dirent64_tids(buf: &[u8]) -> Vec<i32> {
     const DIRENT64_NAME_OFFSET: usize = 19;
     let (mut tids, mut at) = (Vec::new(), 0);
     while at + DIRENT64_NAME_OFFSET <= buf.len() {

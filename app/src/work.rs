@@ -88,12 +88,19 @@ pub(crate) fn run_with_relay(
             send(Event::Checked(folder, result));
         }
         Job::Prepare(plan) => {
-            let done = setup::prepare_all(
-                &plan,
-                &cx.dirs,
-                &PrepareOptions::default(),
-                |index, game| send(Event::Preparing { index, game }),
-            );
+            let bundled_root = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf));
+            let patches = setup::resolve_patch_source(&cx.dirs, cx.env, bundled_root.as_deref())
+                .unwrap_or(None);
+            let options = PrepareOptions {
+                patches,
+                ..PrepareOptions::default()
+            };
+            let done = setup::prepare_all(&plan, &cx.dirs, &options, |index, game| {
+                send(Event::Preparing { index, game })
+            });
+            setup::prepare_trophies_for_results(&plan, &done, &cx.dirs, cx.env);
             send(Event::Prepared(done));
         }
         Job::Discover => send(hubs(hub::discover(DISCOVER_MS), cx.os)),
@@ -520,5 +527,242 @@ mod tests {
             rx.try_recv().unwrap(),
             Event::RelayChallenge(Err(msg)) if msg.contains("Google Drive")
         ));
+    }
+
+    #[test]
+    fn prepare_job_wires_data_patches_and_trophies_when_key_set() {
+        use uncharted_core::trophies::{TrophyKey, TRP_MAGIC};
+
+        const KEY_HEX: &str = "6e6f7420746865207265616c206b6579";
+        fn put(data: &mut [u8], at: usize, bytes: &[u8]) {
+            data[at..at + bytes.len()].copy_from_slice(bytes);
+        }
+        fn tiny_elf(
+            ids: &[(u64, u64, u64, &str)],
+            symbols: &[(&str, u8, u8, u16, u64)],
+            procparam: bool,
+        ) -> Vec<u8> {
+            let mut strings = vec![0u8];
+            let mut intern = |s: &str| -> u64 {
+                if s.is_empty() {
+                    return 0;
+                }
+                let at = strings.len() as u64;
+                strings.extend_from_slice(s.as_bytes());
+                strings.push(0);
+                at
+            };
+            let id_names: Vec<u64> = ids.iter().map(|id| intern(id.3)).collect();
+            let sym_names: Vec<u64> = symbols.iter().map(|s| intern(s.0)).collect();
+            while strings.len() % 8 != 0 {
+                strings.push(0);
+            }
+            let mut blob = strings.clone();
+            let symtab = blob.len() as u64;
+            for (&(_, kind, binding, section, value), name) in symbols.iter().zip(&sym_names) {
+                blob.extend_from_slice(&(*name as u32).to_le_bytes());
+                blob.push((binding << 4) | kind);
+                blob.push(0);
+                blob.extend_from_slice(&section.to_le_bytes());
+                blob.extend_from_slice(&value.to_le_bytes());
+                blob.extend_from_slice(&u64::from(section != 0).to_le_bytes());
+            }
+            let rel = blob.len() as u64;
+            let mut dynamic = vec![
+                (12u64, 0u64),
+                (0x6100_0035u64, 0u64),
+                (0x6100_0037, strings.len() as u64),
+                (0x6100_0039, symtab),
+                (0x6100_003f, symbols.len() as u64 * 24),
+                (0x6100_0029, rel),
+                (0x6100_002d, 0),
+                (0x6100_002f, rel),
+                (0x6100_0031, 0),
+            ];
+            for (&(tag, id, ver, _), name) in ids.iter().zip(&id_names) {
+                dynamic.push((tag, (id << 48) | (ver << 32) | name));
+            }
+            dynamic.push((0, 0));
+            let mut code = vec![0u8; 0x40];
+            code[0] = 0xc3;
+            let mut headers = vec![
+                (1u32, 5u32, 0x1000u64, 0u64, 0x40u64, 0x1000u64, 0x1000u64),
+                (7u32, 4u32, 0x1000u64, 0u64, 8u64, 8u64, 8u64),
+                (0x6100_0000, 4, 0x2000, 0, blob.len() as u64, 0, 16),
+                (
+                    2,
+                    4,
+                    0x3000,
+                    0,
+                    dynamic.len() as u64 * 16,
+                    dynamic.len() as u64 * 16,
+                    8,
+                ),
+            ];
+            if procparam {
+                headers.push((0x6100_0001, 4, 0x1100, 0x100, 0, 0x40, 8));
+            }
+            let mut data = vec![0u8; 0x3000 + dynamic.len() * 16];
+            put(&mut data, 0, b"\x7fELF\x02\x01\x01");
+            put(&mut data, 18, &62u16.to_le_bytes());
+            put(&mut data, 32, &64u64.to_le_bytes());
+            put(&mut data, 54, &56u16.to_le_bytes());
+            put(&mut data, 56, &(headers.len() as u16).to_le_bytes());
+            for (i, (k, f, off, va, fsz, msz, al)) in headers.iter().enumerate() {
+                let at = 64 + i * 56;
+                put(&mut data, at, &k.to_le_bytes());
+                put(&mut data, at + 4, &f.to_le_bytes());
+                for (field, val) in [(8, off), (16, va), (32, fsz), (40, msz), (48, al)] {
+                    put(&mut data, at + field, &val.to_le_bytes());
+                }
+            }
+            put(&mut data, 0x1000, &code);
+            put(&mut data, 0x2000, &blob);
+            for (i, (t, v)) in dynamic.iter().enumerate() {
+                put(&mut data, 0x3000 + i * 16, &t.to_le_bytes());
+                put(&mut data, 0x3000 + i * 16 + 8, &v.to_le_bytes());
+            }
+            data
+        }
+        fn sfo(title_id: &str, app_ver: &str) -> Vec<u8> {
+            let pairs = [("TITLE_ID", title_id), ("APP_VER", app_ver)];
+            let (mut keys, mut values, mut entries) = (Vec::new(), Vec::new(), Vec::new());
+            for (k, v) in pairs {
+                let ko = keys.len() as u16;
+                keys.extend_from_slice(k.as_bytes());
+                keys.push(0);
+                let vo = values.len() as u32;
+                values.extend_from_slice(v.as_bytes());
+                values.push(0);
+                let len = (v.len() + 1) as u32;
+                entries.extend_from_slice(&ko.to_le_bytes());
+                entries.extend_from_slice(&0x0204u16.to_le_bytes());
+                entries.extend_from_slice(&len.to_le_bytes());
+                entries.extend_from_slice(&len.to_le_bytes());
+                entries.extend_from_slice(&vo.to_le_bytes());
+            }
+            let kb = 20 + entries.len();
+            let vb = kb + keys.len();
+            let mut out = b"\0PSF".to_vec();
+            out.extend_from_slice(&0x0000_0101u32.to_le_bytes());
+            out.extend_from_slice(&(kb as u32).to_le_bytes());
+            out.extend_from_slice(&(vb as u32).to_le_bytes());
+            out.extend_from_slice(&(pairs.len() as u32).to_le_bytes());
+            out.extend(entries);
+            out.extend(keys);
+            out.extend(values);
+            out
+        }
+
+        let root = Temp::new();
+        let mut cx = context(root.path());
+        fn key_env(k: &str) -> Option<String> {
+            (k == "BB_TROPHY_KEY").then(|| KEY_HEX.to_owned())
+        }
+        cx.env = key_env;
+
+        let dump = root.path().join("dump");
+        std::fs::create_dir_all(dump.join("sce_sys/trophy")).unwrap();
+        std::fs::create_dir_all(dump.join("sce_module")).unwrap();
+        std::fs::create_dir_all(dump.join("u1data")).unwrap();
+        std::fs::write(
+            dump.join("eboot.bin"),
+            tiny_elf(
+                &[
+                    (0x6100_0015, 0, 1, "libc"),
+                    (0x6100_0015, 1, 1, "libSceFios2"),
+                    (0x6100_000f, 0, 1, "libc"),
+                    (0x6100_000f, 1, 1, "libSceFios2"),
+                ],
+                &[("", 3, 0, 0, 0)],
+                true,
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dump.join("sce_module/libc.prx"),
+            tiny_elf(
+                &[(0x6100_0013, 0, 1, "libc"), (0x6100_000d, 0, 1, "libc")],
+                &[("", 3, 0, 1, 0), ("bzQExy189ZI#A#A", 2, 1, 1, 0)],
+                false,
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dump.join("sce_module/libSceFios2.prx"),
+            tiny_elf(
+                &[
+                    (0x6100_0013, 0, 1, "libSceFios2"),
+                    (0x6100_000d, 0, 1, "libSceFios2"),
+                ],
+                &[("", 3, 0, 1, 0)],
+                false,
+            ),
+        )
+        .unwrap();
+        std::fs::write(dump.join("sce_sys/param.sfo"), sfo("CUSA02320", "01.00")).unwrap();
+
+        let key = TrophyKey::from_hex(KEY_HEX).unwrap();
+        let aes = key.title_key("NPWR09798_00").unwrap();
+        let enc = |xml: &str| -> Vec<u8> {
+            let mut body = vec![0u8; 16];
+            body.extend_from_slice(xml.as_bytes());
+            body.resize(body.len().div_ceil(16) * 16, 0);
+            let (mut out, mut prev) = (Vec::new(), [0u8; 16]);
+            for chunk in body.chunks(16) {
+                let mut blk = [0u8; 16];
+                for i in 0..16 {
+                    blk[i] = chunk[i] ^ prev[i];
+                }
+                prev = aes.encrypt_block(&blk);
+                out.extend_from_slice(&prev);
+            }
+            out
+        };
+        let conf = "<trophyconf version=\"1.1\"><npcommid>NPWR09798_00</npcommid><group id=\"001\"/><trophy id=\"000\" hidden=\"no\" ttype=\"P\" pid=\"-1\"/></trophyconf>";
+        let es = "<trophyconf><npcommid>NPWR09798_00</npcommid><title-name>U1</title-name><title-detail>D</title-detail><group id=\"001\"><name>G</name></group><trophy id=\"000\" ttype=\"P\"><name>Platino</name><detail>Todo</detail></trophy></trophyconf>";
+        let entries = [
+            ("TROPCONF.ESFM", 3u32, enc(conf)),
+            ("TROP_03.ESFM", 3u32, enc(es)),
+        ];
+        let (mut table, mut body) = (Vec::new(), Vec::new());
+        let off0 = 0x60 + 64 * entries.len() as u64;
+        for (name, flag, blob) in &entries {
+            let mut row = name.as_bytes().to_vec();
+            row.resize(32, 0);
+            row.extend_from_slice(&(off0 + body.len() as u64).to_be_bytes());
+            row.extend_from_slice(&(blob.len() as u64).to_be_bytes());
+            row.extend_from_slice(&flag.to_be_bytes());
+            row.resize(64, 0);
+            table.extend(row);
+            body.extend_from_slice(blob);
+        }
+        let mut trp = Vec::new();
+        trp.extend_from_slice(&TRP_MAGIC.to_be_bytes());
+        trp.extend_from_slice(&3u32.to_be_bytes());
+        trp.extend_from_slice(&((0x60 + table.len() + body.len()) as u64).to_be_bytes());
+        trp.extend_from_slice(&(entries.len() as u32).to_be_bytes());
+        trp.extend_from_slice(&64u32.to_be_bytes());
+        trp.extend_from_slice(&0u32.to_be_bytes());
+        trp.resize(0x60, 0);
+        trp.extend(table);
+        trp.extend(body);
+        std::fs::write(dump.join("sce_sys/trophy/trophy01.trp"), trp).unwrap();
+
+        let patches_dir = cx.dirs.data.join("patches");
+        std::fs::create_dir_all(&patches_dir).unwrap();
+        std::fs::write(
+            patches_dir.join("u1.xml"),
+            r#"<?xml version="1.0"?><Patches><TitleID><ID>CUSA02320</ID></TitleID><Metadata Name="Nop" Author="t" AppVer="01.00" AppElf="eboot.bin" isEnabled="true"><PatchList><Line Type="bytes" Address="0x00400010" Value="90 90"/></PatchList></Metadata></Patches>"#,
+        )
+        .unwrap();
+        uncharted_core::language::write_setting(&cx.dirs.settings(), "es").unwrap();
+
+        let got = events(Job::Prepare(vec![(Game::U1, dump)]), &cx);
+        assert!(matches!(got.last(), Some(Event::Prepared(done)) if done[0].result.is_ok()));
+        let install = cx.dirs.install("u1");
+        assert!(install.join("patches.bin").is_file());
+        let cached = uncharted_core::trophies::read_cache(&install.join("trophy")).unwrap();
+        assert_eq!(cached.trophies[0].name, "Platino");
     }
 }

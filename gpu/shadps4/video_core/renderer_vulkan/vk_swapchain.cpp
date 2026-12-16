@@ -97,6 +97,17 @@ void Swapchain::Create(u32 width_, u32 height_) {
 }
 
 void Swapchain::Recreate(u32 width_, u32 height_) {
+    if (width_ == 0 || height_ == 0) {
+        needs_recreation = true;
+        return;
+    }
+    const auto [capabilities_result, capabilities] =
+        instance.GetPhysicalDevice().getSurfaceCapabilitiesKHR(surface);
+    if (capabilities_result == vk::Result::eSuccess &&
+        (capabilities.currentExtent.width == 0 || capabilities.currentExtent.height == 0)) {
+        needs_recreation = true;
+        return;
+    }
     LOG_DEBUG(Render_Vulkan, "Recreate the swapchain: width={} height={} HDR={}", width_, height_,
               needs_hdr);
     Create(width_, height_);

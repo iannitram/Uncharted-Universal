@@ -480,8 +480,8 @@ fn make_dump_at(dump: &Path, exe: &str, title_id: &str, app_ver: &str) {
             ("USER_DEFINED_PARAM_2", Value::Int(7)),
         ]),
     );
-    write(&dump.join("dvdroot_ps4/u1data/a.psarc"), b"resource");
-    write(&dump.join("dvdroot_ps4/u1data/sub/b.psarc"), b"more");
+    write(&dump.join("u1data/a.psarc"), b"resource");
+    write(&dump.join("u1data/sub/b.psarc"), b"more");
 }
 
 fn with_patches(dir: PathBuf) -> PrepareOptions {
@@ -850,8 +850,10 @@ fn a_game_with_its_own_executable_skips_the_libc_only_image() {
 fn a_game_dumped_on_its_own_uses_its_eboot() {
     let temp = Temp::new("u2-eboot");
     let (dump, install) = (temp.dump(), temp.install());
-    // Uncharted 2 dumped on its own: its executable is the folder's eboot.bin.
+    // Uncharted 2 dumped on its own: its executable is the folder's eboot.bin (u2data, no u1data).
     make_dump(&dump, "eboot.bin", "CUSA07737");
+    fs::remove_dir_all(dump.join("u1data")).unwrap();
+    write(&dump.join("u2data/a.psarc"), b"resource");
     let manifest =
         prepare_with(&dump, &install, Game::U2, &PrepareOptions::default(), &OPEN).unwrap();
     assert!(manifest.files.contains(&link::LIBC_IMAGE.to_owned()));
