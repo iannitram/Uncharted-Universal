@@ -18,7 +18,7 @@
 //! uncharted-universal fleet        [<records file>] [--device <name>]
 //! uncharted-universal fleet        record --device <name> --build <id> [--os <os>] [--patch-level <n>] [--sync-unix <n>] [--free-bytes <n>] [--file <path>]
 //! uncharted-universal generate-art [<output folder>]
-//! uncharted-universal setup        [status|hub|client|steam]
+//! uncharted-universal setup        [status|hub|client|steam|relay]
 //! ```
 //!
 //! Every command is a thin layer over `uncharted_core`; a core function that is still a stub
@@ -89,8 +89,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "setup",
-        "[status|hub [<dump>] [u1|u2|u3]|client <address:port> <code>|steam [--close-steam]]",
-        "first run: prepare from the dump, or pull from the hub; add to Steam",
+        "[status|hub [<dump>] [u1|u2|u3]|client <address:port> <code>|steam [--close-steam]|relay ...]",
+        "first run: prepare from the dump, or pull from the hub; add to Steam or Save Relay",
     ),
     (
         "playtest",
@@ -266,7 +266,11 @@ fn run(args: &[String], ctx: &Ctx) -> Outcome {
             code: USAGE,
         };
     }
-    if rest.iter().any(|a| a == "-h" || a == "--help") && !rest.iter().any(|a| a == "--") {
+    if rest
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "-h" || a == "--help")
+    {
         return Outcome {
             stdout: command_usage(command),
             ..Outcome::default()
@@ -288,6 +292,18 @@ fn run(args: &[String], ctx: &Ctx) -> Outcome {
     }
 }
 
+fn args_from_os<I: IntoIterator<Item = std::ffi::OsString>>(
+    iter: I,
+) -> Result<Vec<String>, String> {
+    iter.into_iter()
+        .enumerate()
+        .map(|(index, raw)| {
+            raw.into_string()
+                .map_err(|bad| format!("argument {} ({bad:?}) is not valid UTF-8", index + 1))
+        })
+        .collect()
+}
+
 fn main() -> ExitCode {
     // First, before any thread: the host's library injection (Steam's LD_PRELOAD overlay) out
     // of this process, so the runtime and anything else it starts never load it (Linux; this
@@ -301,7 +317,13 @@ fn main() -> ExitCode {
             default_hook(info);
         }
     }));
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match args_from_os(std::env::args_os().skip(1)) {
+        Ok(args) => args,
+        Err(problem) => {
+            eprintln!("uncharted-universal: {problem}\n\n{}", usage());
+            return ExitCode::from(USAGE);
+        }
+    };
     let outcome = run(&args, &Ctx::from_system());
     print!("{}", outcome.stdout);
     eprint!("{}", outcome.stderr);
@@ -383,5 +405,20 @@ pub(crate) mod tests {
         );
         let other: Box<dyn std::any::Any + Send> = Box::new("index out of bounds");
         assert_eq!(not_built_panic(other.as_ref()), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn args_from_os_rejects_invalid_utf8_without_panicking() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        assert_eq!(
+            args_from_os([OsString::from("check"), OsString::from("/tmp/dump")]).unwrap(),
+            ["check", "/tmp/dump"]
+        );
+        let err =
+            args_from_os([OsString::from("check"), OsString::from_vec(vec![0xff])]).unwrap_err();
+        assert!(err.contains("not valid UTF-8"), "{err}");
     }
 }

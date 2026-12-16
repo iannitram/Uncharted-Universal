@@ -18,7 +18,6 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 use uncharted_core::games::Game;
-use uncharted_core::hub::{SystemClock, TcpTransport};
 use uncharted_core::platform::{AppDirs, Os, Vars};
 use uncharted_core::prepare::PrepareOptions;
 use uncharted_core::setup::{self, client};
@@ -31,8 +30,6 @@ pub const USAGE: &str = "usage: uncharted-universal setup [status]
        uncharted-universal setup relay [status|nextcloud <url> <user> <password>|oauth <gdrive|dropbox>|sign-out]
 ";
 
-/// How long a connection to a hub may take to open.
-const CONNECT: Duration = Duration::from_secs(10);
 /// How long Steam gets to quit.
 const STEAM_QUIT: Duration = Duration::from_secs(60);
 
@@ -47,32 +44,44 @@ pub struct Cx<'a> {
     pub app_exe: PathBuf,
 }
 
-/// `uncharted-app` beside this program.
-pub fn app_exe() -> PathBuf {
-    let file = format!("uncharted-app{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(&file)))
+/// `uncharted-app` beside `exe`.
+fn app_exe(exe: &std::path::Path, os: Os) -> PathBuf {
+    let suffix = if os == Os::Windows { ".exe" } else { "" };
+    let file = format!("uncharted-app{suffix}");
+    exe.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(&file))
         .unwrap_or_else(|| PathBuf::from(file))
 }
 
-/// Run `setup` on this device.
-pub fn main(args: &[String]) -> Outcome {
-    let os = Os::current();
-    let env = |k: &str| std::env::var(k).ok();
-    let vars = match Vars::from_lookup(os, env) {
+/// Run `setup` using `ctx`, capturing progress lines into `Outcome::stderr` instead of reading
+/// real host environment/Steam state or writing directly to process stderr.
+pub fn run_with_ctx(args: &[String], ctx: &crate::Ctx) -> Outcome {
+    let env = |k: &str| ctx.var(k);
+    let vars = match Vars::from_lookup(ctx.os, env) {
         Ok(vars) => vars,
         Err(err) => return fail(format!("cannot find this device's folders: {err}")),
     };
     let cx = Cx {
-        os,
+        os: ctx.os,
         dirs: AppDirs::new(&vars),
         vars,
         env: &env,
-        steam_running: &setup::steam_running,
-        app_exe: app_exe(),
+        steam_running: &*ctx.steam_running,
+        app_exe: app_exe(&ctx.exe, ctx.os),
     };
-    run(args, &cx, &mut |line| eprintln!("{line}"))
+    let mut notes = Vec::new();
+    let mut out = run(args, &cx, &mut |line| notes.push(line.to_owned()));
+    if !notes.is_empty() {
+        let mut prefix = String::new();
+        for note in notes {
+            prefix.push_str(&note);
+            prefix.push('\n');
+        }
+        prefix.push_str(&out.stderr);
+        out.stderr = prefix;
+    }
+    out
 }
 
 fn fail(message: String) -> Outcome {
@@ -102,6 +111,9 @@ fn done(stdout: String) -> Outcome {
 /// Run `setup` with `args` (after `setup`); `progress` gets a line as each long step starts.
 pub fn run(args: &[String], cx: &Cx, progress: &mut dyn FnMut(&str)) -> Outcome {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if args.contains(&"--") {
+        return usage("unexpected argument '--'");
+    }
     match args.as_slice() {
         [] | ["status"] => done(status(cx)),
         ["-h" | "--help" | "help"] => done(USAGE.to_owned()),
@@ -258,9 +270,13 @@ fn client(addr: &str, code: &str, cx: &Cx, progress: &mut dyn FnMut(&str)) -> Ou
         Err(err) => return fail(message(&err)),
     };
     progress(&format!("pairing with {} and pulling the games", hub.label));
-    let pulled = TcpTransport::connect(hub.addr, CONNECT).and_then(|mut t| {
-        client::pair_and_pull(&mut t, &hub.name, code, &cx.dirs, cx.os, &SystemClock)
-    });
+    let pulled = client::pair_and_pull_service(
+        hub.addr,
+        code,
+        &uncharted_core::setup::device_name(cx.env),
+        &cx.dirs,
+        cx.os,
+    );
     match pulled {
         Ok(pulled) => {
             let mut out = String::new();
@@ -277,8 +293,7 @@ fn client(addr: &str, code: &str, cx: &Cx, progress: &mut dyn FnMut(&str)) -> Ou
     }
 }
 
-/// Add the launcher to Steam.
-fn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
+/// Add the launcher to Steam.\nfn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
     let Some(userdata) = setup::userdata(cx.os, &cx.vars) else {
         return fail("Steam is not installed for this user: no Steam userdata folder".into());
     };
@@ -522,9 +537,9 @@ mod tests {
         assert_eq!(
             out.stderr,
             "uncharted-universal setup: add the hub's port after its address, as \
-             192.168.1.20:47120\n"
+             192.168.1.20:47210\n"
         );
-        let out = run_quiet(&["client", "192.168.1.20:47120"], &cx);
+        let out = run_quiet(&["client", "192.168.1.20:47210"], &cx);
         assert_eq!(out.code, 2);
         assert!(out.stderr.contains("usage:"));
     }

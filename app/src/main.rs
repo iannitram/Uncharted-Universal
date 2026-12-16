@@ -2299,12 +2299,12 @@ mod tests {
         assert_eq!(seen.borrow().last(), Some(&Job::EditField));
 
         // The address typed, then the code from the keyboard's digits.
-        window.invoke_field_accepted("192.168.1.20:47120".into());
-        assert_eq!(window.get_fr_title(), "Pair with 192.168.1.20:47120");
+        window.invoke_field_accepted("192.168.1.20:47210".into());
+        assert_eq!(window.get_fr_title(), "Pair with 192.168.1.20:47210");
         assert_eq!(window.get_fr_code().row_count(), 6);
         window.invoke_input(7); // Back from pairing to the address field.
         jobs(ui.first_do(|f| f.event(firstrun::Event::Hubs(Ok(Vec::new())))));
-        assert_eq!(window.get_fr_field_text(), "192.168.1.20:47120");
+        assert_eq!(window.get_fr_field_text(), "192.168.1.20:47210");
         ui.pad_input(
             PadInput {
                 input: Input::Activate,
@@ -2313,13 +2313,13 @@ mod tests {
             &|_| {},
             &|_| {},
         );
-        assert_eq!(window.get_fr_editor_text(), "192.168.1.20:47120");
+        assert_eq!(window.get_fr_editor_text(), "192.168.1.20:47210");
         window.invoke_editor_clicked(4, 0); // erase final character
         window.invoke_editor_clicked(0, 8); // append 9
         window.invoke_editor_clicked(4, 1); // commit through production callback
         window.invoke_input(7);
         jobs(ui.first_do(|f| f.event(firstrun::Event::Hubs(Ok(Vec::new())))));
-        assert_eq!(window.get_fr_field_text(), "192.168.1.20:47129");
+        assert_eq!(window.get_fr_field_text(), "192.168.1.20:47219");
         // Cancel must not replace the committed value with the edited buffer.
         ui.pad_input(
             PadInput {
@@ -2331,8 +2331,8 @@ mod tests {
         );
         window.invoke_editor_clicked(0, 0);
         window.invoke_input(7);
-        assert_eq!(window.get_fr_field_text(), "192.168.1.20:47129");
-        window.invoke_field_accepted("192.168.1.20:47120".into());
+        assert_eq!(window.get_fr_field_text(), "192.168.1.20:47219");
+        window.invoke_field_accepted("192.168.1.20:47210".into());
         for code in [21, 22, 23, 24, 25, 26] {
             window.invoke_input(code);
         }

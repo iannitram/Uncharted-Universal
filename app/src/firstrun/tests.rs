@@ -46,7 +46,7 @@ fn failed(game: Game, why: &str) -> Prepared {
 }
 
 fn hub() -> HubChoice {
-    let addr: SocketAddr = "192.168.1.20:47120".parse().unwrap();
+    let addr: SocketAddr = "192.168.1.20:47210".parse().unwrap();
     HubChoice {
         label: format!("desktop at {addr}"),
         name: "desktop".into(),
@@ -270,19 +270,19 @@ fn client_path_pairs_pulls_and_goes_to_steam() {
     let view = page.view();
     assert_eq!(view.options, [TYPE_HUB]);
     assert!(view.lines[0].starts_with("Could not look for hubs: Hub::discover"));
-    assert!(view.field.contains("192.168.1.20:47120"));
+    assert!(view.field.contains("192.168.1.20:47210"));
 
     // A typed address without a port, then one outside the home network, then a good one.
     assert_eq!(page.field("192.168.1.20"), Job::None);
     assert_eq!(
         page.view().error,
-        "Add the hub's port after its address, as 192.168.1.20:47120."
+        "Add the hub's port after its address, as 192.168.1.20:47210."
     );
-    page.field("8.8.8.8:47120");
+    page.field("8.8.8.8:47210");
     assert!(page.view().error.contains("not on the home network"));
-    page.field("192.168.1.20:47120");
+    page.field("192.168.1.20:47210");
     let view = page.view();
-    assert_eq!(view.title, "Pair with 192.168.1.20:47120");
+    assert_eq!(view.title, "Pair with 192.168.1.20:47210");
     assert_eq!(view.code, ["", "", "", "", "", ""]);
     assert!(view.error.is_empty());
 
@@ -298,8 +298,8 @@ fn client_path_pairs_pulls_and_goes_to_steam() {
     assert_eq!(page.view().code, ["0", "4", "8", "1", "5", "2"]);
     page.handle(Key::Backspace);
     page.handle(Key::Digit(7));
-    let mut typed = hub_from_text("192.168.1.20:47120");
-    typed.label = "192.168.1.20:47120".into();
+    let mut typed = hub_from_text("192.168.1.20:47210");
+    typed.label = "192.168.1.20:47210".into();
     assert_eq!(
         page.handle(A),
         Job::PairPull {
@@ -349,10 +349,10 @@ fn a_found_hub_goes_straight_to_the_code() {
     page.event(Event::Hubs(Ok(vec![hub()])));
     assert_eq!(
         page.view().options,
-        ["desktop at 192.168.1.20:47120", TYPE_HUB]
+        ["desktop at 192.168.1.20:47210", TYPE_HUB]
     );
     page.handle(A);
-    assert_eq!(page.view().title, "Pair with desktop at 192.168.1.20:47120");
+    assert_eq!(page.view().title, "Pair with desktop at 192.168.1.20:47210");
     // B from the code looks for hubs again.
     assert_eq!(page.handle(B), Job::Discover);
     page.event(Event::Hubs(Ok(Vec::new())));
@@ -528,7 +528,7 @@ fn a_pad_enters_a_manual_hub_address_and_pairing_code() {
     assert!(page.view().editor.is_none());
     assert_eq!(page.handle_pad(Input::Activate, ""), Job::None);
 
-    let address = "192.168.1.20:47120";
+    let address = "192.168.1.20:47210";
     for key in address.bytes() {
         match key {
             b'.' => editor_press(&mut page, 3, 7),
@@ -599,7 +599,7 @@ fn cancelling_a_rejected_controller_submission_keeps_the_committed_hub() {
     page.handle(DOWN);
     page.handle(A);
     page.event(Event::Hubs(Ok(Vec::new())));
-    page.field("192.168.1.20:47120");
+    page.field("192.168.1.20:47210");
     page.handle(B);
     page.event(Event::Hubs(Ok(Vec::new())));
     page.handle_pad(Input::Activate, "");
@@ -608,9 +608,9 @@ fn cancelling_a_rejected_controller_submission_keeps_the_committed_hub() {
     editor_press(&mut page, footer, 1);
     assert!(!page.view().error.is_empty());
     page.handle_pad(Input::Back, "");
-    assert_eq!(page.view().field_text, "192.168.1.20:47120");
+    assert_eq!(page.view().field_text, "192.168.1.20:47210");
     page.handle_pad(Input::Activate, "");
-    assert_eq!(page.view().editor.unwrap().text, "192.168.1.20:47120");
+    assert_eq!(page.view().editor.unwrap().text, "192.168.1.20:47210");
 }
 
 #[test]
@@ -630,7 +630,7 @@ fn save_sync_setup_walks_all_services_by_controller_and_never_leaks_credentials(
     page.handle(B); // Welcome
     page.handle(DOWN);
     page.handle(A); // Client
-    page.field("192.168.1.20:47120");
+    page.field("192.168.1.20:47210");
     let digits = ['1', '2', '3', '4', '5', '9'];
     for d in digits {
         page.handle(Key::Digit(d as u8 - b'0'));

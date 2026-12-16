@@ -356,7 +356,7 @@ pub fn bytes_text(bytes: u64) -> String {
 #[cfg(feature = "hub")]
 pub mod client {
     use super::{install_all_pulled, peers_file, AppDirs, Error, Game, Result};
-    use crate::hub::{self, Clock, PairingLimiter, Peer, Transport};
+    use crate::hub::{self, Clock, PairingLimiter, Transport};
     use crate::platform::Os;
     use std::net::SocketAddr;
     use std::path::{Path, PathBuf};
@@ -364,7 +364,7 @@ pub mod client {
     /// A hub as the first-run page lists it.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct HubChoice {
-        /// "desktop at 192.168.1.20:47120".
+        /// "desktop at 192.168.1.20:47210".
         pub label: String,
         /// The name the peer record keeps (`recipe::Hub::key()`, or the address typed).
         pub name: String,
@@ -387,16 +387,22 @@ pub mod client {
             .collect()
     }
 
-    /// A hub address typed by the player: an IP address with its port (`192.168.1.20:47120`,
-    /// `[fe80::1]:47120`). One without a port, one that does not parse, or one outside the
+    /// A hub address typed by the player: an IP address with its port (`192.168.1.20:47210`,
+    /// `[fe80::1]:47210`). One without a port, one that does not parse, or one outside the
     /// home network (`hub::is_home_network`) is `Error::Hub` with a sentence saying so.
     pub fn hub_address(text: &str) -> Result<HubChoice> {
         let text = text.trim();
         let addr: SocketAddr = text.parse().map_err(|_| {
             Error::Hub(if text.parse::<std::net::IpAddr>().is_ok() {
-                "add the hub's port after its address, as 192.168.1.20:47120".into()
+                format!(
+                    "add the hub's port after its address, as 192.168.1.20:{}",
+                    hub::PORT
+                )
             } else {
-                "type the hub's address and port, as 192.168.1.20:47120".into()
+                format!(
+                    "type the hub's address and port, as 192.168.1.20:{}",
+                    hub::PORT
+                )
             })
         })?;
         if !hub::is_home_network(addr.ip()) {
@@ -443,7 +449,7 @@ pub mod client {
         let code = super::pairing_code(code)?;
         let mut limiter = PairingLimiter::default();
         let peer = hub::pair_limited(t, &code, hub_name, &mut limiter, clock)?;
-        let peer_note = save_peer(&peers_file(dirs), &peer)
+        let peer_note = hub::remember_peer(&peers_file(dirs), &peer)
             .err()
             .map(|e| e.to_string());
         let staged = staging(dirs);
@@ -485,17 +491,6 @@ pub mod client {
             bytes,
             peer_note,
         })
-    }
-
-    /// Add `peer` to the peers file, replacing a record of the same device.
-    fn save_peer(path: &Path, peer: &Peer) -> Result<()> {
-        let mut peers = hub::read_peers(path)?;
-        peers.retain(|p| p.device != peer.device);
-        peers.push(peer.clone());
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        hub::write_peers(path, &peers)
     }
 }
 

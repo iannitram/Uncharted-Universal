@@ -118,6 +118,8 @@ fn every_command_runs_with_its_documented_exit_status() {
         "hub",
         "fleet",
         "generate-art",
+        "setup",
+        "playtest",
     ] {
         assert!(text.contains(name), "{name} missing from --help");
     }
@@ -140,8 +142,7 @@ fn every_command_runs_with_its_documented_exit_status() {
         &root.0,
         &["hub", "serve", "--bind", "127.0.0.1", "--port", "0"],
     );
-    let expected = if cfg!(feature = "hub") { 1 } else { 3 };
-    assert_eq!(code(&serve), expected, "{serve:?}");
+    assert_eq!(code(&serve), 1, "{serve:?}");
 
     let patches = uu(
         &root.0,
