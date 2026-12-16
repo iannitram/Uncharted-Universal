@@ -385,6 +385,7 @@ void Menu() {
             ImGui::BeginDisabled(!allowed);
             if (ImGui::Selectable(label, hz == cur_vblank)) {
                 Store(s.vblank_hz, hz, true);
+                BbSettings::SyncFrameTiming();
             }
             ImGui::EndDisabled();
             if (!allowed) {
@@ -409,6 +410,7 @@ void Menu() {
             cap_label(cap, label, sizeof(label));
             if (ImGui::Selectable(label, cap == cur_cap)) {
                 Store(s.fps_limit, cap, true);
+                BbSettings::SyncFrameTiming();
             }
         }
         ImGui::EndCombo();

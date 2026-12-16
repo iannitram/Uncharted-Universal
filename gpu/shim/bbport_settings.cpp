@@ -3,6 +3,7 @@
 // How it fits: Called by gpu/CMakeLists.txt, build.sh; coordinates with bbport_settings.h, algorithm.
 // What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_settings.h"
+#include "core/emulator_settings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -553,6 +554,12 @@ void EnforceProfileConstraints(int effective_profile) {
     if (!ProfileAllowsStereo(effective_profile, v.stereo_mode.load())) {
         v.stereo_mode = StereoOff;
     }
+    SyncFrameTiming();
+}
+
+void SyncFrameTiming() {
+    const auto& v = Get();
+    EmulatorSettings.SetFrameTiming(v.vblank_hz.load(), v.fps_limit.load());
 }
 
 void ApplyProfile(int profile) {

@@ -10,6 +10,12 @@
 #include <filesystem>
 #include <string>
 #include "bbport_settings.h"
+#include "core/emulator_settings.h"
+
+static u32 g_test_display_refresh_hz = 144;
+u32 BbDisplayRefreshHz() {
+    return g_test_display_refresh_hz;
+}
 
 static void SetEnv(const char* key, const char* value) {
 #ifdef _WIN32
@@ -190,6 +196,37 @@ int main() {
     assert(s.fps_limit == 0);
     assert(s.stereo_mode == StereoOff);
     assert(s.upscaler == UpscalerFsr3); // FSR 4 from ini clamped to FSR 3.1 on Handheld
+
+    // 8. Live EmulatorSettings frame timing updates and BbSettings profile propagation (#1028).
+    ClearMenuEnv();
+    EmulatorSettings.SetFrameTiming(30, 30);
+    assert(EmulatorSettings.GetVblankFrequency() == 30);
+    assert(EmulatorSettings.GetFrameLimit() == 30);
+
+    EmulatorSettings.SetFrameTiming(60, 60);
+    assert(EmulatorSettings.GetVblankFrequency() == 60);
+    assert(EmulatorSettings.GetFrameLimit() == 60);
+
+    g_test_display_refresh_hz = 144;
+    EmulatorSettings.SetFrameTiming(0, -1);
+    assert(EmulatorSettings.GetVblankFrequency() == 480);
+    assert(EmulatorSettings.GetFrameLimit() == 120);
+
+    g_test_display_refresh_hz = 90;
+    assert(EmulatorSettings.GetFrameLimit() == 90);
+
+    ApplyProfile(ProfileHandheld);
+    assert(EmulatorSettings.GetVblankFrequency() == 30);
+    assert(EmulatorSettings.GetFrameLimit() == 0);
+
+    ApplyProfile(ProfileLaptop);
+    assert(EmulatorSettings.GetVblankFrequency() == 60);
+    assert(EmulatorSettings.GetFrameLimit() == 0);
+
+    s.device_profile = ProfileHandheld;
+    s.vblank_hz = 120;
+    EnforceProfileConstraints(ProfileHandheld);
+    assert(EmulatorSettings.GetVblankFrequency() == 30);
 
     ClearMenuEnv();
     UnsetEnv("BB_CONFIG");
