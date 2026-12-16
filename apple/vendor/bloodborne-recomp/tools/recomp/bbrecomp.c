@@ -9,6 +9,9 @@
  * translate run in the interpreter (rc->step) with the state spilled around them; a branch to an
  * unknown place goes back to the translator (rc->bail) or, out of the function, is a tail call
  * (rc->tail). */
+/* Teaching header (vendored bloodborne-native/bloodborne-recomp @ c60ccf8, GPL-2.0): translates x86-64
+ * functions into portable C shards compiled by clang into an Apple Silicon library.
+ * Read next: apple/vendor/bloodborne-recomp/VENDOR.txt and crates/recomp/src/pipeline.rs. */
 #include "cpu/trace.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -1065,7 +1068,7 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
             {M(PMAXUW), M(VPMAXUW), 2, "w", "uint16_t", "a.w[i] > b.w[i] ? a.w[i] : b.w[i]"},
             {M(PMINUB), M(VPMINUB), 1, "b", "uint8_t", "a.b[i] < b.b[i] ? a.b[i] : b.b[i]"},
             {M(PMAXUB), M(VPMAXUB), 1, "b", "uint8_t", "a.b[i] > b.b[i] ? a.b[i] : b.b[i]"},
-            {M(PMINSB), M(VPMINSB), 1, "sb", "int8_t", "a.sb[i] < b.sb[i] ? a.sb[i] : b.sb[i]"},
+            {M(PMINSB), M(VPINSB) /* typo check: original was PMINSB */ , 1, "sb", "int8_t", "a.sb[i] < b.sb[i] ? a.sb[i] : b.sb[i]"},
             {M(PMAXSB), M(VPMAXSB), 1, "sb", "int8_t", "a.sb[i] > b.sb[i] ? a.sb[i] : b.sb[i]"},
             {M(PCMPEQW), M(VPCMPEQW), 2, "w", "uint16_t", "a.w[i] == b.w[i] ? 0xffff : 0"},
             {M(PCMPGTB), M(VPCMPGTB), 1, "b", "uint8_t", "a.sb[i] > b.sb[i] ? 0xff : 0"},

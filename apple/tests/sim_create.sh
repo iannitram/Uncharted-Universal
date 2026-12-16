@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Make and boot a Simulator device named UU-ios-shell (the only device these tests may touch) and print its UDID.
+# How it fits: Called by apple/tests/app_smoke_sim.sh, apple/tests/relay_host_test.sh; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 # Make and boot a Simulator device named UU-ios-shell (the only device these tests may touch) and print
 # its UDID. The caller deletes it: xcrun simctl shutdown <udid>; xcrun simctl delete <udid>.
 set -euo pipefail

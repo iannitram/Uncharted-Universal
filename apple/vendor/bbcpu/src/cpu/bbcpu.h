@@ -2,6 +2,9 @@
 /* bbcpu: runs a PS4 game's x86-64 code on an arm64 host (docs/ARCHITECTURE.md, docs/API.md). Guest memory is the
  * host's (identity-mapped); a guest call or jump to an address outside the guest code ranges is a
  * call of a host function (SysV arguments bridged to the host ABI). */
+/* Teaching header (vendored bloodborne-native/bbcpu @ 3f9b6c1, GPL-2.0): x86-64 interpreter, ARM64
+ * translator, and AOT module dispatcher used by crates/recomp on Apple Silicon (ADR 0006).
+ * Read next: apple/vendor/bbcpu/VENDOR.txt and crates/recomp/src/lib.rs. */
 #ifndef BB_CPU_H
 #define BB_CPU_H
 #include <stddef.h>
