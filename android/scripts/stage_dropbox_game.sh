@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Stages and uploads per-game files as a single resumable game.tar + manifest.json for Stage 7.04 (#525) in-app...
+# How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+# What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 # Stages and uploads per-game files as a single resumable game.tar + manifest.json
 # for Stage 7.04 (#525) in-app Dropbox downloads into Save Relay's Dropbox app folder
 # (uncharted-universal-game/<game>/).

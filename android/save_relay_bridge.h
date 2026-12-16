@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Android C-ABI bridge for iannitram/save-relay (save-relay#49, save-relay#254, issue #250).
+// How it fits: Called by android/save_relay_bridge.cpp, android/test_save_relay_bridge.cpp; coordinates with stddef.h, stdint.h.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 // Android C-ABI bridge for iannitram/save-relay (save-relay#49, save-relay#254, issue #250).
 // Handles initialization, pull-before-play, push-after-exit, offline/local-only fallback,
 // slot-aware manifest and save directory paths, and side-by-side conflict surfacing.

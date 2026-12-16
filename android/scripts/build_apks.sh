@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Stage 7.03 (#524): Build and verify three per-game thin Android APKs (U1, U2, U3) using NDK r30 and Android SDK 35...
+# How it fits: Called by .github/workflows/build.yml; coordinates with standard library / OS primitives.
+# What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 # Stage 7.03 (#524): Build and verify three per-game thin Android APKs (U1, U2, U3)
 # using NDK r30 and Android SDK 35 (aapt2 + zipalign + apksigner) with zero bundled game assets (M9).
 set -euo pipefail
