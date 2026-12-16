@@ -1,5 +1,5 @@
-//! Teaching guide — What it does: uncharted_runtime: the host side of the port, replacing `src/*.c`...
-//! How it fits: Called by the CLI/build entry points or tests; coordinates with mod abi, mod ajm.
+//! Teaching guide — What it does: uncharted_runtime: the host side of the port, replacing `src/*.c` module by module (ADR 0002, docs/code-map.md)...
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with mod abi, mod ajm.
 //! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/loader/entry.rs.
 //!
 //! uncharted_runtime: the host side of the port, replacing `src/*.c` module by module

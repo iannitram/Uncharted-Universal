@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Boot image parser, CLI option parser, and byte-pattern scanner for `uncharted-run` (roadmap 3.16, #457: porting)...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/bin/uncharted-run.rs; coordinates with mod cli, mod entry.
+//! What to read next: crates/runtime/src/bin/uncharted-run.rs and gpu/bbgpu.h.
+//!
 //! Boot image parser, CLI option parser, and byte-pattern scanner for `uncharted-run`
 //! (roadmap 3.16, #457: porting `src/probe.c` into Rust).
 //!

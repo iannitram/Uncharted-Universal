@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: libkernel and libScePosix process services (piece 3.11; the deleted `src/runtime_kernel.c`): the guest errno...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/abi/libc.rs; coordinates with abi::host, super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! libkernel and libScePosix process services (piece 3.11; the deleted `src/runtime_kernel.c`):
 //! the guest errno mapping, clocks, process time and the TSC, sleeping, the time of day and the
 //! time zone, UTC and local time, page size and pid, signal bookkeeping, `getrusage`, a narrow
