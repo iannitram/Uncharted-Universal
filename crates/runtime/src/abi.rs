@@ -1,5 +1,5 @@
 //! The C ABI of the runtime, the first module ported from C (piece 3.01; order 1 in
-//! docs/code-map.md): the NID table (`src/import_names.inc`), `runtime_resolve`, and the narrow
+//! docs/code-map.md): the NID table (`crates/runtime/data/import_names.inc`), `runtime_resolve`, and the narrow
 //! PS4 libc contracts of the deleted `src/runtime.c` in [`libc`]. `tests/test_runtime.c`'s cases
 //! for that file are this module's tests now.
 //!
@@ -191,7 +191,7 @@ mod tests {
         assert!(NID_TABLE
             .windows(2)
             .all(|pair| pair[0].0.to_bytes() < pair[1].0.to_bytes()));
-        let source = include_str!("../../../src/import_names.inc");
+        let source = include_str!("../data/import_names.inc");
         let lines = source.lines().filter(|line| line.starts_with('{')).count();
         assert_eq!(NID_TABLE.len(), lines);
         assert!(NID_TABLE.len() > 900);
