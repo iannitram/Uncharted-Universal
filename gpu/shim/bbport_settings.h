@@ -52,7 +52,7 @@ struct ProfilePreset {
     int stereo_mode;
 };
 
-/// Game effects switched by the community patches at start (patches.py EFFECTS): ini key,
+/// Game effects switched by the community patches at start (crates/core/src/patches.rs): ini key,
 /// menu label, default (the game's own behaviour).
 struct Effect {
     const char* key;
@@ -105,11 +105,11 @@ struct Values {
     std::atomic<bool> fsr4_auto_exposure{true};
     std::atomic<bool> fsr4_invert_jitter{false};
     std::atomic<int> active_render_width{1920}, active_render_height{1080};
-    /// Applied at start (patches.py); the menu shows when a restart is needed.
+    /// Applied at start (crates/core/src/patches.rs); the menu shows when a restart is needed.
     std::atomic<bool> effects[EffectCount]{};
     std::atomic<int> model_lod{0}; ///< -2 highest .. 2 lowest, 0 the game's
     std::atomic<int> output_res{OutputDefault}; ///< index into OutputWidths
-    /// Live resolution and preset changes (run.sh): 0 off by default (startup patch, fastest
+    /// Live resolution and preset changes (crates/core/src/launch.rs): 0 off by default (startup patch, fastest
     /// on the Steam Deck and older GPUs), -1 auto (strong discrete GPUs), 1 on. On restart.
     std::atomic<int> live_resolution{0};
     /// Why FSR 4 cannot run (assets, device features), or null. Set by the renderer.
@@ -173,7 +173,7 @@ void ConfigureDriverDefault(unsigned driver_id, const char* driver_name);
 void ConfigureDlssSupport(bool available, const char* problem);
 /// Same for Intel XeSS (libxess.dll).
 void ConfigureXessSupport(bool available, const char* problem);
-/// Startup-patched scene dimensions cannot change until run.sh prepares a new image.
+/// Startup-patched scene dimensions cannot change until the launcher prepares a new session.
 bool FixedRenderSession();
 int RenderPreset();
 bool ResolutionNeedsRestart();

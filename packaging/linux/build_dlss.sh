@@ -31,6 +31,6 @@ mkdir -p out/dlss
 rm -f out/dlss/libnvidia-ngx-dlss.so.* out/dlss/libnvidia-ngx-dlssg.so.*
 cp out/dlss-bridge/libbbport_dlss.so "$library" "$library_fg" out/dlss/
 cp "$sdk/LICENSE.txt" out/dlss/LICENSE-DLSS-SDK.txt
-# Running from the source tree (python3 launcher/uncharted_launcher.py): next to out/bb-probe too.
+# Running from the source tree (uncharted-app / uncharted-universal play): next to out/bb-probe too.
 if [[ -f out/bb-probe ]]; then cp out/dlss/libbbport_dlss.so "$library" "$library_fg" out/; fi
 echo "DLSS: out/dlss/libbbport_dlss.so, $(basename "$library") and $(basename "$library_fg")"

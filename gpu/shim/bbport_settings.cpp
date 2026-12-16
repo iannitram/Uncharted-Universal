@@ -411,7 +411,7 @@ int RenderPreset() {
 
 bool ResolutionNeedsRestart() {
     const auto& v = Get();
-    // TAA needs the live path (native guest targets): run.sh selects it on restart.
+    // TAA needs the live path (native guest targets): crates/core/src/launch.rs selects it on restart.
     return FixedRenderSession() &&
         (v.preset != v.startup_preset || v.output_res != v.startup_output_res ||
          (v.upscaler == UpscalerOff) != (v.startup_upscaler == UpscalerOff) ||
@@ -612,7 +612,7 @@ bool Save() {
                  v.reactive_threshold.load(), v.reactive_max.load(), v.debug_view.load(),
                  int(v.show_fps.load()), int(v.fsr4_auto_exposure.load()),
                  int(v.fsr4_invert_jitter.load()));
-    // Read by patches.py at start.
+    // Read by crates/core/src/patches.rs at start.
     for (int e = 0; e < EffectCount; ++e) {
         std::fprintf(file, "%s=%d\n", Effects[e].key, int(v.effects[e].load()));
     }
@@ -620,7 +620,7 @@ bool Save() {
                  OutputWidths[v.output_res], OutputHeights[v.output_res]);
     std::fprintf(file, "frame_gen=%s\nframe_gen_multiplier=%d\n", FrameGenName(v.frame_gen),
                  v.frame_gen_multiplier.load());
-    // Read by run.sh at start.
+    // Read by crates/core/src/launch.rs at start.
     std::fprintf(file, "live_resolution=%s\n", v.live_resolution < 0 ? "auto"
                                                   : v.live_resolution ? "1" : "0");
     const bool wrote = std::fflush(file) == 0 && !std::ferror(file);
