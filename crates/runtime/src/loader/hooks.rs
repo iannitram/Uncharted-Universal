@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Guest hook/patch thunks, TCB load rewriting, and rel32-reachable thunk allocation for [`super`] (moving)...
+//! How it fits: Called by crates/runtime/src/loader.rs; coordinates with patch_util, super.
+//! What to read next: crates/runtime/src/bin/uncharted-run.rs and gpu/bbgpu.h.
+//!
 //! Guest hook/patch thunks, TCB load rewriting, and rel32-reachable thunk allocation for
 //! [`super`] (moving `src/probe.c`'s patching helpers into Rust for 3.17).
 

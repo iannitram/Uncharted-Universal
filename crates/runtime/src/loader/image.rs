@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Boot image mapping, import trampoline generation, relocation application, and segment protection for [`super`]...
+//! How it fits: Called by crates/runtime/src/loader.rs; coordinates with abi::runtime_resolve, super.
+//! What to read next: crates/runtime/src/bin/uncharted-run.rs and gpu/bbgpu.h.
+//!
 //! Boot image mapping, import trampoline generation, relocation application, and segment
 //! protection for [`super`] (porting `allocate`, `protect`, and the mapping/relocation loop
 //! from `src/probe.c` into Rust for roadmap 3.17).
