@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: #592: a flip deferred to the landing thread hands its frame back to the GPU command thread.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/amdgpu/liverpool.h, atomic.
+// What to read next: docs/code-map.md and build.sh.
 // #592: a flip deferred to the landing thread hands its frame back to the GPU command thread.
 //
 // A model of the threads around the draw scheduler, with the port's real routing decision

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: tools/fsr4cap/capture_all.sh <dir with fsr4cap.exe, the loader and the upscaler DLL> Records FSR 4 (the DLL's 4.1.1)...
+# How it fits: Called by tools/fsr4cap/build_assets.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # tools/fsr4cap/capture_all.sh <dir with fsr4cap.exe, the loader and the upscaler DLL>
 # Records FSR 4 (the DLL's 4.1.1 version) for output 1080p/1440p/2160p with the five quality
 # ratios, plus other output sizes (Steam Deck, 1600x900, ultrawide), through umu-run (Proton).

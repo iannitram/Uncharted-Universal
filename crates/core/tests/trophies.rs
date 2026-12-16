@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The trophy reader, ported from `tests/test_trophies.py`.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game, core::trophies.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The trophy reader, ported from `tests/test_trophies.py`. The packs are synthetic: they are
 //! made here with a made-up trophy key, so no console key or game data is needed (SPEC.md M9).
 //! The one dump test runs only with `--ignored`, the collection dump and the player's key.

@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Checks for the iOS apps and .ipa files (#409): what a build or a package must look like before it
+# Teaching guide — What it does: Checks for the iOS apps and .ipa files (#409): what a build or a package must look like before it is handed to...
+# How it fits: Called by apple/package_ipa.sh, apple/tests/app_smoke_sim.sh; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
+# Checks for the iOS apps and .ipa files (#409): what a build or a package must look like before
 # is handed to SideStore. CI runs it (.github/workflows/apple-ios.yml) and so does apple/package_ipa.sh.
 #
 #   apple/check_ios.sh app <X.app> [device|simulator]   (default: device)

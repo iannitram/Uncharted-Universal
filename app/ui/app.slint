@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Declarative Slint UI layout for Continue, First Run, Saves, Settings, Fleet, Trophies, About, and After-Crash screens.
+// How it fits: Called by app/build.rs, app/src/main.rs; coordinates with standard library / OS primitives.
+// What to read next: app/src/main.rs and docs/continue-screen.md.
 // The launcher window: the Continue screen (docs/continue-screen.md, roadmap 2.04) and the
 // Saves and Settings pages over it (roadmap 2.06). The .slint file only draws; the view models,
 // focus and button handling live in Rust (src/screen.rs, src/vm/, src/focus.rs, ADR 0003). Keys become input codes through the `input` callback (the codes of

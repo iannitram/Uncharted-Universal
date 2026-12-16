@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Draws the launcher icon (a brass compass rose on an old map) as .ico and .png.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with PIL, math.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """Draws the launcher icon (a brass compass rose on an old map) as .ico and .png. Original
 artwork, no game logos. Needs Pillow.
 usage: make_uncharted_icon.py launcher/uncharted.ico launcher/uncharted.png"""

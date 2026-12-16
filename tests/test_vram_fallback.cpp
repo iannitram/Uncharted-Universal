@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Simulate a nested allocation (e.g.)
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with common/lru_cache.h, video_core/renderer_vulkan/vk_vram.h.
+// What to read next: docs/code-map.md and build.sh.
 #include "common/lru_cache.h"
 #include "video_core/renderer_vulkan/vk_vram.h"
 

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #pragma once
+// Teaching guide — What it does: Declares synthetic x86-64-on-ARM64 FEX guest ABI, callback, TLS, and SMC smoke checks.
+// How it fits: Called by android/synthetic/fex_smoke.cpp, android/synthetic/fex_smoke_main.cpp; coordinates with cstddef, cstdint.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 
 #ifdef __cplusplus
 #include <cstddef>

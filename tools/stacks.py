@@ -1,3 +1,6 @@
+# Teaching guide — What it does: All thread stacks of the running bb-probe with names: host functions (llvm-symbolizer on out/bb-probe.exe), guest...
+# How it fits: Called by tools/watch_freeze.py; coordinates with pathlib, re.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """All thread stacks of the running bb-probe with names: host functions (llvm-symbolizer on
 out/bb-probe.exe), guest offsets (eboot image, base from the run log), system DLL+offset.
 Usage: python tools/stacks.py [RUN_LOG] [--all]   (default log: out/try/u1/run.log)

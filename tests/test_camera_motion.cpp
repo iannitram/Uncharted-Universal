@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Execute production camera motion SPIR-V: distant geometry, sky and stale object vectors.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with array, cassert.
+// What to read next: docs/code-map.md and build.sh.
 // Execute production camera motion SPIR-V: distant geometry, sky and stale object vectors.
 #include <array>
 #include <cassert>

@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Declares GPU buffer/image copy helpers and small-readback staging hooks for the shim.
+// How it fits: Called by gpu/shim/bbgpu.cpp, gpu/shim/bbport_copy.cpp; coordinates with cstddef, functional.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: parallel copies of guest memory. Streaming a new area uploads 50-400 MB of textures
 // and buffers per frame; copied on one thread that is tens of milliseconds (stutter).
 #pragma once

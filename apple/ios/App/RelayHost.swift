@@ -1,3 +1,6 @@
+// Teaching guide — What it does: The app's side of the Save Relay C interface (bindings/ios/SaveRelay.swift, save-relay v1.0.0-rc.3): the Keychain...
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: apple/build_ios.sh and crates/runtime/src/memory/apple.rs.
 import Foundation
 import Security
 

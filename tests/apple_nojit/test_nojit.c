@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Synthetic x86-64 cases for the Apple ARM64 no-JIT interpreter path (#212).
+ * How it fits: Called by cargo test / CMake / unittest test runners; coordinates with nojit_abi.h, stdio.h.
+ * What to read next: docs/code-map.md and build.sh. */
 /* Synthetic x86-64 cases for the Apple ARM64 no-JIT interpreter path (#212). Instruction bytes
  * and expected results are hand-assembled and hand-checked; no game data. Writes a JSON coverage
  * report. Exit 1 on any wrong result; unsupported cases are reported, not failed, unless

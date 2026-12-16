@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Minimal standalone stubs for Common::Log / assert_fail_impl referenced by common/serdes.h.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cassert, cstdlib.
+// What to read next: docs/code-map.md and build.sh.
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 

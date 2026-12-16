@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Wired PS4 SaveData HLE C-ABI exports (`sceSaveDataMount2`, `Umount`, `DirNameSearch`, `Dialog*`) backed by global `Store` via `runtime_savedata_resolve`.
+//! How it fits: Called by crates/runtime/src/savedata.rs, gpu/shim/bbport_overlay.cpp; coordinates with savedata::store, super.
+//! What to read next: crates/core/src/saves.rs and crates/core/src/logs.rs.
+//!
 //! The guest-facing side of savedata: the global [`Store`], the exported C functions of the
 //! deleted `src/runtime_savedata.c` (`runtime_savedata_configure/resolve/report/wait_idle/pick`)
 //! and, on x86-64, the `sceSaveData*` calls themselves. Guest pointers are read here and

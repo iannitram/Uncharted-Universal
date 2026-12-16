@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Authored x86-64 code for the recompiler tests: a tiny plain ELF64 built here, byte by byte.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: docs/code-map.md and build.sh.
+//!
 //! Authored x86-64 code for the recompiler tests: a tiny plain ELF64 built here, byte by byte.
 //! Nothing in it comes from a game. Used by crates/recomp/tests/e2e.rs.
 //!

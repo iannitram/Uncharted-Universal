@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Starting a game from the app, and the links it opens.
+//! How it fits: Called by app/src/main.rs; coordinates with vm::after_crash::mark_started, core::games::Game.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! Starting a game from the app, and the links it opens. The game runs through the command
 //! line's `uncharted-universal play <game>` (piece 2.02: save-relay pull, the runtime, push);
 //! its output goes to `<logs>/last_run.log`, where the after-run step finds the `Crash:` line.
@@ -26,6 +30,9 @@ pub fn with_run_args(mut args: Vec<String>, run_args: &[String]) -> Vec<String> 
 /// closed and stdout and stderr in a new `last_run.log` (no console window on Windows), then
 /// note the run in `last_run.json`.
 /// A start that fails notes nothing, so the next launch does not take it for a run.
+// Why: Running gameplay in a separate `uncharted-universal play` child process isolates native
+// guest/GPU crashes from the Slint UI process and records `last_run.json` up front so the
+// after-crash screen can diagnose faults even if the launcher itself is closed mid-session.
 pub fn start(
     program: &Path,
     game: Game,

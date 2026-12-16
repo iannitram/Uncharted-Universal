@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Two-pass x86-64 guest instruction patcher (`MOVBE`, `BMI1`, `LZCNT`); `scale_tsc` exists as a helper, while `patch_image` never sets `NEED_RDTSC`.
+//! How it fits: Called by crates/runtime/src/kernel.rs, crates/runtime/src/lib.rs; coordinates with patch_util, mod tests.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Instructions the PS4's CPU (AMD Jaguar) has and older PC CPUs lack: BMI1 (ANDN, BEXTR, BLSI,
 //! BLSMSK, BLSR, TZCNT), LZCNT and MOVBE, all missing before Intel Haswell (Ivy Bridge and Sandy
 //! Bridge Core i and Xeon E3/E5 v1/v2). Guest code runs natively, so there the first BMI1
@@ -905,6 +909,9 @@ pub unsafe extern "C" fn cpu_patch_image(
     patch_image(image, ranges);
 }
 
+// Why: Two passes are required because replacing a 3- or 4-byte PS4 Jaguar instruction (MOVBE,
+// BMI1, LZCNT) with a 5-byte `jmp rel32` thunk would corrupt execution if a direct branch
+// jumps into the middle of the overwritten window.
 fn patch_image(image: Image, ranges: &[[u64; 2]]) {
     if mode_is("0") {
         return;

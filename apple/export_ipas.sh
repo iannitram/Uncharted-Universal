@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: LOCAL ONLY.
+# How it fits: Called by apple/tests/package_ipa_test.sh; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 # LOCAL ONLY. Copy the finished .ipa files to the owner's Dropbox transfer folder so SideStore on the
 # iPhone can fetch them. Never run in CI (it refuses when CI or GITHUB_ACTIONS is set) and it is not run
 # by the build: the owner runs it.

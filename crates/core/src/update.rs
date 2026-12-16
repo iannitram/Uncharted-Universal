@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Updating the launcher or the port (SPEC.md M19): back the saves up first, re-prepare, and check the saves are still...
+//! How it fits: Called by crates/core/src/lib.rs, crates/core/tests/update.rs; coordinates with backup, error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Updating the launcher or the port (SPEC.md M19): back the saves up first, re-prepare, and
 //! check the saves are still there. Replaces the update check in
 //! `launcher/uncharted_launcher.py`; the shape is copied from iannitram/totk-native's

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The audio device behind [`super`]: SDL3 audio streams (`sdl3-sys`) in the loader build, no device anywhere else.
+//! How it fits: Called by crates/runtime/src/audio.rs; coordinates with super::Spec.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! The audio device behind [`super`]: SDL3 audio streams (`sdl3-sys`) in the loader build, no
 //! device anywhere else.
 //!

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The fleet view (SPEC.md M12): what each paired device last reported, and the warning before play when this device's...
+//! How it fits: Called by app/src/load.rs, app/src/main.rs; coordinates with error, platform::Os.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The fleet view (SPEC.md M12): what each paired device last reported, and the warning before
 //! play when this device's build differs from the one that made the latest save. New module;
 //! the shape is copied from iannitram/totk-native's `fleet.rs` (MIT). Records are plain data and

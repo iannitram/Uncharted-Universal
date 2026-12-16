@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Kind drives the colored tag shown on the toast and in the history list.
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp; coordinates with cstddef, string.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

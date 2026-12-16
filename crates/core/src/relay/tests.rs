@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Unit/integration test suite in `crates/core/src/relay/tests.rs` verifying `crates/core/src/relay` contracts.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/saves.rs and app/src/work.rs.
+//!
 use super::*;
 use serde_json::json;
 

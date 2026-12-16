@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The argv `relay.rs` builds, run against the pinned Save Relay release's own parser (#637).
+//! How it fits: Called by crates/core/src/relay.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/saves.rs and app/src/work.rs.
+//!
 //! The argv `relay.rs` builds, run against the pinned Save Relay release's own parser (#637).
 //!
 //! The fake-CLI tests in `tests.rs` check how replies are read; a fake written to match

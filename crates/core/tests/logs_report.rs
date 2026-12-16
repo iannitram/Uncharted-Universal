@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Log rotation, the health check and the bug report (`uncharted_core::logs`, roadmap 1.26).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::logs.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Log rotation, the health check and the bug report (`uncharted_core::logs`, roadmap 1.26).
 //! Ported from `tests/test_logs.py` (`LogTests`), the expected results of
 //! `launcher/uncharted_logs.py`.

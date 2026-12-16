@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Standalone MSVC CMake project building MIT `bbport_dlss_bridge.dll` / `.so` against the NVIDIA Streamline/DLSS SDK.
+# How it fits: Called by build.sh, tests/test_core_delta.py; coordinates with standard library / OS primitives.
+# What to read next: gpu/shadps4/video_core/renderer_vulkan/vk_dlss.cpp and gpu/CMakeLists.txt.
 # SPDX-FileCopyrightText: Copyright 2026 IFreemz (shadps4_dlss bridge), bbport contributors
 # SPDX-License-Identifier: MIT
 #

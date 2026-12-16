@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Synthetic child for the Windows package Play test.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: docs/code-map.md and build.sh.
+//!
 //! Synthetic child for the Windows package Play test. Built in a temporary directory.
 use std::env;
 use std::fs::{self, OpenOptions};

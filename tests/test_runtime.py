@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Unit/integration test suite in `tests/test_runtime.py` verifying `tests` contracts.
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with os, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 from paths import ROOT
 from pathlib import Path
 import os

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: What the Continue screen reads from disk: every save of a game across its slots (`saves::slots`)...
+//! How it fits: Called by app/src/input_settings.rs, app/src/main.rs; coordinates with screen, core::fleet.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! What the Continue screen reads from disk: every save of a game across its slots
 //! (`saves::slots`, `savecard::read_card`), whether the game is set up here, the fallback
 //! picture from the player's own installed copy, and the game last started. Nothing here

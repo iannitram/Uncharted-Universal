@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The mouse camera of `src/runtime_pad.c`: the follow, cover and aiming camera hooks and the mouse as a right stick...
+//! How it fits: Called by crates/runtime/src/pad.rs, crates/runtime/src/pad/device_tests.rs; coordinates with super::note.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! The mouse camera of `src/runtime_pad.c`: the follow, cover and aiming camera hooks and the
 //! mouse as a right stick, over plain data (the guest memory is read and written by `hooks`).
 //!

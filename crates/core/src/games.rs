@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The three games of the collection, and which executable revisions the port supports.
+//! How it fits: Called by app/src/firstrun.rs, app/src/load.rs; coordinates with error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The three games of the collection, and which executable revisions the port supports.
 //! Replaces `NDC_IDS` / `NDC_ELFS` in `scripts/patches.py` and `EXECUTABLES` in `run.py`.
 //!

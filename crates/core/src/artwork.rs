@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Steam library paths, the library images cut from the player's game folder, and deterministic collection artwork output.
+//! How it fits: Called by crates/cli/src/commands.rs, crates/core/src/lib.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Steam library paths, the library images cut from the player's game folder, and
 //! deterministic collection artwork output. Replaces `steam_artwork`, `cover` and `crop_image`
 //! of `launcher/uncharted_art.py`; the SteamGridDB download is dropped (core makes no network

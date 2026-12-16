@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Regenerates the expected CRC-32 constants in probe.m from the byte layouts described there.
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with struct, zlib.
+# What to read next: docs/code-map.md and build.sh.
 """Regenerates the expected CRC-32 constants in probe.m from the byte layouts described there.
 
 Run: python3 expected_crc.py  (prints the four constants; they must match probe.m).

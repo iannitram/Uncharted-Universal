@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `BB_GAME_RES` and its heap variables (`uncharted_core::render_size::game_res_env`, issue #139).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::render_size::game_res_env.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `BB_GAME_RES` and its heap variables (`uncharted_core::render_size::game_res_env`, issue #139).
 //! The expected values are what `run.py`'s `game_res()` produces for the same input.
 

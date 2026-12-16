@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `runtime_display_patch` with the process environment, as the loader calls it (one test: it sets the variables of)...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with runtime::display.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 //! `runtime_display_patch` with the process environment, as the loader calls it (one test:
 //! it sets the variables of this process).
 #![cfg(target_arch = "x86_64")]

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `uu-recomp`: builds the AOT library of one title from the owner's own dump, on a Mac.
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with core::games::Game, core::link::recomp_inputs.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! `uu-recomp`: builds the AOT library of one title from the owner's own dump, on a Mac.
 //!
 //! ```text

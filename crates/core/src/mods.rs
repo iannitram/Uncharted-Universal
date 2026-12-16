@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Mod folders: which layouts are accepted, the order, and the overlay list the runtime's file VFS reads.
+//! How it fits: Called by crates/core/src/lib.rs; coordinates with error, games.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Mod folders: which layouts are accepted, the order, and the overlay list the runtime's file
 //! VFS reads. Mods replace or add files under the game's data folders (`u1data`, `u2data`,
 //! `u3data`, `shareddata`); executable and system files (the three executables, `sce_module`,

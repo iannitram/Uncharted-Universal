@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The hardware report that `crates/core::tune` reads (#171): `uncharted-run --probe` prints one JSON object for the...
+//! How it fits: Called by crates/runtime/src/lib.rs, crates/runtime/src/loader/cli.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! The hardware report that `crates/core::tune` reads (#171): `uncharted-run --probe`
 //! prints one JSON object for the GPU the game will use. Replaces the device ranking of
 //! `tools/gpu_capabilities.c` and adds what the launcher's choices need: vendor, generation,

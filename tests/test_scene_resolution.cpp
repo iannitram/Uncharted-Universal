@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Exercises the production target/resolve path on Vulkan (Lavapipe works, no game/window).
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cassert, cmath.
+// What to read next: docs/code-map.md and build.sh.
 // Exercises the production target/resolve path on Vulkan (Lavapipe works, no game/window).
 #include <cassert>
 #include <cmath>

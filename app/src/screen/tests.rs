@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: View-model tests with fake `SaveCard`s (docs/continue-screen.md, "How 2.04 tests it"): the four states for each...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! View-model tests with fake `SaveCard`s (docs/continue-screen.md, "How 2.04 tests it"):
 //! the four states for each game, each field `None` in turn, the default focus, open then A,
 //! LB/RB, and a forced conflict. Synthetic data only: no save, picture or game file.

@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_equeue_request_gate.cpp` verifying `tests` contracts.
+// How it fits: Called by build.sh; coordinates with gpu/shim/equeue_request_gate.h, atomic.
+// What to read next: docs/code-map.md and build.sh.
 #include "gpu/shim/equeue_request_gate.h"
 
 #include <atomic>

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Windows host of [`super`]: a pagefile-backed section (`CreateFileMappingW`) with placeholder/view carving...
+//! How it fits: Called by crates/runtime/src/memory.rs, crates/runtime/src/memory/abi.rs; coordinates with super::Host.
+//! What to read next: crates/runtime/src/loader/image.rs and gpu/shim/bbgpu.cpp.
+//!
 //! The Windows host of [`super`]: a pagefile-backed section (`CreateFileMappingW`) with
 //! placeholder/view carving (`VirtualAlloc2` / `MapViewOfFile3` / `UnmapViewOfFile2`) so
 //! `[USER_MIN, USER_MAX)` supports arbitrary guest mappings, splits, unmaps, and lazy commit.

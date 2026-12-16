@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Unit/integration test suite in `android/test_save_relay_bridge.cpp` verifying `android` contracts.
+// How it fits: Called by cargo test / CMake / unittest test runners; coordinates with save_relay_bridge.h, cassert.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 #include "save_relay_bridge.h"
 
 #include <cassert>

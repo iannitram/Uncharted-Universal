@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: The settings menu of the GPU library restarts through probe.c, which tests do not link.
+ * How it fits: Called by build.sh; coordinates with runtime.h, stdlib.h.
+ * What to read next: docs/code-map.md and build.sh. */
 #define _GNU_SOURCE
 #include "runtime.h"
 #include <stdlib.h>

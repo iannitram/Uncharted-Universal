@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Licence texts for the libraries a package bundles (#302).
+# How it fits: Called by packaging/linux/package.sh, packaging/windows/build_ffmpeg.sh; coordinates with os, pathlib.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """Licence texts for the libraries a package bundles (#302).
 
 check_licences() is the pure rule: every bundled library has an owning package and at least one

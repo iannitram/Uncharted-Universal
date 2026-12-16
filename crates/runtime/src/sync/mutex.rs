@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Mutexes and condition variables behind the PS4's pointer-to-handle ABI (the deleted `src/runtime_mutex.c`)...
+//! How it fits: Called by crates/runtime/src/sync.rs; coordinates with abi::host, super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Mutexes and condition variables behind the PS4's pointer-to-handle ABI (the deleted
 //! `src/runtime_mutex.c`): `scePthreadMutex*`, `scePthreadCond*` and their attributes from
 //! libkernel, and the POSIX forms from libScePosix, which return bare errno values.

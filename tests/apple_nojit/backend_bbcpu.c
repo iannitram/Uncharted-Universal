@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Backend that runs each synthetic case through bbcpu's interpreter (linked, not vendored; #212).
+ * How it fits: Called by cargo test / CMake / unittest test runners; coordinates with nojit_abi.h, cpu/bbcpu.h.
+ * What to read next: docs/code-map.md and build.sh. */
 /* Backend that runs each synthetic case through bbcpu's interpreter (linked, not vendored; #212).
  * Authored for this repo against bbcpu's public header only. The case bytes are wrapped in an
  * authored x86-64 stub that loads the input state from memory and stores the final state back,

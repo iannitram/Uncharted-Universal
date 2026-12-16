@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_stereo.cpp` verifying `tests` contracts.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with gpu/shim/bbport_settings.h, gpu/shim/bbport_stereo.h.
+// What to read next: docs/code-map.md and build.sh.
 #include "gpu/shim/bbport_settings.h"
 #include "gpu/shim/bbport_stereo.h"
 

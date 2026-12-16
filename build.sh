@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Top-level C/C++ and GPU build & test entry point for MSYS2 CLANG64 Windows and Linux/Nix (`uncharted_runtime --lib` + `gpu/`).
+# How it fits: Called by packaging/linux/package.sh, packaging/windows/package.sh; coordinates with standard library / OS primitives.
+# What to read next: docs/code-map.md and ROADMAP.md.
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 mkdir -p out

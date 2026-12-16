@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Explicit, fail-closed Android Vulkan / Turnip driver-selection config mirroring `android/driver_loader.h` (`#210`)...
+//! How it fits: Called by android/apk/src/entry.rs, android/apk/src/lib.rs; coordinates with standard library / OS primitives.
+//! What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
+//!
 //! Explicit, fail-closed Android Vulkan / Turnip driver-selection config mirroring
 //! `android/driver_loader.h` (`#210`, Stage 7.03).
 //!

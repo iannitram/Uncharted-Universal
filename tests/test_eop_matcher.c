@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: The frame-pacing patch in probe.c: patch_eop_tick_wait finds the game's "EOP tick" assertion through its message and...
+ * How it fits: Called by build.sh; coordinates with ../src/probe.c, assert.h.
+ * What to read next: docs/code-map.md and build.sh. */
 /* The frame-pacing patch in probe.c: patch_eop_tick_wait finds the game's "EOP tick" assertion
  * through its message and turns the failed check into pause + jmp rel32 back to the check (f3 90 e9 rel32), and only where
  * the assertion path ends in an int 0x41 trap shortly after the message load. These

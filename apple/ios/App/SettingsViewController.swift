@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Settings stub: facts the owner needs when something goes wrong.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: apple/build_ios.sh and crates/runtime/src/memory/apple.rs.
 import UIKit
 import UnchartedRuntimeC
 

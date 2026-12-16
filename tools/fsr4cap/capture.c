@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/* Teaching guide — What it does: bbport: D3D12 call recorder for fsr4cap.exe.
+ * How it fits: Called by CLI/launcher/build entry points; coordinates with windows.h, d3d12.h.
+ * What to read next: tools/check_no_game_data.sh and build.sh. */
 // bbport: D3D12 call recorder for fsr4cap.exe. Patches the vtables of the device, command list
 // and resource classes (vkd3d-proton shares one vtable per class across interface versions) and
 // writes every compute dispatch with its pipeline, root parameters and the descriptors they

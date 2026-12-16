@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Unit/integration test suite in `crates/core/src/shader_preload/tests.rs` verifying `crates/core/src/shader_preload` contracts.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 use super::*;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};

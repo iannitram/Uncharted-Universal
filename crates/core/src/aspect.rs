@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Aspect math for resolution independence (M21): the render size that fills a screen, the 16:9 HUD safe area, the...
+//! How it fits: Called by crates/core/src/lib.rs, crates/core/src/render_size.rs; coordinates with error, render_size.
+//! What to read next: crates/core/src/render_size.rs and crates/runtime/src/display.rs.
+//!
 //! Aspect math for resolution independence (M21): the render size that fills a screen, the
 //! 16:9 HUD safe area, the field-of-view mode and scale factors, and the letterbox or pillarbox
 //! rectangle of a fixed-aspect image such as a video. Pure arithmetic: no I/O, no game patches;
@@ -175,6 +179,9 @@ pub struct ResizeDecision {
 
 /// Evaluates a mid-game window resize or fold/unfold transition from `startup_render` to
 /// `current_screen`. Zero sizes return `Error::RenderSize(..)`.
+// Why: Window managers and foldable hinges emit transient sub-16 px jitter events; gating the
+// restart prompt behind RESIZE_RESTART_THRESHOLD_PX lets the presenter rescale smoothly without
+// nagging the player unless the aspect or resolution genuinely changed.
 pub fn evaluate_resize(
     startup_render: (u32, u32),
     current_screen: (u32, u32),

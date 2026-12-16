@@ -1,3 +1,6 @@
+# Teaching guide — What it does: CMake build definition for `bbgpu`, `bbnet`, Windows `uncharted-run.exe`/`bb-probe.exe`, and 42 GPU unit/bench targets.
+# How it fits: Called by build.sh, tests/test_core_delta.py; coordinates with standard library / OS primitives.
+# What to read next: gpu/bbgpu.h and docs/shadps4-triage.md.
 # bbport GPU library: shadPS4 video core + shader recompiler + Gnm/VideoOut
 # drivers, adapted to the native_probe runtime through shims in shim/.
 cmake_minimum_required(VERSION 3.24)

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `tests/test_link_libc.py` ported one test per test, on the same synthetic fixtures, plus the module reader and an...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with link.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `tests/test_link_libc.py` ported one test per test, on the same synthetic fixtures, plus the
 //! module reader and an end-to-end link of authored SELF-free ELF files. Expected image hashes
 //! and reports were produced by `scripts/link_libc.py` on the same inputs, so they check the
@@ -611,7 +615,7 @@ fn dt_sce_tags_have_the_documented_values() {
 fn module_reader_reads_jump_slots_then_other_relocations_by_raw_tag() {
     let mut source = synthetic(
         &[0xc3],
-        b" ",
+        b"\0",
         &[(0, 0x03, 1, 0, 0)],
         &[(0x08, 8, 0x30), (0x10, 7, 0)],
         &[],

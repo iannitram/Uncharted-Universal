@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `tests/test_prepare.py` ported (the SELF reader on its fixtures, the libc `RET` contract, `nid`, the UTF-8 title in)...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with link::tests::link_modules.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `tests/test_prepare.py` ported (the SELF reader on its fixtures, the libc `RET` contract,
 //! `nid`, the UTF-8 title in `analysis.json`), then `prepare` and `locate` end to end on a
 //! hand-built synthetic dump: a plain-ELF `eboot.bin` with imports and every relocation kind

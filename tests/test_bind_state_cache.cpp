@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_bind_state_cache.cpp` verifying `tests` contracts.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/renderer_vulkan/vk_scheduler.h, array.
+// What to read next: docs/code-map.md and build.sh.
 
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 

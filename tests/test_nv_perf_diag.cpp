@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Heap 0: 8 GiB VRAM (device-local only)
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_diag.h, bbport_toggles.h.
+// What to read next: docs/code-map.md and build.sh.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

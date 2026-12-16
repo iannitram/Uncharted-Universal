@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The launcher's eight interface languages and the setting that picks one.
+//! How it fits: Called by app/src/lang.rs, app/src/main.rs; coordinates with error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The launcher's eight interface languages and the setting that picks one. Replaces
 //! `LANGUAGES` and `language_code` in `launcher/uncharted_i18n.py`; the texts themselves are
 //! the app's gettext catalogues (`app/lang/<code>/LC_MESSAGES/uncharted-app.po`), not this

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Teaching guide — What it does: Synthetic Metal probe (#408, feasibility plan step 4).
+# How it fits: Called by tests/apple_nojit/run.sh, tools/restart.sh; coordinates with standard library / OS primitives.
+# What to read next: docs/code-map.md and build.sh.
 # Synthetic Metal probe (#408, feasibility plan step 4). Authored code only; no game data.
 #   run.sh macos [report.json]   build for macOS arm64 and run on this Mac
 #   run.sh sim   [report.json]   build for the iOS Simulator and run it in a simulator device

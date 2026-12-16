@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The guest file system (piece 3.09; order 9 in docs/code-map.md): PS4 mount points on host directories, the guest's...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/file/tests.rs; coordinates with os::Description, mod guest.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! The guest file system (piece 3.09; order 9 in docs/code-map.md): PS4 mount points on host
 //! directories, the guest's descriptor table, and the `sceKernel*` and POSIX file calls of the
 //! deleted `src/runtime_file.c`, exported with the same names and ABI. `tests/test_file_mods.c`

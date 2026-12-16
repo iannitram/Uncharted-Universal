@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Deterministic benchmark configuration and report contracts (#173).
+//! How it fits: Called by crates/runtime/src/benchmark_run.rs, crates/runtime/src/lib.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Deterministic benchmark configuration and report contracts (#173).
 //!
 //! This module does not start a game, read a save, or claim that a game run is repeatable.

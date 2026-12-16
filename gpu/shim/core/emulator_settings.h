@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: shadPS4 settings used by the video core, read once from BB_* environment variables (defaults match shadPS4)...
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp, gpu/shim/core/libraries/libs.h; coordinates with algorithm, atomic.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: shadPS4 settings used by the video core, read once from BB_* environment
 // variables (defaults match shadPS4 except the pipeline cache, which is on).
 #pragma once

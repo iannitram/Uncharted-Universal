@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The after-run step and the after-crash screen (roadmap 2.07; replaces closed #176, takes in #185; SPEC.md M1-M3, M10).
+//! How it fits: Called by app/src/play.rs, app/src/vm/mod.rs; coordinates with lang::Texts, mod tests.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 //! The after-run step and the after-crash screen (roadmap 2.07; replaces closed #176, takes in
 //! #185; SPEC.md M1-M3, M10).
 //!

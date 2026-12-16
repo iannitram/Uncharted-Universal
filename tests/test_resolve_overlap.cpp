@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: shadPS4 #5761: equal-address images sharing tile_mode, size, pitch, and 1x1 levels/layers
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/texture_cache/image_info.h, cassert.
+// What to read next: docs/code-map.md and build.sh.
 
 #include "video_core/texture_cache/image_info.h"
 

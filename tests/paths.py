@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Repository paths for the Python tests (run: python3 -m unittest discover -s tests).
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with os, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """Repository paths for the Python tests (run: python3 -m unittest discover -s tests).
 
 Also holds the two platform probes the suite needs. Some tests exercise POSIX

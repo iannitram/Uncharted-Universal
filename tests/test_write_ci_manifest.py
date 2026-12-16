@@ -1,3 +1,6 @@
+# Teaching guide — What it does: tools/write_ci_manifest.py lists every platform's package and refuses a release missing one.
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with json, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """tools/write_ci_manifest.py lists every platform's package and refuses a release missing one."""
 import json
 from pathlib import Path

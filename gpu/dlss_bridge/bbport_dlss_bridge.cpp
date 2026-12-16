@@ -1,3 +1,6 @@
+// Teaching guide — What it does: NGX/DLSS SDK wrapper implementing Super Resolution and Frame Generation behind `bbport_dlss_bridge.h`.
+// How it fits: Called by gpu/dlss_bridge/CMakeLists.txt; coordinates with algorithm, array.
+// What to read next: gpu/shadps4/video_core/renderer_vulkan/vk_dlss.cpp and gpu/CMakeLists.txt.
 // SPDX-FileCopyrightText: Copyright 2026 IFreemz (shadps4_dlss bridge), bbport contributors
 // SPDX-License-Identifier: MIT
 //

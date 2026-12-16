@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: libScePad (piece 3.10, from the deleted `src/runtime_pad.c`): SDL3 gamepads, keyboard and mouse, with the synthetic...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/benchmark_run.rs; coordinates with mod apple, mod camera.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! libScePad (piece 3.10, from the deleted `src/runtime_pad.c`): SDL3 gamepads, keyboard and
 //! mouse, with the synthetic benchmark inputs of #173 beside them.
 //!

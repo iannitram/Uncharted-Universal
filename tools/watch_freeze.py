@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Watches a running test game: when no frame-rate line arrives for 15 seconds while the game is still running, all...
+# How it fits: Called by CLI/launcher/build entry points; coordinates with pathlib, subprocess.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Watches a running test game: when no frame-rate line arrives for 15 seconds while the game
 is still running, all thread stacks are saved to out/try/<game>/freeze_stacks.txt (twice, ten
 seconds apart, to tell a deadlock from a slow loop).
@@ -41,7 +44,3 @@ def main():
             return
         time.sleep(2)
     print('The game ended without a freeze.')
-
-
-if __name__ == '__main__':
-    main()

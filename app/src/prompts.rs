@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Maps logical launcher navigation inputs (`Input`) to controller glyph labels (`Xbox`, `PlayStation`, `Nintendo`, `Keyboard`).
+//! How it fits: Called by app/src/input.rs, app/src/lang.rs; coordinates with focus::Nav, screen::Input.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 use crate::focus::Nav;
 use crate::screen::Input;
 

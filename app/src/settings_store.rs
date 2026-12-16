@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Settings page's values in `<config>/settings.json` (roadmap 2.06): one JSON object, the display keys at the top...
+//! How it fits: Called by app/src/main.rs; coordinates with load::tests::Temp, prompts.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The Settings page's values in `<config>/settings.json` (roadmap 2.06): one JSON object, the
 //! display keys at the top (`device_profile`, `frame_rate`, `render_resolution`,
 //! `anti_aliasing`, `upscale_preset`, `frame_generation`, the Python launcher's names). Every

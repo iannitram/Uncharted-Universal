@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Fetches Intel's libxess.dll (XeSS Super Resolution, Intel Simplified Software License, which allows redistribution)...
+# How it fits: Called by packaging/windows/package.sh; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Fetches Intel's libxess.dll (XeSS Super Resolution, Intel Simplified Software License, which
 # allows redistribution of the binary with the license) from the official SDK release and puts it
 # with the license texts in out/, next to bb-probe.exe; package.sh ships them. The renderer loads

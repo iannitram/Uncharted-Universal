@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_macro_mip_tiling.cpp` verifying `tests` contracts.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/amdgpu/resource.h, video_core/amdgpu/tiling.h.
+// What to read next: docs/code-map.md and build.sh.
 #include "video_core/amdgpu/resource.h"
 #include "video_core/amdgpu/tiling.h"
 #include "video_core/texture_cache/image_info.h"

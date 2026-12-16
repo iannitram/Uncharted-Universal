@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `recipe`: hubs, the targets they serve, and the prepare steps per target (ADR 0004-0006).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::error::Error, core::platform::Os.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `recipe`: hubs, the targets they serve, and the prepare steps per target (ADR 0004-0006).
 //! New module, no Python counterpart; the expected step order is the preparation in `run.py`.
 

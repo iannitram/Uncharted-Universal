@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Exercise the macOS app's pinned helper and Play's child-process contract against a fake relay.
+# How it fits: Called by .github/workflows/build.yml; coordinates with hashlib, json.
+# What to read next: docs/code-map.md and build.sh.
 """Exercise the macOS app's pinned helper and Play's child-process contract against a fake relay.
 
 Usage: python3 tests/macos_relay.py dist/uncharted-macos.zip

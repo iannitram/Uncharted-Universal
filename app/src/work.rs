@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The first run's jobs, carried out on their own thread with `uncharted_core::setup`; what each comes to goes back to...
+//! How it fits: Called by app/src/main.rs; coordinates with firstrun, core::games::Game.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The first run's jobs, carried out on their own thread with `uncharted_core::setup`; what each
 //! comes to goes back to the UI thread as a `firstrun::Event` through a channel.
 

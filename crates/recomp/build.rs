@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Builds the vendored C of ADR 0006 (`apple/vendor`) for Apple arm64 targets, and nothing anywhere else.
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! Builds the vendored C of ADR 0006 (`apple/vendor`) for Apple arm64 targets, and nothing
 //! anywhere else.
 //!

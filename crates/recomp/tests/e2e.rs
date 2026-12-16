@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: End to end on authored synthetic code (tests/recomp/fixture.rs): scan, generate, compile, then run the library under...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with mod common, mod fixture.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! End to end on authored synthetic code (tests/recomp/fixture.rs): scan, generate, compile,
 //! then run the library under bbcpu and against the interpreter alone. No game file is read.
 #![cfg(all(target_vendor = "apple", target_arch = "aarch64"))]

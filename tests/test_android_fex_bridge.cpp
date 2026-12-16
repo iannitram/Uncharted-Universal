@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: ABI layout parity with crates/runtime/src/android_fex.rs.
+// How it fits: Called by cargo test / CMake / unittest test runners; coordinates with android/fex_bridge.h, atomic.
+// What to read next: docs/code-map.md and build.sh.
 #include "android/fex_bridge.h"
 
 #include <atomic>

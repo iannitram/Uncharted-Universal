@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: SDL3 window for the Vulkan swapchain (X11 or Wayland).
+// How it fits: Called by CLI/launcher/build entry points; coordinates with cstdlib, cstring.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: SDL3 window for the Vulkan swapchain (X11 or Wayland).
 #include <cstdlib>
 #include <cstring>

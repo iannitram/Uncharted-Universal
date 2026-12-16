@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Real-library integration test linking android/save_relay_bridge.cpp directly against iannitram/save-relay...
+// How it fits: Called by cargo test / CMake / unittest test runners; coordinates with save_relay.h, save_relay_bridge.h.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 // Real-library integration test linking android/save_relay_bridge.cpp directly
 // against iannitram/save-relay (libsave_relay.a, -DBB_HAVE_SAVE_RELAY).
 

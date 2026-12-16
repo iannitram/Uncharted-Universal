@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Hub discovery on the home network (roadmap 4.01; ADR 0004; SPEC.md M12): a hub announces `SERVICE` over mDNS with...
+//! How it fits: Called by crates/core/src/hub.rs; coordinates with error, platform::Os.
+//! What to read next: crates/core/src/bundle.rs and crates/cli/src/commands/hub.rs.
+//!
 //! Hub discovery on the home network (roadmap 4.01; ADR 0004; SPEC.md M12): a hub announces
 //! `SERVICE` over mDNS with its port and a TXT record, and a device browses for it. The browse
 //! and announce calls go through the `Mdns` seam: `MdnsDaemon` is the real network (`mdns-sd`),

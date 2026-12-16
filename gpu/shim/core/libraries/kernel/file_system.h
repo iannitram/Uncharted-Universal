@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport co-op: the stat structure from shadPS4's file_system.h (network sockets fill it).
+// How it fits: Called by CLI/launcher/build entry points; coordinates with common/types.h, core/libraries/kernel/time.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport co-op: the stat structure from shadPS4's file_system.h (network sockets fill it).
 #pragma once
 #include "common/types.h"

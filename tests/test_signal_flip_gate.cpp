@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: 1.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_copy.h, video_core/amdgpu/liverpool.h.
+// What to read next: docs/code-map.md and build.sh.
 
 #include "bbport_copy.h"
 #include "video_core/amdgpu/liverpool.h"

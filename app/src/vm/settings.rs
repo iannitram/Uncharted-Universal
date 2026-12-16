@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Settings page (roadmap 2.06, issue #177): the three display cards of auto-tune (`core::tune::pick_for`: Handheld)...
+//! How it fits: Called by app/src/lang.rs, app/src/pages_io.rs; coordinates with crate, focus.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 //! The Settings page (roadmap 2.06, issue #177): the three display cards of auto-tune
 //! (`core::tune::pick_for`: Handheld 30, Balanced 60, Max quality), "Tune this device", and the
 //! display choices one by one: device profile, frame rate, resolution, upscaler, quality and

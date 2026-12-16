@@ -1,4 +1,7 @@
 #!/bin/sh
+# Teaching guide — What it does: Legacy Linux desktop AppImage installer and uninstaller script (`~/Applications`, `.desktop` entry; `#806`).
+# How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+# What to read next: docs/code-map.md and ROADMAP.md.
 # Installs (or updates) Uncharted: The Nathan Drake Collection for Linux/Steam Deck:
 #   curl -fsSL https://raw.githubusercontent.com/spacepepperoni/uncharted_Linux/main/install.sh | sh
 # The latest release's AppImage goes to ~/Applications, with an application menu entry and a

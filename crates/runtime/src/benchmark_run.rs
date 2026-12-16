@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: One benchmark run, from `BB_BENCHMARK` to `benchmark.json` (#173, #242).
+//! How it fits: Called by crates/runtime/src/bin/uncharted-run.rs, crates/runtime/src/lib.rs; coordinates with benchmark, pad.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! One benchmark run, from `BB_BENCHMARK` to `benchmark.json` (#173, #242).
 //!
 //! [`Session`] is the whole run as a pure state machine over a microsecond clock that its

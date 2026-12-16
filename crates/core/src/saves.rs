@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Where each game keeps its save on each device, which files travel, and the manifest save-relay reads (SPEC.md M4, M18).
+//! How it fits: Called by app/src/load.rs, app/src/main.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/savecard.rs and crates/core/src/relay.rs.
+//!
 //! Where each game keeps its save on each device, which files travel, and the manifest save-relay
 //! reads (SPEC.md M4, M18). The same savedata layout on every device, so a save moves unchanged.
 //! Replaces the per-game save folders of `run.py` (`SAVE_FOLDERS`, `split_saves`) and the slot

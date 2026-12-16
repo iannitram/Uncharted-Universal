@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Measure the Uncharted 3 readback cost across the 4-way A/B matrix (Issue #191).
+# How it fits: Called by tests/test_measure_u3_readback.py; coordinates with __future__, argparse.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Measure the Uncharted 3 readback cost across the 4-way A/B matrix (Issue #191).
 
 Matrix cells:

@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Implements `rtc.h` in `gpu/shim/core/libraries/rtc`.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with sys/types.h, common/types.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

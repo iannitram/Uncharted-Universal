@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: the aiming autofocus at render sizes other than 1920x1080, shared by the shader recompiler and the shader cache.
+// How it fits: Called by gpu/shim/bbport_core_boundary.h; coordinates with cstdlib.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: the aiming autofocus at render sizes other than 1920x1080, shared by the shader
 // recompiler and the shader cache.
 #pragma once

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Mirrors bbgpu_safe_area / aspect::safe_area integer math for standalone C++ unit testing.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cassert, cmath.
+// What to read next: docs/code-map.md and build.sh.
 #include <cassert>
 #include <cmath>
 #include <cstdio>

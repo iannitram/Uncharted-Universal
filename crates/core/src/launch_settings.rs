@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Shared display policy and fresh persisted settings for launching.
+//! How it fits: Called by app/src/main.rs, app/src/settings_store.rs; coordinates with games::Game, profile.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Shared display policy and fresh persisted settings for launching.
 use crate::profile::{self, DeviceProfile};
 use crate::run_env;

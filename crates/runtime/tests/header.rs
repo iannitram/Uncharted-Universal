@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `include/uncharted_runtime.h` is what `cbindgen` makes of this crate now (the drift check CI runs with `cargo test`).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 //! `include/uncharted_runtime.h` is what `cbindgen` makes of this crate now (the drift check CI
 //! runs with `cargo test`). After changing an exported symbol, rewrite it with
 //! `UNCHARTED_WRITE_HEADER=1 cargo test -p uncharted_runtime --test header` and commit it.

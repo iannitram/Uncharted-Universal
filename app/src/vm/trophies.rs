@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Trophies (achievements) page (Issue #12): per-game trophy list, grades, icons, unlock timestamps, and progress...
+//! How it fits: Called by app/src/vm/mod.rs; coordinates with card, focus.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 //! The Trophies (achievements) page (Issue #12): per-game trophy list, grades, icons, unlock
 //! timestamps, and progress summary. Plain Rust, no Slint types, so every state is tested without
 //! a window.

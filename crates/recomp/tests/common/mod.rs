@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Shared by the integration tests: temp folders and the test host.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with uncharted_recomp::tools.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! Shared by the integration tests: temp folders and the test host.
 #![allow(dead_code)]
 

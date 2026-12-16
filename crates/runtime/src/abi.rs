@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The C ABI of the runtime, the first module ported from C (piece 3.01; order 1 in docs/code-map.md): the NID table...
+//! How it fits: Called by crates/runtime/src/ajm.rs, crates/runtime/src/ajm/tests.rs; coordinates with mod host, mod libc.
+//! What to read next: crates/runtime/src/lib.rs and crates/runtime/include/uncharted_runtime.h.
+//!
 //! The C ABI of the runtime, the first module ported from C (piece 3.01; order 1 in
 //! docs/code-map.md): the NID table (`src/import_names.inc`), `runtime_resolve`, and the narrow
 //! PS4 libc contracts of the deleted `src/runtime.c` in [`libc`]. `tests/test_runtime.c`'s cases
@@ -61,6 +65,9 @@ pub(crate) fn nid_entry(nid: &[u8]) -> Option<&'static CStr> {
 /// module's libc contracts, then each C library's resolver in turn and the GPU library (loader
 /// build only); `None` when nothing exports it or the runtime is not enabled (`runtime_start`
 /// without capability 1). Only x86-64 hosts run guest code; elsewhere this is always `None`.
+// Why: PS4 binaries import OS functions by 64-bit SHA-1 NID hashes rather than symbol names;
+// walking our deterministic resolver chain in strangler order lets ported Rust HLE modules
+// intercept NIDs ahead of the C++ GPU shim while keeping missing imports observable.
 pub fn runtime_resolve(name: &CStr, is_data: bool) -> Option<usize> {
     #[cfg(target_arch = "x86_64")]
     {

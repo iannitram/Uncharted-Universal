@@ -1,3 +1,6 @@
+# Teaching guide — What it does: tools/check_no_game_data.sh: clean trees pass; generic game-data patterns fail.
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with os, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """tools/check_no_game_data.sh: clean trees pass; generic game-data patterns fail. Synthetic files only."""
 from pathlib import Path
 import os

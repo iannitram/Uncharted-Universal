@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching header (vendored shadPS4 + bbport deltas): GCN ISA -> IR -> SPIR-V shader compiler entry.
+// Read next: gpu/shim/bbport_shader_preload.h and docs/shadps4-triage.md.
 
 #pragma once
 

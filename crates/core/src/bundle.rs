@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Build bundles (SPEC.md M9, M11, M12; ADR 0004): a prepared install as a list of files with their hashes, which a hub...
+//! How it fits: Called by crates/cli/src/commands/hub.rs, crates/core/src/cheats.rs; coordinates with error, platform::Os.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Build bundles (SPEC.md M9, M11, M12; ADR 0004): a prepared install as a list of files with
 //! their hashes, which a hub serves and a client checks before it installs. A bundle lists only
 //! what is ours or made from ours: the runtime libraries, the settings, the shader translations.
@@ -177,7 +181,7 @@ pub fn from_text(text: &str) -> Result<Bundle> {
         let kind = match kind {
             "install" => Kind::Install,
             "shader" => Kind::ShaderTranslation,
-            _ => return Err(bad_line(number, line)),
+            _ => return Err(bad_line(number, line));
         };
         let size = size.parse::<u64>().map_err(|_| bad_line(number, line))?;
         if !is_sha256_hex(sha256) {

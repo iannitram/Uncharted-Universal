@@ -1,3 +1,6 @@
+// Teaching guide — What it does: SOP2: source 0 is s0:s1, source 1 is M0 (a 32-bit-only operand), destination s2:s3.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with array, unordered_map.
+// What to read next: docs/code-map.md and build.sh.
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 

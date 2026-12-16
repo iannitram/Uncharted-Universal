@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_android_fex_smoke.cpp` verifying `tests` contracts.
+// How it fits: Called by android/synthetic/CMakeLists.txt; coordinates with android/synthetic/fex_smoke.h, cstdio.
+// What to read next: docs/code-map.md and build.sh.
 #include "android/synthetic/fex_smoke.h"
 
 #include <cstdio>

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Tests of `launch` with a fake `Relay` and a fake `Runner`.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with profile, savecard::SaveCard.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Tests of `launch` with a fake `Relay` and a fake `Runner`. The LoadExec cases mirror the loop
 //! of `run.py` `main`: the request file, exit code 101, the next executable and its arguments,
 //! the collection-menu switch and the per-game defaults of each start.

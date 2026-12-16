@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Signal and VEH fault handlers, speculative fault recovery, `MOVBE` emulation, and watchdog thread-dump helpers for...
+//! How it fits: Called by crates/runtime/src/loader.rs, crates/runtime/src/loader/cli.rs; coordinates with cpu_patch, crash.
+//! What to read next: crates/runtime/src/bin/uncharted-run.rs and gpu/bbgpu.h.
+//!
 //! Signal and VEH fault handlers, speculative fault recovery, `MOVBE` emulation, and
 //! watchdog thread-dump helpers for [`super`] (porting `fault`, `vectored_fault`, `unhandled_fault`,
 //! `emulate_movbe`, `thread_dump`, and `watchdog` from `src/probe.c` into Rust for roadmap 3.17).

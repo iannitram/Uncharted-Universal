@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Linking the boot image: `link_modules` resolves the imports of the executable and of the modules it loads...
+//! How it fits: Called by crates/core/src/lib.rs, crates/core/src/link/tests.rs; coordinates with error, prepare.
+//! What to read next: crates/core/src/prepare.rs and crates/runtime/src/loader/image.rs.
+//!
 //! Linking the boot image: `link_modules` resolves the imports of the executable and of the
 //! modules it loads (`libc.prx`, `libSceFios2.prx`) into the image; `link_libc` does the same
 //! for the older libc-only path. Both read the freshly prepared `boot.bin`
@@ -52,6 +56,9 @@ pub struct Linked {
 /// Link `modules` (file names under `<game>/sce_module/`) and the executable `exe` into the
 /// boot image in `out`. A `boot.bin` that is not `BBPROBE2` is
 /// `Error::Prepare("linker expects freshly prepared BBPROBE2")`.
+// Why: Guest PS4 executables expect PRX modules (`libc.prx`, `libSceFios2.prx`) pre-bound in one
+// contiguous address space and read TLS via `fs:`; linking offline 64 KiB-aligned and rewriting
+// `fs:` to `gs:` avoids colliding with the host OS thread-pointer register at runtime.
 pub fn link_modules(game: &Path, out: &Path, modules: &[&str], exe: &str) -> Result<Linked> {
     let main = Module::read(&read_input(&game.join(exe), exe)?).map_err(|e| prefixed(exe, e))?;
     let boot = Boot::parse(&read_input(

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `tests/test_file_mods.c`'s cases, and the rest of `src/runtime_file.c`'s behaviour: path translation, case folding...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! `tests/test_file_mods.c`'s cases, and the rest of `src/runtime_file.c`'s behaviour: path
 //! translation, case folding, the mod overlay, positioned and sequential IO, listings. The
 //! mount and descriptor tables are process-wide, so every test holds [`LOCK`].

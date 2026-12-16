@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Bundle the exact macOS (arm64) Save Relay release, licence and port manifests into the app.
+# How it fits: Called by packaging/linux/package.sh, packaging/macos/bundle.sh; coordinates with hashlib, json.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """Bundle the exact macOS (arm64) Save Relay release, licence and port manifests into the app.
 
 The helper goes beside the app's executables (Contents/MacOS), where `uncharted-universal play` and the

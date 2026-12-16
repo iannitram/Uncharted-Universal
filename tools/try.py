@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Run one Uncharted game in the loader and show how far it gets.
+# How it fits: Called by tools/drive.py; coordinates with argparse, os.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Run one Uncharted game in the loader and show how far it gets.
 
 Usage: python tools/try.py [u1|u2|u3] [--gpu] [--seconds N] [--game DIR]

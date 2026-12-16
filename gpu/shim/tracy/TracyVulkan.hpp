@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: profiler disabled.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with Tracy.hpp.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: profiler disabled.
 #pragma once
 #include "Tracy.hpp"

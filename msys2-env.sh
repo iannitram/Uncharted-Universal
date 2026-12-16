@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Puts MSYS2 CLANG64 toolchain first on `PATH` on Windows runners (`MSYS2_ROOT` override).
+# How it fits: Called by build.sh, packaging/windows/build_ffmpeg.sh; coordinates with standard library / OS primitives.
+# What to read next: docs/code-map.md and ROADMAP.md.
 # Sourced by the Windows build/run scripts: puts the MSYS2 CLANG64 toolchain first on PATH.
 # MSYS2_ROOT overrides the default C:/msys64.
 msys2_root=${MSYS2_ROOT:-/c/msys64}

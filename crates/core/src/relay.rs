@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Desktop adapter for the published Save Relay CLI.
+//! How it fits: Called by app/src/firstrun.rs, app/src/firstrun/tests.rs; coordinates with crate, games::Game.
+//! What to read next: crates/core/src/saves.rs and app/src/work.rs.
+//!
 //! Desktop adapter for the published Save Relay CLI. The helper owns all server
 //! access, credentials, revision comparisons and deferred uploads.
 use crate::games::Game;
@@ -320,7 +324,7 @@ pub fn parse_conflict_event_with_phase(line: &str) -> Option<(Game, String, Side
                 .unwrap_or_default(),
             device: side["device"].as_str().and_then(|s| sanitize_text(s, 128)),
             detail: side["detail"].as_str().and_then(|s| sanitize_text(s, 1024)),
-            play_time_secs: side["play_time_secs"].as_u64(),
+            play_time_secs: side["playtime_secs"].as_u64(),
             saved_unix: side["saved_unix"].as_u64()?,
             picture: None,
             title: None,

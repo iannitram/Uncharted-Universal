@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Shared C ABI layer for [`super`] on Linux, Android, and Windows.
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/loader/entry.rs; coordinates with super::linux, super::windows.
+//! What to read next: crates/runtime/src/loader/image.rs and gpu/shim/bbgpu.cpp.
+//!
 //! Shared C ABI layer for [`super`] on Linux, Android, and Windows.
 
 use super::*;

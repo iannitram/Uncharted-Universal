@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: The RelayHost test (#251): builds apple/ios/App/RelayHost.swift with Save Relay's SaveRelay.swift and a Simulator...
+# How it fits: Called by .github/workflows/apple-ios.yml; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 # The RelayHost test (#251): builds apple/ios/App/RelayHost.swift with Save Relay's SaveRelay.swift and a
 # Simulator build of the pinned Save Relay library, then runs it inside the iOS Simulator against a local
 # fake server (Keychain, URLSession, and the real C interface). No app, no Xcode project, no XCTest.

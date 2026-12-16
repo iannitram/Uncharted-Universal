@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Synthetic verification test for the gpu/shim <-> BB_SHADPS4_CORE_DIR boundary (#198).
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_core_boundary.h, cassert.
+// What to read next: docs/code-map.md and build.sh.
 // Synthetic verification test for the gpu/shim <-> BB_SHADPS4_CORE_DIR boundary (#198).
 #include "bbport_core_boundary.h"
 

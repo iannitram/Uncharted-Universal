@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Which OS this is, and the folders the launcher and the runtime use there.
+//! How it fits: Called by app/src/load.rs, app/src/main.rs; coordinates with error, error::Error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Which OS this is, and the folders the launcher and the runtime use there. Values come from
 //! environment variables through a lookup function, so the rules are tested on every OS
 //! without touching the real environment (docs/code-map.md, `platform`). Replaces the path

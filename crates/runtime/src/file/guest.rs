@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The guest's file calls, `src/runtime_file.c`'s export table: each `sceKernel*` function returns an error as...
+//! How it fits: Called by crates/runtime/src/file.rs; coordinates with super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! The guest's file calls, `src/runtime_file.c`'s export table: each `sceKernel*` function
 //! returns an error as `0x8002xxxx` (an `int32` widened to 64 bits), its POSIX twin -1 with the
 //! guest's errno set. The same symbol from libkernel or libScePosix is the same contract, so

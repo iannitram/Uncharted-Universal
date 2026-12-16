@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+// Teaching guide — What it does: Self-contained FEXCore guest smoke probe for Android NDK/bionic execution against the pinned FEXCore revision...
+// How it fits: Called by android/scripts/build_dependencies.sh; coordinates with Common/Config.h, Common/HostFeatures.h.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 // Self-contained FEXCore guest smoke probe for Android NDK/bionic execution against the
 // pinned FEXCore revision (f2b679f6028ce1c38875233aecfcf5d3f8ebecec).
 // Adapted from zenithblue-oss/shadps4-arm64 (be6bc2e9c60799e071dd2fafa6216e8d80ec619c)

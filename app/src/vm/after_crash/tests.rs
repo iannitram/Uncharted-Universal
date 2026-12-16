@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The after-crash screen with a fake run log, `where.json` and host (the done-when of closed #176: the screen's text)...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with settings_file, core::language::Language.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 //! The after-crash screen with a fake run log, `where.json` and host (the done-when of closed
 //! #176: the screen's text and the toggle set for a known crash; the report text with the
 //! chapter for an unknown one; #185: one playthrough record per run end).

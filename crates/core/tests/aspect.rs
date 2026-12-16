@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `aspect` on real screen sizes (issue #305): render size, HUD safe area, FOV mode, fit rectangle.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::aspect, core::error::Error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `aspect` on real screen sizes (issue #305): render size, HUD safe area, FOV mode, fit rectangle.
 
 use uncharted_core::aspect::{

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Idempotent bootstrap helper for Android NDK r30 + SDK platform 35 + build-tools 35.0.1 on Linux x86_64.
+# How it fits: Called by android/scripts/build_dependencies.sh, android/scripts/test_preflight_and_setup.sh; coordinates with standard library / OS primitives.
+# What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 # Idempotent bootstrap helper for Android NDK r30 + SDK platform 35 + build-tools 35.0.1
 # on Linux x86_64. Supports --dry-run to preview actions without modifying disk.
 set -euo pipefail

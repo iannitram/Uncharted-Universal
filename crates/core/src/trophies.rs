@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Trophy data read for the runtime: the game's `.trp` files, names and grades, and the unlock log.
+//! How it fits: Called by app/src/load.rs, app/src/vm/trophies.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Trophy data read for the runtime: the game's `.trp` files, names and grades, and the unlock
 //! log. Reading only; showing trophies in the launcher is after 1.0 (SPEC.md Won'ts). Replaces
 //! `scripts/trophies.py` (its AES-128, the `.trp` reader, the `trophies.txt` cache the runtime
@@ -536,6 +540,9 @@ fn first_block(raw: &[u8]) -> Option<[u8; 16]> {
 
 /// The XML text of an ESFM entry: the first block is the IV of the rest, and the text ends at
 /// its last `>` (`decrypt_esfm`). Text that does not decrypt is `Error::Trophies`.
+// Why: Trophy packs inside sce_sys/trophy/ store XML metadata encrypted with a per-title key
+// derived from the owner-supplied trophy key; keeping key input strictly via env/file at runtime
+// ensures zero cryptographic keys ever live in source code, logs, or error strings (M9).
 pub fn decrypt_esfm(raw: &[u8], key: &Aes128) -> Result<String> {
     let iv = first_block(raw).ok_or_else(|| trophy_error("trophy text is too short"))?;
     let plain = key.cbc_decrypt(&raw[16..], &iv);

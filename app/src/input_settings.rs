@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Raw mouse settings in `<data>/input.ini`, the file `core::launch` passes to the runtime.
+//! How it fits: Called by app/src/main.rs; coordinates with load::tests::Temp.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! Raw mouse settings in `<data>/input.ini`, the file `core::launch` passes to the runtime.
 //! Only these two values belong to this page; bindings, comments and formatting are preserved.
 

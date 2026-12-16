@@ -1,3 +1,6 @@
+// Teaching guide — What it does: A plain log file in Documents.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: apple/build_ios.sh and crates/runtime/src/memory/apple.rs.
 import Foundation
 
 /// A plain log file in Documents. The app sets UIFileSharingEnabled, so the file comes back through

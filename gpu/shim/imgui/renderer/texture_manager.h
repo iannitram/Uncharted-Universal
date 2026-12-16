@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: no ImGui overlay in the port; hooks used by the renderer are no-ops.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with video_core/renderer_vulkan/vk_common.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: no ImGui overlay in the port; hooks used by the renderer are no-ops.
 #pragma once
 #include "video_core/renderer_vulkan/vk_common.h"

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Build the pinned Android prerequisites and link an authored SDL smoke binary.
+# How it fits: Called by android/scripts/setup_ndk_sdk.sh, android/scripts/test_preflight_and_setup.sh; coordinates with standard library / OS primitives.
+# What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 # Build the pinned Android prerequisites and link an authored SDL smoke binary.
 # WORK=/path NDK=/path/to/android-ndk-r30 SDK=/path/to/sdk android/scripts/build_dependencies.sh
 # Also supports --preflight, --check-lock, and --help.

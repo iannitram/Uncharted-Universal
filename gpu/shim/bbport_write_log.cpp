@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Records recent guest writes and dumps neighborhood memory around `RAX` on fatal faults.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with bbport_write_log.h, array.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_write_log.h"
 
 #include <array>

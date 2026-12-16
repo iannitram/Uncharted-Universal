@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Guest threads on host pthreads (piece 3.13, replacing `src/runtime_thread.c` on Linux).
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/fiber.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Guest threads on host pthreads (piece 3.13, replacing `src/runtime_thread.c` on Linux).
 //!
 //! Each guest thread owns a FreeBSD-style TCB (variant II: static TLS below the TCB). The loader

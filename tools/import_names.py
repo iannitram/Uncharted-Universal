@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Add a game's imports to src/import_names.inc (scoped NID -> symbol name).
+# How it fits: Called by CLI/launcher/build entry points; coordinates with link_modules, pathlib.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Add a game's imports to src/import_names.inc (scoped NID -> symbol name).
 
 Names come from shadPS4's aerolib.inl (public PS4 symbol lists). Usage:

@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Exercise the Windows release's pinned helper and Play's child-process contract.
+# How it fits: Called by .github/workflows/build.yml; coordinates with hashlib, json.
+# What to read next: docs/code-map.md and build.sh.
 """Exercise the Windows release's pinned helper and Play's child-process contract."""
 import hashlib
 import json

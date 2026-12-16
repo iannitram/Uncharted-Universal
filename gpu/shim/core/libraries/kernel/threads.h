@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: host threads that may call guest code (AvPlayer allocator callbacks).
+// How it fits: Called by gpu/shim/bbport_copy.cpp, gpu/shim/bbport_core_boundary.h; coordinates with atomic, chrono.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: host threads that may call guest code (AvPlayer allocator callbacks).
 // Each thread gets a guest TCB (GS base, TLS) from the C runtime before running.
 #pragma once

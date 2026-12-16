@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: A/B of a BB_TOGGLE_FILE bit in a running game (started with BB_FRAME_STATS=1 and BB_TOGGLE_FILE=<toggles>).
+# How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # A/B of a BB_TOGGLE_FILE bit in a running game (started with BB_FRAME_STATS=1 and
 # BB_TOGGLE_FILE=<toggles>). Alternates "on" (bit clear) and "off" (bit set) phases and prints
 # the mean FPS and GPU thread us/draw of the "Frame stats" lines each phase produced, skipping

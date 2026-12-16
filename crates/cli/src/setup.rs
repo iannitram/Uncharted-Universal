@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `uncharted-universal setup`: the guided first run of the app (roadmap 2.05) without the window, step for step with...
+//! How it fits: Called by crates/cli/src/commands.rs, crates/cli/src/main.rs; coordinates with super::Outcome, uncharted_core.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! `uncharted-universal setup`: the guided first run of the app (roadmap 2.05) without the
 //! window, step for step with the same `uncharted_core::setup` calls.
 //!

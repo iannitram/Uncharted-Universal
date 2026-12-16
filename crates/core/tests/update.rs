@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `update`: back the saves up, re-prepare, recount the saves (SPEC.md M19, issue #290).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::Error, core::backup.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `update`: back the saves up, re-prepare, recount the saves (SPEC.md M19, issue #290). One
 //! test per sentence of the module's contract (the shape of iannitram/totk-native's
 //! `update.rs`, MIT), with Uncharted savedata names. `tests/test_run_updates.py` covers

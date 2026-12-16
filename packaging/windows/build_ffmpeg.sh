@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Builds the LGPL-2.1 FFmpeg DLLs the Windows zip ships next to bin/bb-probe.exe (owner ruling 2026-11-26, #625).
+# How it fits: Called by packaging/windows/package.sh, .github/workflows/build.yml; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Builds the LGPL-2.1 FFmpeg DLLs the Windows zip ships next to bin/bb-probe.exe (owner ruling
 # 2026-11-26, #625). MSYS2's own FFmpeg is configured with --enable-gpl and --enable-version3, so it
 # cannot ship with this GPL-2.0-only project (#299). This is the same release as the CLANG64 package

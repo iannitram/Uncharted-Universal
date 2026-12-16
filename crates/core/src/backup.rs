@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Save backups before an update (SPEC.md M19).
+//! How it fits: Called by app/src/pages_io.rs, crates/core/src/lib.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Save backups before an update (SPEC.md M19). A backup is a plain folder `<backups>/<stamp>/`
 //! holding the synced files of a save root at their relative paths, so a person can restore one by
 //! hand; the newest 10 are kept. New module; the shape and code are copied from

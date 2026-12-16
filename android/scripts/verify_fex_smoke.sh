@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Build and verify the Android FEXCore synthetic guest smoke harness (#208).
+# How it fits: Called by .github/workflows/check.yml; coordinates with standard library / OS primitives.
+# What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 # Build and verify the Android FEXCore synthetic guest smoke harness (#208).
 # Runs the host C++20 verification unconditionally, and cross-builds (plus optionally executes via
 # adb) for Android arm64-v8a when NDK / ANDROID_NDK_HOME / ANDROID_NDK_ROOT is configured.

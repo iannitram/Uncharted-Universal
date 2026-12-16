@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The host clock for the guest (piece 3.02; the deleted `src/runtime_time.c`): the guest's `gettimeofday`...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/abi/libc.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! The host clock for the guest (piece 3.02; the deleted `src/runtime_time.c`): the guest's
 //! `gettimeofday` (`n88vx3C5nW8#I#J`) and the host time zone that [`crate::rtc`] uses for
 //! local time.

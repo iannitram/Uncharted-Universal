@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Host OS shims (roadmap 3.15; replaces `src/compat_win.c` piece by piece, #39).
+//! How it fits: Called by crates/runtime/src/file.rs, crates/runtime/src/lib.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Host OS shims (roadmap 3.15; replaces `src/compat_win.c` piece by piece, #39).
 //!
 //! [`Description`] is one open file description: a host file plus the position that
@@ -73,6 +77,9 @@ impl Description {
 
     /// Read at `offset`; the shared position is unchanged (`pread`). An offset past
     /// `i64::MAX` is refused with `InvalidInput` (`EINVAL`) before any host call.
+    // Why: On Windows, plain ReadFile mutates the kernel file cursor shared across threads; issuing
+    // every sequential and pread guest call with an explicit OVERLAPPED offset keeps concurrent
+    // streaming threads lock-free and race-free on a single file handle (#39).
     pub fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
         read_at(&self.file, buffer, host_offset(offset)?)
     }

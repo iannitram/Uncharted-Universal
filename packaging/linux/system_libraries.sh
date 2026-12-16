@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# Teaching guide — What it does: shellcheck shell=bash Sourced by packaging/linux/package.sh (and tests/test_linux_system_libraries.py): the...
+# How it fits: Called by packaging/linux/package.sh, tests/test_linux_system_libraries.py; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Sourced by packaging/linux/package.sh (and tests/test_linux_system_libraries.py): the libraries
 # the package leaves to the player's system, and the guard on the Rust faces.
 #

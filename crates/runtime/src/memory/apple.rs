@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Apple host of [`super`] (macOS and iOS): guest memory by `mmap`, never `MAP_JIT`.
+//! How it fits: Called by crates/runtime/src/memory.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/loader/image.rs and gpu/shim/bbgpu.cpp.
+//!
 //! The Apple host of [`super`] (macOS and iOS): guest memory by `mmap`, never `MAP_JIT`.
 //!
 //! The direct pool and the flexible span are one unlinked file, so any mapping of any

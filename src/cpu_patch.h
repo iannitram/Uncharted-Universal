@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Retiring C header declaring `cpu_patch_*` exports from `crates/runtime/src/cpu_patch.rs` for `src/probe.c`.
+ * How it fits: Called by src/probe.c; coordinates with stddef.h, stdint.h.
+ * What to read next: crates/runtime/src/loader/entry.rs and docs/code-map.md. */
 /* Guest instructions the host CPU lacks: Rust (crates/runtime/src/cpu_patch.rs, 3.14); src/cpu_patch.c
  * was deleted in 3.17e. Declared here for src/probe.c until bb-probe is retired (3.16, #443). */
 #ifndef CPU_PATCH_H

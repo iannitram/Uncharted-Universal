@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Bundle the exact Windows Save Relay release, license and port manifests.
+# How it fits: Called by packaging/linux/package.sh, packaging/macos/bundle.sh; coordinates with hashlib, json.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 """Bundle the exact Windows Save Relay release, license and port manifests."""
 import hashlib
 import json

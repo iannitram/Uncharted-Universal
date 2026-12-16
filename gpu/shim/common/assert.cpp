@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: GPU-side assertion failures stop the port with exit code 23.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cstdio, cstdlib.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: GPU-side assertion failures stop the port with exit code 23.
 #include <cstdio>
 #include <cstdlib>

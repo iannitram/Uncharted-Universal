@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The 13 cases of `tests/test_mods.py`, as expected results for an overlay list instead of a tree of links.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The 13 cases of `tests/test_mods.py`, as expected results for an overlay list instead of a
 //! tree of links. Fixtures are fake dumps: a few bytes per file, no game data.
 

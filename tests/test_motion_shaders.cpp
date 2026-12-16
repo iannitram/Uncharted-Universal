@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Exercise the actual SPIR-V backend without opening a window or loading the game.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cstdlib, filesystem.
+// What to read next: docs/code-map.md and build.sh.
 // Exercise the actual SPIR-V backend without opening a window or loading the game.
 // Output is validated by spirv-val (see docs/upscaler.md).
 #include <cstdlib>

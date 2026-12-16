@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Reproduce expansion after a streamed pool slot was rewritten by the guest.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/texture_cache/image.h, array.
+// What to read next: docs/code-map.md and build.sh.
 #include "video_core/texture_cache/image.h"
 
 #include <array>

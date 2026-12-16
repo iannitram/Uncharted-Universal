@@ -11,6 +11,9 @@
  *   OUTDIR/slots.tsv      caller, slot (calls and jumps through a RIP-relative pointer: imports)
  *   OUTDIR/strings.tsv    function, string address, string (RIP-relative references to C strings)
  * Addresses are image offsets (the image is loaded at a base the runtime picks). */
+/* Teaching header (vendored bloodborne-native/bloodborne-recomp @ c60ccf8, GPL-2.0): scans normalized
+ * x86-64 ELF images to discover function entry points and jump pointers for uu-bbrecomp.
+ * Read next: apple/vendor/bloodborne-recomp/VENDOR.txt and crates/recomp/src/pipeline.rs. */
 #include <Zydis/Zydis.h>
 #include <stdint.h>
 #include <stdio.h>

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Read-only parser for `sce_sys/param.sfo`.
+//! How it fits: Called by crates/core/src/content_profile.rs, crates/core/src/dump.rs; coordinates with error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Read-only parser for `sce_sys/param.sfo`.
 
 use crate::error::{Error, Result};

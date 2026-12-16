@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Owns the window.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: apple/build_ios.sh and crates/runtime/src/memory/apple.rs.
 import UIKit
 
 /// Owns the window. The class name is fixed with @objc so Info.plist can name it whatever the module

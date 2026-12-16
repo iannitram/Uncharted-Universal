@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Pixel Fold M21 unit tests (Stage 7.07): 6:5 unfolded, tall & landscape cover screens, and mid-game fold/unfold...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::aspect, core::error::Error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Pixel Fold M21 unit tests (Stage 7.07): 6:5 unfolded, tall & landscape cover screens,
 //! and mid-game fold/unfold resize/restart decisions.
 

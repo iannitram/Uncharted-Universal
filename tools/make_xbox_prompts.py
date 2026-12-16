@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Builds gpu/shadps4/video_core/texture_cache/button_prompts_xbox.inc: the Xbox button pictures the button prompts...
+# How it fits: Called by CLI/launcher/build entry points; coordinates with PIL, argparse.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Builds gpu/shadps4/video_core/texture_cache/button_prompts_xbox.inc: the Xbox button pictures the
 button prompts draw on the games' icon sheets (button_prompts.cpp).
 

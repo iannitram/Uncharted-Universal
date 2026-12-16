@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Narrow C ABI between the synthetic no-JIT test and an interpreter backend (#212).
+// How it fits: Called by tests/apple_nojit/backend_bbcpu.c, tests/apple_nojit/test_nojit.c; coordinates with stddef.h, stdint.h.
+// What to read next: docs/code-map.md and build.sh.
 /* Narrow C ABI between the synthetic no-JIT test and an interpreter backend (#212).
  * Authored for this repo; no bbcpu code is copied. A backend implements nojit_run(). */
 #ifndef NOJIT_ABI_H

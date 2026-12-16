@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Steam shortcut that opens the launcher from Game Mode (SPEC.md M13): a non-Steam game entry in `shortcuts.vdf`...
+//! How it fits: Called by crates/cli/src/commands.rs, crates/core/src/lib.rs; coordinates with artwork, error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The Steam shortcut that opens the launcher from Game Mode (SPEC.md M13): a non-Steam game
 //! entry in `shortcuts.vdf` whose target is `uncharted-universal play`, so save sync wraps every
 //! start, plus the artwork files beside it. Steam rewrites the file when it quits, so the

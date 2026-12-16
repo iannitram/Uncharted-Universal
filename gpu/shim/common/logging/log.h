@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: replaces shadPS4's spdlog-based logger with a small fmt sink.
+// How it fits: Called by android/apk/native/android_bridge.cpp, gpu/shim/bbgpu.cpp; coordinates with algorithm, array.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: replaces shadPS4's spdlog-based logger with a small fmt sink.
 // Level from BB_GPU_LOG (trace|debug|info|warning|error; default warning).
 #pragma once

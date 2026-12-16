@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The launcher (ADR 0003): the Continue screen (docs/continue-screen.md, roadmap 2.04).
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with mod card, mod firstrun.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The launcher (ADR 0003): the Continue screen (docs/continue-screen.md, roadmap 2.04). One
 //! card per game from `core::savecard`, Continue and Play, Other saves, the sync-conflict
 //! prompt and the fleet warning; keyboard, mouse and controller move the same focus. Its Saves
@@ -1597,7 +1601,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let current = ui.screen.borrow().current_game();
                 let clock = Clock {
                     now: (ui.now)(),
-                    offset: &*ui.offset,
+                    offset: &*self.offset,
                 };
                 let games: Vec<load::GameTrophies> = Game::ALL
                     .into_iter()

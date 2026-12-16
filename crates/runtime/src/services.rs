@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: System services for an offline, single-user console (piece 3.11; the deleted `src/runtime_services.c`): - one local...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with abi::host, super::super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! System services for an offline, single-user console (piece 3.11; the deleted
 //! `src/runtime_services.c`):
 //!

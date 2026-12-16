@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Prints every thread of a process with two stack walks: dbghelp unwinding (host code with unwind data) and the...
+ * How it fits: Called by CLI/launcher/build entry points; coordinates with windows.h, dbghelp.h.
+ * What to read next: tools/check_no_game_data.sh and build.sh. */
 /* Prints every thread of a process with two stack walks: dbghelp unwinding (host code with
  * unwind data) and the frame-pointer chain (guest code). Raw addresses plus the module list;
  * tools/stacks.py turns them into names. Build: clang -O2 tools/stacks.c -o out/stacks.exe -ldbghelp

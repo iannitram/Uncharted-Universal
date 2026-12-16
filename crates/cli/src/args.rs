@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The small argument parser every command shares: positional arguments, `--flag <value>` (or `--flag=<value>`) for the...
+//! How it fits: Called by crates/cli/src/commands.rs, crates/cli/src/commands/hub.rs; coordinates with tests::args, core::games::Game.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! The small argument parser every command shares: positional arguments, `--flag <value>` (or
 //! `--flag=<value>`) for the flags a command names, and everything after `--` kept as is.
 

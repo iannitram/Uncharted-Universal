@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: HD/UHD 6xx variants across Gemini, Kaby, Coffee, Whiskey, Amber and Comet Lake.
+// How it fits: Called by gpu/CMakeLists.txt, build.sh; coordinates with cassert, cstdint.
+// What to read next: docs/code-map.md and build.sh.
 #include <cassert>
 #include <cstdint>
 #include <cstdio>

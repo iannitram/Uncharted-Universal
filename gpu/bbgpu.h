@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Stable C ABI boundary between the Rust host runtime (`crates/runtime`) and the C++ Vulkan renderer (`gpu/`).
+ * How it fits: Called by crates/runtime/c/uncharted_run_main.c, gpu/shim/bbgpu.cpp; coordinates with stdint.h.
+ * What to read next: gpu/shim/bbgpu.cpp and crates/runtime/src/loader/entry.rs. */
 /* C interface of the GPU library (gpu/): shadPS4's Liverpool/Vulkan video core,
  * GnmDriver, VideoOut and kernel event queues, adapted to the native loader. */
 #ifndef BBGPU_H

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Mesa, tag mesa-24.3.0, include/pci_ids/iris_pci_ids.h (CHIPSET marketing names)...
+// How it fits: Called by gpu/CMakeLists.txt, build.sh; coordinates with vertex_input_deny.h, algorithm.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "vertex_input_deny.h"
 
 #include <algorithm>

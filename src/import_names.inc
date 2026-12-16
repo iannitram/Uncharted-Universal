@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Generated table mapping PS4 64-bit SHA-1 NID strings to Sony symbol names (`runtime_import_name`; relocate before `src/` deletion in `#910`).
+ * How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+ * What to read next: crates/runtime/src/loader/entry.rs and docs/code-map.md. */
 /* NID -> symbol name for eboot and linked libc imports (diagnostics only).
  * Names from public PS4 symbol lists (as collected in shadPS4 aerolib). */
 {"bzQExy189ZI#q#q","_init_env"},

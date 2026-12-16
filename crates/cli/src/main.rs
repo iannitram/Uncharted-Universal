@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `uncharted-universal`: the launcher without its window.
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with mod args, mod commands.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! `uncharted-universal`: the launcher without its window. The Steam shortcut in Game Mode runs
 //! `uncharted-universal play`; the other commands do what the app's pages do (docs/code-map.md,
 //! Faces). Replaces the command line of `run.py` and, since the release builds ship it (2.10),

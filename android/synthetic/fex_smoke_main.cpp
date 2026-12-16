@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: CLI entry point running the synthetic FEX smoke suite on host or `adb` device.
+// How it fits: Called by android/synthetic/CMakeLists.txt; coordinates with android/synthetic/fex_smoke.h, cstdio.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 #include "android/synthetic/fex_smoke.h"
 
 #include <cstdio>

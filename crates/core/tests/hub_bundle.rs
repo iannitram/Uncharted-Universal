@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Bundle serve and pull (roadmap 4.03): a fake hub on loopback serves the newest bundle for a target, shader...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::bundle, core::error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Bundle serve and pull (roadmap 4.03): a fake hub on loopback serves the newest bundle for a
 //! target, shader translations included, to a paired device over the sealed stream; the device
 //! stages it with resume and checks it before install. A tampered file, an unpaired device, a

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Unit/integration tests for build_dependencies.sh (--check-lock, --preflight) and setup_ndk_sdk.sh (--dry-run)...
+# How it fits: Called by .github/workflows/check.yml; coordinates with standard library / OS primitives.
+# What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 # Unit/integration tests for build_dependencies.sh (--check-lock, --preflight)
 # and setup_ndk_sdk.sh (--dry-run, idempotency).
 set -euo pipefail

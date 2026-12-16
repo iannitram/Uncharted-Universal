@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The words on a save card (docs/continue-screen.md, "Save card fields"): the saved-at line, the device line and the...
+//! How it fits: Called by app/src/main.rs, app/src/screen.rs; coordinates with standard library / OS primitives.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The words on a save card (docs/continue-screen.md, "Save card fields"): the saved-at line,
 //! the device line and the play time line. A field that is `None` gives no line, never an error
 //! or a placeholder word. English only until the seven languages (2.09).

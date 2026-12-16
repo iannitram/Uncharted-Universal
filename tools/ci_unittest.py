@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Run the Python suite and reject skips not listed for the current CI platform.
+# How it fits: Called by .github/workflows/build.yml; coordinates with argparse, json.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Run the Python suite and reject skips not listed for the current CI platform."""
 
 import argparse

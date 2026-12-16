@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Multiple small buffers in the same arena with the same gated flag coalesce into one batch, taking the maximum tick...
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/buffer_cache/guest_copy_batch.h, cassert.
+// What to read next: docs/code-map.md and build.sh.
 
 #include "video_core/buffer_cache/guest_copy_batch.h"
 

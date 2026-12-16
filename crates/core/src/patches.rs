@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Third-party patches (shadPS4/GoldHEN XML): parse, pick the ones for this executable and revision, apply, list for About.
+//! How it fits: Called by app/src/main.rs, app/src/vm/about.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Third-party patches (shadPS4/GoldHEN XML): parse, pick the ones for this executable and
 //! revision, apply, list for About. Replaces `scripts/patches.py` (the external-patch half; its
 //! Bloodborne-only built-in database `patches/Bloodborne.xml`, FPS presets and effect switches

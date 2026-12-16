@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Implements synthetic FEX guest execution checks (GPRs, XMM, nested callbacks, TLS isolation, `mprotect`).
+// How it fits: Called by android/synthetic/CMakeLists.txt; coordinates with android/synthetic/fex_smoke.h, array.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 #include "android/synthetic/fex_smoke.h"
 
 #include <array>

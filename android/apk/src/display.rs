@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Pixel Fold 1 inside/outside screen detection and full M21 visual adaptation (Stage 7.07).
+//! How it fits: Called by android/apk/src/entry.rs, android/apk/src/lib.rs; coordinates with standard library / OS primitives.
+//! What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
+//!
 //! Pixel Fold 1 inside/outside screen detection and full M21 visual adaptation (Stage 7.07).
 //!
 //! Classifies the active Android display (`WindowMetrics` / `Display` / `Configuration`):

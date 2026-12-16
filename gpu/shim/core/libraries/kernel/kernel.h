@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: the parts of shadPS4's kernel.h used by vendored libraries.
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp; coordinates with common/types.h, core/libraries/kernel/orbis_error.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: the parts of shadPS4's kernel.h used by vendored libraries.
 #pragma once
 #include "common/types.h"

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Controller-driven on-screen keyboard view model for editing dump paths, hub addresses, and Nextcloud credentials.
+//! How it fits: Called by app/src/firstrun.rs; coordinates with focus::Grid, screen::Input.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 use crate::focus::Grid;
 use crate::screen::Input;
 
@@ -45,6 +49,9 @@ impl Editor {
         lens
     }
 
+    // Why: SteamOS Game Mode, Android handhelds, and TV couch setups often have no hardware
+    // keyboard attached during first-run setup; mapping LB/RB (`PrevGame`/`NextGame`) to cycle
+    // lower/upper/symbol pages lets a player type arbitrary file paths or Save Relay URLs with a pad.
     pub fn handle(&mut self, input: Input) -> Edit {
         match input {
             Input::Move(nav) => self.focus = self.focus.step(nav, &self.lens()),

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Apple GameController model (#410, #441): which pad a GameController class and product category describe, which...
+//! How it fits: Called by crates/runtime/src/pad.rs; coordinates with super::host, super::input::ACTION_TABLE.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! Apple GameController model (#410, #441): which pad a GameController class and product
 //! category describe, which button prompts that pad gets, and which of the game's pad
 //! elements it can reach.

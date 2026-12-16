@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
+// Teaching guide — What it does: Adapted from bylaws/libadrenotools (commit 8fae8ce254dfc1344527e05301e43f37dea2df80).
+// How it fits: Called by android/scripts/build_apks.sh; coordinates with driver_loader.h, cstdio.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 // Adapted from bylaws/libadrenotools (commit 8fae8ce254dfc1344527e05301e43f37dea2df80).
 
 #include "driver_loader.h"
@@ -83,6 +86,8 @@ bool SplitDriverPath(const char* app_storage_dir, const char* custom_driver_so,
 
 } // namespace
 
+// Why: Stock Qualcomm Adreno drivers hang in Uncharted shaders; failing closed when a requested
+// custom Turnip driver cannot be verified prevents silent fallback to a known-broken driver (#210).
 int bb_android_open_vulkan_driver(const BbAndroidDriverConfig* cfg,
                                   const BbAndroidDriverProbe* probe,
                                   void** out_handle,

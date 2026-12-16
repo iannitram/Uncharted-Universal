@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `backup`: save backups before an update (SPEC.md M19, issue #286).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::Error, core::backup.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `backup`: save backups before an update (SPEC.md M19, issue #286). One test per sentence of
 //! the module's contract; the cases are ported from iannitram/totk-native's `tests/backup.rs`
 //! (MIT) with Uncharted savedata names. Everything runs in temp folders under

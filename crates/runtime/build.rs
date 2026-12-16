@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Build script of `uncharted_runtime` (piece 3.01): - the NID table: `src/import_names.inc` (written by)...
+//! How it fits: Called by build.sh, packaging/rust_faces.sh; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 //! Build script of `uncharted_runtime` (piece 3.01):
 //!
 //! - the NID table: `src/import_names.inc` (written by `tools/import_names.py`) becomes

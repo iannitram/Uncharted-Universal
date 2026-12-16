@@ -1,3 +1,6 @@
+// Teaching guide — What it does: C ABI contract for runtime-loaded DLSS Super Resolution and DLSS Frame Generation.
+// How it fits: Called by gpu/dlss_bridge/bbport_dlss_bridge.cpp; coordinates with stdint.h, vulkan/vulkan.h.
+// What to read next: gpu/shadps4/video_core/renderer_vulkan/vk_dlss.cpp and gpu/CMakeLists.txt.
 // SPDX-FileCopyrightText: Copyright 2026 IFreemz (shadps4_dlss bridge), bbport contributors
 // SPDX-License-Identifier: MIT
 //

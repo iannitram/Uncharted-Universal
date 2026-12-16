@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Unit/integration test suite in `crates/runtime/tests/uncharted_run.rs` verifying `crates/runtime/tests` contracts.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 use std::process::Command;
 
 #[test]

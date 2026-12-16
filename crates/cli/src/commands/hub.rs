@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `uncharted-universal hub serve|pair|pull` (roadmap 4.05): a build hub on this machine, and a device pairing with and...
+//! How it fits: Called by crates/cli/src/commands.rs; coordinates with crate, args::Parsed.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! `uncharted-universal hub serve|pair|pull` (roadmap 4.05): a build hub on this machine, and
 //! a device pairing with and pulling from one, over `uncharted_core::hub`'s service (one port,
 //! pairing and sealed bundle pulls). The network side needs the `hub` feature; a build without

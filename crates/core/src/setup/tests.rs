@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The first run's shared steps against temp folders and synthetic files only: no dump, key or game file.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with dump::FoundGame, hub.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The first run's shared steps against temp folders and synthetic files only: no dump, key or
 //! game file. The Steam checks follow `launcher/bbport_steam.py` (`steam_running`, the
 //! shortcut name of `uncharted_launcher.py`); the pull runs a real pairing and transfer over

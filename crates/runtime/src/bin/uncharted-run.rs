@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `uncharted-run`: the desktop runner (docs/code-map.md "Modules: crates/runtime").
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with runtime::loader, runtime::loader::entry.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! `uncharted-run`: the desktop runner (docs/code-map.md "Modules: crates/runtime").
 //! Supports `--probe` (#171), `--force-fault` (#168), controller tools, `--list-missing`, and
 //! Rust loader guest execution (`crates/runtime/src/loader/`, #457). The flow is

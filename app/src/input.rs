@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Controller input from gilrs (desktop).
+//! How it fits: Called by app/src/main.rs; coordinates with focus::Nav, prompts::Style.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! Controller input from gilrs (desktop). Android key events will join here later.
 //! The buttons are those of docs/continue-screen.md, "Controller path": the D-pad and left
 //! stick move focus, A (Cross) acts, B (Circle) goes back, Y (Triangle) opens Other saves and

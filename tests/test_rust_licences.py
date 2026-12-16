@@ -1,3 +1,6 @@
+# Teaching guide — What it does: The Rust crate licence file of the release packages (packaging/rust_licences.py): synthetic `cargo metadata` and...
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with importlib.util, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """The Rust crate licence file of the release packages (packaging/rust_licences.py): synthetic
 `cargo metadata` and crate folders, no cargo run."""
 from paths import ROOT

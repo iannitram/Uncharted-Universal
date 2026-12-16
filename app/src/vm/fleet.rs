@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Fleet page (SPEC.md M12, roadmap 2.08): each paired device's build, patch level, last sync and free space, and...
+//! How it fits: Called by app/src/vm/mod.rs; coordinates with focus, core::Result.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 //! The Fleet page (SPEC.md M12, roadmap 2.08): each paired device's build, patch level, last
 //! sync and free space, and the drift warning before play. Plain Rust, no Slint types: the
 //! `.slint` file draws [`FleetRow`]s and the texts below.

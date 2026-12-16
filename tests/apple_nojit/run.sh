@@ -1,4 +1,7 @@
 #!/bin/sh
+# Teaching guide — What it does: Build bbcpu (linked, never vendored or edited) and the synthetic harness, then run it.
+# How it fits: Called by tests/apple_metal/run.sh, tools/restart.sh; coordinates with standard library / OS primitives.
+# What to read next: docs/code-map.md and build.sh.
 # Build bbcpu (linked, never vendored or edited) and the synthetic harness, then run it.
 #   run.sh host [report.json] [--require-supported]   macOS arm64, interpreter forced (BB_JIT=0)
 #   run.sh sim  [report.json] [--require-supported]   iOS Simulator arm64, no-JIT build, via simctl spawn

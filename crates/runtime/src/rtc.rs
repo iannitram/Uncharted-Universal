@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `libSceRtc`, calendar time (piece 3.02; the deleted `src/runtime_rtc.c`).
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/abi/libc.rs; coordinates with super::super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! `libSceRtc`, calendar time (piece 3.02; the deleted `src/runtime_rtc.c`). A tick is one
 //! microsecond since 0001-01-01 00:00 (proleptic Gregorian), the PS4 convention; the host clock
 //! supplies "now" and the host time zone ([`crate::time::utc_offset`]) supplies local time.

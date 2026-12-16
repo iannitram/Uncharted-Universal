@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The guided first run (roadmap 2.05, SPEC.md M10, M11, M13): what the app's first-run pages and `uncharted-universal...
+//! How it fits: Called by app/src/firstrun.rs, app/src/load.rs; coordinates with artwork, dump::DumpReport.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The guided first run (roadmap 2.05, SPEC.md M10, M11, M13): what the app's first-run pages
 //! and `uncharted-universal setup` share. Whether this device is set up at all, the dump folder
 //! it remembers, the folders worth offering when the player picks a dump, preparing every game a

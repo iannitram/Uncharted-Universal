@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: What [`super::libc`] calls on the C side: C stdio (the loader's stdout is unbuffered C stdio, so messages go through)...
+//! How it fits: Called by crates/runtime/src/abi.rs, crates/runtime/src/abi/libc.rs; coordinates with content::ffi::runtime_content_report, content::ffi::runtime_content_resolve.
+//! What to read next: crates/runtime/src/lib.rs and crates/runtime/include/uncharted_runtime.h.
+//!
 //! What [`super::libc`] calls on the C side: C stdio (the loader's stdout is unbuffered C stdio,
 //! so messages go through it in order, with the C runtime's line endings), the C memory
 //! primitives the guest asked for, `exit`, and, in the loader build (`cfg(uncharted_loader)`),

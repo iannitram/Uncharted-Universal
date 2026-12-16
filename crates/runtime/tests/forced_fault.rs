@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The forced-fault hook of `uncharted-run` prints exactly one `Crash:` line (#168).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 //! The forced-fault hook of `uncharted-run` prints exactly one `Crash:` line (#168).
 
 use std::process::Command;

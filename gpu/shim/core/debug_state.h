@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: shadPS4's frame/register dump tooling is not part of this port.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with span, string.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: shadPS4's frame/register dump tooling is not part of this port.
 #pragma once
 #include <span>

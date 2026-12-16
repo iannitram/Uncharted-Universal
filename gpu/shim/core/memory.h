@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: the MemoryManager surface used by the video core and GnmDriver.
+// How it fits: Called by gpu/bbnet/bbnet_glue.cpp, gpu/shim/bbgpu.cpp; coordinates with common/types.h, common/singleton.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: the MemoryManager surface used by the video core and GnmDriver.
 // Guest memory lives at identical host addresses; the C runtime owns the VMAs.
 #pragma once

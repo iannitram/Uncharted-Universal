@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The guest requests that end the process (`tests/test_runtime.c`'s `--guard-recursion`, `--bad-tls` and)...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with runtime::abi.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 //! The guest requests that end the process (`tests/test_runtime.c`'s `--guard-recursion`,
 //! `--bad-tls` and `--stack-failure`, and the sync module's unimplemented semaphore options and
 //! rwlock attributes): each case runs in a child copy of this test binary, which

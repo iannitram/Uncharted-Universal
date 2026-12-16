@@ -1,3 +1,6 @@
+# Teaching guide — What it does: The packaging licence rule (packaging/licence_check.py): fake inputs, no MSYS2 or Debian.
+# How it fits: Called by .github/workflows/apple-recomp.yml; coordinates with importlib.util, paths.
+# What to read next: docs/code-map.md and build.sh.
 """The packaging licence rule (packaging/licence_check.py): fake inputs, no MSYS2 or Debian."""
 from paths import ROOT
 import importlib.util

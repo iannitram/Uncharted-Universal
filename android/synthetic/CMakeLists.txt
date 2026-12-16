@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Android NDK CMake build for synthetic `arm64-v8a` smoke binaries and `test_android_fex_smoke`.
+# How it fits: Called by build.sh, tests/test_core_delta.py; coordinates with standard library / OS primitives.
+# What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 cmake_minimum_required(VERSION 3.22)
 project(uncharted_android_synthetic LANGUAGES C CXX)
 

@@ -1,3 +1,6 @@
+// Teaching guide — What it does: The RelayHost test (apple/tests/relay_host_test.sh): runs in the iOS Simulator against a local fake server and the...
+// How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+// What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 import Foundation
 
 // The RelayHost test (apple/tests/relay_host_test.sh): runs in the iOS Simulator against a local fake

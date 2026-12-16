@@ -1,3 +1,6 @@
+// Teaching guide — What it does: PKCE OAuth 2.0 loopback/redirect flow and token refresh helper for Dropbox on Android.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+// What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
 package org.uncharted.universal;
 
 import android.content.Context;

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Guest entry preparation, `bbgpu_init`, `BB_RESTART_COMMAND` handling, `enter_on_stack`, and `runtime_quit` /...
+//! How it fits: Called by crates/runtime/src/bin/uncharted-run.rs, crates/runtime/src/loader.rs; coordinates with super.
+//! What to read next: crates/runtime/src/bin/uncharted-run.rs and gpu/bbgpu.h.
+//!
 //! Guest entry preparation, `bbgpu_init`, `BB_RESTART_COMMAND` handling, `enter_on_stack`, and
 //! `runtime_quit` / `runtime_restart` helpers for `uncharted-run` (roadmap 3.16 / 3.17c, #457).
 

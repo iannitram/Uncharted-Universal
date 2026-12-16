@@ -1,3 +1,6 @@
+// Teaching guide — What it does: bbport: shadPS4 debug/profiler helpers without Tracy.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with tracy/Tracy.hpp.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport: shadPS4 debug/profiler helpers without Tracy.
 #pragma once
 #include <tracy/Tracy.hpp>

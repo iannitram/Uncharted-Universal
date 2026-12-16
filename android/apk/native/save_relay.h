@@ -1,3 +1,6 @@
+// Teaching guide — What it does: save-relay C interface for Android and iOS apps (cargo feature `ffi`, src/ffi.rs).
+// How it fits: Called by android/apk/native/save_relay_jni.c, android/test_save_relay_real.cpp; coordinates with stddef.h, stdint.h.
+// What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
 /*
  * save-relay C interface for Android and iOS apps (cargo feature `ffi`, src/ffi.rs).
  * Written by hand; tests/ffi_header.rs checks every exported function appears here.

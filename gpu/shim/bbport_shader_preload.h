@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Bitmask of runtime shader/pipeline feature flags that affect translated SPIR-V or pipeline keys.
+// How it fits: Called by gpu/shim/bbport_core_boundary.h, tests/test_shader_preload.cpp; coordinates with array, atomic.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 

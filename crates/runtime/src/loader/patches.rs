@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `BBPATCH2` binary patch parser, validator, and applicator for [`super`] (porting `apply_patches` from `src/probe.c`)...
+//! How it fits: Called by crates/runtime/src/loader.rs; coordinates with super.
+//! What to read next: crates/runtime/src/bin/uncharted-run.rs and gpu/bbgpu.h.
+//!
 //! `BBPATCH2` binary patch parser, validator, and applicator for [`super`]
 //! (porting `apply_patches` from `src/probe.c` into Rust for roadmap 3.17).
 

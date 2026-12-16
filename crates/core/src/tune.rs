@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The settings picker for the three display cards (SPEC.md M5, issue #174): Handheld 30, Balanced 60 and Max quality.
+//! How it fits: Called by app/src/pages_io.rs, app/src/vm/settings.rs; coordinates with error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The settings picker for the three display cards (SPEC.md M5, issue #174): Handheld 30,
 //! Balanced 60 and Max quality. It turns the hardware probe (#171) and the benchmark results
 //! (#173) into the settings the Settings page offers (`app/src/vm/settings`, ROADMAP 2.06).

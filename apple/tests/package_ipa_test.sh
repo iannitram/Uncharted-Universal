@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: Tests for apple/package_ipa.sh and apple/check_ios.sh (#409).
+# How it fits: Called by apple/tests/package_ipa_test.sh... wait: .github/workflows/apple-ios.yml; coordinates with standard library / OS primitives.
+# What to read next: docs/apple/feasibility-211.md and crates/recomp/src/lib.rs.
 # Tests for apple/package_ipa.sh and apple/check_ios.sh (#409). They build a fake app (one arm64 iphoneos
 # executable that defines the symbols the checks look for, and apple/ios/Info.plist.in filled in), then
 # check the packaged .ipa and every refusal. All folders are made under $RUNNER_TEMP (made here when it

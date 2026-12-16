@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Cheat patches ("health" and "ammo") for the three executables.
+//! How it fits: Called by crates/core/src/lib.rs; coordinates with bundle::sha256_hex, error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Cheat patches ("health" and "ammo") for the three executables. A cheat is written only when
 //! the executable's SHA-256 is one of the known builds AND the bytes at its address are the
 //! expected ones; anything else is reported and skipped, never an error. Addresses are image

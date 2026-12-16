@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: libSceFiber: user-mode fibers on guest-allocated stacks (piece 3.13, replacing `src/runtime_fiber.c` on Linux).
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! libSceFiber: user-mode fibers on guest-allocated stacks (piece 3.13, replacing
 //! `src/runtime_fiber.c` on Linux).
 //!
@@ -230,6 +234,9 @@ unsafe fn use_stack(fiber: *const GuestFiber, t: *mut FiberThread) {
 #[cfg(not(windows))]
 unsafe fn use_stack(_fiber: *const GuestFiber, _t: *mut FiberThread) {}
 
+// Why: Naughty Dog worker fibers assume PS4 Jaguar MXCSR flush-to-zero and denormals-are-zero
+// bits (`0x9fc0`); seeding guest MXCSR on fiber entry prevents subnormal float traps and physics
+// slowdowns on host x86-64 CPUs (#127).
 fn initial_fiber_fpu(flags: u32) -> (u32, u16) {
     let mut mxcsr: u32 = 0;
     let mut fpucw: u16 = 0x037f;

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: A fake hub on loopback (roadmap 4.05): the built binary runs `hub serve` on 127.0.0.1 with a synthetic build, and a...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with uncharted_core.
+//! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
+//!
 //! A fake hub on loopback (roadmap 4.05): the built binary runs `hub serve` on 127.0.0.1 with a
 //! synthetic build, and a second copy, with its own user folders, pairs with it (a wrong code
 //! first) and pulls that build with `hub pull`. A pull for a target the hub does not serve and a

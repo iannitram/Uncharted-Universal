@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport (#198): Canonical shim-to-shadPS4-core boundary contract.
+// How it fits: Called by tests/test_shim_boundary.cpp; coordinates with bbgpu.h, bbport_overlay.h.
+// What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // bbport (#198): Canonical shim-to-shadPS4-core boundary contract.
 //
 // Everything under gpu/shadps4/ (or an external BB_SHADPS4_CORE_DIR checkout)

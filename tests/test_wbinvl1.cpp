@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Both cache-control encodings are followed by another 64-bit instruction.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with array, cstdlib.
+// What to read next: docs/code-map.md and build.sh.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The `uncharted-run` command flow and its C entry points (roadmap 3.16 and 3.17c/d, #457).
+//! How it fits: Called by crates/runtime/src/bin/uncharted-run.rs, crates/runtime/src/loader.rs; coordinates with loader::parse_args, super.
+//! What to read next: crates/runtime/src/bin/uncharted-run.rs and gpu/bbgpu.h.
+//!
 //! The `uncharted-run` command flow and its C entry points (roadmap 3.16 and 3.17c/d, #457).
 //!
 //! [`run`] is what the Rust binary (`src/bin/uncharted-run.rs`) calls. The Windows CLANG64 build

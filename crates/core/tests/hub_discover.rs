@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Hub discovery (roadmap 4.01): the TXT schema, the home-network filter, the announce checks and a fake hub on...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::hub, core::platform::Os.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Hub discovery (roadmap 4.01): the TXT schema, the home-network filter, the announce checks
 //! and a fake hub on loopback that a device finds and reaches. Ported from
 //! iannitram/totk-native's `crates/core/tests/hub_discover.rs` (MIT) without the Switch TXT parts.

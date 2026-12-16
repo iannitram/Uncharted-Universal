@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The guided first run (roadmap 2.05), as a view model: plain Rust, tested without a window.
+//! How it fits: Called by app/src/main.rs, app/src/work.rs; coordinates with focus, screen::Input.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The guided first run (roadmap 2.05), as a view model: plain Rust, tested without a window.
 //!
 //! Two paths lead to Add to Steam. The hub path (this device has the game files): pick the dump,

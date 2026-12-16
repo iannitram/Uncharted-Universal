@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The upscaler and frame-generation rules (`uncharted_core::tune::upscalers`, issue #147), fed made-up hardware...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::tune.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The upscaler and frame-generation rules (`uncharted_core::tune::upscalers`, issue #147),
 //! fed made-up hardware reports with the device names the drivers report.
 

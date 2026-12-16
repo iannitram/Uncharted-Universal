@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The devices behind [`super`]: SDL3 gamepads and keyboard (`sdl3-sys`) and the GPU library's mouse and overlay calls...
+//! How it fits: Called by crates/runtime/src/pad.rs, crates/runtime/src/pad/apple.rs; coordinates with super.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! The devices behind [`super`]: SDL3 gamepads and keyboard (`sdl3-sys`) and the GPU library's
 //! mouse and overlay calls in the loader build, nothing anywhere else.
 //!

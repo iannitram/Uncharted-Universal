@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Compares reference vs Vulkan-replayed FSR 4 pass tensor dumps for numerical drift.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with glob.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # bbport: compares fsr4cap captures (capture_<render>_<output> dirs): weights, scratch size and the
 # shader/groups of each dispatch of frame 1.
 import glob, os, re, sys
