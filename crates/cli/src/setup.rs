@@ -577,4 +577,47 @@ mod tests {
         assert!(!out.stdout.contains("secret-pw"));
         assert!(!out.stderr.contains("secret-pw"));
     }
+
+    #[test]
+    fn setup_client_pairs_and_pulls_from_uuhub1_hub_service() {
+        use std::net::TcpListener;
+        use uncharted_core::hub::{HubService, PairingServer, SystemClock};
+
+        let temp = Temp::new();
+        let hub_root = temp.0.join("hub");
+        let prepared = hub_root.join("installs");
+        std::fs::create_dir_all(prepared.join("u3")).unwrap();
+        std::fs::write(
+            prepared.join("u3").join("install.json"),
+            b"{\"game\":\"u3\"}\n",
+        )
+        .unwrap();
+        std::fs::write(prepared.join("u3").join("boot.bin"), b"BBPROBE2 u3").unwrap();
+        let hub_peers = hub_root.join("peers.json");
+        let builds = hub_root.join("builds");
+        let pairing =
+            PairingServer::with_code("357913", "test-hub", &hub_peers, SystemClock).unwrap();
+        let mut service =
+            HubService::new(pairing, &hub_peers, &builds, &[Os::Linux]).with_game_data(&prepared);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hub = std::thread::spawn(move || {
+            let _ = service.accept(&listener);
+            let _ = service.accept(&listener);
+        });
+
+        let client_cx = cx(&temp.0, &|| false);
+        let out = run_quiet(&["client", &addr.to_string(), "357 913"], &client_cx);
+        // If legacy client only opened 1 connection and failed, wake listener so thread joins cleanly.
+        let _ = std::net::TcpStream::connect(addr);
+        hub.join().unwrap();
+
+        assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+        assert!(out.stdout.contains("installed u3"), "{}", out.stdout);
+        assert_eq!(
+            std::fs::read(client_cx.dirs.install("u3").join("boot.bin")).unwrap(),
+            b"BBPROBE2 u3"
+        );
+        assert!(setup::has_peers(&client_cx.dirs));
+    }
 }

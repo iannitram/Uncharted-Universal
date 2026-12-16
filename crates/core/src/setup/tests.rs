@@ -689,4 +689,20 @@ mod hub_client {
         assert!(!client::staging(&dirs).exists());
         assert!(has_peers(&dirs));
     }
+
+    #[test]
+    fn hub_address_error_hints_advertise_default_port_47210() {
+        assert_eq!(
+            client::hub_address("192.168.1.20"),
+            Err(Error::Hub(
+                "add the hub's port after its address, as 192.168.1.20:47210".into()
+            ))
+        );
+        assert_eq!(
+            client::hub_address("hub.local"),
+            Err(Error::Hub(
+                "type the hub's address and port, as 192.168.1.20:47210".into()
+            ))
+        );
+    }
 }

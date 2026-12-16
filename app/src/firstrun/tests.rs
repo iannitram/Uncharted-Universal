@@ -899,3 +899,15 @@ fn game_mode_shows_qr_without_browser_and_standalone_save_sync_finishes_cleanly(
     assert_eq!(view.options, ["Done"]);
     assert_eq!(page.handle(A), Job::Finish { start_steam: false });
 }
+
+#[test]
+fn find_hub_placeholder_advertises_default_port_47210() {
+    let mut page = FirstRun::new(None, true);
+    assert_eq!(press(&mut page, CLIENT), Job::Discover);
+    page.event(Event::Hubs(Ok(Vec::new())));
+    assert!(
+        page.view().field.contains("192.168.1.20:47210"),
+        "expected 47210 in placeholder, got: {}",
+        page.view().field
+    );
+}

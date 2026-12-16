@@ -179,3 +179,123 @@ fn every_command_runs_with_its_documented_exit_status() {
     assert!(matches!(code(&steam), 1 | 3), "{steam:?}");
     assert!(!String::from_utf8_lossy(&steam.stderr).contains("panicked"));
 }
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_cli_argument_exits_with_usage_instead_of_panicking() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let root = TempDir::new("non-utf8");
+    let mut cmd = Command::new(BIN);
+    cmd.arg("check")
+        .arg(OsString::from_vec(b"/tmp/bad-utf8-\xff".to_vec()))
+        .env_clear()
+        .env("HOME", root.0.join("home"));
+    let out = cmd.output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !err.contains("panicked"),
+        "expected clean usage error without panic, got: {err}"
+    );
+    assert_eq!(code(&out), 2, "expected USAGE (2), got: {out:?}");
+}
+
+#[test]
+fn hub_serve_missing_builds_exits_one_not_not_built() {
+    let root = TempDir::new("hub-default-enabled");
+    let missing = root.0.join("missing-builds").display().to_string();
+    let serve = uu(
+        &root.0,
+        &[
+            "hub",
+            "serve",
+            "--builds",
+            &missing,
+            "--bind",
+            "127.0.0.1",
+            "--port",
+            "0",
+        ],
+    );
+    assert_eq!(
+        code(&serve),
+        1,
+        "expected hub serve to fail with status 1 (not 3 NotBuilt): {serve:?}"
+    );
+}
+
+#[test]
+fn apprun_forwards_every_cli_command_and_setup_and_playtest_run() {
+    let root = TempDir::new("apprun-parity");
+    let help = uu(&root.0, &["--help"]);
+    assert_eq!(code(&help), 0);
+    let help_text = String::from_utf8_lossy(&help.stdout);
+
+    // Extract every command name from `commands:` block in `--help`.
+    let commands_section = help_text
+        .split_once("commands:\n")
+        .map(|(_, rest)| rest.split("\n\n").next().unwrap_or(""))
+        .expect("commands section in --help");
+    let cli_commands: Vec<&str> = commands_section
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.strip_prefix("  ")?;
+            if trimmed.starts_with(' ') {
+                return None;
+            }
+            trimmed.split_whitespace().next()
+        })
+        .collect();
+    assert!(cli_commands.contains(&"setup"));
+    assert!(cli_commands.contains(&"playtest"));
+
+    // `--help` and `setup --help` must advertise `relay`.
+    let setup_help = uu(&root.0, &["setup", "--help"]);
+    assert_eq!(code(&setup_help), 0);
+    assert!(
+        String::from_utf8_lossy(&setup_help.stdout).contains("relay"),
+        "setup --help should mention relay: {}",
+        String::from_utf8_lossy(&setup_help.stdout)
+    );
+
+    // Every command in COMMANDS must be listed in packaging/linux/AppRun's case pattern.
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let apprun_path = repo_root.join("packaging/linux/AppRun");
+    let apprun = fs::read_to_string(&apprun_path).unwrap();
+    let case_line = apprun
+        .lines()
+        .find(|line| line.contains("check|prepare|play") && line.trim_end().ends_with(')'))
+        .expect("CLI forwarding case arm in packaging/linux/AppRun");
+    let forwarded: Vec<&str> = case_line
+        .trim()
+        .trim_end_matches(')')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    for cmd_name in &cli_commands {
+        assert!(
+            forwarded.contains(cmd_name),
+            "CLI command '{cmd_name}' is missing from packaging/linux/AppRun case arm: {case_line}"
+        );
+    }
+
+    // Exercise `setup` and `playtest` CLI dispatch through the compiled binary.
+    let setup_status = uu(&root.0, &["setup", "status"]);
+    assert_eq!(code(&setup_status), 0, "{setup_status:?}");
+    assert!(String::from_utf8_lossy(&setup_status.stdout).contains("installed: none"));
+
+    let route_path = root.0.join("route.json");
+    let mut section = uncharted_core::playtest::Section::new("intro", "Train Intro");
+    section.steps = vec![uncharted_core::playtest::ScriptStep::new("cross", 100)];
+    let route = uncharted_core::playtest::Route {
+        game: uncharted_core::games::Game::U2,
+        name: "u2-opening".into(),
+        sections: vec![section],
+    };
+    fs::write(&route_path, route.to_json()).unwrap();
+    let route_arg = route_path.display().to_string();
+    let playtest_ok = uu(&root.0, &["playtest", "validate", &route_arg]);
+    assert_eq!(code(&playtest_ok), 0, "{playtest_ok:?}");
+    assert!(String::from_utf8_lossy(&playtest_ok.stdout).contains("u2 'u2-opening': 1 sections"));
+}
