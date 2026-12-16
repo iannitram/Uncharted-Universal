@@ -235,3 +235,24 @@ fn a_refused_backup_never_runs_the_rebuild() {
     assert_eq!(runs.get(), 0);
     assert_eq!(read(&backups.join("S1/SAVEDATA020/USR-DATA")), "old");
 }
+
+#[test]
+fn build_metadata_reads_linux_build_and_honors_no_update_check() {
+    let t = Temp::new("metadata");
+    assert_eq!(
+        uncharted_core::update::BuildMetadata::discover(&t.0, |_| None),
+        uncharted_core::update::BuildMetadata {
+            linux_build: None,
+            update_check_disabled: false,
+        }
+    );
+    put(&t.0, "LINUX_BUILD", "v0.3.15-linux.99\n");
+    put(&t.0, "NO_UPDATE_CHECK", "");
+    assert_eq!(
+        uncharted_core::update::BuildMetadata::discover(&t.0, |_| None),
+        uncharted_core::update::BuildMetadata {
+            linux_build: Some("v0.3.15-linux.99".into()),
+            update_check_disabled: true,
+        }
+    );
+}
