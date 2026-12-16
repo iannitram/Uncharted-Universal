@@ -232,7 +232,7 @@ pub fn load_image(executable: &[u8]) -> Result<Image> {
     let elf_header_end = header
         .phoff
         .checked_add((header.phnum as u64) * (PROGRAM_HEADER_SIZE as u64))
-        .and_then(|end| end.checked_add(ELF_HEADER_SIZE as u64))
+        .map(|end| end.max(ELF_HEADER_SIZE as u64))
         .ok_or_else(|| fail("invalid ELF bounds"))?;
     let max_file_end = program_headers
         .iter()
@@ -519,7 +519,20 @@ fn prepare_with(
     let analysis = analysis_json(dump_dir, &source, &values, &image, &boot, &libc)?;
 
     fs::create_dir_all(install_dir)?;
-    remove_if_present(&install_dir.join(MANIFEST_FILE))?;
+    for stale in [
+        MANIFEST_FILE,
+        PATCHES_FILE,
+        link::LIBC_IMAGE,
+        link::LIBC_REPORT,
+        BOOT_FILE,
+        ANALYSIS_FILE,
+        link::LINKED_FILE,
+        link::REPORT_FILE,
+        CONTENT_FILE,
+        CONTENT_JSON_FILE,
+    ] {
+        remove_if_present(&install_dir.join(stale))?;
+    }
     for entry in fs::read_dir(install_dir)? {
         let entry = entry?;
         if entry.file_type()?.is_file()
@@ -626,10 +639,6 @@ pub fn locate(game: Game, env: impl Fn(&str) -> Option<String>) -> Result<(PathB
     Ok((folder, name.into()))
 }
 
-/// The collection's own title ids (`COLLECTION_TITLE_IDS` in `prepare.py`): there
-/// `eboot.bin` is Uncharted 1.
-const COLLECTION_TITLE_IDS: [&str; 3] = ["CUSA02343", "CUSA02320", "CUSA02344"];
-
 /// `collection_folder` in `prepare.py`: the folder holds the collection (its `eboot.bin` is
 /// Uncharted 1), not a game dumped on its own. An unreadable `param.sfo` is not a collection.
 fn collection_folder(folder: &Path) -> bool {
@@ -640,7 +649,7 @@ fn collection_folder(folder: &Path) -> bool {
         .ok()
         .and_then(|bytes| sfo::parse(&bytes).ok())
         .is_some_and(|values| {
-            sfo::text(&values, sfo::TITLE_ID).is_some_and(|id| COLLECTION_TITLE_IDS.contains(&id))
+            sfo::text(&values, sfo::TITLE_ID).is_some_and(games::is_collection_title_id)
         })
 }
 
@@ -1186,22 +1195,21 @@ fn analysis_json(
     bundled.sort();
     let mut resources = BTreeMap::<String, u64>::new();
     let mut resource_bytes = 0u64;
-    let root = dump_dir.join("dvdroot_ps4");
-    if root.is_dir() {
-        for top in fs::read_dir(&root)? {
-            let top = top?;
-            let name = top.file_name().to_string_lossy().into_owned();
-            let mut stack = vec![top.path()];
-            while let Some(path) = stack.pop() {
-                let meta = fs::metadata(&path)?;
-                if meta.is_dir() {
-                    for child in fs::read_dir(&path)? {
-                        stack.push(child?.path());
-                    }
-                } else if meta.is_file() {
-                    *resources.entry(name.clone()).or_default() += 1;
-                    resource_bytes += meta.len();
+    for folder in crate::mods::GAME_FOLDERS {
+        let root = dump_dir.join(folder);
+        if !root.is_dir() {
+            continue;
+        }
+        let mut stack = vec![root];
+        while let Some(path) = stack.pop() {
+            let meta = fs::metadata(&path)?;
+            if meta.is_dir() {
+                for child in fs::read_dir(&path)? {
+                    stack.push(child?.path());
                 }
+            } else if meta.is_file() {
+                *resources.entry(folder.to_owned()).or_default() += 1;
+                resource_bytes += meta.len();
             }
         }
     }

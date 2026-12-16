@@ -953,3 +953,168 @@ fn locate_uses_the_eboot_of_a_game_dumped_on_its_own() {
     let env = env_of(&[("BB_GAME_DIR", path_text(&alone))]);
     assert_eq!(locate(Game::U2, &env).unwrap().1, "big2-ps4_Shipping.elf");
 }
+
+// ---- Regression tests (#707, #869) ----
+
+#[test]
+fn compact_elf_and_self_without_padding_after_program_headers_load() {
+    // Plain ELF64: 64-byte ELF header + 56-byte PH table = 120 bytes, followed immediately by a
+    // 16-byte PT_LOAD segment at file offset 120 (total 136 bytes, zero trailing padding).
+    let mut plain = vec![0u8; 136];
+    elf_header(&mut plain, 0, 2, 1);
+    program_header(&mut plain, 64, 1, 5, 120, 0, 16, 16, 16);
+    let payload: Vec<u8> = (0u8..16).collect();
+    plain[120..136].copy_from_slice(&payload);
+
+    let plain_img = load_image(&plain).expect("compact plain ELF64 should load");
+    assert_eq!(plain_img.elf.len(), 136);
+    assert_eq!(plain_img.bytes, payload);
+
+    // Compact SELF: 32-byte SELF header + one 32-byte descriptor = base 64, 120-byte ELF+PH table
+    // at 64..184, followed immediately by 16-byte segment data at 184..200.
+    let mut wrapped = vec![0u8; 200];
+    wrapped[..4].copy_from_slice(SELF);
+    put_u16(&mut wrapped, 24, 1);
+    descriptor(&mut wrapped, 32, 0x800, 184, 16);
+    elf_header(&mut wrapped, 64, 0xfe10, 1);
+    program_header(&mut wrapped, 128, 1, 5, 120, 0, 16, 16, 16);
+    wrapped[184..200].copy_from_slice(&payload);
+
+    let self_img = load_image(&wrapped).expect("compact SELF should load");
+    assert_eq!(self_img.elf.len(), 136);
+    assert_eq!(self_img.bytes, payload);
+}
+
+#[test]
+fn reprepare_removes_stale_patches_and_libc_outputs_while_keeping_device_owned_dirs() {
+    let temp = Temp::new("reprepare-stale");
+    let install = temp.install();
+    let dump_u1 = temp.root.join("dump-u1");
+    make_dump(&dump_u1, "eboot.bin", "CUSA02320");
+    let patch_dir = temp.root.join("patches");
+    write(&patch_dir.join("nop.xml"), PATCH_XML.as_bytes());
+
+    prepare_with(
+        &dump_u1,
+        &install,
+        Game::U1,
+        &with_patches(patch_dir),
+        &OPEN,
+    )
+    .unwrap();
+    assert!(install.join(PATCHES_FILE).is_file());
+    assert!(install.join(link::LIBC_IMAGE).is_file());
+    assert!(install.join(link::LIBC_REPORT).is_file());
+    write(&install.join("saves/slot0.dat"), b"keep-save");
+
+    // Re-prepare into the same install folder without patches and with a non-eboot executable.
+    let dump_u2 = temp.root.join("dump-u2");
+    make_dump(&dump_u2, Game::U2.executable(), "CUSA02320");
+    let manifest = prepare_with(
+        &dump_u2,
+        &install,
+        Game::U2,
+        &PrepareOptions::default(),
+        &OPEN,
+    )
+    .unwrap();
+
+    assert!(
+        !install.join(PATCHES_FILE).exists(),
+        "stale patches.bin remained"
+    );
+    assert!(
+        !install.join(link::LIBC_IMAGE).exists(),
+        "stale boot-libc.bin remained"
+    );
+    assert!(
+        !install.join(link::LIBC_REPORT).exists(),
+        "stale libc-link.json remained"
+    );
+    assert_eq!(
+        fs::read(install.join("saves/slot0.dat")).unwrap(),
+        b"keep-save"
+    );
+
+    let bundled = bundle::manifest(&install, crate::platform::Os::Linux, 0).unwrap();
+    let bundled_paths: Vec<&str> = bundled.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(!bundled_paths.contains(&PATCHES_FILE));
+    assert!(!bundled_paths.contains(&link::LIBC_IMAGE));
+    assert!(!bundled_paths.contains(&link::LIBC_REPORT));
+    for expected in &manifest.files {
+        assert!(
+            bundled_paths.contains(&expected.as_str()),
+            "missing {expected}"
+        );
+    }
+}
+
+#[test]
+fn collection_title_id_cusa02826_does_not_fall_back_to_u1_eboot_for_u2_or_u3() {
+    let temp = Temp::new("cusa02826");
+    let (dump, install) = (temp.dump(), temp.install());
+    // Incomplete CUSA02826 collection dump: has U1's eboot.bin and param.sfo, but no u1data/ and
+    // no big2/big3 executables.
+    write(&dump.join("eboot.bin"), &main_elf().bytes());
+    write(&dump.join("sce_module/libc.prx"), &libc_elf().bytes());
+    write(&dump.join("sce_module/libSceFios2.prx"), &fios().bytes());
+    write(
+        &dump.join("sce_sys/param.sfo"),
+        &param_sfo(&[
+            ("APP_VER", Value::Text("01.00")),
+            ("TITLE", Value::Text("UNCHARTED")),
+            ("TITLE_ID", Value::Text("CUSA02826")),
+        ]),
+    );
+
+    let env = env_of(&[
+        ("BB_GAME_DIR_U2", path_text(&dump)),
+        ("BB_GAME_DIR_U3", path_text(&dump)),
+    ]);
+    assert_eq!(locate(Game::U2, &env).unwrap().1, "big2-ps4_Shipping.elf");
+    assert_eq!(locate(Game::U3, &env).unwrap().1, "big3-ps4_Shipping.elf");
+    assert!(matches!(
+        prepare(&dump, &install, Game::U2, &PrepareOptions::default()),
+        Err(Error::BadDump(message)) if message.starts_with("big2-ps4_Shipping.elf")
+    ));
+}
+
+#[test]
+fn analysis_json_counts_uncharted_game_folders_at_dump_root_instead_of_dvdroot_ps4() {
+    let temp = Temp::new("uncharted-resources");
+    let (dump, install) = (temp.dump(), temp.install());
+    write(&dump.join("eboot.bin"), &main_elf().bytes());
+    write(&dump.join("sce_module/libc.prx"), &libc_elf().bytes());
+    write(&dump.join("sce_module/libSceFios2.prx"), &fios().bytes());
+    write(
+        &dump.join("sce_sys/param.sfo"),
+        &param_sfo(&[
+            ("APP_VER", Value::Text("01.00")),
+            ("TITLE", Value::Text("UNCHARTED")),
+            ("TITLE_ID", Value::Text("CUSA02320")),
+        ]),
+    );
+    write(&dump.join("shareddata/common.psarc"), b"shared");
+    write(&dump.join("u1data/a.psarc"), b"resource");
+    write(&dump.join("u2data/sub/b.psarc"), b"more");
+    write(&dump.join("u3data/c.psarc"), b"end");
+    // Legacy Bloodborne layout should not be scanned.
+    write(
+        &dump.join("dvdroot_ps4/legacy/ignored.psarc"),
+        b"ignored-bloodborne",
+    );
+
+    prepare(&dump, &install, Game::U1, &PrepareOptions::default()).unwrap();
+    let analysis: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(install.join(ANALYSIS_FILE)).unwrap()).unwrap();
+    assert_eq!(
+        analysis["resources"],
+        serde_json::json!({
+            "shareddata": 1,
+            "u1data": 1,
+            "u2data": 1,
+            "u3data": 1,
+        })
+    );
+    assert_eq!(analysis["resource_bytes"], 21);
+}
