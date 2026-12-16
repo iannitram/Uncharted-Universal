@@ -454,13 +454,20 @@ impl Trophies {
         let Some(trophy) = trophy_index(id).and_then(|i| set.trophy(i)) else {
             return INVALID_TROPHY_ID;
         };
-        if details
-            .as_ref()
-            .is_some_and(|d| d.len() < TROPHY_DETAILS_SIZE)
-            || data.as_ref().is_some_and(|d| d.len() < TROPHY_DATA_SIZE)
-        {
-            return INVALID_ARGUMENT;
-        }
+        let details = match details {
+            Some(d) => match sized(d, TROPHY_DETAILS_SIZE) {
+                Some(d) => Some(d),
+                None => return INVALID_ARGUMENT,
+            },
+            None => None,
+        };
+        let data = match data {
+            Some(d) => match sized(d, TROPHY_DATA_SIZE) {
+                Some(d) => Some(d),
+                None => return INVALID_ARGUMENT,
+            },
+            None => None,
+        };
         if let Some(d) = details {
             d[8..TROPHY_DETAILS_SIZE].fill(0);
             // id, grade, group (-1: no groups), as the guest's int32s.
@@ -957,9 +964,7 @@ guest! {
     /// `details` and `data` are null or `SceNpTrophyDetails` / `SceNpTrophyData`.
     unsafe fn trophy_info(ctx: i32, handle: i32, id: i32, details: *mut c_void, data: *mut c_void) -> i32 {
         // SAFETY: null or the game's structures (the caller's contract); nothing else borrows them.
-        let (details, data) = unsafe {
-            (guest_struct(details, TROPHY_DETAILS_SIZE), guest_struct(data, TROPHY_DATA_SIZE))
-        };
+        let (details, data) = unsafe { (guest_struct(details, 8), guest_struct(data, 8)) };
         state().trophies.trophy_info(ctx, handle, id, details, data)
     }
 }
