@@ -34,10 +34,11 @@ namespace Vulkan {
 
 const char* Dlss::MissingFilesText() {
 #ifdef _WIN32
-    return "bbport_dlss.dll and nvngx_dlss.dll are not installed";
-#else
-    return "libbbport_dlss.so and libnvidia-ngx-dlss.so.* are not installed next to bb-probe "
+    return "bbport_dlss.dll and nvngx_dlss.dll are not installed next to uncharted-run, in bin/, "
            "or in BB_DLSS_DIR";
+#else
+    return "libbbport_dlss.so and libnvidia-ngx-dlss.so.* are not installed next to uncharted-run, "
+           "in bin/, or in BB_DLSS_DIR";
 #endif
 }
 
@@ -69,21 +70,39 @@ constexpr char BridgeLabel[] = "bbport_dlss.dll";
 using ModuleHandle = HMODULE;
 
 std::filesystem::path ExecutableDirectory() {
-    std::wstring path(MAX_PATH, L'\0');
+    std::error_code error;
+    std::wstring path(32768, L'\0');
     const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
+    if (length == 0 || length >= path.size()) {
+        return std::filesystem::current_path(error);
+    }
     path.resize(length);
     return std::filesystem::path{path}.parent_path();
 }
 
-std::filesystem::path DlssDirectory() {
-    return ExecutableDirectory();
+bool HasNgxLibrary(const std::filesystem::path& directory) {
+    std::error_code error;
+    return std::filesystem::is_regular_file(directory / NgxName, error);
 }
 
-bool HasNgxLibrary(const std::filesystem::path& directory) {
-    return std::filesystem::is_regular_file(directory / NgxName);
+std::filesystem::path DlssDirectory() {
+    return BbDlssPolicy::ResolveDlssDirectory(
+        ExecutableDirectory(), std::getenv("BB_DLSS_DIR"),
+        [](const std::filesystem::path& dir) {
+            std::error_code error;
+            return std::filesystem::is_regular_file(dir / BridgeName, error) && HasNgxLibrary(dir);
+        });
 }
 
 ModuleHandle OpenModule(const std::filesystem::path& path) {
+    std::error_code error;
+    const auto abs = std::filesystem::absolute(path, error);
+    if (!error && !abs.empty()) {
+        if (ModuleHandle handle =
+                LoadLibraryExW(abs.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
+            return handle;
+        }
+    }
     return LoadLibraryW(path.c_str());
 }
 
@@ -101,15 +120,6 @@ std::filesystem::path ExecutableDirectory() {
     return error ? std::filesystem::current_path(error) : exe.parent_path();
 }
 
-/// BB_DLSS_DIR: the folder with libbbport_dlss.so and libnvidia-ngx-dlss.so.*; default: next to
-/// bb-probe (bin/ of the package).
-std::filesystem::path DlssDirectory() {
-    if (const char* dir = std::getenv("BB_DLSS_DIR"); dir && dir[0]) {
-        return std::filesystem::path{dir};
-    }
-    return ExecutableDirectory();
-}
-
 /// NGX looks for the DLSS snippet (libnvidia-ngx-dlss.so.<version>) in the bridge's folder.
 bool HasNgxLibrary(const std::filesystem::path& directory) {
     std::error_code error;
@@ -120,6 +130,17 @@ bool HasNgxLibrary(const std::filesystem::path& directory) {
         }
     }
     return false;
+}
+
+/// BB_DLSS_DIR: the folder with libbbport_dlss.so and libnvidia-ngx-dlss.so.*; default: probes
+/// ExecutableDirectory() and packaged bin/ subdirectories (#780).
+std::filesystem::path DlssDirectory() {
+    return BbDlssPolicy::ResolveDlssDirectory(
+        ExecutableDirectory(), std::getenv("BB_DLSS_DIR"),
+        [](const std::filesystem::path& dir) {
+            std::error_code error;
+            return std::filesystem::is_regular_file(dir / BridgeName, error) && HasNgxLibrary(dir);
+        });
 }
 
 ModuleHandle OpenModule(const std::filesystem::path& path) {
