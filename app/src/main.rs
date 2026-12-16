@@ -3196,4 +3196,315 @@ mod tests {
         assert_eq!(window.get_fr_field_text(), "");
         assert!(!window.get_fr_field_secret());
     }
+
+    #[test]
+    fn run_status_surfaces_real_failure_instead_of_after_play_relay_line() {
+        let stderr = b"before play: Save Relay needs setup; using local saves.\n                       Error: Runtime: missing eboot.bin\n                       after play: Save Relay needs setup; using local saves.\n";
+        let out = std::process::Output {
+            status: std::process::Command::new("false").status().unwrap(),
+            stdout: Vec::new(),
+            stderr: stderr.to_vec(),
+        };
+        assert_eq!(
+            run_status(Game::U1, &Ok(out)),
+            "Error: Runtime: missing eboot.bin"
+        );
+    }
+
+    #[test]
+    fn folders_saves_reads_active_slot_and_honors_bb_user_dir() {
+        let temp = load::tests::Temp::new();
+        let custom_user = temp.0.join("custom-user");
+        saves::select(&custom_user, Game::U2, 3).unwrap();
+
+        let vars = Vars {
+            home: temp.0.join("home"),
+            data: temp.0.join("data"),
+            config: temp.0.join("config"),
+        };
+        let folders = Folders {
+            dirs: AppDirs::new(&vars),
+            vars,
+        };
+
+        let prev = std::env::var_os("BB_USER_DIR");
+        std::env::set_var("BB_USER_DIR", &custom_user);
+        let active_dir = folders.saves(Game::U2);
+        match prev {
+            Some(v) => std::env::set_var("BB_USER_DIR", v),
+            None => std::env::remove_var("BB_USER_DIR"),
+        }
+
+        assert_eq!(active_dir, saves::slot_dir(&custom_user, Game::U2, 3));
+    }
+
+    #[test]
+    fn after_crash_play_again_routes_through_unresolved_save_conflict() {
+        use uncharted_core::savecard::{side_by_side, SaveCard};
+
+        i_slint_backend_testing::init_no_event_loop();
+        let window = AppWindow::new().unwrap();
+        let temp = load::tests::Temp::new();
+        let vars = Vars {
+            home: temp.0.join("home"),
+            data: temp.0.join("data"),
+            config: temp.0.join("config"),
+        };
+        let dirs = AppDirs::new(&vars);
+        let mut games: Vec<GameData> = Game::ALL.into_iter().map(GameData::empty).collect();
+        let card = |device: &str, saved_unix| SaveCard {
+            game: Game::U2,
+            slot: "SAVEDATA02".into(),
+            picture: None,
+            title: Some("Chapter 5".into()),
+            detail: None,
+            saved_unix,
+            play_time_secs: None,
+            device: Some(device.into()),
+            build_id: None,
+        };
+        games[1].saves.push(screen::SaveEntry {
+            slot: 1,
+            card: card("desktop", 100),
+        });
+        let mut screen = Screen::new(games, Some(Game::U2), NO_RELAY);
+        screen.set_conflict(
+            Game::U2,
+            side_by_side(card("tablet", 200), card("desktop", 100)),
+        );
+        // Dismiss conflict ("Decide later") so it stays open on U2.
+        screen.handle(Input::Back);
+
+        let ui = Rc::new(Ui {
+            screen: RefCell::new(screen),
+            shown: RefCell::new(Shown::Continue),
+            lang: RefCell::new(Lang::new("en".into(), None, None)),
+            prompt_choice: Cell::default(),
+            last_pad: Cell::default(),
+            about: RefCell::default(),
+            fleet: RefCell::default(),
+            crash: RefCell::new(Some(Crash {
+                focus: CrashFocus::new(3),
+                run: AfterCrash {
+                    game: Game::U2,
+                    chapter: None,
+                    crash: "VK_ERROR_DEVICE_LOST".into(),
+                    known: None,
+                },
+                note: String::new(),
+            })),
+            folders: Some(Folders { vars, dirs }),
+            window: window.as_weak(),
+            pictures: RefCell::default(),
+            now: Box::new(|| 1_794_519_000),
+            offset: Box::new(|_| 0),
+            first: RefCell::new(None),
+        });
+        let commands = Rc::new(RefCell::new(Vec::new()));
+        let run: Rc<dyn Fn(Cmd)> = Rc::new({
+            let commands = commands.clone();
+            move |c| commands.borrow_mut().push(c)
+        });
+        wire(&window, &ui, run, Rc::new(|_| {}));
+        assert_eq!(window.get_page(), CRASH_PAGE);
+
+        // Activate button 1 ("Play again"): must NOT emit Command::Start bypassing the conflict,
+        // and must show the conflict overlay instead.
+        window.invoke_clicked(9, 1);
+        assert!(
+            !commands
+                .borrow()
+                .contains(&Cmd::Screen(Command::Start(Start {
+                    game: Game::U2,
+                    slot: None,
+                    keep: None,
+                }))),
+            "Play again bypassed unresolved conflict: {:?}",
+            commands.borrow()
+        );
+        assert_eq!(window.get_page(), 0);
+        assert_eq!(window.get_overlay(), 3);
+    }
+
+    #[test]
+    fn slint_cover_hides_name_overlay_and_small_viewport_scrolls_crash_and_trophies() {
+        i_slint_backend_testing::init_no_event_loop();
+        let window = AppWindow::new().unwrap();
+        let mut games: Vec<GameData> = Game::ALL.into_iter().map(GameData::empty).collect();
+        games[0].fallback_picture = Some(uncharted_core::artwork::emblem_png().to_vec());
+
+        let ui = Rc::new(Ui {
+            screen: RefCell::new(Screen::new(games, None, NO_RELAY)),
+            shown: RefCell::new(Shown::Continue),
+            lang: RefCell::new(Lang::new("en".into(), None, None)),
+            prompt_choice: Cell::default(),
+            last_pad: Cell::default(),
+            about: RefCell::default(),
+            fleet: RefCell::default(),
+            crash: RefCell::default(),
+            folders: None,
+            window: window.as_weak(),
+            pictures: RefCell::default(),
+            now: Box::new(|| 1_794_519_000),
+            offset: Box::new(|_| 0),
+            first: RefCell::new(None),
+        });
+        wire(&window, &ui, Rc::new(|_| {}), Rc::new(|_| {}));
+
+        // #672: With cover art present (width > 0), only the game strip tab and CardText show
+        // "Uncharted 1" (count == 2), not a third text overlaid on Picture.
+        assert!(window.get_card().has_picture);
+        assert!(window.get_card().picture.size().width > 0);
+        let u1_labels = ElementHandle::find_by_accessible_label(&window, "Uncharted 1").count();
+        assert_eq!(
+            u1_labels, 2,
+            "expected no extra game-name overlay over cover art"
+        );
+
+        // #689 part 1: At 640x400, AfterCrashPage scrolls focused buttons into view without clipping.
+        window
+            .window()
+            .set_size(slint::LogicalSize::new(640.0, 400.0));
+        *ui.crash.borrow_mut() = Some(Crash {
+            focus: CrashFocus::new(3),
+            run: AfterCrash {
+                game: Game::U1,
+                chapter: Some("Chapter 12 — A long chapter name that wraps across lines".into()),
+                crash: "VK_ERROR_DEVICE_LOST while submitting command buffer on queue 0 with extra diagnostic details that wrap across multiple lines at 640x400".into(),
+                known: None,
+            },
+            note: "The log is copied. Paste it into the Log field of the form.".into(),
+        });
+        ui.redraw();
+        window.invoke_input(1);
+        window.invoke_input(1);
+        assert_eq!(window.get_crash_focus(), 2);
+        let back_btn = ElementHandle::find_by_accessible_label(&window, "Back")
+            .find(|el| el.size().width > 0.0)
+            .expect("Back button drawn on AfterCrashPage");
+        let bottom = back_btn.absolute_position().y + back_btn.size().height;
+        assert!(
+            back_btn.absolute_position().y >= 0.0 && bottom <= 400.0,
+            "AfterCrashPage Back button clipped at 640x400: y={}, bottom={bottom}",
+            back_btn.absolute_position().y
+        );
+        *ui.crash.borrow_mut() = None;
+
+        // #664 & #689 part 2: Trophies scrolls focused rows into view and resets scroll on game switch.
+        let clock = Clock {
+            now: 1_794_519_000,
+            offset: &|_| 0,
+        };
+        let trophy_temp = load::tests::Temp::new();
+        let u1_inst = trophy_temp.0.join("u1");
+        let empty_inst = trophy_temp.0.join("empty");
+        std::fs::create_dir_all(u1_inst.join("trophy")).unwrap();
+        let mut cache = String::from("format\t2\nnpcommid\tNPWR09798_00\ntitle\tDrake's Fortune\n");
+        for id in 0..30 {
+            cache.push_str(&format!("trophy\t{id}\tB\t0\tTrophy {id}\tCollectible\n"));
+        }
+        std::fs::write(
+            u1_inst
+                .join("trophy")
+                .join(uncharted_core::trophies::CACHE_FILE),
+            cache,
+        )
+        .unwrap();
+        let u1_trophies = load::trophies_of(Game::U1, &u1_inst, &empty_inst);
+        let u2_trophies = load::trophies_of(Game::U2, &empty_inst, &empty_inst);
+        let u3_trophies = load::trophies_of(Game::U3, &empty_inst, &empty_inst);
+        ui.show(Shown::Trophies(TrophiesVm::new(
+            vec![u1_trophies, u2_trophies, u3_trophies],
+            Game::U1,
+            &clock,
+        )));
+        for _ in 0..25 {
+            window.invoke_input(1);
+        }
+        let row25 = ElementHandle::find_by_accessible_label(&window, "Trophy 25  ·  Bronze")
+            .next()
+            .expect("Trophy 25 drawn");
+        let row25_bottom = row25.absolute_position().y + row25.size().height;
+        assert!(
+            row25.absolute_position().y >= 0.0 && row25_bottom <= 400.0,
+            "Trophy 25 not scrolled into view: y={}, bottom={row25_bottom}",
+            row25.absolute_position().y
+        );
+        // Switch to U2 (empty): scroll position resets so empty message is visible inside viewport.
+        window.invoke_input(9);
+        let empty_msg = window.get_trophy_empty().to_string();
+        let empty_el = ElementHandle::find_by_accessible_label(&window, &empty_msg)
+            .next()
+            .expect("empty trophy text drawn");
+        assert!(
+            empty_el.absolute_position().y >= 0.0
+                && empty_el.absolute_position().y + empty_el.size().height <= 400.0,
+            "Trophy empty state scrolled out of view after game switch: y={}",
+            empty_el.absolute_position().y
+        );
+    }
+
+    #[test]
+    fn load_all_wires_loaded_fleet_records_into_continue_drift_warning() {
+        let temp = load::tests::Temp::new();
+        let config = temp.0.join("config");
+        let user = temp.0.join("user");
+        let install = temp.0.join("install");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::create_dir_all(user.join("Uncharted 2").join("SAVEDATA02")).unwrap();
+        std::fs::write(
+            user.join("Uncharted 2").join("SAVEDATA02").join("USR-DATA"),
+            b"synthetic",
+        )
+        .unwrap();
+        std::fs::create_dir_all(&install).unwrap();
+
+        let here = uncharted_core::fleet::DeviceRecord {
+            device: "Desktop".into(),
+            os: Os::Linux,
+            build_id: "build-old".into(),
+            patch_level: 3,
+            last_sync_unix: 100,
+            free_bytes: 10_000_000_000,
+        };
+        let remote = uncharted_core::fleet::DeviceRecord {
+            device: "AMD handheld".into(),
+            os: Os::Linux,
+            build_id: "build-new".into(),
+            patch_level: 5,
+            last_sync_unix: 200,
+            free_bytes: 10_000_000_000,
+        };
+        uncharted_core::fleet::write_records(&config.join(FLEET_FILE), &[here, remote]).unwrap();
+
+        let prev_fleet = std::env::var_os(FLEET_RECORDS_VAR);
+        std::env::set_var(FLEET_RECORDS_VAR, config.join(FLEET_FILE));
+        let places = [Place {
+            game: Game::U2,
+            install,
+            user_dir: user,
+            dump: None,
+        }];
+        let loaded = load_all(&places);
+        match prev_fleet {
+            Some(v) => std::env::set_var(FLEET_RECORDS_VAR, v),
+            None => std::env::remove_var(FLEET_RECORDS_VAR),
+        }
+
+        let warning = loaded[0].warning.as_deref().unwrap_or("");
+        assert!(
+            warning.contains("AMD handheld"),
+            "expected fleet build-drift warning on Continue GameData, got: {:?}",
+            loaded[0].warning
+        );
+    }
+
+    #[test]
+    fn trophies_game_tabs_do_not_bind_launcher_button_focus_accent() {
+        let slint_src = include_str!("../ui/app.slint");
+        assert!(
+            !slint_src.contains("focused: i == root.trophy-current"),
+            "Trophies game tabs still draw focus accent ring simultaneously with focused control"
+        );
+    }
 }

@@ -433,4 +433,22 @@ pub(crate) mod tests {
             Some("Trophies: 1 / 2 (50%)")
         );
     }
+
+    #[test]
+    fn saves_of_reads_unmigrated_windows_fixture_savedata() {
+        let temp = Temp::new();
+        let user = &temp.0;
+        save(
+            &user
+                .join("savedata")
+                .join("1")
+                .join("CUSA02320")
+                .join("SAVEDATA020"),
+            1_700_000_250,
+        );
+        let found = saves_of(user, Game::U2);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].slot, 1);
+        assert_eq!(found[0].card.slot, "SAVEDATA020");
+    }
 }

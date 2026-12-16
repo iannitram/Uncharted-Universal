@@ -899,3 +899,80 @@ fn game_mode_shows_qr_without_browser_and_standalone_save_sync_finishes_cleanly(
     assert_eq!(view.options, ["Done"]);
     assert_eq!(page.handle(A), Job::Finish { start_steam: false });
 }
+
+#[test]
+fn step_counter_never_repeats_across_the_five_step_flow() {
+    let mut page = FirstRun::new(None, true);
+    let s1 = page.view().step;
+    assert_eq!(s1, "Step 1 of 5");
+
+    press(&mut page, HUB);
+    page.event(Event::Candidates(vec![PathBuf::from("/dump")]));
+    let s2 = page.view().step;
+    assert_eq!(s2, "Step 2 of 5");
+
+    page.handle(A);
+    page.event(Event::Checked(
+        PathBuf::from("/dump"),
+        Ok(report(&[Game::U1], true, &[])),
+    ));
+    let s3 = page.view().step;
+    assert_eq!(s3, "Step 3 of 5");
+    assert_ne!(s2, s3);
+
+    page.handle(A);
+    page.event(Event::Prepared(vec![ok(Game::U1)]));
+    assert_eq!(page.view().step, "Step 3 of 5");
+    press(&mut page, NEXT);
+    let s4 = page.view().step;
+    assert_eq!(s4, "Step 4 of 5");
+
+    press(&mut page, NOT_NOW);
+    let s5 = page.view().step;
+    assert_eq!(s5, "Step 5 of 5");
+    assert_ne!(s4, s5);
+
+    press(&mut page, SKIP_SYNC);
+    let done_step = page.view().step;
+    assert_ne!(done_step, s5);
+    assert_ne!(done_step, "Step 4 of 4");
+}
+
+#[test]
+fn field_preserves_leading_and_trailing_spaces_in_nextcloud_passwords() {
+    let mut page = FirstRun::save_sync(false);
+    press(&mut page, SYNC_NEXTCLOUD);
+    page.field("  https://nc.example.invalid  ");
+    press(&mut page, NC_ACCOUNT);
+    page.field("  nathan  ");
+    press(&mut page, NC_PASSWORD);
+    page.field("  spaced secret  ");
+    assert_eq!(
+        press(&mut page, SIGN_IN),
+        Job::RelaySignInNextcloud {
+            url: "https://nc.example.invalid".into(),
+            account: "nathan".into(),
+            password: "  spaced secret  ".into(),
+        }
+    );
+
+    // Controller on-screen editor submission also preserves surrounding spaces in passwords.
+    let mut pad_page = FirstRun::save_sync(false);
+    press(&mut pad_page, SYNC_NEXTCLOUD);
+    pad_page.field("https://nc.example.invalid");
+    press(&mut pad_page, NC_ACCOUNT);
+    pad_page.field("elena");
+    pad_page.handle(DOWN);
+    assert_eq!(pad_page.handle_pad(Input::Activate, ""), Job::None);
+    pad_page.editor.as_mut().unwrap().text = " pad pw ".into();
+    let footer = pad_page.view().editor.unwrap().rows.len();
+    assert_eq!(editor_press(&mut pad_page, footer, 1), Job::None);
+    assert_eq!(
+        press(&mut pad_page, SIGN_IN),
+        Job::RelaySignInNextcloud {
+            url: "https://nc.example.invalid".into(),
+            account: "elena".into(),
+            password: " pad pw ".into(),
+        }
+    );
+}
