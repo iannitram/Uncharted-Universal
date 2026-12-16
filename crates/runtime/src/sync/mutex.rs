@@ -9,9 +9,10 @@
 
 use super::{errno, lock, orbis, posix, sce, this_thread, wait_until, GuestTimespec, Status};
 use crate::abi::host;
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::Instant;
 
 /// Statically initialized handles.
@@ -25,8 +26,48 @@ static UNLOCKS: AtomicUsize = AtomicUsize::new(0);
 static CONDS: AtomicUsize = AtomicUsize::new(0);
 static WAITS: AtomicUsize = AtomicUsize::new(0);
 static WAKEUPS: AtomicUsize = AtomicUsize::new(0);
-/// Serializes the creation of statically initialized mutexes and condition variables.
-static STATIC_INIT: Mutex<()> = Mutex::new(());
+struct Registry {
+    mutexes: HashMap<usize, Arc<GuestMutex>>,
+    conds: HashMap<usize, Arc<GuestCond>>,
+    next_handle: usize,
+}
+
+impl Registry {
+    fn alloc_handle(&mut self) -> usize {
+        let handle = self.next_handle;
+        self.next_handle += 0x10;
+        handle
+    }
+
+    fn insert_mutex(&mut self, kind: Kind) -> usize {
+        MUTEXES.fetch_add(1, Ordering::Relaxed);
+        let handle = self.alloc_handle();
+        self.mutexes.insert(handle, Arc::new(GuestMutex::new(kind)));
+        handle
+    }
+
+    fn insert_cond(&mut self) -> usize {
+        CONDS.fetch_add(1, Ordering::Relaxed);
+        let handle = self.alloc_handle();
+        self.conds.insert(
+            handle,
+            Arc::new(GuestCond {
+                state: Mutex::new(CondState::default()),
+                changed: Condvar::new(),
+            }),
+        );
+        handle
+    }
+}
+
+/// Reference-counted registry of live mutex and condition handles (never reused, >= STATIC).
+static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| {
+    Mutex::new(Registry {
+        mutexes: HashMap::new(),
+        conds: HashMap::new(),
+        next_handle: 0x1_0000,
+    })
+});
 
 /// The PS4 mutex types (`SCE_PTHREAD_MUTEX_*`): 1 error-checking (the default), 2 recursive,
 /// 3 normal, 4 adaptive (error-checking here, as on the host before).
@@ -53,10 +94,11 @@ pub struct MutexAttr {
     kind: c_int,
 }
 
-/// Who holds a mutex: a thread tag (0: nobody) and how many times (recursive mutexes).
+/// Who holds a mutex: a thread tag (0: nobody), recursion depth, and blocked waiter count.
 struct Owner {
     thread: u64,
     depth: u32,
+    waiters: u32,
 }
 
 pub struct GuestMutex {
@@ -72,6 +114,7 @@ impl GuestMutex {
             owner: Mutex::new(Owner {
                 thread: 0,
                 depth: 0,
+                waiters: 0,
             }),
             released: Condvar::new(),
         }
@@ -99,8 +142,10 @@ impl GuestMutex {
             if attempt {
                 return Err(errno::EBUSY);
             }
+            owner.waiters += 1;
             let timed_out;
             (owner, timed_out) = wait_until(&self.released, owner, deadline);
+            owner.waiters -= 1;
             if timed_out && owner.thread != 0 {
                 return Err(errno::ETIMEDOUT);
             }
@@ -144,7 +189,9 @@ impl GuestMutex {
         let me = this_thread();
         let mut owner = lock(&self.owner);
         while owner.thread != 0 {
+            owner.waiters += 1;
             (owner, _) = wait_until(&self.released, owner, None);
+            owner.waiters -= 1;
         }
         owner.thread = me;
         owner.depth = depth;
@@ -160,19 +207,8 @@ unsafe fn word<'a>(slot: *mut usize) -> &'a AtomicUsize {
     unsafe { AtomicUsize::from_ptr(slot) }
 }
 
-/// A mutex made here, as a reference that lives as long as the guest does not destroy it (a
-/// mutex destroyed while another thread uses it is the guest's error, as it was in C).
-///
-/// # Safety
-/// `handle` came from [`create_mutex`] and was not destroyed.
-unsafe fn mutex_at<'a>(handle: usize) -> &'a GuestMutex {
-    // SAFETY: the caller's guarantee.
-    unsafe { &*(handle as *const GuestMutex) }
-}
-
 fn create_mutex(kind: Kind) -> usize {
-    MUTEXES.fetch_add(1, Ordering::Relaxed);
-    Box::into_raw(Box::new(GuestMutex::new(kind))) as usize
+    lock(&REGISTRY).insert_mutex(kind)
 }
 
 fn attr_kind(attr: *mut *mut MutexAttr) -> Result<Kind, u32> {
@@ -200,39 +236,35 @@ fn init(out: *mut usize, attr: *mut *mut MutexAttr) -> Status {
 }
 
 /// The mutex in the guest variable `slot`, created now if statically initialized.
-fn ensure_mutex<'a>(slot: *mut usize) -> Result<&'a GuestMutex, u32> {
+fn ensure_mutex(slot: *mut usize) -> Result<Arc<GuestMutex>, u32> {
     if slot.is_null() {
         return Err(errno::EINVAL);
     }
     // SAFETY: the guest passes a pointer to its mutex variable.
     let word = unsafe { word(slot) };
+    let mut reg = lock(&REGISTRY);
     let mut handle = word.load(Ordering::Acquire);
     if handle == DESTROYED {
         return Err(errno::EINVAL);
     }
     if handle < STATIC {
-        let _creating = lock(&STATIC_INIT);
-        handle = word.load(Ordering::Acquire);
-        if handle < STATIC {
-            handle = create_mutex(Kind::ErrorCheck);
-            word.store(handle, Ordering::Release);
-        }
+        handle = reg.insert_mutex(Kind::ErrorCheck);
+        word.store(handle, Ordering::Release);
     }
-    // SAFETY: a handle past the static and destroyed values came from `create_mutex`.
-    Ok(unsafe { mutex_at(handle) })
+    reg.mutexes.get(&handle).cloned().ok_or(errno::EINVAL)
 }
 
 /// The mutex in `slot` for an unlock or a condition wait: never created here.
-fn existing_mutex<'a>(slot: *mut usize, unlocked: u32) -> Result<&'a GuestMutex, u32> {
+fn existing_mutex(slot: *mut usize, unlocked: u32) -> Result<Arc<GuestMutex>, u32> {
     if slot.is_null() {
         return Err(errno::EINVAL);
     }
+    let reg = lock(&REGISTRY);
     // SAFETY: the guest passes a pointer to its mutex variable.
     match unsafe { word(slot) }.load(Ordering::Acquire) {
         DESTROYED => Err(errno::EINVAL),
         handle if handle < STATIC => Err(unlocked),
-        // SAFETY: a handle past the static and destroyed values came from `create_mutex`.
-        handle => Ok(unsafe { mutex_at(handle) }),
+        handle => reg.mutexes.get(&handle).cloned().ok_or(errno::EINVAL),
     }
 }
 
@@ -252,6 +284,7 @@ fn destroy_mutex(slot: *mut usize) -> Status {
     if slot.is_null() {
         return Err(errno::EINVAL);
     }
+    let mut reg = lock(&REGISTRY);
     // SAFETY: the guest passes a pointer to its mutex variable.
     let word = unsafe { word(slot) };
     let handle = word.load(Ordering::Acquire);
@@ -261,13 +294,17 @@ fn destroy_mutex(slot: *mut usize) -> Status {
     if handle < STATIC {
         return Ok(());
     }
-    // SAFETY: a handle past the static and destroyed values came from `create_mutex`.
-    if lock(&unsafe { mutex_at(handle) }.owner).thread != 0 {
-        return Err(errno::EBUSY);
+    let Some(mutex) = reg.mutexes.get(&handle) else {
+        return Err(errno::EINVAL);
+    };
+    {
+        let owner = lock(&mutex.owner);
+        if owner.thread != 0 || owner.waiters != 0 {
+            return Err(errno::EBUSY);
+        }
     }
+    reg.mutexes.remove(&handle);
     word.store(DESTROYED, Ordering::Release);
-    // SAFETY: made by `Box::into_raw` in `create_mutex`; the variable no longer names it.
-    drop(unsafe { Box::from_raw(handle as *mut GuestMutex) });
     Ok(())
 }
 
@@ -349,45 +386,40 @@ extern "sysv64" fn mutex_destroy(mutex: *mut usize) -> i32 {
     sce(destroy_mutex(mutex))
 }
 
-/// A condition variable: a wakeup sequence number under its own lock.
+#[derive(Default)]
+struct CondState {
+    /// Unawakened waiters currently blocked inside `wait_until`.
+    waiters: usize,
+    /// Pending `signal` wakeups ready to be claimed by awakened waiters.
+    signals: usize,
+    /// Incremented by `broadcast` so all current waiters wake at once.
+    generation: u64,
+}
+
+/// A condition variable backed by an `Arc<GuestCond>` in [`REGISTRY`], so awakened waiters still
+/// exiting `wait_until` keep `state` and `changed` alive even if `destroy_cond` runs immediately.
 pub struct GuestCond {
-    sequence: Mutex<u64>,
+    state: Mutex<CondState>,
     changed: Condvar,
 }
 
 fn create_cond() -> usize {
-    CONDS.fetch_add(1, Ordering::Relaxed);
-    let cond = GuestCond {
-        sequence: Mutex::new(0),
-        changed: Condvar::new(),
-    };
-    Box::into_raw(Box::new(cond)) as usize
+    lock(&REGISTRY).insert_cond()
 }
 
-/// # Safety
-/// `handle` came from [`create_cond`] and was not destroyed.
-unsafe fn cond_at<'a>(handle: usize) -> &'a GuestCond {
-    // SAFETY: the caller's guarantee.
-    unsafe { &*(handle as *const GuestCond) }
-}
-
-fn ensure_cond<'a>(slot: *mut usize) -> Result<&'a GuestCond, u32> {
+fn ensure_cond(slot: *mut usize) -> Result<Arc<GuestCond>, u32> {
     if slot.is_null() {
         return Err(errno::EINVAL);
     }
+    let mut reg = lock(&REGISTRY);
     // SAFETY: the guest passes a pointer to its condition variable.
     let word = unsafe { word(slot) };
     let mut handle = word.load(Ordering::Acquire);
     if handle < STATIC {
-        let _creating = lock(&STATIC_INIT);
-        handle = word.load(Ordering::Acquire);
-        if handle < STATIC {
-            handle = create_cond();
-            word.store(handle, Ordering::Release);
-        }
+        handle = reg.insert_cond();
+        word.store(handle, Ordering::Release);
     }
-    // SAFETY: a handle past the static values came from `create_cond`.
-    Ok(unsafe { cond_at(handle) })
+    reg.conds.get(&handle).cloned().ok_or(errno::EINVAL)
 }
 
 /// `pthread_cond_wait` (no deadline) or `pthread_cond_timedwait`: releases `mutex` (which the
@@ -397,20 +429,27 @@ fn wait(cond: *mut usize, mutex: *mut usize, deadline: Option<Instant>) -> Statu
     let cond = ensure_cond(cond)?;
     let mutex = existing_mutex(mutex, errno::EINVAL)?;
     WAITS.fetch_add(1, Ordering::Relaxed);
-    let mut sequence = lock(&cond.sequence);
-    let ticket = *sequence;
-    // Released while the sequence is locked: a signal after the release cannot be missed.
+    let mut state = lock(&cond.state);
+    // Released while `cond.state` is locked: a signal after the release cannot be missed.
     let depth = mutex.release_all()?;
-    let mut result = Ok(());
-    while *sequence == ticket {
+    let gen = state.generation;
+    state.waiters += 1;
+    let result = loop {
         let timed_out;
-        (sequence, timed_out) = wait_until(&cond.changed, sequence, deadline);
-        if timed_out && *sequence == ticket {
-            result = Err(errno::ETIMEDOUT);
-            break;
+        (state, timed_out) = wait_until(&cond.changed, state, deadline);
+        if state.generation != gen {
+            break Ok(());
         }
-    }
-    drop(sequence);
+        if state.signals > 0 {
+            state.signals -= 1;
+            break Ok(());
+        }
+        if timed_out {
+            state.waiters = state.waiters.saturating_sub(1);
+            break Err(errno::ETIMEDOUT);
+        }
+    };
+    drop(state);
     mutex.reacquire(depth);
     result
 }
@@ -418,11 +457,17 @@ fn wait(cond: *mut usize, mutex: *mut usize, deadline: Option<Instant>) -> Statu
 fn wake(cond: *mut usize, all: bool) -> Status {
     let cond = ensure_cond(cond)?;
     WAKEUPS.fetch_add(1, Ordering::Relaxed);
-    let mut sequence = lock(&cond.sequence);
-    *sequence = sequence.wrapping_add(1);
+    let mut state = lock(&cond.state);
     if all {
-        cond.changed.notify_all();
-    } else {
+        if state.waiters > 0 {
+            state.generation = state.generation.wrapping_add(1);
+            state.signals = 0;
+            state.waiters = 0;
+            cond.changed.notify_all();
+        }
+    } else if state.waiters > 0 {
+        state.waiters -= 1;
+        state.signals += 1;
         cond.changed.notify_one();
     }
     Ok(())
@@ -432,13 +477,18 @@ fn destroy_cond(slot: *mut usize) -> Status {
     if slot.is_null() {
         return Err(errno::EINVAL);
     }
+    let mut reg = lock(&REGISTRY);
     // SAFETY: the guest passes a pointer to its condition variable.
     let word = unsafe { word(slot) };
     let handle = word.load(Ordering::Acquire);
     if handle >= STATIC {
+        if let Some(cond) = reg.conds.get(&handle) {
+            if lock(&cond.state).waiters > 0 {
+                return Err(errno::EBUSY);
+            }
+        }
+        reg.conds.remove(&handle);
         word.store(0, Ordering::Release);
-        // SAFETY: made by `Box::into_raw` in `create_cond`; the variable no longer names it.
-        drop(unsafe { Box::from_raw(handle as *mut GuestCond) });
     }
     Ok(())
 }

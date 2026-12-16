@@ -248,6 +248,9 @@ fn parameters_round_trip_through_param_bin() {
 
 #[test]
 fn closing_a_saved_game_directory_commits_where_json_in_its_folder() {
+    let _commit_guard = super::TEST_COMMIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = TempDir::new("commit");
     let mut store = dir.store(Some("SAVEDATA01=Uncharted 1;SAVEDATA02=Uncharted 2"));
     let (mount, _) = store
