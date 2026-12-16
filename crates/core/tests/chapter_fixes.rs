@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Fixes that follow the chapter (`uncharted_core::recipe`, issue #178).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game, core::recipe.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Fixes that follow the chapter (`uncharted_core::recipe`, issue #178).
 
 use std::collections::BTreeMap;

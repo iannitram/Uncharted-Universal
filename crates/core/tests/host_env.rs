@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `host_env::clean_process` on this test's own process.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::host_env.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! `host_env::clean_process` on this test's own process. One test in its own binary: it
 //! changes the process environment, which no other test may read at the same time.
 

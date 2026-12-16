@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Benchmark reports into the three cards (`uncharted_core::tune`, issues #173 and #174).
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::tune.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Benchmark reports into the three cards (`uncharted_core::tune`, issues #173 and #174).
 
 use serde_json::{json, Value};

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Expected results from `launcher/bbport_steam.py` (`shortcut_id`, `entry`, `add_shortcut`, `user_configs` and its)...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Expected results from `launcher/bbport_steam.py` (`shortcut_id`, `entry`, `add_shortcut`,
 //! `user_configs` and its `__main__` self-test); the app ids below are the Python's
 //! `hex(shortcut_id(..))`. Temp folders only.

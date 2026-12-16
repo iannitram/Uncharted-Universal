@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Shader preload and cache-warming manifest (Issue #16).
+//! How it fits: Called by crates/core/src/lib.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Shader preload and cache-warming manifest (Issue #16).
 //!
 //! Records shader hashes and pipeline keys encountered during a route through the game,

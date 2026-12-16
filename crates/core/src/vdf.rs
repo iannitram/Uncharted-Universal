@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Steam's binary KeyValues, the format of `userdata/<id>/config/shortcuts.vdf` (SPEC.md M13).
+//! How it fits: Called by crates/core/src/lib.rs, crates/core/src/setup/tests.rs; coordinates with error.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Steam's binary KeyValues, the format of `userdata/<id>/config/shortcuts.vdf` (SPEC.md M13).
 //! Replaces the `parse` / `dump` half of `launcher/bbport_steam.py`. Copied from
 //! iannitram/totk-native's `vdf.rs` (MIT), its depth bound included.

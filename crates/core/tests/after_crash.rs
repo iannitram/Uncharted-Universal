@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: What the after-crash screen (roadmap 2.07, closed #176) reads from `uncharted_core::logs`: `where.json`, the Copy...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::games::Game, core::logs.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! What the after-crash screen (roadmap 2.07, closed #176) reads from `uncharted_core::logs`:
 //! `where.json`, the Copy log for GitHub text with the game and chapter, and the bug-form link.
 //! Expected results from `issue_text` in `launcher/uncharted_logs.py`; the chapter is new.
