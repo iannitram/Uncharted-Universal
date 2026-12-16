@@ -452,7 +452,7 @@ fn play_plan_preserves_extra_and_process_env_precedence() {
     let ctx_override = set(ctx, "BB_VBLANK_HZ", "120");
     let override_plan = play_plan(Game::U2, &ctx_override).unwrap();
     let override_env = override_plan
-        .session(ctx_override.os)
+        .session(override_ctx.os)
         .env(Game::U2)
         .unwrap();
     let get_override = |name: &str| {
@@ -1494,4 +1494,231 @@ fn playtest_validate_and_report_commands() {
 
     assert_eq!(exec(&["playtest"], &ctx()).code, USAGE);
     assert_eq!(exec(&["playtest", "unknown", "x"], &ctx()).code, USAGE);
+}
+
+// ---- Regression tests (#696, #697) ----
+
+/// Minimal synthetic plain-ELF64 with PT_LOAD, PT_SCE_DYNLIBDATA, and PT_DYNAMIC (empty tables)
+/// so `prepare::prepare` and `link::link_modules` succeed without any real game data.
+fn synthetic_linkable_elf64() -> Vec<u8> {
+    let mut data = vec![0u8; 0x2e0];
+    data[..8].copy_from_slice(b"\x7fELF\x02\x01\x01\x09");
+    data[16..18].copy_from_slice(&0xfe18u16.to_le_bytes());
+    data[18..20].copy_from_slice(&62u16.to_le_bytes());
+    data[20..24].copy_from_slice(&1u32.to_le_bytes());
+    data[32..40].copy_from_slice(&64u64.to_le_bytes());
+    data[52..54].copy_from_slice(&64u16.to_le_bytes());
+    data[54..56].copy_from_slice(&56u16.to_le_bytes());
+    data[56..58].copy_from_slice(&4u16.to_le_bytes());
+
+    let put_ph = |buf: &mut [u8],
+                  at: usize,
+                  kind: u32,
+                  flags: u32,
+                  off: u64,
+                  filesz: u64,
+                  memsz: u64,
+                  align: u64| {
+        buf[at..at + 4].copy_from_slice(&kind.to_le_bytes());
+        buf[at + 4..at + 8].copy_from_slice(&flags.to_le_bytes());
+        buf[at + 8..at + 16].copy_from_slice(&off.to_le_bytes());
+        buf[at + 32..at + 40].copy_from_slice(&filesz.to_le_bytes());
+        buf[at + 40..at + 48].copy_from_slice(&memsz.to_le_bytes());
+        buf[at + 48..at + 56].copy_from_slice(&align.to_le_bytes());
+    };
+    put_ph(&mut data, 64, 1, 5, 0x200, 16, 16, 0x1000);
+    put_ph(&mut data, 120, 0x6100_0000, 4, 0x210, 64, 0, 16);
+    put_ph(&mut data, 176, 2, 4, 0x250, 144, 144, 8);
+    put_ph(&mut data, 232, 0x6100_0001, 4, 0x200, 8, 8, 8);
+    data[0x200] = 0xc3;
+
+    let tags: [(u64, u64); 9] = [
+        (0x6100_0035, 0),
+        (0x6100_0037, 32),
+        (0x6100_0039, 32),
+        (0x6100_003f, 0),
+        (0x6100_0029, 32),
+        (0x6100_002d, 0),
+        (0x6100_002f, 32),
+        (0x6100_0031, 0),
+        (0, 0),
+    ];
+    for (i, (tag, val)) in tags.into_iter().enumerate() {
+        let at = 0x250 + i * 16;
+        data[at..at + 8].copy_from_slice(&tag.to_le_bytes());
+        data[at + 8..at + 16].copy_from_slice(&val.to_le_bytes());
+    }
+    data
+}
+
+#[test]
+fn non_play_commands_reject_dash_dash_and_play_help_wins_before_dash_dash() {
+    let dump = fixtures::dump("dash-dash", "01.00");
+    let dump_str = dump.path().display().to_string();
+
+    let help = exec(&["play", "--help", "--", "--foo"], &ctx());
+    assert_eq!(help.code, OK, "{}", help.stderr);
+    assert!(help.stdout.starts_with("usage: uncharted-universal play "));
+
+    for bad in [
+        vec!["check", &dump_str, "--", "--help"],
+        vec!["check", &dump_str, "--"],
+        vec!["prepare", "u1", "--", "--dump", &dump_str],
+        vec!["prepare", "u1", "--dump", &dump_str, "--"],
+        vec!["hub", "pull", "--", "--into", "/tmp/out"],
+        vec!["hub", "serve", "--"],
+        vec!["patches", &dump_str, "--"],
+        vec!["fleet", "--"],
+        vec!["fleet", "record", "--device", "d", "--build", "b", "--"],
+        vec!["generate-art", "--"],
+        vec!["steam-add", "--"],
+        vec!["playtest", "validate", "route.json", "--"],
+    ] {
+        let out = exec(&bad, &ctx());
+        assert_eq!(
+            out.code, USAGE,
+            "expected USAGE (2) for {bad:?}, got {out:?}"
+        );
+    }
+}
+
+#[test]
+fn dispatch_setup_uses_injected_ctx_and_captures_progress_notes() {
+    let dir = TempDir::new("setup-ctx");
+    let mut test_ctx = home(dir.path());
+    test_ctx.os = Os::Linux;
+    test_ctx.exe = dir.path().join("bin/uncharted-universal");
+    let dirs = AppDirs::new(&vars(&test_ctx).unwrap());
+    let u2 = dirs.install("u2");
+    fs::create_dir_all(&u2).unwrap();
+    fs::write(u2.join(prepare::MANIFEST_FILE), "{}").unwrap();
+
+    let status = exec(&["setup", "status"], &test_ctx);
+    assert_eq!(status.code, OK, "{}", status.stderr);
+    assert!(
+        status.stdout.contains("installed: u2\n"),
+        "expected sandboxed u2 install in stdout, got: {}",
+        status.stdout
+    );
+
+    let userdata = dir
+        .path()
+        .join("home/.local/share/Steam/userdata/1234/config");
+    fs::create_dir_all(&userdata).unwrap();
+    test_ctx.steam_running = Box::new(|| true);
+    let open = exec(&["setup", "steam"], &test_ctx);
+    assert_eq!(open.code, FAILED);
+    assert!(open.stderr.contains("--close-steam"), "{}", open.stderr);
+
+    test_ctx.steam_running = Box::new(|| false);
+    let added = exec(&["setup", "steam", "--close-steam"], &test_ctx);
+    assert_eq!(added.code, OK, "{}", added.stderr);
+    assert!(userdata.join("shortcuts.vdf").is_file());
+
+    let empty = dir.path().join("not-a-dump");
+    fs::create_dir_all(&empty).unwrap();
+    let hub_out = exec(&["setup", "hub", &empty.display().to_string()], &test_ctx);
+    assert_eq!(hub_out.code, FAILED);
+    assert!(
+        hub_out.stderr.contains("checking "),
+        "expected progress note in Outcome.stderr, got: {}",
+        hub_out.stderr
+    );
+}
+
+#[test]
+fn prepare_warns_into_outcome_on_malformed_or_unusable_trophy_key() {
+    let dir = TempDir::new("prepare-trophy-key");
+    let dump = fixtures::dump("prepare-trophy-dump", "01.00");
+    let elf = synthetic_linkable_elf64();
+    fs::write(dump.path().join(Game::U2.executable()), &elf).unwrap();
+    fs::create_dir_all(dump.path().join("sce_module")).unwrap();
+    fs::write(dump.path().join("sce_module/libc.prx"), &elf).unwrap();
+    fs::write(dump.path().join("sce_module/libSceFios2.prx"), &elf).unwrap();
+    let dump_str = dump.path().display().to_string();
+
+    // Malformed 16-hex-digit BB_TROPHY_KEY must warn via Outcome.stderr instead of silently passing.
+    let bad_key_ctx = set(home(dir.path()), "BB_TROPHY_KEY", "0123456789abcdef");
+    let out = exec(&["prepare", "u2", "--dump", &dump_str], &bad_key_ctx);
+    assert_eq!(out.code, OK, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("trophies skipped") && out.stderr.contains("32 hex digits"),
+        "expected malformed BB_TROPHY_KEY warning in Outcome.stderr, got: {:?}",
+        out.stderr
+    );
+
+    // Valid 32-hex-digit BB_TROPHY_KEY with damaged trophy pack must record into Outcome.stderr.
+    fs::create_dir_all(dump.path().join("sce_sys/trophy")).unwrap();
+    fs::write(
+        dump.path().join("sce_sys/trophy/trophy02.trp"),
+        b"not a pack",
+    )
+    .unwrap();
+    let good_key_ctx = set(
+        home(dir.path()),
+        "BB_TROPHY_KEY",
+        "00112233445566778899aabbccddeeff",
+    );
+    let out2 = exec(&["prepare", "u2", "--dump", &dump_str], &good_key_ctx);
+    assert_eq!(out2.code, OK, "{}", out2.stderr);
+    assert!(
+        out2.stderr.contains("trophies skipped"),
+        "expected trophies::prepare error in Outcome.stderr, got: {:?}",
+        out2.stderr
+    );
+}
+
+#[test]
+fn play_plan_points_bb_input_config_and_bb_config_at_shared_data_dir() {
+    let dir = TempDir::new("play-plan-input-ini");
+    let ctx = home(dir.path());
+    let dirs = AppDirs::new(&vars(&ctx).unwrap());
+    fs::create_dir_all(&dirs.data).unwrap();
+    let shared_input = dirs.data.join("input.ini");
+    let shared_cfg = dirs.data.join("bbport.ini");
+    fs::write(&shared_input, "mouse_raw=1\n").unwrap();
+
+    let plan = play_plan(Game::U2, &ctx).unwrap();
+    let env = plan.session(ctx.os).env(Game::U2).unwrap();
+    let get = |name: &str| {
+        env.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str().to_owned())
+    };
+    assert_eq!(
+        get("BB_INPUT_CONFIG").as_deref(),
+        Some(shared_input.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        get("BB_CONFIG").as_deref(),
+        Some(shared_cfg.to_string_lossy().as_ref())
+    );
+
+    // Legacy per-install input.ini still works when shared input.ini is absent.
+    fs::remove_file(&shared_input).unwrap();
+    let legacy_input = dirs.install("u2").join("input.ini");
+    fs::create_dir_all(legacy_input.parent().unwrap()).unwrap();
+    fs::write(&legacy_input, "mouse_raw=0\n").unwrap();
+    let legacy_plan = play_plan(Game::U2, &ctx).unwrap();
+    let legacy_env = legacy_plan.session(ctx.os).env(Game::U2).unwrap();
+    let legacy_val = legacy_env
+        .iter()
+        .find(|(n, _)| n == "BB_INPUT_CONFIG")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(legacy_val, Some(legacy_input.to_string_lossy().as_ref()));
+
+    // Explicit player_env override wins over shared input.ini.
+    fs::write(&shared_input, "mouse_raw=1\n").unwrap();
+    let custom = dir.path().join("custom-input.ini");
+    let override_ctx = set(ctx, "BB_INPUT_CONFIG", &custom);
+    let override_plan = play_plan(Game::U2, &override_ctx).unwrap();
+    let override_env = override_plan
+        .session(override_ctx.os)
+        .env(Game::U2)
+        .unwrap();
+    let override_val = override_env
+        .iter()
+        .find(|(n, _)| n == "BB_INPUT_CONFIG")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(override_val, Some(custom.to_string_lossy().as_ref()));
 }

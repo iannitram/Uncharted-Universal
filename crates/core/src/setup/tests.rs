@@ -513,30 +513,30 @@ mod hub_client {
 
     #[test]
     fn typed_hub_addresses() {
-        let choice = client::hub_address(" 192.168.1.20:47120 ").unwrap();
+        let choice = client::hub_address(" 192.168.1.20:47210 ").unwrap();
         assert_eq!(
             choice,
             HubChoice {
-                label: "192.168.1.20:47120".into(),
-                name: "192.168.1.20:47120".into(),
-                addr: "192.168.1.20:47120".parse().unwrap(),
+                label: "192.168.1.20:47210".into(),
+                name: "192.168.1.20:47210".into(),
+                addr: "192.168.1.20:47210".parse().unwrap(),
             }
         );
-        assert!(client::hub_address("[fe80::1]:47120").is_ok());
+        assert!(client::hub_address("[fe80::1]:47210").is_ok());
         assert_eq!(
             client::hub_address("192.168.1.20"),
             Err(Error::Hub(
-                "add the hub's port after its address, as 192.168.1.20:47120".into()
+                "add the hub's port after its address, as 192.168.1.20:47210".into()
             ))
         );
         assert_eq!(
-            client::hub_address("hub.local:47120"),
+            client::hub_address("hub.local:47210"),
             Err(Error::Hub(
-                "type the hub's address and port, as 192.168.1.20:47120".into()
+                "type the hub's address and port, as 192.168.1.20:47210".into()
             ))
         );
         assert!(matches!(
-            client::hub_address("8.8.8.8:47120"),
+            client::hub_address("8.8.8.8:47210"),
             Err(Error::Hub(m)) if m.contains("not on the home network")
         ));
     }
@@ -547,7 +547,7 @@ mod hub_client {
             Found {
                 hub: "desktop".into(),
                 addr: IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
-                port: 47120,
+                port: 47210,
                 targets: vec![Os::Linux, Os::Windows],
             },
             Found {
@@ -559,7 +559,7 @@ mod hub_client {
         ];
         let choices = client::choices(&found, Os::Linux);
         assert_eq!(choices.len(), 1);
-        assert_eq!(choices[0].label, "desktop at 192.168.1.20:47120");
+        assert_eq!(choices[0].label, "desktop at 192.168.1.20:47210");
         assert_eq!(choices[0].name, "desktop");
         assert!(client::choices(&found, Os::Android).is_empty());
     }
@@ -692,5 +692,21 @@ mod hub_client {
         );
         assert!(!client::staging(&dirs).exists());
         assert!(has_peers(&dirs));
+    }
+
+    #[test]
+    fn hub_address_error_hints_advertise_default_port_47210() {
+        assert_eq!(
+            client::hub_address("192.168.1.20"),
+            Err(Error::Hub(
+                "add the hub's port after its address, as 192.168.1.20:47210".into()
+            ))
+        );
+        assert_eq!(
+            client::hub_address("hub.local"),
+            Err(Error::Hub(
+                "type the hub's address and port, as 192.168.1.20:47210".into()
+            ))
+        );
     }
 }

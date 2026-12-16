@@ -13,6 +13,8 @@ use uncharted_core::games::Game;
 pub struct Parsed {
     pub positional: Vec<String>,
     pub flags: BTreeMap<String, String>,
+    /// Whether `--` appeared in the input arguments.
+    pub has_rest: bool,
     /// The arguments after `--`, untouched.
     pub rest: Vec<String>,
 }
@@ -30,6 +32,7 @@ pub fn parse(args: &[String], flags: &[&str], positional: usize) -> Result<Parse
     let mut items = args.iter();
     while let Some(arg) = items.next() {
         if arg == "--" {
+            parsed.has_rest = true;
             parsed.rest = items.by_ref().cloned().collect();
             break;
         }
@@ -91,7 +94,13 @@ mod tests {
         assert_eq!(parsed.positional, ["u2"]);
         assert_eq!(parsed.flag("dump"), Some("/d"));
         assert_eq!(parsed.flag("keep"), Some("local"));
+        assert!(parsed.has_rest);
         assert_eq!(parsed.rest, ["--x", "y"]);
+        let empty_rest = parse(&args(&["u2", "--"]), &[], 1).unwrap();
+        assert!(empty_rest.has_rest);
+        assert!(empty_rest.rest.is_empty());
+        let no_rest = parse(&args(&["u2"]), &[], 1).unwrap();
+        assert!(!no_rest.has_rest);
     }
 
     #[test]

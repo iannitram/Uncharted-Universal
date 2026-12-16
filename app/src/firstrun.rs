@@ -1214,7 +1214,7 @@ impl FirstRun {
         );
         let field = match &self.step {
             Step::PickDump { .. } => "The dump folder, as /home/deck/Games/CUSA02320",
-            Step::FindHub { .. } => "The hub's address and port, as 192.168.1.20:47120",
+            Step::FindHub { .. } => "The hub's address and port, as 192.168.1.20:47210",
             Step::Nextcloud { active, .. } => match active {
                 NextcloudField::Url => "Nextcloud address, as https://cloud.example.com",
                 NextcloudField::Account => "Nextcloud username",

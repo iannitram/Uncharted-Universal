@@ -48,7 +48,7 @@ pub fn dispatch(command: &str, args: &[String], ctx: &Ctx) -> Outcome {
         "hub" => hub::hub(args, ctx),
         "fleet" => fleet(args, ctx),
         "generate-art" => generate_art(args),
-        "setup" => Ok(crate::setup::main(args)),
+        "setup" => Ok(crate::setup::run_with_ctx(args, ctx)),
         "playtest" => playtest(args),
         other => unreachable!("dispatch is only called with a listed command, not {other}"),
     };
@@ -56,7 +56,25 @@ pub fn dispatch(command: &str, args: &[String], ctx: &Ctx) -> Outcome {
 }
 
 /// Every command reports bad arguments the same way: the problem, then its usage, status 2.
+/// Commands other than `play` take no `--` pass-through arguments.
 fn parsed(
+    command: &str,
+    args: &[String],
+    flags: &[&str],
+    positional: usize,
+) -> std::result::Result<Parsed, Outcome> {
+    let p = parsed_with_rest(command, args, flags, positional)?;
+    if p.has_rest || !p.rest.is_empty() {
+        let unexpected = p.rest.first().map_or("--", String::as_str);
+        return Err(Outcome::usage(
+            command,
+            &format!("unexpected argument '{unexpected}'"),
+        ));
+    }
+    Ok(p)
+}
+
+fn parsed_with_rest(
     command: &str,
     args: &[String],
     flags: &[&str],
@@ -177,16 +195,30 @@ fn prepare(args: &[String], ctx: &Ctx) -> Done {
     // the launcher's first run (#666). Best effort: an unwritable config only loses the note.
     let _ =
         uncharted_core::setup::remember_dump(&AppDirs::new(&core("prepare", vars(ctx))?), &dump);
-    if let Ok(key) = uncharted_core::trophies::TrophyKey::from_env(|name| ctx.var(name)) {
-        let trophy_dir = install.join("trophy");
-        if let Err(err) =
-            uncharted_core::trophies::prepare(&dump, game, &trophy_dir, 1, false, &key)
-        {
-            // Trophies are optional: warn and continue.
-            eprintln!("uncharted-universal prepare: trophies skipped ({err})");
+    let mut out = Outcome::default();
+    if ctx
+        .var(uncharted_core::trophies::KEY_VAR)
+        .is_some_and(|v| !v.trim().is_empty())
+    {
+        match uncharted_core::trophies::TrophyKey::from_env(|name| ctx.var(name)) {
+            Ok(key) => {
+                let trophy_dir = install.join("trophy");
+                if let Err(err) =
+                    uncharted_core::trophies::prepare(&dump, game, &trophy_dir, 1, false, &key)
+                {
+                    // Trophies are optional: warn and continue.
+                    out.note(format!(
+                        "uncharted-universal prepare: trophies skipped ({err})"
+                    ));
+                }
+            }
+            Err(err) => {
+                out.note(format!(
+                    "uncharted-universal prepare: trophies skipped ({err})"
+                ));
+            }
         }
     }
-    let mut out = Outcome::default();
     out.line(format!(
         "prepared {} ({} {}) into {}: {} files",
         game.name(),
@@ -262,8 +294,20 @@ pub fn play_plan(game: Game, ctx: &Ctx) -> Result<PlayPlan> {
         .var("BB_RUNTIME")
         .map(PathBuf::from)
         .unwrap_or_else(|| resolve_runtime(&ctx.exe, ctx.os));
-    let resolved =
-        uncharted_core::launch_settings::load_for_launch(&AppDirs::new(&vars).settings(), device);
+    let dirs = AppDirs::new(&vars);
+    let resolved = uncharted_core::launch_settings::load_for_launch(&dirs.settings(), device);
+    for (var_name, file_name) in [
+        ("BB_INPUT_CONFIG", "input.ini"),
+        ("BB_CONFIG", "bbport.ini"),
+    ] {
+        if !player_env.contains_key(var_name) && !resolved.settings.extra.contains_key(var_name) {
+            let shared = dirs.data.join(file_name);
+            let per_install = install.join(file_name);
+            if shared.is_file() || !per_install.is_file() {
+                player_env.insert(var_name.into(), shared.to_string_lossy().into_owned());
+            }
+        }
+    }
     let loader = install
         .join(prepare::MANIFEST_FILE)
         .is_file()
@@ -547,7 +591,7 @@ pub fn exit_status(code: i32) -> u8 {
 }
 
 fn play(args: &[String], ctx: &Ctx) -> Done {
-    let p = parsed("play", args, &["keep", "relay-prompt"], 1)?;
+    let p = parsed_with_rest("play", args, &["keep", "relay-prompt"], 1)?;
     let game = game_arg("play", &p)?;
     let keep = match p.flag("keep") {
         None => None,

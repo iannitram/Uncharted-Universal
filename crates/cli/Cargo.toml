@@ -12,6 +12,7 @@ name = "uncharted-universal"
 path = "src/main.rs"
 
 [features]
+default = ["hub"]
 # `hub serve|pair|pull` over the network (uncharted_core's `hub`: mDNS, pairing, sealed pulls).
 # Without it the hub commands check their arguments and end with "not built yet" (status 3).
 hub = ["uncharted_core/hub"]
