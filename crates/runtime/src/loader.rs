@@ -39,6 +39,7 @@ const MAX_PATCH_FILES: usize = 4;
 
 /// Parsed `uncharted-run` command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     Probe,
     ForceFault,
@@ -59,6 +60,7 @@ pub struct BootOptions {
     pub app0: Option<String>,
     pub user_dir: Option<String>,
     pub patch_files: Vec<String>,
+    pub mod_overlay: Option<String>,
     pub guest_argv_file: Option<String>,
     pub trophy_dir: Option<String>,
     pub timeout_seconds: u64,
@@ -75,6 +77,7 @@ impl BootOptions {
             app0: None,
             user_dir: None,
             patch_files: Vec::new(),
+            mod_overlay: None,
             guest_argv_file: None,
             trophy_dir: None,
             timeout_seconds: 10,
@@ -138,6 +141,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 }
                 opts.patch_files.push(next(&mut i)?);
             }
+            "--mods" => opts.mod_overlay = Some(next(&mut i)?),
             "--guest-argv" => opts.guest_argv_file = Some(next(&mut i)?),
             "--trophies" => opts.trophy_dir = Some(next(&mut i)?),
             "--timeout" => {
@@ -770,5 +774,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hits, vec![0, 4]);
+    }
+
+    #[test]
+    fn parse_args_accepts_mods_overlay_option() {
+        let args: Vec<String> = [
+            "boot-linked.bin",
+            "--app0",
+            "/dump",
+            "--mods",
+            "/install/overlay.json",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let cmd = parse_args(&args).expect("parse_args should accept --mods <overlay.json>");
+        assert!(matches!(cmd, Command::Boot(_)));
+    }
+
+    #[test]
+    fn probe_c_accepts_mods_flag_and_bb_restart_exit() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .expect("workspace root");
+        let probe_c = root.join("src/probe.c");
+        let text = std::fs::read_to_string(&probe_c).expect("read src/probe.c");
+        assert!(
+            text.contains("\"--mods\""),
+            "src/probe.c must accept --mods <overlay.json> for Windows bb-probe.exe launches"
+        );
+        assert!(
+            text.contains("BB_MOD_OVERLAY"),
+            "src/probe.c must propagate --mods into BB_MOD_OVERLAY before runtime_file_configure"
+        );
+        assert!(
+            text.contains("BB_RESTART_EXIT"),
+            "src/probe.c runtime_restart must honor BB_RESTART_EXIT supervision exit code"
+        );
+        #[cfg(target_os = "linux")]
+        {
+            let status = std::process::Command::new("gcc")
+                .current_dir(root)
+                .args([
+                    "-std=c11",
+                    "-fsyntax-only",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pthread",
+                    "-I.",
+                    "-Isrc",
+                    "-Iinclude",
+                    "src/probe.c",
+                ])
+                .status()
+                .expect("run gcc -fsyntax-only on src/probe.c");
+            assert!(status.success(), "gcc -fsyntax-only failed on src/probe.c");
+        }
     }
 }
