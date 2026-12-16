@@ -447,8 +447,7 @@ pub mod linux {
         context: *mut c_void,
     ) {
         if !context.is_null() {
-            // SAFETY: `context` is a kernel-provided `ucontext_t *`.
-            unsafe { dump_frames(&*(context as *const libc::ucontext_t)) };
+            // SAFETY: `context` is a kernel-provided `ucontext_t *`.\n            unsafe { dump_frames(&*(context as *const libc::ucontext_t)) };
         }
     }
 
@@ -472,13 +471,6 @@ pub mod linux {
     }
 
     unsafe fn signal_other_threads_dump() {
-        #[repr(C)]
-        struct LinuxDirent64 {
-            d_ino: u64,
-            d_off: i64,
-            d_reclen: u16,
-            d_type: u8,
-        }
         const DIR_PATH: &[u8] = b"/proc/self/task\0";
         // SAFETY: static NUL-terminated procfs path.
         let dir =
@@ -495,34 +487,19 @@ pub mod linux {
             if n <= 0 {
                 break;
             }
-            let mut at = 0usize;
-            while at + std::mem::size_of::<LinuxDirent64>() < n as usize {
-                // SAFETY: `at` is aligned/bounded within `buf[..n]`; read unaligned header.
-                let hdr = unsafe {
-                    std::ptr::read_unaligned(buf.as_ptr().add(at).cast::<LinuxDirent64>())
-                };
-                if hdr.d_reclen == 0 {
-                    break;
-                }
-                let name_start = at + std::mem::size_of::<LinuxDirent64>();
-                let rec_end = (at + usize::from(hdr.d_reclen)).min(n as usize);
-                if name_start < rec_end {
-                    let name_bytes = &buf[name_start..rec_end];
-                    let tid = parse_decimal_tid(name_bytes);
-                    if tid > 0 && tid != self_tid {
-                        unsafe {
-                            libc::syscall(libc::SYS_tgkill, pid, tid, libc::SIGUSR2);
-                            libc::usleep(20_000);
-                        }
+            for tid in dirent64_tids(&buf[..n as usize]) {
+                if tid != self_tid {
+                    unsafe {
+                        libc::syscall(libc::SYS_tgkill, pid, tid, libc::SIGUSR2);
+                        libc::usleep(20_000);
                     }
                 }
-                at += usize::from(hdr.d_reclen);
             }
         }
         unsafe { libc::close(dir) };
     }
 
-    fn parse_decimal_tid(bytes: &[u8]) -> libc::pid_t {
+    pub(super) fn parse_decimal_tid(bytes: &[u8]) -> i32 {
         let mut val: i32 = 0;
         let mut any = false;
         for &b in bytes {
@@ -823,6 +800,32 @@ pub mod windows {
         unsafe { TerminateProcess(GetCurrentProcess(), 3) };
         EXCEPTION_CONTINUE_SEARCH
     }
+}
+
+#[cfg(any(target_os = "linux", test))]\nfn dirent64_tids(buf: &[u8]) -> Vec<i32> {
+    const DIRENT64_NAME_OFFSET: usize = 19;
+    let (mut tids, mut at) = (Vec::new(), 0);
+    while at + DIRENT64_NAME_OFFSET <= buf.len() {
+        let reclen = usize::from(u16::from_ne_bytes([buf[at + 16], buf[at + 17]]));
+        if reclen < DIRENT64_NAME_OFFSET || at + reclen > buf.len() {
+            break;
+        }
+        let raw = &buf[at + DIRENT64_NAME_OFFSET..at + reclen];
+        #[cfg(target_os = "linux")]
+        let tid = linux::parse_decimal_tid(raw);
+        #[cfg(not(target_os = "linux"))]
+        let tid = raw
+            .split(|&b| b == 0)
+            .next()
+            .filter(|s| s.iter().all(u8::is_ascii_digit))
+            .and_then(|s| std::str::from_utf8(s).ok()?.parse().ok())
+            .unwrap_or(0);
+        if tid > 0 {
+            tids.push(tid);
+        }
+        at += reclen;
+    }
+    tids
 }
 
 #[cfg(test)]
