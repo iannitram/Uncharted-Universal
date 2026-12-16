@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The interface texts in seven languages.
+//! How it fits: Called by app/src/main.rs, app/src/screen.rs; coordinates with vm::settings::Choice, core::language::Language.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The interface texts in seven languages. English is the source: every text is written in
 //! English in `ui/app.slint` (`@tr("...")`) or in Rust (`texts.tr("...")`), and each other
 //! language has one gettext catalogue, `lang/<code>/LC_MESSAGES/uncharted-app.po`. Slint bundles

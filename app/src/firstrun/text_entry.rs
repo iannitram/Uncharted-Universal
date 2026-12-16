@@ -1,7 +1,7 @@
-//! Teaching guide — What it does: Controller/keyboard on-screen text editor for first-run paths, URLs, and pairing codes.
-//! How it fits: Called by `app/src/firstrun.rs`; coordinates with `crate::focus::Grid` and `crate::screen::Input`.
-//! What to read next: `app/src/firstrun.rs` and `app/ui/app.slint`.
-
+//! Teaching guide — What it does: Controller-driven on-screen keyboard view model for editing dump paths, hub addresses, and Nextcloud credentials.
+//! How it fits: Called by app/src/firstrun.rs; coordinates with focus::Grid, screen::Input.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 use crate::focus::Grid;
 use crate::screen::Input;
 

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Unit/integration test suite in `app/src/firstrun/tests.rs` verifying `app/src/firstrun` contracts.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with focus::Nav, core::dump::FoundGame.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 use super::*;
 use crate::focus::Nav;
 use std::net::SocketAddr;

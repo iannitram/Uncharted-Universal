@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Compiles `app/ui/app.slint` with bundled `app/lang/*/LC_MESSAGES/uncharted-app.po` translations.
+//! How it fits: Called by packaging/rust_faces.sh, app/src/main.rs; coordinates with standard library / OS primitives.
+//! What to read next: app/src/main.rs and docs/continue-screen.md.
+//!
 use slint_build::{CompilerConfiguration, DefaultTranslationContext};
 
 fn main() {

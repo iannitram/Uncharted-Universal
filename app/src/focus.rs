@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Focus on the Continue screen (docs/continue-screen.md, "Controller path"): two rows of buttons, the action row on...
+//! How it fits: Called by app/src/firstrun.rs, app/src/firstrun/tests.rs; coordinates with vm::FleetVm.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! Focus on the Continue screen (docs/continue-screen.md, "Controller path"): two rows of
 //! buttons, the action row on top and the page row below; on About, its two buttons; on Fleet
 //! (2.08), its rows and Back; and on the after-crash screen (2.07), its buttons. The Saves and
