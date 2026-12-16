@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Saves page (roadmap 2.06): the save slots of each game (`core::saves`), the backups (`core::backup`) and what...
+//! How it fits: Called by app/src/pages_io.rs, app/src/vm/mod.rs; coordinates with card, focus::Grid.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 //! The Saves page (roadmap 2.06): the save slots of each game (`core::saves`), the backups
 //! (`core::backup`) and what save-relay syncs. One row per slot, then one row per backup; each
 //! row has its own buttons, and the controller moves over them as a [`Grid`]. LB/RB change game

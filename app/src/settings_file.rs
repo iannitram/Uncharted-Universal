@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The player's own `BB_*` settings, as far as the after-crash screen needs them: a known issue's toggle is saved here...
+//! How it fits: Called by app/src/main.rs, app/src/vm/after_crash/tests.rs; coordinates with standard library / OS primitives.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The player's own `BB_*` settings, as far as the after-crash screen needs them: a known
 //! issue's toggle is saved here and every game the app starts gets these variables, which win
 //! over the defaults (`run_env::build_env`, `Settings::extra`). The file is

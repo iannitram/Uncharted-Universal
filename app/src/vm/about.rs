@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The About screen's data: the patch list (from `patches::about_list`) and the licences.
+//! How it fits: Called by app/src/lang.rs, app/src/vm/mod.rs; coordinates with lang::Texts, core::language::Language.
+//! What to read next: app/src/screen.rs and app/src/main.rs.
+//!
 //! The About screen's data: the patch list (from `patches::about_list`) and the licences. The
 //! licence rows follow ROADMAP.md's "Open-source pieces and where they fit" table; a test
 //! keeps the two in step. The `.slint` file draws them; the texts are translated here because

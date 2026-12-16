@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Continue screen's view model (docs/continue-screen.md, roadmap 2.04): which game is shown, which buttons it has...
+//! How it fits: Called by app/src/firstrun.rs, app/src/firstrun/text_entry.rs; coordinates with card, focus.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The Continue screen's view model (docs/continue-screen.md, roadmap 2.04): which game is
 //! shown, which buttons it has, where focus is, the prompts over the screen, and what pressing a
 //! button asks the app to do. Plain Rust with no window, so every state is tested with fake
