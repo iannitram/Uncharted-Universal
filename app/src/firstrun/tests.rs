@@ -86,7 +86,7 @@ fn keys_from_the_window() {
 fn the_welcome_step_offers_both_paths_and_leaves() {
     let mut page = FirstRun::new(None, true);
     let view = page.view();
-    assert_eq!(view.step, "Step 1 of 4");
+    assert_eq!(view.step, "Step 1 of 5");
     assert_eq!(view.options, [HUB, CLIENT, NOT_NOW]);
     assert!(!view.busy);
     assert_eq!(page.handle(B), Job::Finish { start_steam: false });
@@ -109,7 +109,7 @@ fn hub_path_from_dump_to_steam() {
     assert_eq!(press(&mut page, HUB), Job::Scan);
     let view = page.view();
     assert!(view.busy);
-    assert_eq!(view.step, "Step 2 of 4");
+    assert_eq!(view.step, "Step 2 of 5");
     assert!(!view.field.is_empty());
 
     page.event(Event::Candidates(vec![PathBuf::from(
@@ -151,7 +151,7 @@ fn hub_path_from_dump_to_steam() {
         game: Game::U2,
     });
     let view = page.view();
-    assert_eq!(view.step, "Step 3 of 4");
+    assert_eq!(view.step, "Step 3 of 5");
     assert_eq!(view.lines[0], "Preparing Uncharted 2 (2 of 3)...");
     assert!((view.progress.unwrap() - 1.0 / 3.0).abs() < 1e-6);
     assert!(view.options.is_empty());
@@ -182,7 +182,7 @@ fn hub_path_from_dump_to_steam() {
     assert_eq!(page.view().options, [NEXT, CHOOSE_ANOTHER]);
     assert_eq!(press(&mut page, NEXT), Job::None);
     assert_eq!(page.view().title, "Add to Steam");
-    assert_eq!(page.view().step, "Step 4 of 4");
+    assert_eq!(page.view().step, "Step 4 of 5");
 }
 
 #[test]
@@ -309,7 +309,7 @@ fn client_path_pairs_pulls_and_goes_to_steam() {
     );
     page.event(Event::PullBytes(3_000_000));
     let view = page.view();
-    assert_eq!(view.step, "Step 3 of 4");
+    assert_eq!(view.step, "Step 3 of 5");
     assert!(view.lines[0].contains("3 MB so far"), "{:?}", view.lines);
     assert!(view.busy);
 

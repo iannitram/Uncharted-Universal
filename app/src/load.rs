@@ -7,18 +7,35 @@ use crate::screen::{GameData, SaveEntry};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use uncharted_core::bundle::{self, Bundle};
 use uncharted_core::fleet::{self, DeviceRecord};
 use uncharted_core::games::Game;
+use uncharted_core::platform::{Os, Vars};
 use uncharted_core::savecard::{self, SaveCard};
 use uncharted_core::saves;
 use uncharted_core::trophies::{self, Progress, TrophySet};
 
 /// The note of the game last started, in the launcher's config folder.
 pub const LAST_GAME: &str = "last_game";
+/// The bundle manifest file inside a prepared game's install folder (`#857`).
+pub const BUNDLE_FILE: &str = "bundle.txt";
+
+/// Resolve `user_dir` honoring a non-empty `BB_USER_DIR` override before falling back to
+/// `saves::user_dir` (`#670`).
+pub fn user_dir(os: Os, vars: &Vars, install: &Path) -> uncharted_core::Result<PathBuf> {
+    if let Ok(custom) = std::env::var("BB_USER_DIR") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+    saves::user_dir(os, vars, install)
+}
 
 /// Every save of `game` under `user_dir`, newest first (the lower slot, then the lower name, on
-/// a tie): the `SAVEDATA0N*` folders of each slot `saves::slots` lists. A folder that cannot be
-/// read is left out.
+/// a tie): the `SAVEDATA0N*` folders of each slot `saves::slots` lists, plus any unmigrated
+/// `<user_dir>/savedata/<user>/<title>/SAVEDATA0N*` fixture/Windows directories read-only as
+/// slot 1 (`#670`). A folder that cannot be read is left out.
 pub fn saves_of(user_dir: &Path, game: Game) -> Vec<SaveEntry> {
     let prefix = saves::save_prefix(game);
     let mut found = Vec::new();
@@ -30,6 +47,26 @@ pub fn saves_of(user_dir: &Path, game: Game) -> Vec<SaveEntry> {
             }
             if let Ok(card) = savecard::read_card(game, &dir) {
                 found.push(SaveEntry { slot, card });
+            }
+        }
+    }
+    if found.is_empty() {
+        if let Ok(users) = fs::read_dir(user_dir.join("savedata")) {
+            for user_entry in users.flatten() {
+                let Ok(titles) = fs::read_dir(user_entry.path()) else {
+                    continue;
+                };
+                for title_entry in titles.flatten() {
+                    for dir in saves::saves_in(&title_entry.path()) {
+                        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+                        if !name.starts_with(prefix) || name.ends_with(".memory") {
+                            continue;
+                        }
+                        if let Ok(card) = savecard::read_card(game, &dir) {
+                            found.push(SaveEntry { slot: 1, card });
+                        }
+                    }
+                }
             }
         }
     }
@@ -71,9 +108,24 @@ pub struct GameTrophies {
     pub trophy_dir: Option<PathBuf>,
 }
 
+/// An empty trophy state for `game` without touching relative paths (`#689`).
+pub fn empty_trophies(game: Game) -> GameTrophies {
+    GameTrophies {
+        game,
+        title: game.name().to_owned(),
+        set: None,
+        unlocked: BTreeMap::new(),
+        progress: Progress::default(),
+        trophy_dir: None,
+    }
+}
+
 /// Find `<install>/trophy` or `<install>/out/<stem>/trophy` if it holds `trophies.txt`, read the
 /// cached set, and load unlocks from `<user_dir>/trophy/<npcommid>.log`.
 pub fn trophies_of(game: Game, install: &Path, user_dir: &Path) -> GameTrophies {
+    if install.as_os_str().is_empty() && user_dir.as_os_str().is_empty() {
+        return empty_trophies(game);
+    }
     let exe = game.executable();
     let stem = exe
         .split('.')
@@ -173,6 +225,70 @@ pub fn saved_by(records: &[DeviceRecord], card: &SaveCard) -> Option<DeviceRecor
         })
 }
 
+/// Read `<install>/bundle.txt` when present (`#857`).
+pub fn bundle_of(install: &Path) -> Option<Bundle> {
+    let text = fs::read_to_string(install.join(BUNDLE_FILE)).ok()?;
+    bundle::from_text(&text).ok()
+}
+
+/// Build this device's record from `fleet.txt` (entry 0) and/or `<install>/bundle.txt` (`#857`).
+pub fn local_record(
+    records: &[DeviceRecord],
+    device_name: &str,
+    os: Os,
+    bundle: Option<&Bundle>,
+) -> Option<DeviceRecord> {
+    match (records.first(), bundle) {
+        (Some(first), Some(b)) => Some(DeviceRecord {
+            build_id: b.build_id.clone(),
+            patch_level: b.patch_level,
+            ..first.clone()
+        }),
+        (Some(first), None) => Some(first.clone()),
+        (None, Some(b)) => Some(DeviceRecord {
+            device: device_name.to_owned(),
+            os,
+            build_id: b.build_id.clone(),
+            patch_level: b.patch_level,
+            last_sync_unix: 0,
+            free_bytes: 0,
+        }),
+        (None, None) => None,
+    }
+}
+
+/// Attribute a save card missing `device`/`build_id` to the most recently synced remote fleet
+/// device when that device synced after this device (`#857`).
+pub fn attribute_card(card: &SaveCard, records: &[DeviceRecord]) -> SaveCard {
+    if card.device.is_some() && card.build_id.is_some() {
+        return card.clone();
+    }
+    let Some(here) = records.first() else {
+        return card.clone();
+    };
+    let Some(latest_remote) = records
+        .iter()
+        .skip(1)
+        .filter(|r| r.last_sync_unix > here.last_sync_unix)
+        .max_by_key(|r| r.last_sync_unix)
+    else {
+        return card.clone();
+    };
+    SaveCard {
+        device: Some(
+            card.device
+                .clone()
+                .unwrap_or_else(|| latest_remote.device.clone()),
+        ),
+        build_id: Some(
+            card.build_id
+                .clone()
+                .unwrap_or_else(|| latest_remote.build_id.clone()),
+        ),
+        ..card.clone()
+    }
+}
+
 /// The fleet warning for `card` (`fleet::drift`, `fleet::warning`): `None` when this device's
 /// record `here` is not known, the card names no device or build, or the builds match.
 pub fn warning_for(
@@ -181,7 +297,8 @@ pub fn warning_for(
     card: &SaveCard,
 ) -> Option<String> {
     let here = here?;
-    let saved_by = saved_by(records, card)?;
+    let attributed = attribute_card(card, records);
+    let saved_by = saved_by(records, &attributed)?;
     fleet::warning(&fleet::drift(here, &saved_by), &saved_by)
 }
 
