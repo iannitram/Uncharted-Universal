@@ -877,3 +877,39 @@ pub fn game_res_env(player_env: &BTreeMap<String, String>) -> BTreeMap<String, S
 
     result
 }
+
+/// File name of the compiled Deck 720p runtime patch binary (`BB_RENDER_720P=1`).
+pub const DECK_720P_FILE: &str = "render-720p.bin";
+
+/// Select the prepared boot image in `prepared_dir` for `env`: when `BB_GAME_RES` or
+/// `BB_RENDER_RES` parses to a fixed non-1080p `(W, H)` and `boot-res-<W>x<H>.bin` was
+/// pre-baked by `prepare::prepare` (for example, AOT or static render-size builds), select
+/// that image; otherwise return `boot-linked.bin`.
+pub fn select_boot_image(
+    prepared_dir: &std::path::Path,
+    env: &[(String, String)],
+) -> std::path::PathBuf {
+    let lookup = |key: &str| {
+        env.iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.trim().is_empty())
+    };
+    if let Some(raw) = lookup("BB_GAME_RES").or_else(|| lookup("BB_RENDER_RES")) {
+        if let Ok((w, h)) = parse_size(raw) {
+            if (w, h) != OUTPUT_SIZE {
+                let candidate = prepared_dir.join(format!("boot-res-{w}x{h}.bin"));
+                if candidate.is_file() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    prepared_dir.join(crate::link::LINKED_FILE)
+}
+
+/// Compile [`deck_720p_writes`] for `elf` into a loader-ready `BBPATCH2` patch blob (`base = 0`).
+pub fn to_deck_720p_bin(elf: &[u8]) -> Result<Vec<u8>> {
+    let writes = deck_720p_writes(elf)?;
+    Ok(crate::cheats::to_cheats_bin(&writes))
+}

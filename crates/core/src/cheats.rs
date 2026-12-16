@@ -308,6 +308,47 @@ fn image_bytes<'a>(
     })
 }
 
+/// File name of the compiled cheat patch binary inside a prepared install folder.
+pub const CHEATS_FILE: &str = "cheats.bin";
+
+/// Synchronize `<install>/cheats.bin` for `game` from `executable_path` and `bb_cheats`:
+/// removes any stale `cheats.bin` when no cheat is active for `game` or when no bytes match,
+/// otherwise writes [`to_cheats_bin`] and returns its path.
+pub fn sync_cheats_bin(
+    executable_path: &std::path::Path,
+    cheats_bin: &std::path::Path,
+    game: Game,
+    bb_cheats: Option<&str>,
+) -> Result<Option<std::path::PathBuf>> {
+    let remove_stale = || match std::fs::remove_file(cheats_bin) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(Error::from(e)),
+        _ => Ok(()),
+    };
+    let enabled = bb_cheats.map(|s| for_game(s, game)).unwrap_or_default();
+    if enabled.is_empty() {
+        remove_stale()?;
+        return Ok(None);
+    }
+    let bytes = match std::fs::read(executable_path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            remove_stale()?;
+            return Ok(None);
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let compiled = compile(&bytes, &enabled)?;
+    if compiled.writes.is_empty() {
+        remove_stale()?;
+        return Ok(None);
+    }
+    if let Some(parent) = cheats_bin.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(cheats_bin, to_cheats_bin(&compiled.writes))?;
+    Ok(Some(cheats_bin.to_path_buf()))
+}
+
 /// The `cheats.bin` for the runtime: the writes in the same layout as `patches::to_patches_bin`
 /// (`BBPATCH2`, base, count, then offset, length and bytes per write, little-endian u64), with
 /// base 0 because cheat offsets are already image offsets (`write_patch_file` in `cheats.py`).
@@ -748,5 +789,44 @@ mod tests {
     #[test]
     fn empty_cheats_bin_is_the_bare_header() {
         assert_eq!(to_cheats_bin(&[]), expected_bin(&[]));
+    }
+
+    #[test]
+    fn sync_cheats_bin_writes_active_cheats_and_clears_stale_file_when_disabled() {
+        let dir = std::env::temp_dir().join(format!("uu-cheats-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe_path = dir.join("eboot.bin");
+        let bin_path = dir.join(CHEATS_FILE);
+        std::fs::write(&exe_path, tiny_self(&code(ADDRESS, &hex(ORIGINAL)))).unwrap();
+        std::fs::write(&bin_path, b"stale").unwrap();
+
+        assert_eq!(
+            sync_cheats_bin(&exe_path, &bin_path, Game::U1, Some("")).unwrap(),
+            None
+        );
+        assert!(
+            !bin_path.exists(),
+            "disabled cheats must clear stale cheats.bin"
+        );
+
+        std::fs::write(&bin_path, b"stale").unwrap();
+        assert_eq!(
+            sync_cheats_bin(&exe_path, &bin_path, Game::U1, Some("u2:health")).unwrap(),
+            None
+        );
+        assert!(
+            !bin_path.exists(),
+            "other game's cheats must clear stale cheats.bin"
+        );
+
+        // Unknown synthetic executable skips gracefully and clears stale cheats.bin.
+        std::fs::write(&bin_path, b"stale").unwrap();
+        assert_eq!(
+            sync_cheats_bin(&exe_path, &bin_path, Game::U1, Some("u1:health")).unwrap(),
+            None
+        );
+        assert!(!bin_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
