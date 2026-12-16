@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Render-size patches by byte pattern: a render size other than the PS4's 1920x1080 (540p up, 4K and beyond) for all...
+//! How it fits: Called by crates/core/src/aspect.rs, crates/core/src/lib.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Render-size patches by byte pattern: a render size other than the PS4's 1920x1080 (540p up,
 //! 4K and beyond) for all three games, and the 720p Deck mode. Everything is found by byte
 //! pattern, so 1.00 and 1.02 of every region are covered. Replaces `scripts/render_res.py`

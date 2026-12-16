@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The environment the runtime starts with: per-game defaults for the `BB_*` switches (`fix_defaults`), and the `BB_*`...
+//! How it fits: Called by app/src/main.rs, app/src/vm/settings.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The environment the runtime starts with: per-game defaults for the `BB_*` switches
 //! (`fix_defaults`), and the `BB_*` variables built from the player's settings and the device
 //! profile. The player's own variables always win. Replaces `fix_defaults` and the environment

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Tests of `saves`.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Tests of `saves`. The slot cases mirror `tests/test_save_slots.py`; the folder cases run
 //! every OS through `platform::Vars`, so they hold on any host.
 

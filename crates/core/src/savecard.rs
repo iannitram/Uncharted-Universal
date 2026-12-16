@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The save card the Continue screen shows (SPEC.md M10): one save's picture, title and detail, when it was saved, the...
+//! How it fits: Called by app/src/load.rs, app/src/main.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! The save card the Continue screen shows (SPEC.md M10): one save's picture, title and detail,
 //! when it was saved, the device and the build that made it. Read-only: nothing here writes a
 //! save. A field the files do not give is `None`, never an error, so the card always shows
