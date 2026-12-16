@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The tests of the deleted `tests/test_pad.c`, over a fake device instead of SDL's virtual joystick, plus the motion...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with benchmark_run, benchmark_run::BenchmarkPad.
+//! What to read next: crates/runtime/src/benchmark_run.rs and gpu/bbgpu.h.
+//!
 //! The tests of the deleted `tests/test_pad.c`, over a fake device instead of SDL's virtual
 //! joystick, plus the motion sensors and the module's layouts.
 
