@@ -470,7 +470,7 @@ mod tests {
         put_u64(&mut data, 64 + 32, 64); // phoff
         put_u16(&mut data, 64 + 52, 64);
         put_u16(&mut data, 64 + 54, 56);
-        put_u16(&mut data, 56 + 64, 1);
+        put_u16(&mut data, 64 + 56, 1);
         // Program header at 128: PT_LOAD, R+X, offset 0x1000, vaddr 0x100, 0x40 bytes.
         put_u32(&mut data, 128, 1);
         put_u32(&mut data, 132, 5);
