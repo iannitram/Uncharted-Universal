@@ -90,7 +90,7 @@ fn keys_from_the_window() {
 fn the_welcome_step_offers_both_paths_and_leaves() {
     let mut page = FirstRun::new(None, true);
     let view = page.view();
-    assert_eq!(view.step, "Step 1 of 4");
+    assert_eq!(view.step, "Step 1 of 5");
     assert_eq!(view.options, [HUB, CLIENT, NOT_NOW]);
     assert!(!view.busy);
     assert_eq!(page.handle(B), Job::Finish { start_steam: false });
@@ -113,7 +113,7 @@ fn hub_path_from_dump_to_steam() {
     assert_eq!(press(&mut page, HUB), Job::Scan);
     let view = page.view();
     assert!(view.busy);
-    assert_eq!(view.step, "Step 2 of 4");
+    assert_eq!(view.step, "Step 2 of 5");
     assert!(!view.field.is_empty());
 
     page.event(Event::Candidates(vec![PathBuf::from(
@@ -155,7 +155,7 @@ fn hub_path_from_dump_to_steam() {
         game: Game::U2,
     });
     let view = page.view();
-    assert_eq!(view.step, "Step 3 of 4");
+    assert_eq!(view.step, "Step 3 of 5");
     assert_eq!(view.lines[0], "Preparing Uncharted 2 (2 of 3)...");
     assert!((view.progress.unwrap() - 1.0 / 3.0).abs() < 1e-6);
     assert!(view.options.is_empty());
@@ -186,7 +186,7 @@ fn hub_path_from_dump_to_steam() {
     assert_eq!(page.view().options, [NEXT, CHOOSE_ANOTHER]);
     assert_eq!(press(&mut page, NEXT), Job::None);
     assert_eq!(page.view().title, "Add to Steam");
-    assert_eq!(page.view().step, "Step 4 of 4");
+    assert_eq!(page.view().step, "Step 4 of 5");
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn client_path_pairs_pulls_and_goes_to_steam() {
     );
     page.event(Event::PullBytes(3_000_000));
     let view = page.view();
-    assert_eq!(view.step, "Step 3 of 4");
+    assert_eq!(view.step, "Step 3 of 5");
     assert!(view.lines[0].contains("3 MB so far"), "{:?}", view.lines);
     assert!(view.busy);
 
@@ -913,5 +913,82 @@ fn find_hub_placeholder_advertises_default_port_47210() {
         page.view().field.contains("192.168.1.20:47210"),
         "expected 47210 in placeholder, got: {}",
         page.view().field
+    );
+}
+
+#[test]
+fn step_counter_never_repeats_across_the_five_step_flow() {
+    let mut page = FirstRun::new(None, true);
+    let s1 = page.view().step;
+    assert_eq!(s1, "Step 1 of 5");
+
+    press(&mut page, HUB);
+    page.event(Event::Candidates(vec![PathBuf::from("/dump")]));
+    let s2 = page.view().step;
+    assert_eq!(s2, "Step 2 of 5");
+
+    page.handle(A);
+    page.event(Event::Checked(
+        PathBuf::from("/dump"),
+        Ok(report(&[Game::U1], true, &[])),
+    ));
+    let s3 = page.view().step;
+    assert_eq!(s3, "Step 3 of 5");
+    assert_ne!(s2, s3);
+
+    page.handle(A);
+    page.event(Event::Prepared(vec![ok(Game::U1)]));
+    assert_eq!(page.view().step, "Step 3 of 5");
+    press(&mut page, NEXT);
+    let s4 = page.view().step;
+    assert_eq!(s4, "Step 4 of 5");
+
+    press(&mut page, NOT_NOW);
+    let s5 = page.view().step;
+    assert_eq!(s5, "Step 5 of 5");
+    assert_ne!(s4, s5);
+
+    press(&mut page, SKIP_SYNC);
+    let done_step = page.view().step;
+    assert_ne!(done_step, s5);
+    assert_ne!(done_step, "Step 4 of 4");
+}
+
+#[test]
+fn field_preserves_leading_and_trailing_spaces_in_nextcloud_passwords() {
+    let mut page = FirstRun::save_sync(false);
+    press(&mut page, SYNC_NEXTCLOUD);
+    page.field("  https://nc.example.invalid  ");
+    press(&mut page, NC_ACCOUNT);
+    page.field("  nathan  ");
+    press(&mut page, NC_PASSWORD);
+    page.field("  spaced secret  ");
+    assert_eq!(
+        press(&mut page, SIGN_IN),
+        Job::RelaySignInNextcloud {
+            url: "https://nc.example.invalid".into(),
+            account: "nathan".into(),
+            password: "  spaced secret  ".into(),
+        }
+    );
+
+    // Controller on-screen editor submission also preserves surrounding spaces in passwords.
+    let mut pad_page = FirstRun::save_sync(false);
+    press(&mut pad_page, SYNC_NEXTCLOUD);
+    pad_page.field("https://nc.example.invalid");
+    press(&mut pad_page, NC_ACCOUNT);
+    pad_page.field("elena");
+    pad_page.handle(DOWN);
+    assert_eq!(pad_page.handle_pad(Input::Activate, ""), Job::None);
+    pad_page.editor.as_mut().unwrap().text = " pad pw ".into();
+    let footer = pad_page.view().editor.unwrap().rows.len();
+    assert_eq!(editor_press(&mut pad_page, footer, 1), Job::None);
+    assert_eq!(
+        press(&mut pad_page, SIGN_IN),
+        Job::RelaySignInNextcloud {
+            url: "https://nc.example.invalid".into(),
+            account: "elena".into(),
+            password: " pad pw ".into(),
+        }
     );
 }
