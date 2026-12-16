@@ -307,8 +307,8 @@ void VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer
 
         picture_info.frame_crop_top_offset = 0;
         picture_info.frame_crop_left_offset = 0;
-        picture_info.frame_crop_right_offset = pitch - shown_width;
-        picture_info.frame_crop_bottom_offset = height - shown_height;
+        picture_info.frame_crop_right_offset = BbMovie::FrameCropOffset(width, shown_width);
+        picture_info.frame_crop_bottom_offset = BbMovie::FrameCropOffset(height, shown_height);
     } else {
         auto& picture_info = *(OrbisVideodec2HevcPictureInfo*)((u8*)output_info.frame_buffer +
                                                                output_info.frame_buffer_size);
@@ -321,8 +321,8 @@ void VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer
 
         picture_info.frame_crop_top_offset = 0;
         picture_info.frame_crop_left_offset = 0;
-        picture_info.frame_crop_right_offset = pitch - shown_width;
-        picture_info.frame_crop_bottom_offset = height - shown_height;
+        picture_info.frame_crop_right_offset = BbMovie::FrameCropOffset(width, shown_width);
+        picture_info.frame_crop_bottom_offset = BbMovie::FrameCropOffset(height, shown_height);
     }
 }
 

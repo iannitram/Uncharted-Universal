@@ -46,6 +46,12 @@ std::uint64_t ScaledFrameBytes();
 bool NeedsCpuScale(std::uint32_t display_w, std::uint32_t display_h, std::uint32_t frame_w,
                    std::uint32_t frame_h);
 
+/// Right/bottom crop offset relative to the macroblock-aligned coded extent (`frame_width` /
+/// `frame_height`), never the 64-byte row stride (`frame_pitch`) (#675).
+constexpr std::uint32_t FrameCropOffset(std::uint32_t coded_extent, std::uint32_t active_extent) {
+    return coded_extent >= active_extent ? coded_extent - active_extent : 0u;
+}
+
 // The movie player's conversion shader samples a frame at u = (x + 0.5) / 1920 and
 // v = (y + 0.5) / 1088 with those factors as literals, so above 1080p it covers only the top-left
 // 1920x1080. A shader holding both literals is a movie shader: its cache key gets the display size
