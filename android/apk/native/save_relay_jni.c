@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: JNI bridge connecting `org.saverelay.SaveRelay` Java methods to `libsave_relay.a` C FFI callbacks.
+ * How it fits: Called by android/scripts/build_apks.sh; coordinates with jni.h, stdint.h.
+ * What to read next: android/scripts/build_apks.sh and android/driver_loader.h. */
 #include <jni.h>
 #include <stdint.h>
 #include <stdlib.h>

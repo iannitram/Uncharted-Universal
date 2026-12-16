@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: NativeActivity + JNI + FEX + Vulkan Driver + Gamepad bridge for Stage 7.03 thin APKs (#524).
+// How it fits: Called by android/scripts/build_apks.sh; coordinates with android/driver_loader.h, android/fex_bridge.h.
+// What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
 // NativeActivity + JNI + FEX + Vulkan Driver + Gamepad bridge for Stage 7.03 thin APKs (#524).
 
 #include "android/driver_loader.h"

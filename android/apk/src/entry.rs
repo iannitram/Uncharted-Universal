@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Android NativeActivity entry scaffold and startup bootstrapper (Stage 7.03).
+//! How it fits: Called by android/apk/src/lib.rs; coordinates with display, driver.
+//! What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
+//!
 //! Android NativeActivity entry scaffold and startup bootstrapper (Stage 7.03).
 //!
 //! Validates Android manifest/packaging preconditions and explicit Turnip/system Vulkan driver
@@ -923,7 +927,11 @@ mod tests {
 
         // Disconnecting the gamepad restores touch overlay.
         session.disconnect_gamepad(11);
-        assert!(session.display.current().touch_overlay.visible);
+        assert!(state_visible_after_disconnect(&session));
+    }
+
+    fn state_visible_after_disconnect<H>(session: &AndroidApkSession<H>) -> bool {
+        session.display.current().touch_overlay.visible
     }
 
     #[test]
