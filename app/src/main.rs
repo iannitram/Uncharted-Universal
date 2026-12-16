@@ -472,6 +472,50 @@ impl Lang {
         self.texts = Texts::new(language);
     }
 
+    #[cfg(test)]
+    fn about_patches(&self) -> Vec<vm::about::PatchRow> {
+        vm::about::patch_rows(&self.patches, &self.target, &self.selection, &self.texts)
+    }
+
+    fn load_prepared_patches(&mut self, installs: &Path, patches_dir: &Path) {
+        use {serde_json::Value, std::fs, uncharted_core::patches::parse};
+        let json = |p: PathBuf| serde_json::from_str::<Value>(&fs::read_to_string(p).ok()?).ok();
+        self.patches.clear();
+        self.target = Self::new(String::new(), None, None).target;
+        for g in Game::ALL {
+            if let Some(v) = json(installs.join(g.key()).join("install.json")) {
+                let exe = v["executable"].as_str().filter(|e| !e.is_empty());
+                self.target.title_id = v["title_id"].as_str().unwrap_or("").into();
+                self.target.executable = exe.unwrap_or(g.executable()).into();
+                self.target.app_ver = v["app_ver"].as_str().unwrap_or("").into();
+                break;
+            }
+        }
+        let s = json(patches_dir.join("patches.json")).unwrap_or_default();
+        let arr = |k| s[k].as_array().into_iter().flatten();
+        let f = |v: &Value| v.as_str().map(String::from);
+        self.selection.enabled = arr("enabled").filter_map(f).collect();
+        self.selection.disabled = arr("disabled").filter_map(f).collect();
+        if let Ok(rd) = fs::read_dir(patches_dir) {
+            let mut ps: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            ps.sort();
+            for p in ps {
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xml")) {
+                    let n = p.file_name().unwrap_or_default().to_string_lossy();
+                    let x = fs::read_to_string(&p).unwrap_or_default();
+                    self.patches.extend(parse(&n, &x).unwrap_or_default());
+                }
+            }
+        }
+    }
+
+    fn reload(&mut self, dirs: Option<&AppDirs>) {
+        if let Some(d) = dirs {
+            let p = std::env::var_os("BB_PATCHES_DIR").map_or(d.data.join("patches"), Into::into);
+            self.load_prepared_patches(&d.data.join("installs"), &p);
+        }
+    }
+
     /// Push the language and everything About shows that Rust builds, in the current language.
     fn show(&self, window: &AppWindow) {
         if let Err(err) = slint::select_bundled_translation(self.language().code()) {
@@ -1443,7 +1487,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .as_deref()
         .map(language::read_setting)
         .unwrap_or_default();
-    let lang = Lang::new(setting, settings_file, sys_locale::get_locale());
+    let mut lang = Lang::new(setting, settings_file, sys_locale::get_locale());
+    lang.reload(dirs.as_ref());
     // Where the first run works; without the folders there is nowhere to set up.
     let cx = vars.ok().map(|vars| work::Context::here(os, vars));
     let steam = setup::steam_command(os, false).is_some();
@@ -1812,6 +1857,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 let games = load_all(&places.borrow());
                 ui.screen.borrow_mut().reload(games);
+                ui.lang.borrow_mut().reload(cx.as_ref().map(|c| &c.dirs));
+                let _ = ui.window.upgrade().map(|w| ui.lang.borrow().show(&w));
                 refresh_relay();
                 ui.redraw();
             }
