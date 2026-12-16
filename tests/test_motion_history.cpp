@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Standalone CPU regression checks: no game, Vulkan device or window required.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with array, cassert.
+// What to read next: docs/code-map.md and build.sh.
 // Standalone CPU regression checks: no game, Vulkan device or window required.
 #include <array>
 #include <cassert>

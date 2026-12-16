@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_tiny_readback.cpp` verifying `tests` contracts.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/texture_cache/image_info.h, cassert.
+// What to read next: docs/code-map.md and build.sh.
 
 #include "video_core/texture_cache/image_info.h"
 

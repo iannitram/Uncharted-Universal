@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Tests for tools/measure_u3_readback.py (Issue #191).
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with __future__, contextlib.
+# What to read next: docs/code-map.md and build.sh.
 """Tests for tools/measure_u3_readback.py (Issue #191)."""
 
 from __future__ import annotations

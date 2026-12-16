@@ -1,3 +1,6 @@
+// Teaching guide — What it does: Unit test for StageSpecialization::operator== binding-start check (ported from Mevlock/uncharted_pc-dev@13a3d58).
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with shader_recompiler/specialization.h, cassert.
+// What to read next: docs/code-map.md and build.sh.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

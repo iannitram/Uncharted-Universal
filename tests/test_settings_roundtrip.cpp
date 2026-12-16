@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Issue #153: the overlay's settings survive a restart.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cstdio, chrono.
+// What to read next: docs/code-map.md and build.sh.
 // Issue #153: the overlay's settings survive a restart. Every setting the menu changes goes
 // through Save() into bbport.ini and comes back through Load(); the write is atomic (no temp
 // file left, an unwritable target keeps the old file); and on Windows BB_CONFIG may name a folder

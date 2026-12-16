@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: bbport: anti-aliasing defaults to Off on a driver FSR 3.1 has not been checked on (noise on RADV PHOENIX)...
+// How it fits: Called by build.sh; coordinates with cstdio, cstdlib.
+// What to read next: docs/code-map.md and build.sh.
 // bbport: anti-aliasing defaults to Off on a driver FSR 3.1 has not been checked on (noise on
 // RADV PHOENIX, 2026-10-19); the player's ini or BB_UPSCALER choice is kept.
 #include <cstdio>

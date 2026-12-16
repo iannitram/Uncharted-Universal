@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit/integration test suite in `tests/test_movie_scaling.cpp` verifying `tests` contracts.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_movie.h, core/libraries/videodec/video_utils.h.
+// What to read next: docs/code-map.md and build.sh.
 #include "bbport_movie.h"
 #include "core/libraries/videodec/video_utils.h"
 #include "core/libraries/videodec/videodec2_impl.h"

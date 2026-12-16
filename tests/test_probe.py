@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Boundary tests for the native loader; uses tiny synthetic x86-64 images.
+# How it fits: Called by tests/test_boot_smoke.py; coordinates with os, pathlib.
+# What to read next: docs/code-map.md and build.sh.
 """Boundary tests for the native loader; uses tiny synthetic x86-64 images."""
 from paths import ROOT
 from pathlib import Path

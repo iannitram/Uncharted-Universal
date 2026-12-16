@@ -1,3 +1,6 @@
+// Teaching guide — What it does: 1.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/buffer_cache/arena_probation.h, video_core/renderer_vulkan/vk_scheduler.h.
+// What to read next: docs/code-map.md and build.sh.
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 

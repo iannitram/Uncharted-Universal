@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Keeping the same upscaler does not clear failure flags or report a switch.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with video_core/renderer_vulkan/vk_temporal_upscaler.h, atomic.
+// What to read next: docs/code-map.md and build.sh.
 
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
 

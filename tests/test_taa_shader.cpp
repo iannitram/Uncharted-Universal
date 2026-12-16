@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Run the production TAA shader on synthetic inputs, including undefined/invalid history.
+// How it fits: Called by gpu/CMakeLists.txt; coordinates with cassert, algorithm.
+// What to read next: docs/code-map.md and build.sh.
 // Run the production TAA shader on synthetic inputs, including undefined/invalid history.
 #include <cassert>
 #include <algorithm>

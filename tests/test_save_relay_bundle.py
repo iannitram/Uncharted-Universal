@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Verify Save Relay component locks, manifests, and release bundling scripts.
+# How it fits: Called by cargo test / CMake / unittest test runners; coordinates with hashlib, importlib.util.
+# What to read next: docs/code-map.md and build.sh.
 """Verify Save Relay component locks, manifests, and release bundling scripts."""
 import hashlib
 import importlib.util
