@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/* Teaching guide — What it does: bbport: prints a serialized D3D12 root signature (fsr4cap capture).
+ * How it fits: Called by CLI/launcher/build entry points; coordinates with windows.h, d3d12.h.
+ * What to read next: tools/check_no_game_data.sh and build.sh. */
 // bbport: prints a serialized D3D12 root signature (fsr4cap capture).
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Rewrites SPIR-V/GLSL LDS barrier patterns in extracted FSR 4 compute passes.
+# How it fits: Called by tools/fsr4cap/extract.py; coordinates with re, sys.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # bbport: rewrites the FSR 4.1.1 postpass (spirv-dis text of dxil-spirv output) so that its image
 # stores go through workgroup memory, like tools/fsr4_post_lds.pl does for FSR 4 v07.
 #

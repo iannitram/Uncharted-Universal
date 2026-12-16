@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Saves a screenshot of the running game window (PrintWindow works while the monitor sleeps).
+# How it fits: Called by tools/try.py; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # Saves a screenshot of the running game window (PrintWindow works while the monitor sleeps).
 param([string]$Out = "$PSScriptRoot\..\out\shot.png", [int]$ProcessId = 0)
 Add-Type -AssemblyName System.Drawing

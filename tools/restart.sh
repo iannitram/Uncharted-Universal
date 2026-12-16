@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: tools/restart.sh [run.sh args]: restarts the game with frame stats, BB_PAD_FILE and BB_TOGGLE_FILE (out/pad)...
+# How it fits: Called by tools/soak.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # tools/restart.sh [run.sh args]: restarts the game with frame stats, BB_PAD_FILE and
 # BB_TOGGLE_FILE (out/pad, out/toggles) and enters the level (title: cross, cross).
 cd -- "$(dirname -- "$0")/.."

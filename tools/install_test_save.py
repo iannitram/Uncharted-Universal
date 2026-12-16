@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Installs a test save set from tests/fixtures/saves/ into a user directory.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with argparse, pathlib.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Installs a test save set from tests/fixtures/saves/ into a user directory.
 
     python tools/install_test_save.py bc-183 out/try/user-museum --slots 0CC 02P 023

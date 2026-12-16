@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: tools/soak.sh <secs>: enters the level, rotates the camera now and then, reports survival.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # tools/soak.sh <secs>: enters the level, rotates the camera now and then, reports survival.
 cd -- "$(dirname -- "$0")/.."
 unset BB_GPU_PROFILE BB_PRESET_FILE BB_SCENE_DEBUG

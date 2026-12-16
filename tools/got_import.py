@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Diagnostic: name the import bound to a GOT slot (guest offsets) in out/boot.bin.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with pathlib, re.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Diagnostic: name the import bound to a GOT slot (guest offsets) in out/boot.bin."""
 import re, struct, sys
 from pathlib import Path

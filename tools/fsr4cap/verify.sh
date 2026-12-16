@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Teaching guide — What it does: tools/fsr4cap/verify.sh <fsr4cap dir> [frames]: runs AMD's FSR 4.1.1 DLL (fsr4cap.exe under umu-run) and the Vulkan...
+# How it fits: Called by tools/fsr4cap/build_assets.sh; coordinates with standard library / OS primitives.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 # tools/fsr4cap/verify.sh <fsr4cap dir> [frames]: runs AMD's FSR 4.1.1 DLL (fsr4cap.exe under
 # umu-run) and the Vulkan replay (out/gpu/fsr4-bench --fsr411, assets in fsr4_411) on the same
 # pseudo-random inputs for several sizes and both models, and compares the outputs byte by byte.

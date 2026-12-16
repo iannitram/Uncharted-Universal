@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: Check whether native-size depth/stencil images can be blitted to reduced renderer targets.
+ * How it fits: Called by gpu/CMakeLists.txt, build.sh; coordinates with stdio.h, stdlib.h.
+ * What to read next: tools/check_no_game_data.sh and build.sh. */
 /* Check whether native-size depth/stencil images can be blitted to reduced
  * renderer targets. The renderer needs both directions for live presets. */
 #include <stdio.h>

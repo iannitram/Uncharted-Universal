@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Write a package manifest and SHA-256 list for CI artifacts.
+# How it fits: Called by tests/test_write_ci_manifest.py, .github/workflows/build.yml; coordinates with argparse, hashlib.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Write a package manifest and SHA-256 list for CI artifacts."""
 
 import argparse

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Verify FSR 4 v07 assets against their *_shader_manifest.json SHA-256 and size entries.
+# How it fits: Called by tools/fetch_fsr4_assets.sh; coordinates with __future__, argparse.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """Verify FSR 4 v07 assets against their *_shader_manifest.json SHA-256 and size entries."""
 
 from __future__ import annotations

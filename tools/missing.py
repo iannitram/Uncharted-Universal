@@ -1,3 +1,6 @@
+# Teaching guide — What it does: List the PS4 imports of each Uncharted executable that the runtime does not provide yet.
+# How it fits: Called by CLI/launcher/build entry points; coordinates with os, pathlib.
+# What to read next: tools/check_no_game_data.sh and build.sh.
 """List the PS4 imports of each Uncharted executable that the runtime does not provide yet.
 
 Prepares and links every executable into out/missing/<name>, asks bb-probe --list-missing
