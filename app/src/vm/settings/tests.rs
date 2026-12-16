@@ -176,7 +176,7 @@ fn empty_values_become_the_devices_defaults() {
     let stored = vm.stored();
     assert_eq!(stored.device_profile, "auto");
     assert_eq!(stored.frame_rate, "60");
-    assert_eq!(stored.render_resolution, "1920x1080");
+    assert_eq!(stored.render_resolution, "auto");
     assert_eq!(stored.anti_aliasing, "dlss");
     assert_eq!(stored.upscale_preset, "quality");
     assert_eq!(stored.frame_generation, "off");
@@ -206,7 +206,7 @@ fn choices_offer_only_what_the_gpu_and_profile_allow() {
     assert_eq!(values(Choice::FrameGeneration), ["off"]);
     assert_eq!(
         values(Choice::Resolution),
-        ["1280x720", "1600x900", "1920x1080"]
+        ["auto", "1280x720", "1600x900", "1920x1080"]
     );
     let notes = vm.view().notes;
     assert!(notes.contains(&"GPU: Synthetic RDNA 2".to_owned()));
@@ -577,4 +577,108 @@ fn one_card_in_use_when_balanced_and_max_are_the_same() {
         .notes
         .iter()
         .any(|note| note.starts_with("Max quality is the same")));
+}
+
+#[test]
+fn resolution_defaults_to_auto_and_offers_ultrawide_without_pinning_1080p() {
+    let mut vm = SettingsVm::new(Stored::default(), desktop(), None);
+    assert_eq!(vm.stored().render_resolution, "auto");
+    assert_eq!(run_settings(vm.stored(), desktop()).resolution, None);
+
+    let options = vm.options(Choice::Resolution);
+    assert_eq!(options.first(), Some(&("auto".into(), "Auto".into())));
+    assert!(options.contains(&("2560x1080".into(), "2560 x 1080".into())));
+    assert!(options.contains(&("3440x1440".into(), "3440 x 1440".into())));
+
+    // Changing an unrelated setting must keep "auto" rather than pinning "1920x1080".
+    let fps_row = FIRST_CHOICE
+        + Choice::ALL
+            .iter()
+            .position(|c| *c == Choice::FrameRate)
+            .unwrap();
+    vm.focus = Grid::at(fps_row, 0);
+    let SettingsCommand::Save(saved) = vm.handle(Input::Move(Nav::Left)) else {
+        panic!("expected Save when stepping frame rate");
+    };
+    assert_eq!(saved.frame_rate, "30");
+    assert_eq!(saved.render_resolution, "auto");
+    assert_eq!(run_settings(&saved, desktop()).resolution, None);
+
+    // Low-VRAM GPUs (< 6 GB) still offer "auto" and <= 1080p, excluding 2560x1080 and 3440x1440.
+    let small = probe("amd", "rdna2", "Synthetic RDNA 2", 4_096, 60);
+    let vm_small = SettingsVm::new(
+        Stored::default(),
+        handheld(),
+        Some((small, Bench::default())),
+    );
+    assert_eq!(vm_small.stored().render_resolution, "auto");
+    let small_vals: Vec<String> = vm_small
+        .options(Choice::Resolution)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    assert_eq!(small_vals, ["auto", "1280x720", "1600x900", "1920x1080"]);
+}
+
+#[test]
+fn untuned_fit_preserves_saved_dlss_fsr4_and_frame_generation_on_unrelated_save() {
+    let stored = Stored {
+        device_profile: "desktop".into(),
+        frame_rate: "60".into(),
+        render_resolution: "2560x1440".into(),
+        anti_aliasing: "dlss".into(),
+        upscale_preset: "quality".into(),
+        frame_generation: "dlss".into(),
+        ..Stored::default()
+    };
+    let mut vm = SettingsVm::new(stored, desktop(), None);
+    assert_eq!(vm.stored().anti_aliasing, "dlss");
+    assert_eq!(vm.stored().frame_generation, "dlss");
+
+    // Saving an unrelated choice (frame rate) while untuned must not wipe dlss/fg.
+    let fps_row = FIRST_CHOICE
+        + Choice::ALL
+            .iter()
+            .position(|c| *c == Choice::FrameRate)
+            .unwrap();
+    vm.focus = Grid::at(fps_row, 0);
+    let SettingsCommand::Save(saved) = vm.handle(Input::Move(Nav::Left)) else {
+        panic!("expected Save when stepping frame rate");
+    };
+    assert_eq!(saved.anti_aliasing, "dlss");
+    assert_eq!(saved.frame_generation, "dlss");
+
+    // Likewise for saved FSR 4 + FSR 3 frame generation on an untuned desktop profile.
+    let fsr_stored = Stored {
+        device_profile: "desktop".into(),
+        frame_rate: "60".into(),
+        anti_aliasing: "fsr4".into(),
+        upscale_preset: "quality".into(),
+        frame_generation: "fsr3".into(),
+        ..Stored::default()
+    };
+    let vm_fsr = SettingsVm::new(fsr_stored, desktop(), None);
+    assert_eq!(vm_fsr.stored().anti_aliasing, "fsr4");
+    assert_eq!(vm_fsr.stored().frame_generation, "fsr3");
+}
+
+#[test]
+fn tuned_emits_save_when_clamping_unsupported_settings() {
+    let stored = Stored {
+        device_profile: "desktop".into(),
+        frame_rate: "60".into(),
+        render_resolution: "3840x2160".into(),
+        anti_aliasing: "dlss".into(),
+        upscale_preset: "quality".into(),
+        frame_generation: "dlss".into(),
+        ..Stored::default()
+    };
+    let mut vm = SettingsVm::new(stored, desktop(), None);
+    let small_amd = probe("amd", "rdna2", "Synthetic RDNA 2", 4_096, 60);
+    let SettingsCommand::Save(clamped) = vm.tuned(Ok((small_amd, Bench::default()))) else {
+        panic!("expected SettingsCommand::Save when tuning clamps unsupported settings");
+    };
+    assert_eq!(clamped.render_resolution, "1920x1080");
+    assert_eq!(clamped.anti_aliasing, "off");
+    assert_eq!(clamped.frame_generation, "off");
 }
