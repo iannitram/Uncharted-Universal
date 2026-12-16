@@ -223,10 +223,20 @@ fn prepare_quit_once(quitting: &AtomicBool, gpu_on: bool, prepare_exit: impl FnO
     false
 }
 
+fn notify_benchmark_on_quit_with(code: i32, on_crash: impl FnOnce()) {
+    if code != 0 && code != uncharted_core::launch::LOADEXEC_EXIT {
+        on_crash();
+    }
+}
+
+fn notify_benchmark_on_quit(code: i32) {
+    notify_benchmark_on_quit_with(code, || crate::benchmark_run::uncharted_benchmark_crash());
+}
+
 /// Flushes streams, saves the shader cache once if GPU mode was active, and exits immediately
 /// without running host destructors (`probe.c`'s `runtime_quit`).
 pub fn runtime_quit(code: i32) -> ! {
-    crate::benchmark_run::uncharted_benchmark_crash();
+    notify_benchmark_on_quit(code);
     flush_all_streams();
     let prepare_fn = BBGPU_PREPARE_EXIT_FN.load(Ordering::Acquire);
     prepare_quit_once(&QUITTING, gpu_enabled(), || {
