@@ -43,6 +43,9 @@ static LinkedModule modules[16];
 static uint64_t module_count;
 static int entered_game;
 static int gpu_enabled;
+#ifndef _WIN32
+static char **g_argv;
+#endif
 
 static void fail(const char *message) { fprintf(stderr, "ERROR: %s\n", message); exit(1); }
 static uint64_t read64(FILE *f) {
@@ -141,6 +144,7 @@ static ABI __attribute__((noreturn)) void unresolved(uint32_t id, uintptr_t argu
 }
 void runtime_quit(int code) {
     static volatile long quitting;
+    if (code != 0 && code != 101 && code != 102) runtime_benchmark_crash();
     fflush(NULL);
     if (!__atomic_exchange_n(&quitting,1,__ATOMIC_ACQ_REL) && gpu_enabled) bbgpu_prepare_exit();
     fflush(NULL);
@@ -1573,11 +1577,21 @@ static void patch_job_descriptor_guard(uint64_t image_size) {
  * released before the new process opens its own. */
 void runtime_restart(void) {
     fflush(NULL);
+    const char *restart_exit = getenv("BB_RESTART_EXIT");
+    if (restart_exit && *restart_exit) {
+        char *end = NULL;
+        long code = strtol(restart_exit, &end, 10);
+        if (end != restart_exit && *end == '\0' && code > 0 && code < 256) {
+            printf("Runtime: restarting through launcher (exit %ld)\n", code);
+            fflush(NULL);
+            runtime_quit((int)code);
+        }
+    }
 #ifdef _WIN32
-    /* run.py sets BB_RESTART_COMMAND: the launch command line, started again (new patches). */
+    /* Standalone fallback when BB_RESTART_EXIT is unset: re-launch BB_RESTART_COMMAND. */
     const char *command=getenv("BB_RESTART_COMMAND");
-    puts("Runtime: restarting through run.py");
-    if (!command || !*command) { fputs("runtime_restart: BB_RESTART_COMMAND is not set\n",stderr); _exit(1); }
+    puts("Runtime: restarting through BB_RESTART_COMMAND");
+    if (!command || !*command) { fputs("runtime_restart: BB_RESTART_COMMAND is not set\n",stderr); runtime_quit(1); }
     char *line=_strdup(command);
     /* Same output handles: a launcher reading the game's log keeps reading the new launch. */
     STARTUPINFOA startup={.cb=sizeof(startup),.dwFlags=STARTF_USESTDHANDLES,
@@ -1585,21 +1599,19 @@ void runtime_restart(void) {
                           .hStdError=GetStdHandle(STD_ERROR_HANDLE)};
     PROCESS_INFORMATION process;
     if (!line || !CreateProcessA(NULL,line,NULL,NULL,TRUE,0,NULL,NULL,&startup,&process)) {
-        fprintf(stderr,"runtime_restart: CreateProcess failed (%lu)\n",GetLastError()); _exit(1);
+        fprintf(stderr,"runtime_restart: CreateProcess failed (%lu)\n",GetLastError()); runtime_quit(1);
     }
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
-    /* The new launch waits for this process's GPU device to go away (run.py --after). */
-    TerminateProcess(GetCurrentProcess(),0);
+    runtime_quit(0);
 #else
     syscall(SYS_close_range, 3u, ~0u, 0u);
-    /* Linux fork: run.py's command line when it started the game, else run.sh. */
     const char *command=getenv("BB_RESTART_COMMAND");
     if (command && *command) {
-        puts("Runtime: restarting through run.py");
+        puts("Runtime: restarting through BB_RESTART_COMMAND");
         execl("/bin/sh", "sh", "-c", command, (char *)NULL);
     }
-    puts("Runtime: restarting through run.sh");
-    execlp("bash", "bash", "run.sh", (char *)NULL);
+    puts("Runtime: restarting current executable");
+    if (g_argv && g_argv[0]) execv("/proc/self/exe", g_argv);
     perror("runtime_restart: exec");
     _exit(1);
 #endif
@@ -1616,6 +1628,9 @@ static BbRenderSize prepare_window_render(uint32_t width, uint32_t height, void 
 }
 
 int main(int argc, char **argv) {
+#ifndef _WIN32
+    g_argv = argv;
+#endif
     setvbuf(stdout, NULL, _IONBF, 0);
     /* The runtime's exports are Rust now (crates/runtime, linked as a static library): a library
      * built from other sources than this header's would misbehave quietly, so stop here. */
@@ -1643,7 +1658,7 @@ int main(int argc, char **argv) {
 #endif
     int cpu_only = 0, strict_imports = 0, list_missing = 0;
     unsigned timeout_seconds = 10;
-    const char *content_profile=NULL, *app0=NULL, *user_dir=NULL, *patch_files[4]={0}, *guest_argv_file=NULL, *trophy_dir=NULL;
+    const char *content_profile=NULL, *app0=NULL, *user_dir=NULL, *patch_files[4]={0}, *mod_overlay=NULL, *guest_argv_file=NULL, *trophy_dir=NULL;
     int n_patch_files=0;
     for (int i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "--cpu-only")) cpu_only = 1;
@@ -1656,6 +1671,7 @@ int main(int argc, char **argv) {
             if (n_patch_files==4) fail("too many --patches");
             patch_files[n_patch_files++]=argv[++i];
         }
+        else if (!strcmp(argv[i], "--mods") && i+1<argc) mod_overlay=argv[++i];
         else if (!strcmp(argv[i], "--guest-argv") && i+1<argc) guest_argv_file=argv[++i];
         else if (!strcmp(argv[i], "--trophies") && i+1<argc) trophy_dir=argv[++i];
         else if (!strcmp(argv[i], "--timeout") && i+1<argc) timeout_seconds=(unsigned)strtoul(argv[++i],NULL,10);
@@ -1677,6 +1693,13 @@ int main(int argc, char **argv) {
             values[i]=(uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;
         }
         runtime_content_configure(values);
+    }
+    if (mod_overlay && *mod_overlay) {
+#ifdef _WIN32
+        _putenv_s("BB_MOD_OVERLAY", mod_overlay);
+#else
+        setenv("BB_MOD_OVERLAY", mod_overlay, 1);
+#endif
     }
     if (app0) {
         runtime_file_configure(app0, user_dir ? user_dir : "user");
