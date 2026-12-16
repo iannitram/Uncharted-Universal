@@ -10,7 +10,7 @@
 //!
 //! Every function here is an explicit contract; unknown functions still stop. The plain parts
 //! ([`language`], [`utf16_to_utf8`], [`utf8_to_utf16`], [`online_symbol`]) build for every
-//! target; the guest functions (x86-64 only) sit behind them and are found by symbol name through the NID table, as
+//! target; the guest functions (x86-64 only) are found by symbol name through the NID table, as
 //! `RUNTIME_LOOKUP` found them. With `BB_ONLINE=1` (co-op, loader build) network and PSN imports
 //! go to the GPU library's online versions first.
 
@@ -177,6 +177,7 @@ mod guest {
     pub(super) const DIALOG_ALREADY_INITIALIZED: i32 = code(0x80B8_0004);
     pub(super) const DIALOG_NOT_FINISHED: i32 = code(0x80B8_0005);
     pub(super) const DIALOG_ARG_NULL: i32 = code(0x80B8_0006);
+    pub(super) const PLAYGO_NOT_INITIALIZED: i32 = code(0x80B2_0002);
     pub(super) const PLAYGO_BAD_HANDLE: i32 = code(0x80B2_0009);
     pub(super) const PLAYGO_BAD_POINTER: i32 = code(0x80B2_000A);
     pub(super) const PLAYGO_BAD_SIZE: i32 = code(0x80B2_000B);
@@ -1340,6 +1341,9 @@ mod guest {
     }
 
     extern "sysv64" fn playgo_open(handle: *mut i32, _param: *const c_void) -> i32 {
+        if PLAYGO_CHUNKS.load(Ordering::Acquire) < 0 {
+            return PLAYGO_NOT_INITIALIZED;
+        }
         // SAFETY: the guest passes null or its handle.
         let Some(handle) = (unsafe { handle.as_mut() }) else {
             return PLAYGO_BAD_POINTER;
@@ -1359,6 +1363,10 @@ mod guest {
         count: u32,
         out: *mut u32,
     ) -> i32 {
+        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire);
+        if chunks < 0 {
+            return PLAYGO_NOT_INITIALIZED;
+        }
         if !playgo_check(handle) {
             return PLAYGO_BAD_HANDLE;
         }
@@ -1368,7 +1376,7 @@ mod guest {
         if !ids.is_null() && count == 0 {
             return PLAYGO_BAD_SIZE;
         }
-        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire) as u32;
+        let chunks = chunks as u32;
         let n = if ids.is_null() {
             chunks
         } else {
@@ -1390,6 +1398,10 @@ mod guest {
         count: u32,
         loci: *mut i8,
     ) -> i32 {
+        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire);
+        if chunks < 0 {
+            return PLAYGO_NOT_INITIALIZED;
+        }
         if !playgo_check(handle) {
             return PLAYGO_BAD_HANDLE;
         }
@@ -1399,7 +1411,6 @@ mod guest {
         if count == 0 {
             return PLAYGO_BAD_SIZE;
         }
-        let chunks = PLAYGO_CHUNKS.load(Ordering::Acquire);
         for i in 0..count as usize {
             // SAFETY: the guest's lists hold `count` entries each.
             unsafe {

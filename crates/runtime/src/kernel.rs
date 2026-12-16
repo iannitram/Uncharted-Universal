@@ -483,6 +483,7 @@ mod host {
                 resume: i32,
             ) -> i32;
             fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+            fn CloseHandle(handle: Handle) -> i32;
         }
 
         #[link(name = "bcrypt")]
@@ -575,10 +576,24 @@ mod host {
             Ok(from_100ns(u64::from(increment)))
         }
 
+        struct SleepTimer(Cell<Handle>);
+
+        impl Drop for SleepTimer {
+            fn drop(&mut self) {
+                let timer = self.0.get();
+                if !timer.is_null() {
+                    // SAFETY: `timer` was created by `CreateWaitableTimerExW` for this thread.
+                    unsafe {
+                        CloseHandle(timer);
+                    }
+                }
+            }
+        }
+
         thread_local! {
             /// One high-resolution timer per thread (Windows 10 1803+); a plain waitable timer
             /// before; null when neither could be made.
-            static SLEEP_TIMER: Cell<Handle> = const { Cell::new(std::ptr::null_mut()) };
+            static SLEEP_TIMER: SleepTimer = const { SleepTimer(Cell::new(std::ptr::null_mut())) };
         }
 
         /// `compat_sleep_ns`: a zero sleep gives up the CPU; others wait on the thread's timer
@@ -589,7 +604,7 @@ mod host {
                 unsafe { SwitchToThread() };
                 return;
             }
-            let timer = SLEEP_TIMER.with(|timer| {
+            let timer = SLEEP_TIMER.with(|SleepTimer(timer)| {
                 if timer.get().is_null() {
                     // SAFETY: an unnamed timer with default security.
                     let mut made = unsafe {
@@ -984,8 +999,8 @@ mod guest {
         }
         sleep_ns(
             (request.seconds as u64)
-                .wrapping_mul(1_000_000_000)
-                .wrapping_add(request.nanoseconds as u64),
+                .saturating_mul(1_000_000_000)
+                .saturating_add(request.nanoseconds as u64),
         );
         // SAFETY: the guest passes null or its `timespec`.
         if let Some(remaining) = unsafe { remaining.as_mut() } {

@@ -364,14 +364,18 @@ fn check_context(addr: *const c_void, size: u64) -> i32 {
 }
 
 unsafe fn attach_context(fiber: *mut GuestFiber, addr: *mut c_void, size: u64) -> i32 {
-    if addr.is_null() && size == 0 {
-        return 0;
-    }
     let e = check_context(addr, size);
     if e != 0 {
         return e;
     }
-    if addr.is_null() || !unsafe { (*fiber).addr_context }.is_null() {
+    if !claim(fiber) {
+        return FIBER_ERROR_STATE;
+    }
+    if addr.is_null() {
+        return 0;
+    }
+    if !unsafe { (*fiber).addr_context }.is_null() {
+        unsafe { (*fiber).state.store(STATE_IDLE, Ordering::Release) };
         return FIBER_ERROR_INVALID;
     }
     unsafe {
@@ -495,9 +499,6 @@ unsafe extern "sysv64" fn fiber_run_with(
     if e != 0 {
         return e;
     }
-    if !claim(fiber) {
-        return FIBER_ERROR_STATE;
-    }
     unsafe {
         (*t).current = fiber;
         (*t).previous = null_mut();
@@ -550,9 +551,6 @@ unsafe extern "sysv64" fn fiber_switch_with(
     let e = unsafe { attach_context(fiber, addr, size) };
     if e != 0 {
         return e;
-    }
-    if !claim(fiber) {
-        return FIBER_ERROR_STATE;
     }
     unsafe {
         check_stack(current);

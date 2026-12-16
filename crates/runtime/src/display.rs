@@ -730,7 +730,8 @@ pub fn patch(image: &mut [u8], var: &dyn Fn(&str) -> Option<String>, log: &mut d
         i += 1;
     }
     let movie = env_mb(var, "BB_GAME_MOVIE_MB");
-    if movie > 4 {
+    // Movie sites take a sign-extended 32-bit immediate, so keep sizes in 5..=2047 MiB.
+    if (5..2048).contains(&movie) {
         let places = patch_movie_slots(image, (movie as u32) << 20);
         log(&format!(
             "Display: movie frame buffers {movie} MiB: {places} places"

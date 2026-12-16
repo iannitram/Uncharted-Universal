@@ -110,38 +110,47 @@ pub fn utc_offset(seconds: i64) -> i64 {
     local.gmtoff
 }
 
+const EPOCH_DIFF_SECS: i64 = 11_644_473_600;
+const TICKS_PER_SEC: u64 = 10_000_000;
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn unix_to_filetime_100ns(seconds: i64) -> Option<u64> {
+    let secs = u64::try_from(seconds.checked_add(EPOCH_DIFF_SECS)?).ok()?;
+    secs.checked_mul(TICKS_PER_SEC)
+        .filter(|&t| t <= i64::MAX as u64)
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn filetime_offset_seconds(utc_100ns: u64, local_100ns: u64) -> i64 {
+    ((i128::from(local_100ns) - i128::from(utc_100ns)) / i128::from(TICKS_PER_SEC)) as i64
+}
+
 /// The offset of local time from UTC at `seconds` since the Unix epoch, in seconds east of
-/// UTC (daylight saving included), 0 when the C runtime cannot convert. Windows' `struct tm`
-/// has no `tm_gmtoff`: UTC's broken-down time read back as local time (`mktime`) is off from
-/// `seconds` by the zone's offset, as `compat_utc_offset` computes it.
+/// UTC (daylight saving included), 0 when Win32 cannot convert.
 #[cfg(windows)]
 pub fn utc_offset(seconds: i64) -> i64 {
     #[repr(C)]
     #[derive(Default)]
-    struct Tm {
-        fields: [c_int; 9],
+    struct St([u16; 8]);
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FileTimeToSystemTime(ft: *const u64, st: *mut St) -> c_int;
+        fn SystemTimeToTzSpecificLocalTime(tz: *const (), utc: *const St, local: *mut St) -> c_int;
+        fn SystemTimeToFileTime(st: *const St, ft: *mut u64) -> c_int;
     }
-    const ISDST: usize = 8;
-    extern "C" {
-        fn _localtime64_s(out: *mut Tm, time: *const i64) -> c_int;
-        fn _gmtime64_s(out: *mut Tm, time: *const i64) -> c_int;
-        fn _mktime64(time: *mut Tm) -> i64;
-    }
-    let (mut local, mut utc) = (Tm::default(), Tm::default());
-    // SAFETY: each call reads `seconds` and writes one live `Tm`.
-    if unsafe { _localtime64_s(&mut local, &seconds) } != 0
-        || unsafe { _gmtime64_s(&mut utc, &seconds) } != 0
-    {
+    let Some(utc) = unix_to_filetime_100ns(seconds) else {
+        return 0;
+    };
+    let (mut utc_st, mut local_st, mut local) = (St::default(), St::default(), 0u64);
+    // SAFETY: `u64` and `St` match `FILETIME` and `SYSTEMTIME`; null selects the active zone.
+    if unsafe {
+        FileTimeToSystemTime(&utc, &mut utc_st) == 0
+            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_st, &mut local_st) == 0
+            || SystemTimeToFileTime(&local_st, &mut local) == 0
+    } {
         return 0;
     }
-    utc.fields[ISDST] = local.fields[ISDST];
-    // SAFETY: `utc` is a valid broken-down time; `_mktime64` normalizes it in place.
-    let as_local = unsafe { _mktime64(&mut utc) };
-    if as_local == -1 {
-        0
-    } else {
-        seconds - as_local
-    }
+    filetime_offset_seconds(utc, local)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -260,6 +269,19 @@ mod tests {
         for seconds in [-86_400, 0, 1_800] {
             assert_eq!(utc_offset(seconds), expected, "seconds={seconds}");
         }
+    }
+
+    #[test]
+    fn filetime_offset_helpers_cover_epoch_east_of_utc_and_pre_epoch() {
+        for s in [0, 1_800, -86_400] {
+            let u = unix_to_filetime_100ns(s).unwrap();
+            assert_eq!(filetime_offset_seconds(u, u + 3_600 * TICKS_PER_SEC), 3_600);
+            assert_eq!(
+                filetime_offset_seconds(u, u - 7 * 3_600 * TICKS_PER_SEC),
+                -25_200
+            );
+        }
+        assert_eq!(unix_to_filetime_100ns(-EPOCH_DIFF_SECS - 1), None);
     }
 
     #[cfg(target_arch = "x86_64")]
