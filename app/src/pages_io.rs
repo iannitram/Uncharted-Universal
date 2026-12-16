@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The files behind the Saves and Settings pages (roadmap 2.06): reading a game's slots and backups, carrying out a...
+//! How it fits: Called by app/src/main.rs; coordinates with load::tests::Temp, vm::saves.
+//! What to read next: app/src/main.rs and app/ui/app.slint.
+//!
 //! The files behind the Saves and Settings pages (roadmap 2.06): reading a game's slots and
 //! backups, carrying out a `SavesCommand`, and the tune: the hardware probe
 //! (`uncharted-run --probe`, #171), the benchmark reports (#173) and the cached probe report in
