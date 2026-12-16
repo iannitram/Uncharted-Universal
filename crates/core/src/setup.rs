@@ -670,5 +670,106 @@ pub fn steam_running() -> bool {
     }
 }
 
+/// Read a third-party patch selection JSON (`patches.json`: `{ "enabled": [...], "disabled": [...] }`).
+/// A missing file returns `Selection::default()`.
+pub fn read_patch_selection(path: &Path) -> Result<crate::patches::Selection> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(crate::patches::Selection::default());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let bad = || Error::Patch(format!("{} is not a patch selection", path.display()));
+    let value: serde_json::Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| bad())?;
+    let list = |key: &str| -> Result<Vec<String>> {
+        match value.get(key) {
+            None => Ok(Vec::new()),
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned).ok_or_else(bad))
+                .collect(),
+            Some(_) => Err(bad()),
+        }
+    };
+    if !value.is_object() {
+        return Err(bad());
+    }
+    Ok(crate::patches::Selection {
+        enabled: list("enabled")?,
+        disabled: list("disabled")?,
+    })
+}
+
+fn has_xml_files(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.filter_map(|e| e.ok()).any(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
+        })
+    })
+}
+
+/// Resolve the third-party [`crate::prepare::PatchSource`] for `prepare` / `setup`:
+/// 1. Explicit `BB_PATCHES_DIR` (honoring `BB_PATCHES_CONFIG` or `<dir>/patches.json`);
+/// 2. `<data>/patches` when it holds at least one `.xml` patch file;
+/// 3. `<bundled_root>/patches` (beside the launcher executable) when it holds at least one `.xml`.
+pub fn resolve_patch_source(
+    dirs: &AppDirs,
+    env: impl Fn(&str) -> Option<String>,
+    bundled_root: Option<&Path>,
+) -> Result<Option<crate::prepare::PatchSource>> {
+    if let Some(dir) = env("BB_PATCHES_DIR")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+    {
+        let config = env("BB_PATCHES_CONFIG")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| dir.join("patches.json"));
+        let selection = read_patch_selection(&config)?;
+        return Ok(Some(crate::prepare::PatchSource { dir, selection }));
+    }
+    let mut candidates = vec![dirs.data.join("patches")];
+    if let Some(root) = bundled_root {
+        candidates.push(root.join("patches"));
+    }
+    for dir in candidates {
+        if has_xml_files(&dir) {
+            let config = env("BB_PATCHES_CONFIG")
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| dir.join("patches.json"));
+            let selection = read_patch_selection(&config)?;
+            return Ok(Some(crate::prepare::PatchSource { dir, selection }));
+        }
+    }
+    Ok(None)
+}
+
+/// Best-effort trophy cache preparation (`<install>/trophy/trophies.txt`) for every game in
+/// `results` that prepared cleanly when `BB_TROPHY_KEY` or `<config>/trophy.key` is available.
+pub fn prepare_trophies_for_results(
+    plan: &[(Game, PathBuf)],
+    results: &[Prepared],
+    dirs: &AppDirs,
+    env: impl Fn(&str) -> Option<String>,
+) {
+    let Some(key) = crate::trophies::key_from_env_or_config(&dirs.config, &env) else {
+        return;
+    };
+    let lang = crate::trophies::resolve_lang(&dirs.settings(), &env);
+    for ((game, dump), outcome) in plan.iter().zip(results) {
+        if outcome.result.is_ok() {
+            let own = crate::trophies::is_standalone_dump(dump, *game);
+            let trophy_dir = dirs.install(game.key()).join("trophy");
+            let _ = crate::trophies::prepare(dump, *game, &trophy_dir, lang, own, &key);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

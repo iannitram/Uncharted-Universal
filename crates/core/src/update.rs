@@ -81,3 +81,40 @@ pub fn update(
         files_after,
     })
 }
+
+/// Marker file written by `packaging/linux/package.sh` holding the packaged build tag.
+pub const LINUX_BUILD_FILE: &str = "LINUX_BUILD";
+/// Marker file written by `packaging/linux/package.sh` when `NO_UPDATE_CHECK=1`.
+pub const NO_UPDATE_CHECK_FILE: &str = "NO_UPDATE_CHECK";
+
+/// Packaged build identity and update-check opt-out metadata (`packaging/linux/package.sh`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuildMetadata {
+    /// Packaged Linux build identifier from `LINUX_BUILD` file or environment variable.
+    pub linux_build: Option<String>,
+    /// True when `NO_UPDATE_CHECK` marker file exists beside the binary or `NO_UPDATE_CHECK=1`.
+    pub update_check_disabled: bool,
+}
+
+impl BuildMetadata {
+    /// Inspect `bundle_dir` (typically `exe.parent()`) and `env` for `LINUX_BUILD` and
+    /// `NO_UPDATE_CHECK`.
+    pub fn discover(bundle_dir: &Path, env: impl Fn(&str) -> Option<String>) -> Self {
+        let linux_build = fs::read_to_string(bundle_dir.join(LINUX_BUILD_FILE))
+            .ok()
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                env(LINUX_BUILD_FILE)
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            });
+        let update_check_disabled = bundle_dir.join(NO_UPDATE_CHECK_FILE).is_file()
+            || env(NO_UPDATE_CHECK_FILE)
+                .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"));
+        Self {
+            linux_build,
+            update_check_disabled,
+        }
+    }
+}

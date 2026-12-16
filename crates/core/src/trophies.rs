@@ -961,6 +961,76 @@ pub fn progress(set: &TrophySet, unlocked: &BTreeMap<u32, u64>) -> Progress {
     progress
 }
 
+/// Default trophy key filename inside the launcher config folder (`<config>/trophy.key`).
+pub const KEY_FILE: &str = "trophy.key";
+
+/// PS4 Orbis system language ID (`TROP_<id:02>.ESFM`) corresponding to an interface [`crate::language::Language`].
+pub fn language_id(language: crate::language::Language) -> u32 {
+    use crate::language::Language;
+    match language {
+        Language::Japanese => 0,
+        Language::English => 1,
+        Language::French => 2,
+        Language::Spanish => 3,
+        Language::German => 4,
+        Language::Italian => 5,
+        Language::Portuguese => 7,
+        Language::ChineseSimplified => 11,
+    }
+}
+
+/// Resolve the PS4 trophy language ID (`TROP_<id:02>.ESFM`) from `BB_LANGUAGE` when set to a
+/// non-negative integer, else from `settings.json` (`ui_language`) and system locale variables.
+pub fn resolve_lang(settings_file: &Path, env: impl Fn(&str) -> Option<String>) -> u32 {
+    if let Some(raw) = env("BB_LANGUAGE") {
+        if let Ok(parsed) = raw.trim().parse::<u32>() {
+            return parsed;
+        }
+    }
+    let saved = crate::language::read_setting(settings_file);
+    let locale = env("LC_ALL")
+        .filter(|s| !s.is_empty())
+        .or_else(|| env("LC_MESSAGES").filter(|s| !s.is_empty()))
+        .or_else(|| env("LANG").filter(|s| !s.is_empty()));
+    language_id(crate::language::resolve(&saved, locale.as_deref()))
+}
+
+/// True when `dump_dir` is a standalone single-game dump for `game` (holding `trophy00.trp` and
+/// `eboot.bin` for that title alone) rather than the shared three-game collection dump.
+pub fn is_standalone_dump(dump_dir: &Path, game: Game) -> bool {
+    if game != Game::U1
+        && !dump_dir.join(game.executable()).is_file()
+        && dump_dir.join("eboot.bin").is_file()
+    {
+        return true;
+    }
+    let has_other_collection_titles = dump_dir.join("big2-ps4_Shipping.elf").is_file()
+        || dump_dir.join("big3-ps4_Shipping.elf").is_file()
+        || dump_dir.join("u2data").is_dir()
+        || dump_dir.join("u3data").is_dir();
+    !has_other_collection_titles
+        && !dump_dir
+            .join("sce_sys")
+            .join("trophy")
+            .join(trp_file(game).0)
+            .is_file()
+}
+
+/// Load [`TrophyKey`] from `BB_TROPHY_KEY` (`env`) or `<config_dir>/trophy.key` when present.
+pub fn key_from_env_or_config(
+    config_dir: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<TrophyKey> {
+    if let Ok(key) = TrophyKey::from_env(&env) {
+        return Some(key);
+    }
+    let file = config_dir.join(KEY_FILE);
+    if file.is_file() {
+        return TrophyKey::from_file(&file).ok();
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

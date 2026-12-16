@@ -144,7 +144,7 @@ fn fips_197_vector() {
     let key: [u8; 16] = std::array::from_fn(|i| i as u8);
     let aes = Aes128::new(&key);
     let plain: [u8; 16] = *b"\x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xaa\xbb\xcc\xdd\xee\xff";
-    let cipher: [u8; 16] = *b"\x69\xc4\xe0\xd8\x6a\x7b\x04\x30\xd8\xcd\xb7\x80\x70\xb4\xc5\5a";
+    let cipher: [u8; 16] = *b"\x69\xc4\xe0\xd8\x6a\x7b\x04\x30\xd8\xcd\xb7\x80\x70\xb4\xc5\x5a";
     assert_eq!(aes.encrypt_block(&plain), cipher);
     assert_eq!(aes.decrypt_block(&cipher), plain);
 }

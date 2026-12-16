@@ -207,18 +207,20 @@ fn hub(args: &[&str], cx: &Cx, progress: &mut dyn FnMut(&str)) -> Outcome {
         };
     }
     let total = plan.len();
-    let results = setup::prepare_all(
-        &plan,
-        &cx.dirs,
-        &PrepareOptions::default(),
-        |index, game| {
-            progress(&format!(
-                "preparing {} ({} of {total})",
-                game.name(),
-                index + 1
-            ))
-        },
-    );
+    let bundled_root = cx.app_exe.parent().filter(|p| !p.as_os_str().is_empty());
+    let patches = setup::resolve_patch_source(&cx.dirs, cx.env, bundled_root).unwrap_or(None);
+    let options = PrepareOptions {
+        patches,
+        ..PrepareOptions::default()
+    };
+    let results = setup::prepare_all(&plan, &cx.dirs, &options, |index, game| {
+        progress(&format!(
+            "preparing {} ({} of {total})",
+            game.name(),
+            index + 1
+        ))
+    });
+    setup::prepare_trophies_for_results(&plan, &results, &cx.dirs, cx.env);
     let mut failed = false;
     for prepared in &results {
         match &prepared.result {
