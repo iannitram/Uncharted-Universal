@@ -1,5 +1,5 @@
 //! Teaching guide — What it does: Local save-location metadata (#168, SPEC.md M9).
-//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with mod guest, mod store_tests.
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with mod guest, mod store.
 //! What to read next: crates/core/src/saves.rs and crates/core/src/logs.rs.
 //!
 //! Local save-location metadata (#168, SPEC.md M9). Only the three player-visible save

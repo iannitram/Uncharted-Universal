@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `red_zone` (the port of `tests/test_red_zone.c`, without the game executable part, which needs files this repository)...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! `red_zone` (the port of `tests/test_red_zone.c`, without the game executable part, which
 //! needs files this repository never holds):
 //!

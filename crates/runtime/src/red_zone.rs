@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Windows and the System V red zone.
+//! How it fits: Called by crates/runtime/src/lib.rs, crates/runtime/src/loader/entry.rs; coordinates with patch_util, mod tests.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Windows and the System V red zone. PS4 code (System V ABI) may keep data in the 128 bytes
 //! below rsp in a function that calls nothing; signals on FreeBSD and Linux are delivered below
 //! them. Windows puts an exception's frame right below rsp: with the thread's AVX state in use
@@ -839,6 +843,9 @@ impl Patcher<'_> {
 /// # Safety
 /// `image` must be `image_size` bytes of readable and writable memory and `segments` must point
 /// at `count` entries.
+// Why: PS4 x86-64 code uses the 128-byte System V red zone below RSP in leaf functions, which
+// Windows SEH, APCs, and kernel interrupts overwrite asynchronously; wrapping leaf bodies in
+// `sub rsp, 128` thunks with registered unwind tables protects guest locals on Win64.
 #[no_mangle]
 pub unsafe extern "C" fn red_zone_patch(
     image: *mut u8,
