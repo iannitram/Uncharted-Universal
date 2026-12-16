@@ -179,6 +179,19 @@ pub fn load_content_profile(opts: &BootOptions) -> Result<Option<ContentProfile>
     ContentProfile::parse(&bytes).map(Some)
 }
 
+/// Exit code used by LoadExec game switching (`crates/core::launch::LOADEXEC_EXIT`).
+pub const LOADEXEC_EXIT: i32 = 101;
+/// Exit code used by launcher-supervised in-game restarts (`crates/core::launch::RESTART_EXIT`).
+pub const RESTART_EXIT: i32 = 102;
+
+/// Resolves a launcher-supervised restart exit code from `BB_RESTART_EXIT` (e.g. `102`).
+pub fn restart_exit_from_env(var: Option<&str>) -> Option<i32> {
+    var.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<i32>().ok())
+        .filter(|&code| code > 0)
+}
+
 /// Resolves the restart command from `BB_RESTART_COMMAND`, returning `None` when unset or empty.
 pub fn restart_command_from_env(var: Option<&str>) -> Option<String> {
     var.map(str::trim)
@@ -186,20 +199,21 @@ pub fn restart_command_from_env(var: Option<&str>) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// Decision made by [`runtime_restart`] from `BB_RESTART_COMMAND` and the host OS.
+/// Decision made by [`runtime_restart`] from `BB_RESTART_COMMAND` and the host OS when not
+/// supervised via `BB_RESTART_EXIT`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestartPlan {
     Command(String),
-    RunSh,
+    CurrentExe,
     MissingCommand,
 }
 
-/// Computes the restart plan for `BB_RESTART_COMMAND` without mutating process state.
+/// Computes the standalone restart plan for `BB_RESTART_COMMAND` without mutating process state.
 pub fn restart_plan(var: Option<&str>, windows: bool) -> RestartPlan {
     match restart_command_from_env(var) {
         Some(cmd) => RestartPlan::Command(cmd),
         None if windows => RestartPlan::MissingCommand,
-        None => RestartPlan::RunSh,
+        None => RestartPlan::CurrentExe,
     }
 }
 
@@ -226,7 +240,9 @@ fn prepare_quit_once(quitting: &AtomicBool, gpu_on: bool, prepare_exit: impl FnO
 /// Flushes streams, saves the shader cache once if GPU mode was active, and exits immediately
 /// without running host destructors (`probe.c`'s `runtime_quit`).
 pub fn runtime_quit(code: i32) -> ! {
-    crate::benchmark_run::uncharted_benchmark_crash();
+    if !matches!(code, 0 | LOADEXEC_EXIT | RESTART_EXIT) {
+        crate::benchmark_run::uncharted_benchmark_crash();
+    }
     flush_all_streams();
     let prepare_fn = BBGPU_PREPARE_EXIT_FN.load(Ordering::Acquire);
     prepare_quit_once(&QUITTING, gpu_enabled(), || {
@@ -263,15 +279,22 @@ pub fn quit_process(code: i32) -> ! {
     runtime_quit(code)
 }
 
-/// Restarts the game via `BB_RESTART_COMMAND` (or `bash run.sh` on Unix), matching
-/// `src/probe.c`'s `runtime_restart`.
+/// Restarts the game: when supervised by the launcher (`BB_RESTART_EXIT=102`), exits cleanly via
+/// `runtime_quit(code)` so `launch::play` re-runs the title before pushing saves; otherwise falls
+/// back to `BB_RESTART_COMMAND` or re-executing `std::env::current_exe()` + `args_os()`.
 pub fn runtime_restart() -> ! {
     flush_all_streams();
+    let restart_exit = std::env::var("BB_RESTART_EXIT").ok();
+    if let Some(code) = restart_exit_from_env(restart_exit.as_deref()) {
+        println!("Runtime: restarting through launcher (exit {code})");
+        flush_all_streams();
+        runtime_quit(code);
+    }
     let env_val = std::env::var("BB_RESTART_COMMAND").ok();
     match restart_plan(env_val.as_deref(), cfg!(windows)) {
         #[cfg(windows)]
-        RestartPlan::MissingCommand | RestartPlan::RunSh => {
-            println!("Runtime: restarting through run.py");
+        RestartPlan::MissingCommand | RestartPlan::CurrentExe => {
+            println!("Runtime: restarting through launcher");
             eprintln!("runtime_restart: BB_RESTART_COMMAND is not set");
             flush_all_streams();
             runtime_quit(1);
@@ -286,13 +309,13 @@ pub fn runtime_restart() -> ! {
             extern "system" {
                 fn GetStdHandle(n_std_handle: u32) -> *mut c_void;
             }
-            println!("Runtime: restarting through run.py");
+            println!("Runtime: restarting through BB_RESTART_COMMAND");
             flush_all_streams();
             let Ok(mut line) = CString::new(cmd).map(|c| c.into_bytes_with_nul()) else {
                 eprintln!("runtime_restart: invalid BB_RESTART_COMMAND");
                 runtime_quit(1);
             };
-            // SAFETY: inherits standard handles so the launcher keeps reading the log.
+            // SAFETY: inherits standard handles so a standalone wrapper keeps reading the log.
             unsafe {
                 let mut startup: STARTUPINFOA = std::mem::zeroed();
                 startup.cb = std::mem::size_of::<STARTUPINFOA>() as u32;
@@ -325,10 +348,11 @@ pub fn runtime_restart() -> ! {
         }
         #[cfg(unix)]
         plan => {
+            use std::os::unix::ffi::OsStringExt;
             extern "C" {
                 fn _exit(status: c_int) -> !;
                 fn execl(path: *const c_char, arg0: *const c_char, ...) -> c_int;
-                fn execlp(file: *const c_char, arg0: *const c_char, ...) -> c_int;
+                fn execv(path: *const c_char, argv: *const *const c_char) -> c_int;
             }
             #[cfg(target_os = "linux")]
             // SAFETY: close inherited fds >= 3 before re-exec so GPU/device fds are released.
@@ -337,7 +361,7 @@ pub fn runtime_restart() -> ! {
             }
             match plan {
                 RestartPlan::Command(cmd) => {
-                    println!("Runtime: restarting through run.py");
+                    println!("Runtime: restarting through BB_RESTART_COMMAND");
                     flush_all_streams();
                     if let Ok(c_cmd) = CString::new(cmd) {
                         // SAFETY: null-terminated static/CString arguments to `execl`.
@@ -352,17 +376,25 @@ pub fn runtime_restart() -> ! {
                         }
                     }
                 }
-                RestartPlan::RunSh | RestartPlan::MissingCommand => {
-                    println!("Runtime: restarting through run.sh");
+                RestartPlan::CurrentExe | RestartPlan::MissingCommand => {
+                    println!("Runtime: restarting current executable");
                     flush_all_streams();
-                    // SAFETY: null-terminated static arguments to `execlp`.
-                    unsafe {
-                        execlp(
-                            c"bash".as_ptr(),
-                            c"bash".as_ptr(),
-                            c"run.sh".as_ptr(),
-                            std::ptr::null::<c_char>(),
-                        );
+                    if let Ok(exe) = std::env::current_exe() {
+                        if let Ok(exe_c) = CString::new(exe.into_os_string().into_vec()) {
+                            let c_args: Vec<CString> = std::env::args_os()
+                                .filter_map(|a| CString::new(a.into_vec()).ok())
+                                .collect();
+                            let mut ptrs: Vec<*const c_char> =
+                                c_args.iter().map(|a| a.as_ptr()).collect();
+                            if ptrs.is_empty() {
+                                ptrs.push(exe_c.as_ptr());
+                            }
+                            ptrs.push(std::ptr::null());
+                            // SAFETY: `exe_c` and `ptrs` are NUL-terminated for `execv`.
+                            unsafe {
+                                execv(exe_c.as_ptr(), ptrs.as_ptr());
+                            }
+                        }
                     }
                 }
             }
@@ -786,6 +818,9 @@ mod runtime_boot {
         let user_dir = opts.user_dir.as_deref().unwrap_or("user");
         let user_c = CString::new(user_dir).map_err(|_| (1, "invalid --user path".to_string()))?;
 
+        if let Some(mods) = opts.mod_overlay.as_deref() {
+            std::env::set_var("BB_MOD_OVERLAY", mods);
+        }
         if let Some(app0) = opts.app0.as_deref() {
             let app0_c = CString::new(app0).map_err(|_| (1, "invalid --app0 path".to_string()))?;
             // SAFETY: both pointers are valid NUL-terminated strings.
@@ -1220,7 +1255,7 @@ mod tests {
             Some("uncharted-universal play u2".to_string())
         );
 
-        assert_eq!(restart_plan(None, false), RestartPlan::RunSh);
+        assert_eq!(restart_plan(None, false), RestartPlan::CurrentExe);
         assert_eq!(restart_plan(None, true), RestartPlan::MissingCommand);
         assert_eq!(
             restart_plan(Some("  foo --bar  "), true),
@@ -1248,6 +1283,7 @@ mod tests {
             app0: None,
             user_dir: None,
             patch_files: Vec::new(),
+            mod_overlay: None,
             guest_argv_file: None,
             trophy_dir: None,
             timeout_seconds: 10,
