@@ -1,5 +1,5 @@
-//! Teaching guide — What it does: Play (SPEC.md M7, M10, M18): pull the save, start the game with the...
-//! How it fits: Called by app/src/main.rs, app/src/screen.rs; coordinates with error::{Error, games::Game.
+//! Teaching guide — What it does: Play (SPEC.md M7, M10, M18): pull the save, start the game with the device profile and `run_env`, wait for it to...
+//! How it fits: Called by app/src/main.rs, app/src/screen.rs; coordinates with error, games::Game.
 //! What to read next: crates/core/src/run_env.rs and crates/cli/src/commands.rs.
 //!
 //! Play (SPEC.md M7, M10, M18): pull the save, start the game with the device profile and

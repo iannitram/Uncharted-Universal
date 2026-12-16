@@ -1,5 +1,5 @@
 //! Teaching guide — What it does: uncharted_core: the launcher's engine (docs/code-map.md).
-//! How it fits: Called by the CLI/build entry points or tests; coordinates with mod artwork, mod aspect.
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with mod artwork, mod aspect.
 //! What to read next: crates/core/src/prepare.rs and crates/core/src/launch.rs.
 //!
 //! uncharted_core: the launcher's engine (docs/code-map.md). The Slint app (`app/`, planned)
