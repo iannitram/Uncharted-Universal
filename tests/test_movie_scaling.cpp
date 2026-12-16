@@ -3,17 +3,47 @@
 // How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_movie.h, core/libraries/videodec/video_utils.h.
 // What to read next: docs/code-map.md and build.sh.
 #include "bbport_movie.h"
+#if __has_include(<libavcodec/avcodec.h>) && __has_include(<fmt/ranges.h>)
+#define BB_MOVIE_TEST_HAVE_FFMPEG 1
 #include "core/libraries/videodec/video_utils.h"
 #include "core/libraries/videodec/videodec2_impl.h"
 #include "video_core/texture_cache/tile.h"
+#else
+#define BB_MOVIE_TEST_HAVE_FFMPEG 0
+#include "../bbgpu.h"
+#endif
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <vector>
+
+#if !BB_MOVIE_TEST_HAVE_FFMPEG
+extern "C" BbRenderSize bbgpu_auto_render_size(void) {
+    return {0, 0};
+}
+
+namespace VideoCore {
+constexpr std::tuple<std::uint32_t, std::uint32_t, std::size_t> ImageSizeLinearAligned(
+    std::uint32_t pitch, std::uint32_t height, std::uint32_t bpp, std::uint32_t num_samples) {
+    const auto pitch_align = std::max(8u, 64u / ((bpp + 7) / 8));
+    auto pitch_aligned = (pitch + pitch_align - 1) & ~(pitch_align - 1);
+    const auto height_aligned = height;
+    std::size_t log_sz = static_cast<std::size_t>(pitch_aligned) * height_aligned * num_samples;
+    const auto slice_align = std::max(64u, 256u / ((bpp + 7) / 8));
+    while (log_sz % slice_align) {
+        pitch_aligned += pitch_align;
+        log_sz = static_cast<std::size_t>(pitch_aligned) * height_aligned * num_samples;
+    }
+    return {pitch_aligned, height_aligned, (log_sz * bpp + 7) / 8};
+}
+} // namespace VideoCore
+#endif
 
 namespace {
 
@@ -25,10 +55,15 @@ void SetEnv(const char* key, const char* value) {
 #endif
 }
 
+constexpr std::uint32_t Align16(std::uint32_t v) {
+    return (v + 15) & ~15u;
+}
+
 constexpr std::uint32_t Align64(std::uint32_t v) {
     return (v + 63) & ~63u;
 }
 
+#if BB_MOVIE_TEST_HAVE_FFMPEG
 void TestDecoder1620pNativePath() {
     // Verify CopyNV12Data layout matches Remap native layout.
     AVFrame* src = av_frame_alloc();
@@ -154,6 +189,7 @@ void TestDecoder1620pNativePath() {
     av_frame_free(&yuv);
     avcodec_free_context(&enc);
 }
+#endif
 
 } // namespace
 
@@ -173,7 +209,7 @@ int main() {
     const ResCase cases[] = {
         {1920, 1080}, {2560, 1440}, {2880, 1620}, {3200, 1800}, {3840, 2160},
         {3440, 1440}, {2560, 1600}, {2266, 1488}, {2208, 1840}, {2092, 1080},
-        {1920, 1082},
+        {1920, 1082}, {1840, 1032},
     };
     for (const auto& c : cases) {
         const auto expected_y = std::get<0>(VideoCore::ImageSizeLinearAligned(c.w, c.h, 8, 1));
@@ -191,6 +227,14 @@ int main() {
     assert(BbMovie::ScaledPitch() == 2880);
     assert(BbMovie::ScaledRows() == 1664);
     assert(BbMovie::ScaledChromaPitch() == 1472 * 2);
+
+    // #675: At 1840x1032 (from a 1835x1032 window), macroblock-aligned frame_width is 1840 while
+    // 64-byte-aligned frame_pitch is 1856. FrameCropOffset must crop relative to coded frame_width
+    // (0 right-crop), never frame_pitch (which falsely cropped 16 right-edge pixels).
+    assert(Align16(1840) == 1840 && Align64(1840) == 1856);
+    assert(BbMovie::FrameCropOffset(Align16(1840), 1840) == 0);
+    assert(BbMovie::FrameCropOffset(Align16(1032), 1032) == 8);
+    assert(BbMovie::FrameCropOffset(Align16(1366), 1366) == 10);
 
     // 2. NeedsCpuScale skips CPU scaling when 16:9 movie fills the display canvas natively on GPU,
     // and enables it only for mismatched aspect ratios needing letterbox/pillarbox bars.
@@ -241,8 +285,11 @@ int main() {
     assert(BbMovie::MovieShaderConstant(0x39f0f0f1u, patched));
     assert(std::fabs(patched - 0.5f / (1620.0f * 1088.0f / 1080.0f)) < 1e-8f);
 
+#if BB_MOVIE_TEST_HAVE_FFMPEG
     // 5. End-to-end VdecDecoder + YUV420P->NV12 + CopyNV12Data + Remap at 1620p.
     TestDecoder1620pNativePath();
+#endif
 
+    std::printf("test_movie_scaling: ok\n");
     return 0;
 }
