@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: PS4 virtual memory (roadmap 3.12; replaces `src/runtime_memory.c` on Linux): the direct (physical) pool and its...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with mod abi, mod apple.
+//! What to read next: crates/runtime/src/loader/image.rs and gpu/shim/bbgpu.cpp.
+//!
 //! PS4 virtual memory (roadmap 3.12; replaces `src/runtime_memory.c` on Linux): the direct
 //! (physical) pool and its blocks, flexible memory, reserved ranges, protection changes and
 //! queries, batch maps, and the GPU library's view of the region table.

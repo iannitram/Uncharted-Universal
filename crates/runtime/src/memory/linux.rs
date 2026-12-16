@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The Linux host of [`super`]: one sparse memfd behind the direct pool and the flexible span, and the C symbols...
+//! How it fits: Called by crates/runtime/src/memory.rs, crates/runtime/src/memory/abi.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/loader/image.rs and gpu/shim/bbgpu.cpp.
+//!
 //! The Linux host of [`super`]: one sparse memfd behind the direct pool and the flexible span,
 //! and the C symbols `src/runtime_memory.c` exported (it is no longer built on Linux).
 //!
