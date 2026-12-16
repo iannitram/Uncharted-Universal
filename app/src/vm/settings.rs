@@ -25,14 +25,20 @@ use uncharted_core::profile::{self, DeviceProfile};
 use uncharted_core::run_env;
 use uncharted_core::tune::{self, Bench, Card, Cards, Device, Generation, HardwareReport, Vendor};
 
-/// The render resolutions offered (`RENDER_RESOLUTIONS` of the Python launcher).
-pub const RESOLUTIONS: [&str; 8] = [
+/// The render resolutions offered: automatic window render size (`"auto"`, M21a) plus 16:9,
+/// 16:10, and 21:9 ultrawide presets (`#642`).
+pub const RESOLUTIONS: [&str; 13] = [
+    "auto",
     "1280x720",
     "1600x900",
     "1920x1080",
+    "1920x1200",
+    "2560x1080",
     "2560x1440",
+    "2560x1600",
     "2880x1620",
     "3200x1800",
+    "3440x1440",
     "3840x2160",
     "5120x2160",
 ];
@@ -99,7 +105,11 @@ impl Stored {
     }
 
     fn matches(&self, card: &Card) -> bool {
-        self.with_card(card) == *self
+        let mut expected = self.with_card(card);
+        if self.render_resolution == "auto" && card.render_resolution == "1920x1080" {
+            "auto".clone_into(&mut expected.render_resolution);
+        }
+        expected == *self
     }
 
     fn get(&self, choice: Choice) -> String {
@@ -159,7 +169,11 @@ pub fn run_settings(stored: &Stored, profile: &DeviceProfile) -> run_env::Settin
         &uncharted_core::launch_settings::Display {
             device_profile: stored.device_profile.clone(),
             frame_rate: stored.frame_rate.clone(),
-            render_resolution: stored.render_resolution.clone(),
+            render_resolution: if stored.render_resolution == "auto" {
+                String::new()
+            } else {
+                stored.render_resolution.clone()
+            },
             anti_aliasing: stored.anti_aliasing.clone(),
             upscale_preset: stored.upscale_preset.clone(),
             frame_generation: stored.frame_generation.clone(),
@@ -479,25 +493,46 @@ impl SettingsVm {
                 pairs(
                     RESOLUTIONS
                         .into_iter()
-                        .filter(|r| above_1080p || resolution_height(r) <= 1080)
+                        .filter(|r| above_1080p || resolution_pixels(r) <= 1920 * 1080)
                         .collect(),
-                    |r| r.replace('x', " x "),
+                    resolution_label,
                 )
             }
-            Choice::Upscaler => pairs(
-                rules.offered.iter().copied().filter(allowed).collect(),
-                upscaler_label,
-            ),
+            Choice::Upscaler => {
+                let mut offered: Vec<&str> =
+                    rules.offered.iter().copied().filter(allowed).collect();
+                if self.report.is_none() {
+                    for known in ["fsr4", "fsr411", "xess", "dlss"] {
+                        if self.stored.anti_aliasing == known
+                            && allowed(&known)
+                            && !offered.contains(&known)
+                        {
+                            offered.push(known);
+                        }
+                    }
+                }
+                pairs(offered, upscaler_label)
+            }
             Choice::Quality => pairs(PRESETS.iter().map(|(v, _)| *v).collect(), preset_label),
-            Choice::FrameGeneration => pairs(
-                rules
+            Choice::FrameGeneration => {
+                let mut offered: Vec<&str> = rules
                     .frame_generation
                     .iter()
                     .copied()
                     .filter(allowed)
-                    .collect(),
-                frame_generation_label,
-            ),
+                    .collect();
+                if self.report.is_none() {
+                    for known in ["fsr3", "dlss"] {
+                        if self.stored.frame_generation == known
+                            && allowed(&known)
+                            && !offered.contains(&known)
+                        {
+                            offered.push(known);
+                        }
+                    }
+                }
+                pairs(offered, frame_generation_label)
+            }
             Choice::StereoMode => pairs(
                 STEREO_MODES.iter().map(|(v, _)| *v).collect(),
                 stereo_mode_label,
@@ -540,6 +575,7 @@ impl SettingsVm {
             }
             let fallback = match choice {
                 Choice::FrameRate => profile_rate(profile),
+                Choice::Resolution if value.is_empty() || resolution_pixels(&value) == 0 => "auto",
                 Choice::Resolution => "1920x1080",
                 Choice::Upscaler if value.is_empty() => default_upscaler,
                 Choice::Quality if value.is_empty() => "quality",
@@ -556,18 +592,24 @@ impl SettingsVm {
     }
 
     /// The probe and benchmarks came back: `Ok` with the report and the benchmark results, or
-    /// `Err` with why not.
-    pub fn tuned(&mut self, result: Result<(HardwareReport, Bench), String>) {
+    /// `Err` with why not. Emits [`SettingsCommand::Save`] when `fit` clamped stored settings to
+    /// the newly probed hardware (`#690`).
+    pub fn tuned(&mut self, result: Result<(HardwareReport, Bench), String>) -> SettingsCommand {
         self.tuning = false;
         match result {
             Ok((report, bench)) => {
+                let before = self.stored.clone();
                 self.status = format!("Tuned for {}.", report.name);
                 self.report = Some(report);
                 self.bench = bench;
                 self.fit();
+                if self.stored != before {
+                    return SettingsCommand::Save(self.stored.clone());
+                }
             }
             Err(err) => self.status = format!("Could not tune this device: {err}"),
         }
+        SettingsCommand::None
     }
 
     #[cfg(test)]
@@ -828,12 +870,23 @@ impl SettingsVm {
     }
 }
 
-/// The height of a "WxH" resolution; 0 when it is not one.
-fn resolution_height(resolution: &str) -> u32 {
-    resolution
-        .split_once('x')
-        .and_then(|(_, h)| h.parse().ok())
-        .unwrap_or(0)
+fn resolution_label(resolution: &str) -> String {
+    if resolution == "auto" {
+        "Auto".into()
+    } else {
+        resolution.replace('x', " x ")
+    }
+}
+
+/// The pixel count of a `"WxH"` resolution; `0` for `"auto"` or non-`"WxH"` values.
+fn resolution_pixels(resolution: &str) -> u64 {
+    let Some((w, h)) = resolution.split_once('x') else {
+        return 0;
+    };
+    let (Ok(w), Ok(h)) = (w.parse::<u64>(), h.parse::<u64>()) else {
+        return 0;
+    };
+    w.saturating_mul(h)
 }
 
 /// Everything the window draws on the Settings page.
