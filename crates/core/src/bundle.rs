@@ -181,7 +181,7 @@ pub fn from_text(text: &str) -> Result<Bundle> {
         let kind = match kind {
             "install" => Kind::Install,
             "shader" => Kind::ShaderTranslation,
-            _ => return Err(bad_line(number, line));
+            _ => return Err(bad_line(number, line)),
         };
         let size = size.parse::<u64>().map_err(|_| bad_line(number, line))?;
         if !is_sha256_hex(sha256) {
