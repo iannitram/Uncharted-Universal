@@ -1031,6 +1031,7 @@ pub(crate) mod link_modules {
             code: (1u8..=16).collect(),
             memsz: 0x800,
             flags: 5,
+            init: Some(0),
             ids: vec![
                 (DT_SCE_EXPORT_LIB, 0, 1, "libSceFios2"),
                 (DT_SCE_MODULE_INFO, 0, 1, "libSceFios2"),

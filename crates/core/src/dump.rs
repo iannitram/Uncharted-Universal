@@ -9,7 +9,7 @@
 
 use crate::error::{Error, Result};
 use crate::games::Game;
-use crate::sfo::{self, APP_VER, TITLE_ID};
+use crate::sfo::{self, TITLE_ID};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -94,7 +94,7 @@ pub fn check(folder: &Path) -> Result<DumpReport> {
             "param.sfo has an unrecognized CUSA title ID.".into(),
         ));
     }
-    let app_ver = sfo::text(&values, APP_VER).map(str::to_owned);
+    let app_ver = sfo::app_version(&values).map(str::to_owned);
 
     let mut problems = Vec::new();
     let mut games = Vec::new();
@@ -129,15 +129,21 @@ pub fn check(folder: &Path) -> Result<DumpReport> {
         });
     }
     if let Some(ver) = app_ver.as_deref() {
-        if ver == "01.02" || ver == "1.02" {
-            problems.push("This dump is version 1.02; the port expects version 1.00 and does not support the merged update.".into());
-        } else if ver != "01.00" && ver != "1.00" {
-            problems.push(format!(
-                "This dump is version {ver}; the port expects version 1.00."
-            ));
+        if !Game::ALL
+            .into_iter()
+            .any(|game| crate::games::check_revision(game, ver).is_ok())
+        {
+            if ver == "01.02" || ver == "1.02" {
+                problems.push("This dump is version 1.02; the port expects version 01.00 and does not support the merged update.".into());
+            } else {
+                let expected = crate::games::supported(Game::U1).join(", ");
+                problems.push(format!(
+                    "This dump is version {ver}; the port expects version {expected}."
+                ));
+            }
         }
     } else {
-        problems.push("param.sfo is missing APP_VER.".into());
+        problems.push("param.sfo is missing APP_VER and VERSION.".into());
     }
     for name in ["sce_sys", "u1data", "u2data", "u3data"] {
         if !folder.join(name).is_dir() {
@@ -368,5 +374,44 @@ mod tests {
                 "param.sfo has an unrecognized CUSA title ID.".into()
             ))
         );
+    }
+
+    #[test]
+    fn revision_check_matches_prepare_gate_and_version_fallback() {
+        let short_ver = good("short-ver", "1.00");
+        assert!(
+            !check(&short_ver.0).unwrap().problems.is_empty(),
+            "1.00 must record a revision problem"
+        );
+
+        let ver_only = good("ver-only", "01.00");
+        let pairs = [("TITLE_ID", "CUSA02320"), ("VERSION", "01.00")];
+        let (mut keys, mut vals, mut entries) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, v) in pairs {
+            let (ko, vo) = (keys.len() as u16, vals.len() as u32);
+            keys.extend_from_slice(k.as_bytes());
+            keys.push(0);
+            vals.extend_from_slice(v.as_bytes());
+            vals.push(0);
+            let len = (v.len() + 1) as u32;
+            entries.extend_from_slice(&ko.to_le_bytes());
+            entries.extend_from_slice(&0x0204u16.to_le_bytes());
+            entries.extend_from_slice(&len.to_le_bytes());
+            entries.extend_from_slice(&len.to_le_bytes());
+            entries.extend_from_slice(&vo.to_le_bytes());
+        }
+        let kb = (20 + entries.len()) as u32;
+        let vb = kb + keys.len() as u32;
+        let mut sfo_bytes = b"\0PSF\x01\x01\0\0".to_vec();
+        for n in [kb, vb, pairs.len() as u32] {
+            sfo_bytes.extend_from_slice(&n.to_le_bytes());
+        }
+        sfo_bytes.extend(entries);
+        sfo_bytes.extend(keys);
+        sfo_bytes.extend(vals);
+        fs::write(ver_only.0.join("sce_sys/param.sfo"), sfo_bytes).unwrap();
+        let report = check(&ver_only.0).unwrap();
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        assert_eq!(report.games[0].app_ver.as_deref(), Some("01.00"));
     }
 }

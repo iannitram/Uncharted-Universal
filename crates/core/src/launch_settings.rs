@@ -50,6 +50,7 @@ impl Display {
         ]
         .iter()
         .any(|s| !s.is_empty())
+            || (!self.stereo_mode.is_empty() && self.stereo_mode != "off")
     }
 }
 
@@ -244,5 +245,22 @@ mod tests {
         assert_eq!(got.settings.extra["BB_UPSCALER"], "off");
         assert_eq!(got.settings.extra["BB_FRAME_GEN"], "off");
         assert_eq!(got.settings.upscale_quality.as_deref(), Some("off"));
+    }
+
+    #[test]
+    fn partial_settings_with_only_stereo_mode_apply_bb_stereo_mode() {
+        let detected = profile::by_id("amd-handheld").unwrap();
+        let file = File::new();
+        file.write(r#"{"device_profile":"desktop","stereo_mode":"side-by-side"}"#);
+        let got = load_for_launch(&file.0, detected);
+        assert_eq!(got.profile.id, "desktop");
+        assert_eq!(
+            got.settings.extra.get("BB_STEREO_MODE").map(String::as_str),
+            Some("side-by-side")
+        );
+
+        file.write(r#"{"device_profile":"desktop","stereo_mode":"off"}"#);
+        let off = load_for_launch(&file.0, detected);
+        assert_eq!(off.settings, run_env::Settings::default());
     }
 }
