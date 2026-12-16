@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: libSceNpTrophy on the game's own trophy pack (roadmap 3.05, ADR 0002).
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! libSceNpTrophy on the game's own trophy pack (roadmap 3.05, ADR 0002). Replaces
 //! `src/runtime_trophy.c` and exports its two C symbols, [`runtime_trophy_configure`] and
 //! [`runtime_trophy_resolve`]; the nine `sceNpTrophy*` guest entries resolve through the NIDs in
@@ -795,7 +799,8 @@ static STATE: Mutex<Global> = Mutex::new(Global {
     },
 });
 
-/// The library's one lock, held for every call (and while the notice is shown, as in C).
+/// The library's one lock, held for ever
+y call (and while the notice is shown, as in C).
 fn state() -> MutexGuard<'static, Global> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
 }

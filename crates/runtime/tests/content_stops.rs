@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The content module through its C symbols and the guest functions they hand out (`tests/test_content.c`'s `--missing`)...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with runtime::content::ffi.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 //! The content module through its C symbols and the guest functions they hand out
 //! (`tests/test_content.c`'s `--missing` case and its lifecycle): the cases that end the process
 //! run in a child copy of this test binary, which must exit with the loader's code and its

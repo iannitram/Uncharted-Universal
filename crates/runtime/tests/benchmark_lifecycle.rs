@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: End-to-end integration tests for `BB_BENCHMARK` lifecycle, pad wiring, and `benchmark.json`.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with core::tune, runtime::benchmark_run.
+//! What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt.
+//!
 //! End-to-end integration tests for `BB_BENCHMARK` lifecycle, pad wiring, and `benchmark.json`.
 
 use std::ffi::CString;
