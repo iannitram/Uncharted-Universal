@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Guest synchronization (piece 3.03; order 3 in docs/code-map.md): the PS4's mutexes and condition variables...
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/abi/libc.rs; coordinates with mod mutex, mod rwlock.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! Guest synchronization (piece 3.03; order 3 in docs/code-map.md): the PS4's mutexes and
 //! condition variables ([`mutex`], the deleted `src/runtime_mutex.c`), kernel semaphores
 //! ([`sema`], `src/runtime_sema.c`) and rwlocks ([`rwlock`], `src/runtime_rwlock.c`). Their C

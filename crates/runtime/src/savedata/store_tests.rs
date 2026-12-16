@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The behaviour of `src/runtime_savedata.c`, case by case: names, mounts and their errors, parameters, the...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with super::store.
+//! What to read next: crates/core/src/saves.rs and crates/core/src/logs.rs.
+//!
 //! The behaviour of `src/runtime_savedata.c`, case by case: names, mounts and their errors,
 //! parameters, the `BB_SAVEDATA_DIRS` mapping, searches, picks, SaveDataMemory and the
 //! `where.json` commit on close.

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The save store behind the guest's libSceSaveData calls (the logic of the deleted `src/runtime_savedata.c`), on host...
+//! How it fits: Called by crates/runtime/src/savedata.rs, crates/runtime/src/savedata/guest.rs; coordinates with super::SaveParam.
+//! What to read next: crates/core/src/saves.rs and crates/core/src/logs.rs.
+//!
 //! The save store behind the guest's libSceSaveData calls (the logic of the deleted
 //! `src/runtime_savedata.c`), on host directories:
 //!
