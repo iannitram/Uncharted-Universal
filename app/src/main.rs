@@ -3196,4 +3196,33 @@ mod tests {
         assert_eq!(window.get_fr_field_text(), "");
         assert!(!window.get_fr_field_secret());
     }
+
+    #[test]
+    fn lang_loads_prepared_game_patches_for_about_screen() {
+        let dir = std::env::temp_dir().join(format!("uu-about-patches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let install = dir.join("installs").join("u1");
+        let patches_dir = dir.join("patches");
+        std::fs::create_dir_all(&install).unwrap();
+        std::fs::create_dir_all(&patches_dir).unwrap();
+        std::fs::write(
+            install.join("install.json"),
+            r#"{"title_id":"CUSA02320","executable":"eboot.bin","app_ver":"01.00"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            patches_dir.join("test.xml"),
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+             <Patch><Metadata Title=\"Uncharted\" Name=\"Skip Intro\" Author=\"Tester\" AppVer=\"01.00\" AppElf=\"eboot.bin\">\
+             <PatchList><Line Type=\"bytes\" Address=\"0x00400100\" Value=\"90\"/></PatchList>\
+             </Metadata></Patch>",
+        )
+        .unwrap();
+        let mut lang = Lang::new(String::new(), None, Some("en".into()));
+        lang.load_prepared_patches(&dir.join("installs"), &patches_dir);
+        let rows = lang.about_patches();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Skip Intro");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
