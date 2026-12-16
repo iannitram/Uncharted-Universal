@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Device profiles (SPEC.md M5, M13): the settings a device starts the game with (resolution, frame cap, power advice).
+//! How it fits: Called by app/src/main.rs, app/src/pages_io.rs; coordinates with platform::Os.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! Device profiles (SPEC.md M5, M13): the settings a device starts the game with (resolution,
 //! frame cap, power advice). Values are starting points, replaced by measured ones in the device
 //! runs (stage 5). Power is advice shown on the Settings page; setting a power limit is the

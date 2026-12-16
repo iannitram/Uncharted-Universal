@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Preparing a game folder into an install: the boot image, linked modules, the content profile, patches and the render...
+//! How it fits: Called by app/src/firstrun/tests.rs, app/src/main.rs; coordinates with crate, content_profile.
+//! What to read next: crates/core/src/link.rs and crates/core/src/dump.rs.
+//!
 //! Preparing a game folder into an install: the boot image, linked modules, the content
 //! profile, patches and the render size. Replaces `scripts/prepare.py` (SELF/ELF parsing, the
 //! memory image, import tables) and the orchestration in `run.py` (`prepare`, `locate`,
@@ -78,6 +82,9 @@ pub struct ProgramHeader {
 /// Read an executable (SELF or plain ELF) into its memory image. A missing required segment is
 /// `Error::Prepare("required segment <n> is unavailable")`; an oversize or unmapped entry is
 /// `Error::Prepare("invalid memory image")`.
+// Why: Extracted PS4 dumps retain the unencrypted SELF wrapper (magic 0x1D3D154F) around ELF
+// segments; parsing SELF headers directly lets preparation map decrypted segments without
+// requiring external decryption tools while failing closed if encrypted/compressed flags are set.
 pub fn load_image(executable: &[u8]) -> Result<Image> {
     const ELF_HEADER_SIZE: usize = 64;
     const PROGRAM_HEADER_SIZE: usize = 56;
@@ -459,6 +466,9 @@ pub const PATCHES_FILE: &str = "patches.bin";
 /// name is checked against `bundle::is_forbidden` before the manifest is. `install.json` is
 /// written last, so an install without it is unfinished. Device-owned folders
 /// (`bundle::DEVICE_OWNED`) are left alone.
+// Why: Every validation gate (param.sfo identity, 01.00 revision check, _init_env RET proof,
+// and patch compilation) runs before the first file write so a refused dump leaves the target
+// install folder untouched and never copies raw dump executables into prepared output (M9).
 pub fn prepare(
     dump_dir: &Path,
     install_dir: &Path,

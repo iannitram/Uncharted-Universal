@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: What each target needs and which build hub prepares it (ADR 0004): `Target` (linux, windows, mac, ios, android; the)...
+//! How it fits: Called by app/src/work.rs, crates/cli/src/commands/hub.rs; coordinates with error, games::Game.
+//! What to read next: crates/core/src/lib.rs and docs/code-map.md.
+//!
 //! What each target needs and which build hub prepares it (ADR 0004): `Target` (linux, windows,
 //! mac, ios, android; the same enum as `platform::Os`), `Hub` (strix-halo, desktop, mac), the
 //! hub that serves each target, and `recipe_for`: the prepare steps for a target, in order, and
