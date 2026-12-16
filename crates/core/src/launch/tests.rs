@@ -912,3 +912,215 @@ fn session_env_forwards_and_validates_bb_benchmark() {
     fx.player.insert("BB_BENCHMARK".into(), "0".into());
     assert!(fx.session(Os::Linux).env(Game::U2).is_err());
 }
+
+#[test]
+fn child_runner_passes_patches_cheats_and_mod_overlay_when_present() {
+    let fx = Fixture::new(&[]);
+    let dump = fx._temp.0.join("dump-u1");
+    let install = fx._temp.0.join("install-u1");
+    fs::create_dir_all(dump.join("dvdroot_ps4/u1data")).unwrap();
+    fs::write(dump.join("dvdroot_ps4/u1data/base.txt"), b"base").unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"boot").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+    fs::write(
+        install.join("patches.bin"),
+        b"BBPATCH2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+    )
+    .unwrap();
+    fs::write(
+        install.join("cheats.bin"),
+        b"BBPATCH2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+    )
+    .unwrap();
+
+    // Active mod under `<install>/mods/pack-a/u1data/custom.txt`.
+    let mod_dir = install.join("mods/pack-a/u1data");
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(mod_dir.join("custom.txt"), b"modded").unwrap();
+
+    let runner = ChildRunner {
+        program: PathBuf::from("uncharted-run"),
+        game_dirs: BTreeMap::from([(Game::U1, dump)]),
+        prepared_dirs: BTreeMap::from([(Game::U1, install.clone())]),
+        paths: fx.paths.clone(),
+        timeout: "0".into(),
+        extra_args: Vec::new(),
+    };
+    let args = runner.args(Game::U1, None).unwrap();
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--patches" && w[1] == install.join("patches.bin").as_os_str()),
+        "expected --patches <install>/patches.bin in {args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--patches" && w[1] == install.join("cheats.bin").as_os_str()),
+        "expected --patches <install>/cheats.bin in {args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--mods" && w[1] == install.join("overlay.json").as_os_str()),
+        "expected --mods <install>/overlay.json in {args:?}"
+    );
+    assert!(install.join("overlay.json").is_file());
+}
+
+#[test]
+fn child_runner_selects_prebaked_boot_res_image_when_present() {
+    let mut fx = Fixture::new(&[("BB_GAME_RES", "2560x1440")]);
+    let dump = fx._temp.0.join("dump-u2");
+    let install = fx._temp.0.join("install-u2");
+    fs::create_dir_all(&dump).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"linked").unwrap();
+    fs::write(install.join("boot-res-2560x1440.bin"), b"res-patched").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+
+    let runner = ChildRunner {
+        program: PathBuf::from("uncharted-run"),
+        game_dirs: BTreeMap::from([(Game::U2, dump)]),
+        prepared_dirs: BTreeMap::from([(Game::U2, install.clone())]),
+        paths: fx.paths.clone(),
+        timeout: "0".into(),
+        extra_args: Vec::new(),
+    };
+    let env = fx.session(Os::Linux).env(Game::U2).unwrap();
+    let probe_out = fx._temp.0.join("seen-arg0.txt");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = fx._temp.0.join("fake-uncharted-run.sh");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n",
+                probe_out.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut live = runner.clone();
+        live.program = script;
+        assert_eq!(live.run(Game::U2, &env, None).unwrap(), 0);
+        assert_eq!(
+            fs::read_to_string(&probe_out).unwrap(),
+            install.join("boot-res-2560x1440.bin").to_string_lossy()
+        );
+    }
+    let _ = &mut fx;
+}
+
+#[cfg(unix)]
+#[test]
+fn child_runner_populates_bb_restart_command_in_child_environment() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = Fixture::new(&[]);
+    let dump = fx._temp.0.join("dump-u1");
+    let install = fx._temp.0.join("install-u1");
+    fs::create_dir_all(&dump).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"linked").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+
+    let seen = fx._temp.0.join("restart-cmd.txt");
+    let script = fx._temp.0.join("record-restart.sh");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n%s' \"$BB_RESTART_COMMAND\" \"$BB_RESTART_EXIT\" > '{}'\n",
+            seen.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let runner = ChildRunner {
+        program: script.clone(),
+        game_dirs: BTreeMap::from([(Game::U1, dump)]),
+        prepared_dirs: BTreeMap::from([(Game::U1, install)]),
+        paths: fx.paths.clone(),
+        timeout: "0".into(),
+        extra_args: Vec::new(),
+    };
+    let env = fx.session(Os::Linux).env(Game::U1).unwrap();
+    assert_eq!(runner.run(Game::U1, &env, None).unwrap(), 0);
+    let recorded = fs::read_to_string(&seen).unwrap();
+    let mut lines = recorded.lines();
+    let restart_cmd = lines.next().unwrap_or("");
+    let restart_exit = lines.next().unwrap_or("");
+    assert!(
+        restart_cmd.contains("record-restart.sh") && restart_cmd.contains("boot-linked.bin"),
+        "ChildRunner::run should populate BB_RESTART_COMMAND, got: {restart_cmd:?}"
+    );
+    assert_eq!(restart_exit, "102");
+}
+
+#[test]
+fn play_loops_on_restart_exit_102_recomputing_env_before_single_save_relay_push() {
+    struct RestartRunner {
+        runs: RefCell<usize>,
+        seen_envs: RefCell<Vec<BTreeMap<String, String>>>,
+        save_dir: PathBuf,
+    }
+
+    impl Runner for RestartRunner {
+        fn run(
+            &self,
+            _game: Game,
+            env: &[(String, String)],
+            _guest_argv: Option<&Path>,
+        ) -> Result<i32> {
+            let map: BTreeMap<String, String> = env.iter().cloned().collect();
+            self.seen_envs.borrow_mut().push(map);
+            let mut n = self.runs.borrow_mut();
+            *n += 1;
+            if *n == 1 {
+                // During the first run, the game saves Chapter 3 ("An Unexpected Find") and triggers M21e restart (102).
+                fs::create_dir_all(&self.save_dir).unwrap();
+                fs::write(
+                    self.save_dir.join(crate::logs::WHERE_FILE),
+                    r#"{"title":"Chapter 3","subtitle":"An Unexpected Find"}"#,
+                )
+                .unwrap();
+                Ok(102)
+            } else {
+                Ok(0)
+            }
+        }
+    }
+
+    let fx = Fixture::new(&[]);
+    let session = fx.session(Os::Windows);
+    let initial_env = session.env(Game::U1).unwrap();
+    let save_dir = saves::mapped_save_dir(Game::U1, &initial_env).unwrap();
+
+    let relay = FakeRelay::new(vec![done("pulled")], vec![done("pushed")]);
+    let runner = RestartRunner {
+        runs: RefCell::new(0),
+        seen_envs: RefCell::new(Vec::new()),
+        save_dir,
+    };
+    let played = play(&relay, &runner, Game::U1, &session, &never_asked).unwrap();
+    assert_eq!(
+        played.exit_code, 0,
+        "play should loop on RESTART_EXIT=102 until final exit 0"
+    );
+    assert_eq!(*runner.runs.borrow(), 2);
+    assert_eq!(
+        relay.calls(),
+        vec![("pull", None), ("push", None)],
+        "Save Relay must pull once before run 1 and push once after final exit"
+    );
+    let envs = runner.seen_envs.borrow();
+    assert_eq!(
+        envs[0].get("BB_RESTART_EXIT").map(String::as_str),
+        Some("102")
+    );
+    assert_eq!(
+        envs[1].get("BB_COPY64_EOP_READBACK").map(String::as_str),
+        Some("1"),
+        "restarted run must recompute Session::env (picking up newly written where.json)"
+    );
+}

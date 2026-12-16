@@ -1514,4 +1514,69 @@ mod tests {
         let deck_off = |name: &str| (name == "BB_RENDER_720P").then(|| "0".to_owned());
         assert!(should_auto_render_size(false, &deck_off));
     }
+
+    #[test]
+    fn restart_plan_without_env_never_falls_back_to_deleted_run_sh() {
+        let unix_plan = restart_plan(None, false);
+        assert_ne!(
+            format!("{unix_plan:?}"),
+            "RunSh",
+            "Unix restart_plan must not fall back to deleted run.sh"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn runtime_restart_executes_bb_restart_command_cleanly() {
+        let marker = std::env::temp_dir().join(format!("uu-restart-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0);
+        if pid == 0 {
+            std::env::remove_var("BB_RESTART_EXIT");
+            std::env::set_var(
+                "BB_RESTART_COMMAND",
+                format!("printf 'restarted' > '{}' && exit 7", marker.display()),
+            );
+            runtime_restart();
+        }
+        let mut status: libc::c_int = 0;
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        assert!(libc::WIFEXITED(status));
+        assert_eq!(libc::WEXITSTATUS(status), 7);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "restarted");
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn runtime_restart_exits_with_bb_restart_exit_102_without_benchmark_crash() {
+        let bench_dir =
+            std::env::temp_dir().join(format!("uu-restart-exit102-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&bench_dir);
+        std::fs::create_dir_all(&bench_dir).unwrap();
+        let user_c = CString::new(bench_dir.to_str().unwrap()).unwrap();
+
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0);
+        if pid == 0 {
+            std::env::set_var("BB_BENCHMARK", "15");
+            std::env::set_var("BB_EXE", "eboot.bin");
+            unsafe {
+                let _ = crate::benchmark_run::uncharted_benchmark_start(user_c.as_ptr());
+            }
+            std::env::set_var("BB_RESTART_EXIT", "102");
+            std::env::set_var("BB_RESTART_COMMAND", "exit 7");
+            runtime_restart();
+        }
+        let mut status: libc::c_int = 0;
+        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
+        assert!(libc::WIFEXITED(status));
+        assert_eq!(libc::WEXITSTATUS(status), 102);
+        assert!(
+            !bench_dir.join("benchmark.json").exists(),
+            "clean supervisor restart (102) must not flush a bogus crash benchmark.json"
+        );
+        let _ = std::fs::remove_dir_all(&bench_dir);
+    }
 }

@@ -577,4 +577,42 @@ mod tests {
         assert!(!out.stdout.contains("secret-pw"));
         assert!(!out.stderr.contains("secret-pw"));
     }
+
+    #[test]
+    fn hub_compiles_patches_and_prepares_trophy_cache_in_saved_language() {
+        let temp = Temp::new();
+        let dump = crate::fixtures::preparable_dump("hub-patches-trophies", "01.00");
+        crate::fixtures::write_synthetic_trp(dump.path(), "trophy01.trp", "NPWR09798_00");
+
+        let env_fn = |name: &str| -> Option<String> {
+            (name == "BB_TROPHY_KEY").then(|| crate::fixtures::TEST_TROPHY_KEY_HEX.to_owned())
+        };
+        let mut c = cx(&temp.0, &|| false);
+        c.env = &env_fn;
+
+        let patches_dir = c.dirs.data.join("patches");
+        std::fs::create_dir_all(&patches_dir).unwrap();
+        std::fs::write(patches_dir.join("u1.xml"), crate::fixtures::PATCH_XML_U1).unwrap();
+        uncharted_core::language::write_setting(&c.dirs.settings(), "es").unwrap();
+
+        let out = run_quiet(&["hub", dump.path().to_str().unwrap(), "u1"], &c);
+        assert_eq!(
+            out.code, 0,
+            "stdout: {}\nstderr: {}",
+            out.stdout, out.stderr
+        );
+
+        let install = c.dirs.install("u1");
+        assert!(
+            install.join("patches.bin").is_file(),
+            "setup hub should compile patches.bin when <data>/patches holds patch XMLs"
+        );
+        let cached = uncharted_core::trophies::read_cache(&install.join("trophy")).expect(
+            "setup hub should prepare <install>/trophy/trophies.txt when BB_TROPHY_KEY is set",
+        );
+        assert!(
+            cached.trophies.iter().any(|t| t.name == "Primer Paso"),
+            "setup hub should prepare trophies in saved Spanish ui_language"
+        );
+    }
 }
