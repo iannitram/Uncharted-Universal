@@ -1006,4 +1006,20 @@ mod tests {
         );
         assert!(uncharted_core::logs::crash_line(&stderr).is_some());
     }
+
+    #[test]
+    fn dirent64_tids_reads_names_at_kernel_offset_19() {
+        let mut buf = Vec::new();
+        for name in [&b".\0"[..], &b"..\0"[..], &b"12345\0"[..], &b"678901\0"[..]] {
+            let raw_len = 19 + name.len();
+            let reclen = (raw_len + 7) & !7;
+            buf.extend_from_slice(&1u64.to_ne_bytes()); // d_ino
+            buf.extend_from_slice(&0i64.to_ne_bytes()); // d_off
+            buf.extend_from_slice(&(reclen as u16).to_ne_bytes()); // d_reclen
+            buf.push(4u8); // DT_DIR
+            buf.extend_from_slice(name);
+            buf.resize(buf.len() + (reclen - raw_len), 0);
+        }
+        assert_eq!(super::dirent64_tids(&buf), vec![12345, 678901]);
+    }
 }
