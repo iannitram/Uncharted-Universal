@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Android APK + prepared-data manifest descriptor and SHA-256 verification helper for Stage 7.04 (ADR 0004, ADR 0005).
+//! How it fits: Called by crates/core/src/lib.rs; coordinates with bundle, error.
+//! What to read next: crates/core/src/bundle.rs and crates/cli/src/commands/hub.rs.
+//!
 //! Android APK + prepared-data manifest descriptor and SHA-256 verification helper for Stage
 //! 7.04 (ADR 0004, ADR 0005).
 //!

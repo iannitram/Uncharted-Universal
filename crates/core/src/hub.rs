@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The build hub on the home network (SPEC.md M11, M12; ADR 0004): find a hub, pair with it once, serve and pull bundles.
+//! How it fits: Called by app/src/work.rs, crates/cli/src/commands/hub.rs; coordinates with bundle, error.
+//! What to read next: crates/core/src/bundle.rs and crates/cli/src/commands/hub.rs.
+//!
 //! The build hub on the home network (SPEC.md M11, M12; ADR 0004): find a hub, pair with it once,
 //! serve and pull bundles. Behind the feature `hub`, so the core builds and tests with no network.
 //! Nothing here reads the dump, keys or a save; it moves only what `bundle` lists. Home network
@@ -519,6 +523,9 @@ fn canonical_ip(addr: IpAddr) -> IpAddr {
 /// The client's side of pairing: connects to the hub at `hub` (home network only), pairs with the
 /// code the player typed (spaces and dashes allowed), and stores the hub in the paired-device file
 /// `peers`, normally `<AppDirs.config>/peers.json`. Returns the hub under the name it sent.
+// Why: Home-network hubs never trust unauthenticated LAN peers with prepared game files; SPAKE2
+// turns a short 6-digit screen code into a mutually confirmed XChaCha20-Poly1305 session key so
+// passive LAN listeners or wrong-code guesses (capped at 3 attempts) learn nothing.
 pub fn pair_with_hub(hub: SocketAddr, code: &str, own_name: &str, peers: &Path) -> Result<Peer> {
     let mut transport = TcpTransport::connect(hub, PAIRING_IO_TIMEOUT)?;
     transport.set_timeout(PAIRING_IO_TIMEOUT)?;

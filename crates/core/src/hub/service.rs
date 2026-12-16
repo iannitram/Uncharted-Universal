@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The hub service (roadmap 4.05): one TCP listener that takes both pairing and bundle pulls, so a hub needs one port...
+//! How it fits: Called by crates/core/src/hub.rs; coordinates with bundle::Bundle, error.
+//! What to read next: crates/core/src/bundle.rs and crates/cli/src/commands/hub.rs.
+//!
 //! The hub service (roadmap 4.05): one TCP listener that takes both pairing and bundle pulls, so
 //! a hub needs one port and one mDNS record. `uncharted-universal hub serve` runs it;
 //! `hub pair` and `hub pull` are its clients (`pair_with_service`, `pull_from_service`).
