@@ -126,8 +126,22 @@ pub trait Host: Send {
 
 /// The GPU library's camera yaw (debug output only); no GPU library, no yaw.
 pub mod gpu {
+    #[cfg(test)]
+    pub(crate) static SAMPLE_HOOK: std::sync::Mutex<Option<Box<dyn FnMut() + Send>>> =
+        std::sync::Mutex::new(None);
+
     /// Low latency mode: a new frame starts here and may wait, so outside the pad lock.
     pub fn input_sample() {
+        #[cfg(test)]
+        {
+            let hook = SAMPLE_HOOK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(mut f) = hook {
+                f();
+            }
+        }
         #[cfg(uncharted_loader)]
         // SAFETY: the GPU library's own call.
         unsafe {

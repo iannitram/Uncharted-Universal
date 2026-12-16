@@ -339,10 +339,11 @@ impl Input {
             input.camera.mouse_aim_sensitivity = atof(aim) as f32;
         }
         let camera = &mut input.camera;
-        if camera.mouse_sensitivity <= 0.0 {
+        if !camera.mouse_sensitivity.is_finite() || camera.mouse_sensitivity <= 0.0 {
             camera.mouse_sensitivity = 1.0;
         }
-        if camera.mouse_aim_sensitivity <= 0.0 {
+        camera.mouse_sensitivity = camera.mouse_sensitivity.min(20.0);
+        if !camera.mouse_aim_sensitivity.is_finite() || camera.mouse_aim_sensitivity <= 0.0 {
             camera.mouse_aim_sensitivity = 1.0;
         }
         camera.mouse_aim_sensitivity = camera.mouse_aim_sensitivity.min(3.0);

@@ -81,10 +81,13 @@ pub fn mouse_axis(rate: f32) -> u8 {
 }
 
 pub fn wrap_degrees(mut a: f32) -> f32 {
-    while a > 180.0 {
-        a -= 360.0;
+    if !a.is_finite() {
+        return 0.0;
     }
-    while a < -180.0 {
+    a %= 360.0;
+    if a > 180.0 {
+        a -= 360.0;
+    } else if a < -180.0 {
         a += 360.0;
     }
     a
@@ -584,14 +587,17 @@ impl Camera {
         }
         if self.follow_states[slot].pending {
             let st = self.follow_states[slot];
-            let kept = (wrap_degrees(heading - st.before) / wrap_degrees(st.after - st.before))
-                .clamp(0.0, 1.0);
-            // A NaN (no turn at all) stays NaN through `clamp`, as `kept<0 ? 0 : kept>1 ? 1 : kept` did.
-            self.follow_kept += 0.2 * (kept - self.follow_kept);
-            if self.follow_kept < 0.12 {
-                self.follow_direct = false;
-            } else if self.follow_kept > 0.3 {
-                self.follow_direct = true;
+            let denom = wrap_degrees(st.after - st.before);
+            if denom.abs() >= 1e-4 {
+                let kept = (wrap_degrees(heading - st.before) / denom).clamp(0.0, 1.0);
+                if kept.is_finite() {
+                    self.follow_kept += 0.2 * (kept - self.follow_kept);
+                    if self.follow_kept < 0.12 {
+                        self.follow_direct = false;
+                    } else if self.follow_kept > 0.3 {
+                        self.follow_direct = true;
+                    }
+                }
             }
             self.follow_states[slot].pending = false;
         }
