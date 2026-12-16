@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: C++ wrapper bridging `iannitram/save-relay` C FFI, slot manifest rewriting, and resumable game-file downloads.
+// How it fits: Called by CLI/launcher/build entry points; coordinates with save_relay_bridge.h, cctype.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 #include "save_relay_bridge.h"
 
 #include <cctype>

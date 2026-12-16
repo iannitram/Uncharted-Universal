@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Android KeyEvent / MotionEvent gamepad adapter for the Slint launcher (Stage 7.03).
+//! How it fits: Called by android/apk/src/entry.rs, android/apk/src/game.rs; coordinates with standard library / OS primitives.
+//! What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
+//!
 //! Android KeyEvent / MotionEvent gamepad adapter for the Slint launcher (Stage 7.03).
 //!
 //! Translates Android NDK keycodes (`AKEYCODE_*`) and analog/hat axes (`AMOTION_EVENT_AXIS_*`)

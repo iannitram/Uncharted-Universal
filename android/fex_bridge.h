@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Teaching guide — What it does: Selected-subset interface adaptation for Android FEXCore guest calls...
+// Teaching guide — What it does: Selected-subset interface adaptation for Android FEXCore guest calls (#209).
 // How it fits: Called by android/apk/native/android_bridge.cpp, android/fex_bridge.cpp; coordinates with stdbool.h, stddef.h.
 // What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 // Selected-subset interface adaptation for Android FEXCore guest calls (#209).

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Android Save Relay C-ABI/JNI integration, slot-aware manifest & save-dir paths, setup/OAuth browser sign-in flow...
+//! How it fits: Called by android/apk/src/entry.rs, android/apk/src/game.rs; coordinates with game::AndroidGame, gamepad.
+//! What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
+//!
 //! Android Save Relay C-ABI/JNI integration, slot-aware manifest & save-dir paths,
 //! setup/OAuth browser sign-in flow, and side-by-side conflict UI state machine (`#250`).
 //!

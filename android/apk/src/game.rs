@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Per-game thin APK identity, M9 no-bundled-assets guard, and Stage 7.04 first-boot download prompt hook for Stage...
+//! How it fits: Called by android/apk/src/entry.rs, android/apk/src/lib.rs; coordinates with gamepad, save_relay.
+//! What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
+//!
 //! Per-game thin APK identity, M9 no-bundled-assets guard, and Stage 7.04 first-boot
 //! download prompt hook for Stage 7.03 (`#524`).
 

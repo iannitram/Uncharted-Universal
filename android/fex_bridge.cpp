@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: C++ ABI size/layout verifier and wrapper around `crates/runtime/src/android_fex.rs` (`runtime_fex_*`).
+// How it fits: Called by android/scripts/build_apks.sh; coordinates with android/fex_bridge.h.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 #include "android/fex_bridge.h"
 
 namespace bb::android {

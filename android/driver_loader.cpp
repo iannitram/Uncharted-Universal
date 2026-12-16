@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Teaching guide — What it does: Strict Android Vulkan driver loader (Turnip / system Mali) with fail-closed identity & cap validation (#210, #536).
-// How it fits: Called by android/apk/native/android_bridge.cpp and host C++ tests; coordinates with driver_loader.h, libadrenotools, and dlopen.
-// What to read next: android/driver_loader.h, android/apk/src/driver.rs, and crates/runtime/src/android_fex.rs.
+// Teaching guide — What it does: Adapted from bylaws/libadrenotools (commit 8fae8ce254dfc1344527e05301e43f37dea2df80).
+// How it fits: Called by android/scripts/build_apks.sh; coordinates with driver_loader.h, cstdio.
+// What to read next: android/scripts/build_dependencies.sh and crates/runtime/src/android_fex.rs.
 // Adapted from bylaws/libadrenotools (commit 8fae8ce254dfc1344527e05301e43f37dea2df80).
 
 #include "driver_loader.h"
