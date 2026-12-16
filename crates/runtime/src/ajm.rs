@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: libSceAjm: audio decoder batches (piece 3.08; order 8 in docs/code-map.md), ported from the deleted `src/runtime_ajm.c`.
+//! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with mod tests, super.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! libSceAjm: audio decoder batches (piece 3.08; order 8 in docs/code-map.md), ported from the
 //! deleted `src/runtime_ajm.c`. `tests/test_ajm.c` is this module's first test.
 //!

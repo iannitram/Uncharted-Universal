@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: `tests/test_ajm.c` and the pieces of `runtime_ajm.c` it left untested.
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with standard library / OS primitives.
+//! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
+//!
 //! `tests/test_ajm.c` and the pieces of `runtime_ajm.c` it left untested. ATRAC9 runs on a
 //! stand-in decoder (LibAtrac9 is C and only linked into the loader); MP3 runs the real decoder
 //! on a silent frame built here.

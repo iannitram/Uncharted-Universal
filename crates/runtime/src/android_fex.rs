@@ -1,5 +1,5 @@
-//! Teaching guide — What it does: Android FEXCore guest-call bridge adapting FEX context, guest-call...
-//! How it fits: Called by crates/runtime/src/lib.rs; coordinates with standard library / OS primitives.
+//! Teaching guide — What it does: Android FEXCore guest-call bridge adapting FEX context, guest-call veneer, nested callbacks, per-thread TLS...
+//! How it fits: Called by crates/runtime/src/lib.rs, android/apk/native/android_bridge.cpp; coordinates with standard library / OS primitives.
 //! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
 //!
 //! Android FEXCore guest-call bridge adapting FEX context, guest-call veneer, nested
