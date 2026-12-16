@@ -2079,11 +2079,17 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
 }
 
 void Rasterizer::NoteSmallWrittenBuffers(const Shader::Info& stage) {
-    static const bool enabled = [] {
+    static const bool env_sync = [] {
+        const char* env = std::getenv("BB_READBACK_SMALL_BUFFERS");
+        return env && std::string_view{env} == "sync";
+    }();
+    static const bool env_enabled = [] {
         const char* env = std::getenv("BB_READBACK_SMALL_BUFFERS");
         return !(env && env[0] == '0');
     }();
-    if (!enabled) {
+    if (!env_sync &&
+        !BbToggle::ChapterOverride(BbToggle::ChapterSmallBuffersOn,
+                                   BbToggle::ChapterSmallBuffersOff, env_enabled)) {
         return;
     }
     boost::container::small_vector<std::pair<VAddr, u32>, 4> candidates;
@@ -2130,7 +2136,7 @@ constexpr size_t Copy64ReadbackRanges = 256; ///< per end-of-pipe event
 bool Copy64Gated();
 
 bool Copy64EopReadback() {
-    static const bool on = [] {
+    static const bool env_on = [] {
         const char* env = std::getenv("BB_COPY64_EOP_READBACK");
         const bool enabled = env && env[0] == '1';
         if (enabled) {
@@ -2142,18 +2148,20 @@ bool Copy64EopReadback() {
         }
         return enabled;
     }();
-    return on;
+    return BbToggle::ChapterOverride(BbToggle::ChapterCopy64EopOn, BbToggle::ChapterCopy64EopOff,
+                                     env_on);
 }
 
 /// BB_COPY64_EOP_GATE=1: the end-of-pipe label waits for these landings (exact timing, but the
 /// game then waits for the GPU every frame: U3 market 88 -> 66 FPS). Default: they land as soon
 /// as the GPU is done, without holding the label.
 bool Copy64Gated() {
-    static const bool on = [] {
+    static const bool env_on = [] {
         const char* env = std::getenv("BB_COPY64_EOP_GATE");
         return env && env[0] == '1';
     }();
-    return on;
+    return BbToggle::ChapterOverride(BbToggle::ChapterCopy64EopOn, BbToggle::ChapterCopy64EopOff,
+                                     env_on);
 }
 } // namespace
 
@@ -2250,7 +2258,7 @@ void Rasterizer::ReadBackSmallWrittenBuffers() {
         scheduler.Flush();
     }
     // BB_COPY64_EOP_READBACK (NoteCopy64Readback): gated with BB_COPY64_EOP_GATE=1.
-    static const bool copy64_gated = Copy64Gated();
+    const bool copy64_gated = Copy64Gated();
     if (defer) {
         std::vector<std::pair<VAddr, u32>> copy64_unhandled;
         buffer_cache.DeferGuestCopyBatch(copy64, copy64_gated, copy64_unhandled);

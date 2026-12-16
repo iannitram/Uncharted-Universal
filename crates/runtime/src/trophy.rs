@@ -458,13 +458,20 @@ impl Trophies {
         let Some(trophy) = trophy_index(id).and_then(|i| set.trophy(i)) else {
             return INVALID_TROPHY_ID;
         };
-        if details
-            .as_ref()
-            .is_some_and(|d| d.len() < TROPHY_DETAILS_SIZE)
-            || data.as_ref().is_some_and(|d| d.len() < TROPHY_DATA_SIZE)
-        {
-            return INVALID_ARGUMENT;
-        }
+        let details = match details {
+            Some(d) => match sized(d, TROPHY_DETAILS_SIZE) {
+                Some(d) => Some(d),
+                None => return INVALID_ARGUMENT,
+            },
+            None => None,
+        };
+        let data = match data {
+            Some(d) => match sized(d, TROPHY_DATA_SIZE) {
+                Some(d) => Some(d),
+                None => return INVALID_ARGUMENT,
+            },
+            None => None,
+        };
         if let Some(d) = details {
             d[8..TROPHY_DETAILS_SIZE].fill(0);
             // id, grade, group (-1: no groups), as the guest's int32s.
@@ -962,9 +969,7 @@ guest! {
     /// `details` and `data` are null or `SceNpTrophyDetails` / `SceNpTrophyData`.
     unsafe fn trophy_info(ctx: i32, handle: i32, id: i32, details: *mut c_void, data: *mut c_void) -> i32 {
         // SAFETY: null or the game's structures (the caller's contract); nothing else borrows them.
-        let (details, data) = unsafe {
-            (guest_struct(details, TROPHY_DETAILS_SIZE), guest_struct(data, TROPHY_DATA_SIZE))
-        };
+        let (details, data) = unsafe { (guest_struct(details, 8), guest_struct(data, 8)) };
         state().trophies.trophy_info(ctx, handle, id, details, data)
     }
 }
@@ -1558,5 +1563,69 @@ mod tests {
             0
         );
         assert_eq!((flags, count), ([0b10, 0, 0, 0], 4));
+    }
+
+    #[test]
+    fn trophy_info_validates_struct_size_headers_without_oob_aliasing() {
+        let dir = TempDir::new("size-header-728");
+        let host = FakeHost::new(&dir);
+        let set_dir = dir.0.join("set");
+        fs::create_dir_all(&set_dir).unwrap();
+        fs::write(set_dir.join("trophies.txt"), SET).unwrap();
+
+        let mut trophies = Trophies::new();
+        trophies.configure(set_dir.to_str().unwrap().as_bytes(), &host);
+
+        // 1. Full-length slices whose 8-byte `size` header does not match TROPHY_DETAILS_SIZE /
+        // TROPHY_DATA_SIZE must be rejected with INVALID_ARGUMENT, matching game_info.
+        let mut bad_details = vec![0xCCu8; TROPHY_DETAILS_SIZE];
+        bad_details[..8].copy_from_slice(&8u64.to_ne_bytes());
+        assert_eq!(
+            trophies.trophy_info(1, 1, 1, Some(&mut bad_details), None),
+            INVALID_ARGUMENT
+        );
+        assert!(bad_details[8..].iter().all(|&b| b == 0xCC));
+
+        let mut bad_data = vec![0xDDu8; TROPHY_DATA_SIZE];
+        bad_data[..8].copy_from_slice(&8u64.to_ne_bytes());
+        assert_eq!(
+            trophies.trophy_info(1, 1, 1, None, Some(&mut bad_data)),
+            INVALID_ARGUMENT
+        );
+        assert!(bad_data[8..].iter().all(|&b| b == 0xDD));
+
+        // 2. Through the raw guest FFI entry point, a small buffer claiming `size = 8` must not
+        // form a TROPHY_DETAILS_SIZE slice or overwrite bytes past offset 8.
+        #[repr(C)]
+        struct Guarded {
+            buf: [u8; 16],
+            canary: [u8; 2048],
+        }
+        let mut guarded = Guarded {
+            buf: [0xCC; 16],
+            canary: [0xCC; 2048],
+        };
+        guarded.buf[..8].copy_from_slice(&8u64.to_ne_bytes());
+
+        let c_path = std::ffi::CString::new(set_dir.to_str().unwrap()).unwrap();
+        unsafe {
+            runtime_trophy_configure(c_path.as_ptr());
+            let mut ctx = 0i32;
+            let mut handle = 0i32;
+            assert_eq!(trophy_context(&mut ctx, 1, 0, 0), 0);
+            assert_eq!(trophy_handle(&mut handle), 0);
+            let rc = trophy_info(
+                ctx,
+                handle,
+                1,
+                guarded.buf.as_mut_ptr().cast(),
+                std::ptr::null_mut(),
+            );
+            assert_eq!(rc, INVALID_ARGUMENT);
+            let _ = trophy_destroy(handle);
+            let _ = trophy_destroy(ctx);
+        }
+        assert!(guarded.buf[8..].iter().all(|&b| b == 0xCC));
+        assert!(guarded.canary.iter().all(|&b| b == 0xCC));
     }
 }

@@ -41,30 +41,43 @@ impl Default for MemfdHost {
 
 impl Host for MemfdHost {
     fn pool(&mut self, bytes: u64) -> bool {
-        // As the C: a memfd that exists counts as the pool, even if sizing it failed.
         if self.fd >= 0 {
             return true;
         }
+        let Ok(len) = libc::off_t::try_from(bytes) else {
+            return false;
+        };
+        let Ok(map_len) = usize::try_from(bytes) else {
+            return false;
+        };
         // SAFETY: the name is a NUL-terminated string; the flags are valid.
-        self.fd = unsafe { libc::memfd_create(c"bb-guest-memory".as_ptr(), libc::MFD_CLOEXEC) };
-        // SAFETY: `ftruncate` on the descriptor just made (or a failing -1).
-        if self.fd < 0 || unsafe { libc::ftruncate(self.fd, bytes as libc::off_t) } != 0 {
+        let fd = unsafe { libc::memfd_create(c"bb-guest-memory".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return false;
+        }
+        // SAFETY: `ftruncate` on the descriptor just made.
+        if unsafe { libc::ftruncate(fd, len) } != 0 {
+            // SAFETY: `fd` is owned here and not yet stored in `self.fd`.
+            unsafe { libc::close(fd) };
             return false;
         }
         // SAFETY: a new shared mapping of the whole memfd at an address the kernel picks.
         let view = unsafe {
             libc::mmap(
                 ptr::null_mut(),
-                bytes as usize,
+                map_len,
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_SHARED | libc::MAP_NORESERVE,
-                self.fd,
+                fd,
                 0,
             )
         };
         if view == libc::MAP_FAILED {
+            // SAFETY: `fd` is owned here and not yet stored in `self.fd`.
+            unsafe { libc::close(fd) };
             return false;
         }
+        self.fd = fd;
         self.backing = view as usize;
         true
     }
@@ -160,5 +173,31 @@ unsafe fn anonymous(address: u64, size: u64, prot: c_int) -> *mut c_void {
             -1,
             0,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memfd_pool_cleans_up_fd_when_ftruncate_fails() {
+        let mut host = MemfdHost::new();
+        // `u64::MAX as off_t` is -1, so `ftruncate` fails with EINVAL after `memfd_create`.
+        assert!(!host.pool(u64::MAX));
+        assert_eq!(host.fd, -1);
+        assert_eq!(host.backing(0), 0);
+
+        // A subsequent valid `pool` call must create and map a real backing view rather than
+        // returning `true` with `backing == 0`.
+        assert!(host.pool(PAGE));
+        assert!(host.fd >= 0);
+        assert_ne!(host.backing(0), 0);
+
+        // SAFETY: unmaps and closes the test pool created above.
+        unsafe {
+            libc::munmap(host.backing as *mut c_void, PAGE as usize);
+            libc::close(host.fd);
+        }
     }
 }

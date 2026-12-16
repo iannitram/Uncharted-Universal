@@ -1676,13 +1676,20 @@ impl Ajm {
             let (Some(word), Some(size)) = (u32_at(buffer, p), u32_at(buffer, p + 4)) else {
                 return Err(malformed(p));
             };
-            let body_start = p + CHUNK;
-            let next = body_start + size as usize;
+            let Some(body_start) = p.checked_add(CHUNK) else {
+                return Err(malformed(p));
+            };
+            let Some(next) = body_start.checked_add(size as usize) else {
+                return Err(malformed(p));
+            };
+            if (size as usize) & 7 != 0 || next > buffer.len() {
+                return Err(malformed(p));
+            }
             if ident(word) == IDENT_INLINE {
                 p = next;
                 continue;
             }
-            let job = if ident(word) == IDENT_JOB && next <= buffer.len() {
+            let job = if ident(word) == IDENT_JOB {
                 parse_job(&buffer[body_start..next])
             } else {
                 None
@@ -1959,8 +1966,18 @@ mod guest {
         size: u64,
         address: *mut usize,
     ) -> *mut u8 {
-        // SAFETY: the guest's `size` bytes of data.
-        let data = unsafe { std::slice::from_raw_parts(data, size as usize) };
+        if buffer.is_null() {
+            return buffer;
+        }
+        let data: &[u8] = if data.is_null() {
+            if size != 0 {
+                return std::ptr::null_mut();
+            }
+            &[]
+        } else {
+            // SAFETY: the guest's `size` bytes of non-null data.
+            unsafe { std::slice::from_raw_parts(data, size as usize) }
+        };
         let bytes = build_inline(data);
         // SAFETY: as `emit`: the data's offset is inside the chunk just written.
         store(address, unsafe { buffer.add(CHUNK) } as usize);
@@ -1975,7 +1992,16 @@ mod guest {
         error: *mut BatchError,
         out: *mut u32,
     ) -> i32 {
-        if size & 7 != 0 {
+        if size & 7 != 0 || (buffer.is_null() && size != 0) {
+            store(
+                error,
+                BatchError {
+                    error_code: ERR_MALFORMED_BATCH,
+                    job_address: buffer as usize,
+                    command_offset: 0,
+                    job_return_address: 0,
+                },
+            );
             return ERR_MALFORMED_BATCH;
         }
         let bytes: &[u8] = if buffer.is_null() {

@@ -1596,3 +1596,118 @@ fn pad_read_state_drives_entry_script_60hz_camera_path_and_benchmark_report() {
 
     let _ = std::fs::remove_dir_all(&saves);
 }
+
+#[test]
+fn follow_camera_zero_turn_and_infinite_sensitivity_do_not_poison_or_hang() {
+    // 1. When st.before == st.after with pending == true, follow_kept must stay finite (not NaN).
+    let mut c = camera();
+    c.follow_states[0].pending = true;
+    c.follow_states[0].before = 45.0;
+    c.follow_states[0].after = 45.0;
+    let mut dir = [0.0, 0.0, -1.0f32];
+    let mut arc = 0.5f32;
+    c.follow_camera(
+        1_000_000,
+        0x1000,
+        &mut dir,
+        Some(&mut arc),
+        &U2_ARC,
+        false,
+        0.75,
+    );
+    assert!(
+        c.follow_kept.is_finite(),
+        "follow_kept poisoned to NaN: {}",
+        c.follow_kept
+    );
+
+    // 2. Overflowing mouse_sensitivity in input.ini (`1e40` -> f32::INFINITY) must be sanitized to
+    // a finite value, and wrap_degrees must never hang on non-finite inputs.
+    let mut r = rig(
+        "inf-mouse-sens",
+        "mouse_sensitivity=1e40\nmouse_aim_sensitivity=1e40\n",
+        false,
+    );
+    r.read();
+    let cam_input = r.camera.lock().unwrap().input;
+    assert!(
+        cam_input.mouse_sensitivity.is_finite() && cam_input.mouse_sensitivity > 0.0,
+        "mouse_sensitivity must be finite, got {}",
+        cam_input.mouse_sensitivity
+    );
+    assert!(
+        cam_input.mouse_aim_sensitivity.is_finite() && cam_input.mouse_aim_sensitivity <= 3.0,
+        "mouse_aim_sensitivity must be finite and clamped, got {}",
+        cam_input.mouse_aim_sensitivity
+    );
+    assert_eq!(wrap_degrees(f32::INFINITY), 0.0);
+    assert_eq!(wrap_degrees(f32::NEG_INFINITY), 0.0);
+    assert_eq!(wrap_degrees(f32::NAN), 0.0);
+    assert!(
+        (wrap_degrees(540.0) - 180.0).abs() < 1e-4 || (wrap_degrees(540.0) + 180.0).abs() < 1e-4
+    );
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn pad_read_never_returns_one_with_uninitialized_data_when_closed_concurrently() {
+    type InitFn = extern "sysv64" fn() -> i32;
+    type OpenFn = extern "sysv64" fn(i32, i32, i32, *const u8) -> i32;
+    type CloseFn = extern "sysv64" fn(i32) -> i32;
+    type ReadFn = extern "sysv64" fn(i32, *mut PadData, i32) -> i32;
+
+    // SAFETY: each export matches its System V ABI signature in `pad::guest`.
+    let (init_fn, open_fn, close_fn, read_fn): (InitFn, OpenFn, CloseFn, ReadFn) = unsafe {
+        (
+            std::mem::transmute::<usize, InitFn>(super::guest::export("scePadInit").unwrap()),
+            std::mem::transmute::<usize, OpenFn>(super::guest::export("scePadOpen").unwrap()),
+            std::mem::transmute::<usize, CloseFn>(super::guest::export("scePadClose").unwrap()),
+            std::mem::transmute::<usize, ReadFn>(super::guest::export("scePadRead").unwrap()),
+        )
+    };
+    assert_eq!(init_fn(), 0);
+
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_closer = done.clone();
+    let closer = std::thread::spawn(move || {
+        while !done_closer.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = close_fn(1);
+            std::thread::yield_now();
+        }
+    });
+
+    for _ in 0..4000 {
+        let h = open_fn(1, 0, 0, std::ptr::null());
+        if h > 0 {
+            let mut raw = [0xAAu8; std::mem::size_of::<PadData>()];
+            let rc = read_fn(h, raw.as_mut_ptr().cast::<PadData>(), 1);
+            if rc == 1 {
+                assert_ne!(
+                    &raw[..16],
+                    &[0xAAu8; 16],
+                    "scePadRead returned 1 without initializing OrbisPadData"
+                );
+            } else {
+                assert!(rc < 0, "unexpected scePadRead status: {rc}");
+            }
+        }
+    }
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    closer.join().unwrap();
+
+    // Deterministic TOCTOU verification: close handle 1 inside `input_sample()` after `pad_read`
+    // passed its initial `handle_ok(1)` check and dropped `PAD`.
+    let _ = close_fn(1);
+    let h = open_fn(1, 0, 0, std::ptr::null());
+    assert!(h > 0);
+    *super::host::gpu::SAMPLE_HOOK.lock().unwrap() = Some(Box::new(move || {
+        assert_eq!(close_fn(h), 0);
+    }));
+    let mut raw = [0xAAu8; std::mem::size_of::<PadData>()];
+    let rc = read_fn(h, raw.as_mut_ptr().cast::<PadData>(), 1);
+    assert!(
+        rc < 0,
+        "pad_read must return error when closed during input_sample, got {rc}"
+    );
+    assert_eq!(&raw[..], &[0xAAu8; std::mem::size_of::<PadData>()]);
+}

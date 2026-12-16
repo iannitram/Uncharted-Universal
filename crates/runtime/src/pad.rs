@@ -300,15 +300,19 @@ mod guest {
 
     /// Buffered read: the port samples once per call, so one entry is returned.
     extern "sysv64" fn pad_read(handle: i32, data: *mut PadData, count: i32) -> i32 {
-        if with_pad(|pad| pad.handle_ok(handle)) != 0 {
-            return ERR_INVALID_HANDLE;
-        }
         if data.is_null() || !(1..=64).contains(&count) {
             return ERR_INVALID_ARG;
         }
+        if with_pad(|pad| pad.handle_ok(handle)) != 0 {
+            return ERR_INVALID_HANDLE;
+        }
         // SAFETY: as `pad_read_state`.
-        unsafe { read_state(handle, data) };
-        1
+        let rc = unsafe { read_state(handle, data) };
+        if rc < 0 {
+            rc
+        } else {
+            1
+        }
     }
 
     extern "sysv64" fn pad_info(handle: i32, info: *mut ControllerInfo) -> i32 {

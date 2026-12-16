@@ -577,13 +577,35 @@ impl Store {
         best.map(|(i, param)| (names[i], param))
     }
 
+    /// All unique `<user>/<folder>` paths configured in `BB_SAVEDATA_DIRS`, skipping empty or
+    /// malformed segments without halting enumeration.
+    pub(crate) fn mapped_folders(&self) -> Vec<String> {
+        let mut folders = Vec::new();
+        if let Some(spec) = self.spec.as_deref() {
+            for entry in spec.split(';') {
+                let Some((_, folder)) = entry.split_once('=') else {
+                    continue;
+                };
+                let path = format!("{}/{folder}", self.user);
+                if !folders.contains(&path) {
+                    folders.push(path);
+                }
+            }
+        }
+        folders
+    }
+
     /// `sceSaveDataDirNameSearch`: the directories of the root folder and of each mapped
     /// folder that match, each listed only where it belongs, sorted as asked.
     pub(crate) fn search(&self, cond: &Search<'_>) -> Vec<Entry> {
         let mut entries: Vec<Entry> = Vec::new();
-        // The root, then each BB_SAVEDATA_DIRS folder (up to the first entry without a folder).
+        // The root, then each unique BB_SAVEDATA_DIRS folder.
         let mut bases = vec![self.root(cond.user, cond.title)];
-        bases.extend((0..).map_while(|i| self.mapped_folder(None, i)));
+        for folder in self.mapped_folders() {
+            if !bases.contains(&folder) {
+                bases.push(folder);
+            }
+        }
         for base in bases {
             if let Ok(read) = fs::read_dir(&base) {
                 for item in read.flatten() {

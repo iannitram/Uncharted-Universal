@@ -252,6 +252,9 @@ fn parameters_round_trip_through_param_bin() {
 
 #[test]
 fn closing_a_saved_game_directory_commits_where_json_in_its_folder() {
+    let _commit_guard = super::TEST_COMMIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dir = TempDir::new("commit");
     let mut store = dir.store(Some("SAVEDATA01=Uncharted 1;SAVEDATA02=Uncharted 2"));
     let (mount, _) = store
@@ -499,4 +502,61 @@ fn metadata_write_and_delete_failures_return_internal_error() {
         store.delete(1, None, Some(&name("SAVEDATA01B"))),
         ERR_INTERNAL
     );
+}
+
+#[test]
+fn search_handles_empty_spec_segments_and_deduplicates_shared_folders() {
+    // 1. Empty `;;` or malformed segments in BB_SAVEDATA_DIRS must not stop folder enumeration.
+    let dir = TempDir::new("spec-gaps");
+    let mut store = dir.store(Some(
+        "SAVEDATA01=Uncharted 1;;BROKEN;SAVEDATA02=Uncharted 2",
+    ));
+    for slot_name in ["SAVEDATA01A", "SAVEDATA02A"] {
+        let (m, _) = store
+            .mount(1, None, Some(&name(slot_name)), MODE_CREATE, true)
+            .unwrap();
+        store.umount(Some(&point(&m)));
+    }
+    let found: Vec<String> = store
+        .search(&Search {
+            user: 1,
+            title: None,
+            pattern: b"",
+            key: 0,
+            order: 0,
+        })
+        .into_iter()
+        .map(|e| {
+            String::from_utf8_lossy(&e.name)
+                .trim_end_matches('\0')
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(found, ["SAVEDATA01A", "SAVEDATA02A"]);
+
+    // 2. Multiple prefixes mapped to the same folder must not duplicate entries.
+    let dir2 = TempDir::new("spec-shared");
+    let mut store2 = dir2.store(Some("SAVEDATA01=Shared;SAVEDATA02=Shared"));
+    for slot_name in ["SAVEDATA01A", "SAVEDATA02A"] {
+        let (m, _) = store2
+            .mount(1, None, Some(&name(slot_name)), MODE_CREATE, true)
+            .unwrap();
+        store2.umount(Some(&point(&m)));
+    }
+    let found2: Vec<String> = store2
+        .search(&Search {
+            user: 1,
+            title: None,
+            pattern: b"",
+            key: 0,
+            order: 0,
+        })
+        .into_iter()
+        .map(|e| {
+            String::from_utf8_lossy(&e.name)
+                .trim_end_matches('\0')
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(found2, ["SAVEDATA01A", "SAVEDATA02A"]);
 }

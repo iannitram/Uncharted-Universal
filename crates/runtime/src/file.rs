@@ -352,7 +352,6 @@ fn translate_within(guest: &[u8], size: usize) -> Result<Vec<u8>> {
         path.extend_from_slice(b"/app0/");
     }
     path.extend_from_slice(guest);
-    path.truncate(PATH_MAX - 1);
     // ".." as a whole component; Windows also takes '\' as a separator, so "/data/..\..\x"
     // must not slip past on '/' alone.
     let separator = |c: u8| c == b'/' || c == b'\\';
@@ -767,9 +766,12 @@ pub fn close(fd: c_int) -> Result<()> {
 /// lost data, #101). On Linux the file is read into a per-thread host buffer and copied in user
 /// space, where a protected page faults like any guest write and the handler unprotects it.
 ///
+/// Reads into a thread-local bounce buffer first and copies only the `n` bytes actually read
+/// (`<= EOF`) into `dst` from user mode, so GPU-protected guest pages fault in user mode on
+/// both Unix and Windows without probing guard pages past EOF or overflowing `dst + size`.
+///
 /// # Safety
-/// `dst` is null only with `size` 0, and is otherwise writable for `size` bytes.
-#[cfg(not(windows))]
+/// `dst` is null only with `size` 0, and is otherwise writable for the bytes read (up to `size`).
 unsafe fn read_full(
     dst: *mut u8,
     size: u64,
@@ -805,8 +807,8 @@ unsafe fn read_full(
                 Err(_) if done > 0 => break,
                 Err(e) => return Err(e),
             };
-            // SAFETY: `n <= want` bytes of the bounce buffer, into the caller's `size` bytes
-            // at `dst`, from `done` on (`done + n <= size`).
+            // SAFETY: `n <= want` bytes of the bounce buffer, into the caller's buffer at `dst`,
+            // from `done` on (`done + n <= size`).
             unsafe { std::ptr::copy_nonoverlapping(bounce.as_ptr(), dst.add(done as usize), n) };
             done += n as u64;
             if once {
@@ -815,70 +817,6 @@ unsafe fn read_full(
         }
         Ok(done)
     })
-}
-
-/// Windows: each page of the rest of the destination is written once from user mode first
-/// (the handler unprotects it), the host reads straight into it, and a failed read is tried
-/// again, up to 8 times, as the GPU side can protect a page again in between.
-///
-/// # Safety
-/// As the other `read_full`.
-#[cfg(windows)]
-unsafe fn read_full(
-    dst: *mut u8,
-    size: u64,
-    once: bool,
-    mut read: impl FnMut(&mut [u8], u64) -> io::Result<usize>,
-) -> io::Result<u64> {
-    // The C runtime read at most this much per call.
-    const CHUNK: u64 = 0x7fff_f000;
-    let mut done = 0u64;
-    let mut retries = 0;
-    while done < size {
-        // SAFETY: `done < size`, inside the caller's buffer.
-        let at = unsafe { dst.add(done as usize) };
-        // SAFETY: the rest of the caller's buffer.
-        unsafe { touch_for_write(at, size - done) };
-        let len = (size - done).min(CHUNK) as usize;
-        // SAFETY: `len` bytes of the caller's buffer from `at`; only the host read writes them.
-        let buffer = unsafe { std::slice::from_raw_parts_mut(at, len) };
-        match read(buffer, done) {
-            Ok(0) => break,
-            Ok(n) => {
-                done += n as u64;
-                retries = 0;
-                if once {
-                    break;
-                }
-            }
-            Err(e) => {
-                retries += 1;
-                if retries > 8 {
-                    if done > 0 {
-                        break;
-                    }
-                    return Err(e);
-                }
-            }
-        }
-    }
-    Ok(done)
-}
-
-/// # Safety
-/// `size` bytes at `at` are writable.
-#[cfg(windows)]
-unsafe fn touch_for_write(at: *mut u8, size: u64) {
-    const PAGE: usize = 4096;
-    let start = at as usize;
-    let end = start + size as usize;
-    let mut page = start & !(PAGE - 1);
-    while page < end {
-        let byte = page.max(start) as *mut u8;
-        // SAFETY: a byte of the caller's buffer, rewritten with its own value.
-        unsafe { byte.write_volatile(byte.read_volatile()) };
-        page += PAGE;
-    }
 }
 
 /// Reads up to `size` bytes from `fd` into `dst`: at the file position when `offset` is

@@ -240,6 +240,19 @@ pub static DISABLED_OPTIMIZATIONS: AtomicU64 = AtomicU64::new(0);
 )]
 pub static DISABLED_OPTIMIZATIONS2: AtomicU64 = AtomicU64::new(0);
 
+/// Live per-chapter fix override bits in [`DISABLED_OPTIMIZATIONS2`] (`BbToggle::Chapter*` in
+/// `gpu/shim/bbport_toggles.h`, #881). When neither `*_ON` nor `*_OFF` is set, the GPU consumer
+/// falls back to its startup `BB_*` environment variable.
+pub const CHAPTER_SMALL_BUFFERS_ON: u64 = 1 << 8;
+pub const CHAPTER_SMALL_BUFFERS_OFF: u64 = 1 << 9;
+pub const CHAPTER_TINY_READBACK_ON: u64 = 1 << 10;
+pub const CHAPTER_TINY_READBACK_OFF: u64 = 1 << 11;
+pub const CHAPTER_GPU_RESULTS_ON: u64 = 1 << 12;
+pub const CHAPTER_GPU_RESULTS_OFF: u64 = 1 << 13;
+pub const CHAPTER_COPY64_EOP_ON: u64 = 1 << 14;
+pub const CHAPTER_COPY64_EOP_OFF: u64 = 1 << 15;
+pub const CHAPTER_OVERRIDE_MASK: u64 = 0xff << 8;
+
 /// A GPU notification for a guest range (`bbgpu`): mapped, about to be unmapped, or its
 /// protection changed.
 pub type GpuRange = extern "C" fn(address: usize, size: u64);
@@ -433,6 +446,89 @@ pub fn parse_toggles(text: &str) -> (u64, u64) {
     match number(text) {
         None => (0, 0),
         Some((first, rest)) => (first, number(rest).map_or(0, |(second, _)| second)),
+    }
+}
+
+/// Computes the [`CHAPTER_OVERRIDE_MASK`] bits in [`DISABLED_OPTIMIZATIONS2`] for a committed
+/// save (`game` in `"u1" | "u2" | "u3"`), mirroring `uncharted_core::recipe::CHAPTER_FIXES`
+/// while respecting explicit player environment overrides (`BB_*`).
+pub fn chapter_toggle_bits(game: &str, title: &str, subtitle: &str) -> u64 {
+    let Some(chapter) = [subtitle, title]
+        .into_iter()
+        .map(str::trim)
+        .find(|text| !text.is_empty())
+    else {
+        return 0;
+    };
+    let lower = chapter.to_lowercase();
+    let matches_any = |names: &[&str]| {
+        names
+            .iter()
+            .any(|name| !name.is_empty() && lower.contains(&name.to_lowercase()))
+    };
+    let mut bits = 0u64;
+    match game {
+        "u2" => {
+            if matches_any(&["Nepal", "Urban Warfare", "Desperate Times"]) {
+                bits |= CHAPTER_SMALL_BUFFERS_ON;
+            } else {
+                bits |= CHAPTER_SMALL_BUFFERS_OFF;
+            }
+            if matches_any(&["Borneo", "Getting Warmer"]) {
+                bits |= CHAPTER_TINY_READBACK_OFF | CHAPTER_GPU_RESULTS_OFF;
+            } else {
+                bits |= CHAPTER_TINY_READBACK_ON | CHAPTER_GPU_RESULTS_ON;
+            }
+        }
+        "u1" => {
+            if matches_any(&["A Surprising Find", "Chapter 3"]) {
+                bits |= CHAPTER_COPY64_EOP_ON;
+            } else {
+                bits |= CHAPTER_COPY64_EOP_OFF;
+            }
+        }
+        _ => {}
+    }
+    bits
+}
+
+/// Applies live per-chapter fix overrides (#881) in-process to [`DISABLED_OPTIMIZATIONS2`] and,
+/// when `BB_TOGGLE_FILE` is set, writes the updated `<mask1> <mask2>` pair so `watch_toggles`
+/// and external observers stay synchronized while preserving all other toggle bits.
+pub fn apply_chapter_toggles(game: &str, title: &str, subtitle: &str) {
+    let chapter_bits = chapter_toggle_bits(game, title, subtitle);
+    if let Some(path) = std::env::var_os("BB_TOGGLE_FILE").filter(|p| !p.is_empty()) {
+        let (mask1, base2) = match std::fs::read(&path) {
+            Ok(bytes) => parse_toggles(&String::from_utf8_lossy(&bytes)),
+            Err(_) => (
+                DISABLED_OPTIMIZATIONS.load(Ordering::Acquire),
+                DISABLED_OPTIMIZATIONS2.load(Ordering::Acquire),
+            ),
+        };
+        let next2 = (base2 & !CHAPTER_OVERRIDE_MASK) | chapter_bits;
+        DISABLED_OPTIMIZATIONS.store(mask1, Ordering::Release);
+        DISABLED_OPTIMIZATIONS2.store(next2, Ordering::Release);
+        let _ = std::fs::write(
+            &path,
+            format!(
+                "{mask1} {next2}
+"
+            ),
+        );
+    } else {
+        let mut old = DISABLED_OPTIMIZATIONS2.load(Ordering::Acquire);
+        loop {
+            let next2 = (old & !CHAPTER_OVERRIDE_MASK) | chapter_bits;
+            match DISABLED_OPTIMIZATIONS2.compare_exchange_weak(
+                old,
+                next2,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(cur) => old = cur,
+            }
+        }
     }
 }
 

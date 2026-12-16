@@ -12,7 +12,7 @@ use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::ptr::{self, null_mut};
 use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 const fn err(n: i32) -> i32 {
     (0x8002_0000u32 | (n as u32)) as i32
@@ -59,6 +59,7 @@ pub struct GuestThread {
     finished: i32,
     joined: i32,
     host_owned: i32,
+    ready: AtomicI32,
     exit_jump: [u64; 8],
     next: *mut GuestThread,
 }
@@ -78,6 +79,7 @@ static LOCK: Mutex<Registry> = Mutex::new(Registry {
     joined_count: 0,
     exited: 0,
 });
+static START_CV: Condvar = Condvar::new();
 
 static TLS_TEMPLATE: AtomicUsize = AtomicUsize::new(0);
 static TLS_FILESZ: AtomicU64 = AtomicU64::new(0);
@@ -319,6 +321,7 @@ pub(crate) fn current_thread() -> *mut GuestThread {
             (*t).host = windows_sys::Win32::System::Threading::GetCurrentThread() as usize;
         }
         (*t).host_owned = 1;
+        (*t).ready.store(1, Ordering::Release);
         copy_name(&mut (*t).name, "host");
         attach(t);
         publish(t);
@@ -369,21 +372,47 @@ fn find_thread(handle: *mut c_void) -> Option<*mut GuestThread> {
     None
 }
 
-fn find_attr(slot: *mut *mut ThreadAttr) -> Option<*mut ThreadAttr> {
+fn with_attr(
+    slot: *mut *mut ThreadAttr,
+    f: impl FnOnce(&mut Registry, *mut ThreadAttr) -> i32,
+) -> i32 {
     if slot.is_null() {
-        return None;
+        return err(22);
     }
-    // SAFETY: `slot` is non-null.
+    let mut reg = LOCK.lock().unwrap();
+    // SAFETY: `slot` is non-null and read under `LOCK`.
     let target = unsafe { *slot };
     if target.is_null() {
-        return None;
+        return err(22);
     }
-    let reg = LOCK.lock().unwrap();
     let mut cur = reg.attributes as *mut ThreadAttr;
     while !cur.is_null() {
         // SAFETY: protected by `LOCK`.
         if cur == target && unsafe { (*cur).magic } == ATTR_MAGIC {
-            return Some(cur);
+            return f(&mut reg, cur);
+        }
+        cur = unsafe { (*cur).next };
+    }
+    err(22)
+}
+
+fn copy_attr(slot: *mut *mut ThreadAttr) -> Option<ThreadAttr> {
+    if slot.is_null() {
+        return None;
+    }
+    let reg = LOCK.lock().unwrap();
+    // SAFETY: `slot` is non-null and read under `LOCK`.
+    let target = unsafe { *slot };
+    if target.is_null() {
+        return None;
+    }
+    let mut cur = reg.attributes as *mut ThreadAttr;
+    while !cur.is_null() {
+        // SAFETY: protected by `LOCK`.
+        if cur == target && unsafe { (*cur).magic } == ATTR_MAGIC {
+            let mut copy = unsafe { *cur };
+            copy.next = null_mut();
+            return Some(copy);
         }
         cur = unsafe { (*cur).next };
     }
@@ -440,169 +469,176 @@ unsafe extern "sysv64" fn attr_init(out: *mut *mut ThreadAttr) -> i32 {
 }
 
 unsafe extern "sysv64" fn attr_destroy(slot: *mut *mut ThreadAttr) -> i32 {
-    let Some(a) = find_attr(slot) else {
+    if slot.is_null() {
         return err(22);
-    };
-    {
+    }
+    let unlinked = {
         let mut reg = LOCK.lock().unwrap();
+        // SAFETY: `slot` is non-null and accessed under `LOCK`.
+        let target = unsafe { *slot };
+        if target.is_null() {
+            return err(22);
+        }
         let mut cur = reg.attributes as *mut ThreadAttr;
         let mut prev: *mut ThreadAttr = null_mut();
-        while !cur.is_null() && cur != a {
+        while !cur.is_null() {
+            // SAFETY: protected by `LOCK`.
+            if cur == target && unsafe { (*cur).magic } == ATTR_MAGIC {
+                unsafe {
+                    if prev.is_null() {
+                        reg.attributes = (*cur).next as usize;
+                    } else {
+                        (*prev).next = (*cur).next;
+                    }
+                    (*cur).magic = 0;
+                    *slot = null_mut();
+                }
+                break;
+            }
             prev = cur;
             // SAFETY: protected by `LOCK`.
             cur = unsafe { (*cur).next };
         }
-        if cur == a {
-            unsafe {
-                if prev.is_null() {
-                    reg.attributes = (*a).next as usize;
-                } else {
-                    (*prev).next = (*a).next;
-                }
-                (*a).magic = 0;
-            }
+        if cur.is_null() {
+            None
+        } else {
+            Some(cur)
         }
-    }
-    unsafe {
-        drop(Box::from_raw(a));
-        *slot = null_mut();
-    }
+    };
+    let Some(a) = unlinked else {
+        return err(22);
+    };
+    // SAFETY: `a` was atomically unlinked once from `reg.attributes` under `LOCK`.
+    unsafe { drop(Box::from_raw(a)) };
     0
 }
 
 unsafe extern "sysv64" fn attr_get(thread: *mut c_void, out: *mut *mut ThreadAttr) -> i32 {
-    let Some(a) = find_attr(out) else {
-        return err(22);
-    };
     if thread.is_null() {
         return err(22);
     }
-    let Some(t) = find_thread(thread) else {
-        return err(3);
-    };
-    unsafe {
-        let next = (*a).next;
-        *a = (*t).attr;
-        (*a).magic = ATTR_MAGIC;
-        (*a).next = next;
-        (*a).detached = (*t).detached;
-    }
-    0
+    with_attr(out, |reg, a| {
+        let mut cur = reg.threads as *mut GuestThread;
+        while !cur.is_null() && cur.cast::<c_void>() != thread {
+            // SAFETY: protected by `LOCK`.
+            cur = unsafe { (*cur).next };
+        }
+        if cur.is_null() {
+            return err(3);
+        }
+        unsafe {
+            let next = (*a).next;
+            *a = (*cur).attr;
+            (*a).magic = ATTR_MAGIC;
+            (*a).next = next;
+            (*a).detached = (*cur).detached;
+        }
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_set_stack(slot: *mut *mut ThreadAttr, size: u64) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if size < 16384 {
-        return err(22);
-    }
-    unsafe { (*a).stack = size };
-    0
+    with_attr(slot, |_, a| {
+        if size < 16384 {
+            return err(22);
+        }
+        unsafe { (*a).stack = size };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_get_stack(slot: *mut *mut ThreadAttr, size: *mut u64) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if size.is_null() {
-        return err(22);
-    }
-    unsafe { *size = (*a).stack };
-    0
+    with_attr(slot, |_, a| {
+        if size.is_null() {
+            return err(22);
+        }
+        unsafe { *size = (*a).stack };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_set_detach(slot: *mut *mut ThreadAttr, state: i32) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if state != 0 && state != 1 {
-        return err(22);
-    }
-    unsafe { (*a).detached = state };
-    0
+    with_attr(slot, |_, a| {
+        if state != 0 && state != 1 {
+            return err(22);
+        }
+        unsafe { (*a).detached = state };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_get_detach(slot: *mut *mut ThreadAttr, state: *mut i32) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if state.is_null() {
-        return err(22);
-    }
-    unsafe { *state = (*a).detached };
-    0
+    with_attr(slot, |_, a| {
+        if state.is_null() {
+            return err(22);
+        }
+        unsafe { *state = (*a).detached };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_set_policy(slot: *mut *mut ThreadAttr, policy: i32) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if !(1..=3).contains(&policy) {
-        return err(22);
-    }
-    unsafe { (*a).policy = policy };
-    0
+    with_attr(slot, |_, a| {
+        if !(1..=3).contains(&policy) {
+            return err(22);
+        }
+        unsafe { (*a).policy = policy };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_set_inherit(slot: *mut *mut ThreadAttr, inherit: i32) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if inherit != 0 && inherit != 4 {
-        return err(22);
-    }
-    unsafe { (*a).inherit = inherit };
-    0
+    with_attr(slot, |_, a| {
+        if inherit != 0 && inherit != 4 {
+            return err(22);
+        }
+        unsafe { (*a).inherit = inherit };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_set_param(slot: *mut *mut ThreadAttr, param: *const i32) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if param.is_null() {
-        return err(22);
-    }
-    unsafe { (*a).prio = *param };
-    0
+    with_attr(slot, |_, a| {
+        if param.is_null() {
+            return err(22);
+        }
+        unsafe { (*a).prio = *param };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_get_param(slot: *mut *mut ThreadAttr, param: *mut i32) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if param.is_null() {
-        return err(22);
-    }
-    unsafe { *param = (*a).prio };
-    0
+    with_attr(slot, |_, a| {
+        if param.is_null() {
+            return err(22);
+        }
+        unsafe { *param = (*a).prio };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_set_affinity(slot: *mut *mut ThreadAttr, mask: u64) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    unsafe { (*a).affinity = mask };
-    0
+    with_attr(slot, |_, a| {
+        unsafe { (*a).affinity = mask };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_affinity(slot: *mut *mut ThreadAttr, mask: *mut u64) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    if mask.is_null() {
-        return err(22);
-    }
-    unsafe { *mask = (*a).affinity };
-    0
+    with_attr(slot, |_, a| {
+        if mask.is_null() {
+            return err(22);
+        }
+        unsafe { *mask = (*a).affinity };
+        0
+    })
 }
 
 unsafe extern "sysv64" fn attr_set_guard(slot: *mut *mut ThreadAttr, size: u64) -> i32 {
-    let Some(a) = find_attr(slot) else {
-        return err(22);
-    };
-    unsafe { (*a).guard = size };
-    0
+    with_attr(slot, |_, a| {
+        unsafe { (*a).guard = size };
+        0
+    })
 }
 
 /// Linux thread names hold 15 characters; longer ones would be rejected.
@@ -665,21 +701,31 @@ pub extern "C" fn runtime_set_guest_fpu() {
 
 extern "C" fn host_start(p: *mut c_void) -> *mut c_void {
     let t = p.cast::<GuestThread>();
-    // SAFETY: `t` was allocated by `create` and published before `pthread_create`.
+    // SAFETY: `t` was allocated by `create`; wait until `(*t).host`, registry publication, and
+    // `*out` assignment finish under `LOCK` before running guest code.
     unsafe {
+        {
+            let mut reg = LOCK.lock().unwrap();
+            while (*t).ready.load(Ordering::Acquire) == 0 {
+                reg = START_CV.wait(reg).unwrap();
+            }
+        }
         attach(t);
         set_host_name(&(*t).name);
         runtime_set_guest_fpu();
-        if let Some(entry) = (*t).entry {
-            (*t).result = thread_run_with_exit_jump(&mut (*t).exit_jump, entry, (*t).argument);
-        }
+        let out_val = if let Some(entry) = (*t).entry {
+            thread_run_with_exit_jump(&mut (*t).exit_jump, entry, (*t).argument)
+        } else {
+            null_mut()
+        };
         crate::kernel::ffi::runtime_thread_keys_cleanup();
         {
             let mut reg = LOCK.lock().unwrap();
+            (*t).result = out_val;
             (*t).finished = 1;
             reg.exited += 1;
         }
-        (*t).result
+        out_val
     }
 }
 
@@ -699,34 +745,36 @@ unsafe fn create(
     if out.is_null() || entry.is_none() {
         return err(22);
     }
-    let mut a: *mut ThreadAttr = null_mut();
-    if !attr_slot.is_null() {
-        let Some(found) = find_attr(attr_slot) else {
+    let copied_attr = if !attr_slot.is_null() {
+        let Some(found) = copy_attr(attr_slot) else {
             return err(22);
         };
-        a = found;
-    }
+        Some(found)
+    } else {
+        None
+    };
     let t = unsafe { new_thread() };
     if t.is_null() {
         return err(12);
     }
     unsafe {
-        if !a.is_null() {
-            (*t).attr = *a;
-            (*t).attr.next = null_mut();
+        if let Some(a) = copied_attr {
+            (*t).attr = a;
         }
         (*t).entry = entry;
         (*t).argument = argument;
         (*t).detached = (*t).attr.detached;
+        (*t).ready.store(0, Ordering::Relaxed);
         copy_c_name(&mut (*t).name, name, "guest");
 
         let stack = (*t).attr.stack.max(MIN_STACK);
         let stack_bytes = stack as usize + STACK_MARGIN;
-        publish(t);
-        *out = t;
+        let prio = (*t).attr.prio;
+        let mut name_copy = [0u8; 32];
+        name_copy.copy_from_slice(&(*t).name);
 
         #[cfg(unix)]
-        {
+        let host_handle = {
             let mut host = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
             libc::pthread_attr_init(host.as_mut_ptr());
             let stack_memory = crate::memory::abi::runtime_low_map(
@@ -738,20 +786,19 @@ unsafe fn create(
             } else {
                 libc::pthread_attr_setstacksize(host.as_mut_ptr(), stack_bytes);
             }
-            let e = libc::pthread_create(&mut (*t).host, host.as_ptr(), host_start, t.cast());
+            let mut created_host: libc::pthread_t = 0;
+            let e = libc::pthread_create(&mut created_host, host.as_ptr(), host_start, t.cast());
             libc::pthread_attr_destroy(host.as_mut_ptr());
             if e != 0 {
                 crate::abi::host::err(&format!("STOP: host pthread_create failed: {e}\n"));
                 quit(21);
             }
-            if (*t).detached != 0 {
-                libc::pthread_detach((*t).host);
-            }
-        }
+            created_host
+        };
 
         #[cfg(windows)]
-        {
-            use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+        let mut host_handle = {
+            use windows_sys::Win32::Foundation::GetLastError;
             use windows_sys::Win32::System::Threading::CreateThread;
             let handle = CreateThread(
                 null_mut(),
@@ -766,23 +813,34 @@ unsafe fn create(
                 crate::abi::host::err(&format!("STOP: host CreateThread failed: {e}\n"));
                 quit(21);
             }
-            (*t).host = handle as usize;
-            if (*t).detached != 0 {
-                CloseHandle(handle);
-                (*t).host = 0;
-            }
-        }
+            handle as usize
+        };
+
         {
             let mut reg = LOCK.lock().unwrap();
+            if (*t).detached != 0 {
+                #[cfg(unix)]
+                libc::pthread_detach(host_handle);
+                #[cfg(windows)]
+                {
+                    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+                    CloseHandle(host_handle as HANDLE);
+                    host_handle = 0;
+                }
+            }
+            (*t).host = host_handle;
+            (*t).next = reg.threads as *mut GuestThread;
+            reg.threads = t as usize;
             reg.created += 1;
+            *out = t;
+            (*t).ready.store(1, Ordering::Release);
+            START_CV.notify_all();
         }
-        let thread_name = CStr::from_ptr((*t).name.as_ptr().cast())
+
+        let thread_name = CStr::from_ptr(name_copy.as_ptr().cast())
             .to_str()
             .unwrap_or("guest");
-        println!(
-            "Runtime: guest thread '{thread_name}' created (stack={stack}, prio={})",
-            (*t).attr.prio
-        );
+        println!("Runtime: guest thread '{thread_name}' created (stack={stack}, prio={prio})");
     }
     0
 }
@@ -798,24 +856,44 @@ unsafe extern "sysv64" fn thread_create(
 }
 
 unsafe extern "sysv64" fn thread_join(thread: *mut c_void, result: *mut *mut c_void) -> i32 {
-    let Some(t) = find_thread(thread) else {
+    if thread.is_null() {
         return err(3);
-    };
-    unsafe {
-        if (*t).host_owned != 0 {
+    }
+    let self_ptr = CURRENT.with(Cell::get);
+    let (t, host_handle) = {
+        let reg = LOCK.lock().unwrap();
+        let mut cur = reg.threads as *mut GuestThread;
+        while !cur.is_null() && cur.cast::<c_void>() != thread {
+            // SAFETY: protected by `LOCK`.
+            cur = unsafe { (*cur).next };
+        }
+        if cur.is_null() {
             return err(3);
         }
-        if t == CURRENT.with(Cell::get) {
-            return err(11);
+        unsafe {
+            if (*cur).host_owned != 0 {
+                return err(3);
+            }
+            if cur == self_ptr {
+                return err(11);
+            }
+            if (*cur).detached != 0 || (*cur).joined != 0 {
+                return err(22);
+            }
+            (*cur).joined = 1;
+            let h = (*cur).host;
+            #[cfg(windows)]
+            {
+                (*cur).host = 0;
+            }
+            (cur, h)
         }
-        if (*t).detached != 0 || (*t).joined != 0 {
-            return err(22);
-        }
-        (*t).joined = 1;
+    };
+    unsafe {
         #[cfg(unix)]
         {
             let mut value: *mut c_void = null_mut();
-            let e = libc::pthread_join((*t).host, &mut value);
+            let e = libc::pthread_join(host_handle, &mut value);
             if e != 0 {
                 crate::abi::host::err(&format!("STOP: host pthread_join failed: {e}\n"));
                 quit(21);
@@ -825,39 +903,65 @@ unsafe extern "sysv64" fn thread_join(thread: *mut c_void, result: *mut *mut c_v
         {
             use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
             use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
-            let handle = (*t).host as HANDLE;
-            WaitForSingleObject(handle, INFINITE);
-            CloseHandle(handle);
-            (*t).host = 0;
+            let handle = host_handle as HANDLE;
+            if !handle.is_null() {
+                WaitForSingleObject(handle, INFINITE);
+                CloseHandle(handle);
+            }
         }
+        let res = {
+            let mut reg = LOCK.lock().unwrap();
+            reg.joined_count += 1;
+            (*t).result
+        };
         if !result.is_null() {
-            *result = (*t).result;
+            *result = res;
         }
-        let mut reg = LOCK.lock().unwrap();
-        reg.joined_count += 1;
     }
     0
 }
 
 unsafe extern "sysv64" fn thread_detach(thread: *mut c_void) -> i32 {
-    let Some(t) = find_thread(thread) else {
+    if thread.is_null() {
         return err(3);
-    };
-    unsafe {
-        if (*t).detached != 0 {
-            return err(22);
+    }
+    let host_to_detach = {
+        let reg = LOCK.lock().unwrap();
+        let mut cur = reg.threads as *mut GuestThread;
+        while !cur.is_null() && cur.cast::<c_void>() != thread {
+            // SAFETY: protected by `LOCK`.
+            cur = unsafe { (*cur).next };
         }
-        (*t).detached = 1;
-        if (*t).host_owned == 0 {
+        if cur.is_null() {
+            return err(3);
+        }
+        unsafe {
+            if (*cur).detached != 0 || (*cur).joined != 0 {
+                return err(22);
+            }
+            (*cur).detached = 1;
+            if (*cur).host_owned == 0 {
+                let h = (*cur).host;
+                #[cfg(windows)]
+                {
+                    (*cur).host = 0;
+                }
+                Some(h)
+            } else {
+                None
+            }
+        }
+    };
+    if let Some(host_handle) = host_to_detach {
+        unsafe {
             #[cfg(unix)]
-            libc::pthread_detach((*t).host);
+            libc::pthread_detach(host_handle);
             #[cfg(windows)]
             {
                 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-                let handle = (*t).host as HANDLE;
+                let handle = host_handle as HANDLE;
                 if !handle.is_null() {
                     CloseHandle(handle);
-                    (*t).host = 0;
                 }
             }
         }
@@ -1220,5 +1324,92 @@ mod tests {
         assert_eq!(parse_guest_mxcsr("0"), 0);
         assert_eq!(parse_guest_mxcsr(""), 0);
         assert_eq!(parse_guest_mxcsr("not-hex"), 0);
+    }
+
+    unsafe extern "sysv64" fn worker_self_detach(arg: *mut c_void) -> *mut c_void {
+        let me = thread_self();
+        assert!(!me.is_null());
+        let _ = thread_detach(me);
+        arg
+    }
+
+    #[test]
+    fn attr_destroy_and_thread_create_join_detach_races() {
+        // 1. Detaching an already-joined thread must fail with EINVAL (err(22)) under LOCK.
+        unsafe {
+            let mut t: *mut GuestThread = null_mut();
+            assert_eq!(
+                thread_create(
+                    &mut t,
+                    null_mut(),
+                    Some(worker_return),
+                    5usize as *mut c_void,
+                    c"join-then-detach".as_ptr(),
+                ),
+                0
+            );
+            let mut res: *mut c_void = null_mut();
+            assert_eq!(thread_join(t.cast(), &mut res), 0);
+            assert_eq!(res as usize, 12);
+            assert_eq!(
+                thread_detach(t.cast()),
+                err(22),
+                "detaching an already-joined thread must return EINVAL"
+            );
+        }
+
+        // 2. Concurrent attr_destroy on the same attribute slot must unlink once and never
+        // double-free: exactly one racer returns 0 and the other returns err(22).
+        for _ in 0..80 {
+            let mut attr: *mut ThreadAttr = null_mut();
+            unsafe {
+                assert_eq!(attr_init(&mut attr), 0);
+            }
+            let slot_addr = (&mut attr as *mut *mut ThreadAttr) as usize;
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let b1 = barrier.clone();
+            let h1 = std::thread::spawn(move || {
+                b1.wait();
+                unsafe { attr_destroy(slot_addr as *mut *mut ThreadAttr) }
+            });
+            let b2 = barrier.clone();
+            let h2 = std::thread::spawn(move || {
+                b2.wait();
+                unsafe { attr_destroy(slot_addr as *mut *mut ThreadAttr) }
+            });
+            let r1 = h1.join().unwrap();
+            let r2 = h2.join().unwrap();
+            assert!(
+                (r1 == 0 && r2 == err(22)) || (r1 == err(22) && r2 == 0),
+                "unexpected concurrent attr_destroy results: ({r1:#x}, {r2:#x})"
+            );
+            assert!(attr.is_null());
+        }
+
+        // 3. Concurrent thread_create where the child immediately calls scePthreadDetach(self)
+        // while the parent/sibling observes `*out`.
+        for _ in 0..30 {
+            let slot = std::sync::Arc::new(AtomicUsize::new(0));
+            let slot_reader = slot.clone();
+            let reader = std::thread::spawn(move || {
+                while slot_reader.load(Ordering::Acquire) == 0 {
+                    std::thread::yield_now();
+                }
+                let t = slot_reader.load(Ordering::Acquire) as *mut c_void;
+                let rc = unsafe { thread_detach(t) };
+                assert!(rc == 0 || rc == err(22));
+            });
+            unsafe {
+                let rc = thread_create(
+                    slot.as_ptr().cast::<*mut GuestThread>(),
+                    null_mut(),
+                    Some(worker_self_detach),
+                    null_mut(),
+                    c"race-detach".as_ptr(),
+                );
+                assert_eq!(rc, 0);
+            }
+            reader.join().unwrap();
+        }
     }
 }

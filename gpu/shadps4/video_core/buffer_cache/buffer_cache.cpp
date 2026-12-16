@@ -226,11 +226,18 @@ bool BufferCache::DownloadOnSideQueue(VAddr page, u64 length) {
     // bbport: without merging (BB_GPU_MERGE=0) a faulting page whose GPU work is submitted but
     // not done is waited for here, by its own tick, instead of the full read back waiting for
     // everything queued (the current frame too). BB_SIDE_WAIT=0: off.
-    static const bool wait_writes = [] {
-        const char* env = std::getenv("BB_GPU_MERGE");
+    static const bool side_wait_enabled = [] {
         const char* side = std::getenv("BB_SIDE_WAIT");
-        return env && env[0] == '0' && !(side && side[0] == '0');
+        return !(side && side[0] == '0');
     }();
+    static const bool env_exact_gpu = [] {
+        const char* env = std::getenv("BB_GPU_MERGE");
+        return env && env[0] == '0';
+    }();
+    const bool wait_writes =
+        side_wait_enabled &&
+        BbToggle::ChapterOverride(BbToggle::ChapterGpuResultsOn, BbToggle::ChapterGpuResultsOff,
+                                  env_exact_gpu);
     if (wait_writes && gpu_modified_ranges.Intersects(page, length)) {
         u64 fault_tick = 0;
         {
@@ -1131,14 +1138,16 @@ void BufferCache::InvalidateMemory(VAddr device_addr, u64 size, bool assume_lock
             const char* env = std::getenv("BB_DEAD_GPU_FRAMES");
             return env ? static_cast<u32>(std::strtoul(env, nullptr, 10)) : 0u;
         }();
-        static const bool merge = [] {
+        static const bool env_exact_gpu = [] {
             const char* env = std::getenv("BB_GPU_MERGE");
-            return !(env && env[0] == '0');
+            return env && env[0] == '0';
         }();
+        const bool merge = !BbToggle::ChapterOverride(
+            BbToggle::ChapterGpuResultsOn, BbToggle::ChapterGpuResultsOff, env_exact_gpu);
         const VAddr page = Common::AlignDown(device_addr, TRACKER_BYTES_PER_PAGE);
         const u64 length = Common::AlignUp(device_addr + size, TRACKER_BYTES_PER_PAGE) - page;
         // Decided on the GPU thread, where GPU writes are recorded: none can come in between.
-        auto resolve = [this, page, length, device_addr, size] {
+        auto resolve = [this, page, length, device_addr, size, merge] {
             const u32 frames = g_guest_frames.load(std::memory_order_relaxed);
             const u32 gpu_write = memory_tracker->LatestGpuWriteFrame(page, length);
             const u32 gpu_use = LastGpuUse(page, length);
