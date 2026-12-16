@@ -2,30 +2,16 @@
 //! How it fits: Called by CLI/launcher/build entry points; coordinates with mod artwork, mod aspect.
 //! What to read next: crates/core/src/prepare.rs and crates/core/src/launch.rs.
 //!
-//! uncharted_core: the launcher's engine (docs/code-map.md). The Slint app (`app/`, planned)
+//! uncharted_core: the launcher's engine (docs/code-map.md). The Slint app (`app/`)
 //! and the `uncharted-universal` command line both drive it; neither has logic of its own.
 //!
-//! Skeleton (2026-11-01): every module has its final public types and signatures, one file
-//! per module of the code map's `crates/core` table. A function that is not built yet returns
-//! `Err(Error::NotBuilt("<module>::<fn>"))`, or panics with "not built yet" when its signature
-//! cannot fail; each one is filled in by its own issue (ROADMAP stage 1). Pure Rust, no
-//! dependencies. `relay` invokes the bundled Save Relay CLI.
+//! Every Stage 1 module is implemented here, one file per module of the code map's
+//! `crates/core` table. `relay` invokes the bundled Save Relay CLI.
 //!
 //! Never in this crate: game data, keys, firmware, or code that copies, uploads or logs them
 //! (SPEC.md M9, Won'ts).
 
-// Skeleton only: stubs ignore their inputs. Remove this line when the last stub is built.
-#![allow(unused_variables)]
 #![forbid(unsafe_code)]
-
-/// Panics with "not built yet: <what>"; the body of a stub whose signature cannot fail.
-/// Kept (allowed unused) until the last stub is built, then delete it with `error::not_built`.
-#[allow(unused_macros)]
-macro_rules! not_built {
-    ($what:expr) => {
-        unimplemented!("not built yet: {}", $what)
-    };
-}
 
 pub mod artwork;
 pub mod aspect;
