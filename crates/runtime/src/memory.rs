@@ -1645,7 +1645,7 @@ impl<H: Host> Memory<H> {
     }
 }
 
-/// Guest import NIDs (`src/import_names.inc`) of the functions this module exports, with the
+/// Guest import NIDs (`crates/runtime/data/import_names.inc`) of the functions this module exports, with the
 /// symbol each names; `runtime_memory_resolve` answers exactly these. A test checks the list
 /// against the file. `sceKernelMapNamedDirectMemory` and `sceKernelBatchMap2` are exported but
 /// have no NID there yet, as in the C.
@@ -2624,10 +2624,10 @@ mod tests {
         assert_eq!(offset_of!(BatchEntry, operation), 28);
     }
 
-    /// The NID list is `src/import_names.inc`'s entries for the exported symbols, all of them.
+    /// The NID list is `crates/runtime/data/import_names.inc`'s entries for the exported symbols, all of them.
     #[test]
     fn the_nids_are_the_import_name_tables() {
-        let table = include_str!("../../../src/import_names.inc");
+        let table = include_str!("../data/import_names.inc");
         let mut expected: Vec<(&str, &str)> = table
             .lines()
             .filter_map(|line| {
