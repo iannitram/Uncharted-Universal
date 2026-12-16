@@ -385,3 +385,39 @@ fn a_patch_outside_the_image_is_refused() {
     };
     expect_render_size_error(apply_checked(&[0; 10], &[uneven]));
 }
+
+#[test]
+fn select_boot_image_and_to_deck_720p_bin_wire_prepared_images_and_patch_format() {
+    let dir = std::env::temp_dir().join(format!("uu-render-select-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("boot-linked.bin"), b"linked").unwrap();
+    std::fs::write(dir.join("boot-res-2560x1440.bin"), b"qhd").unwrap();
+
+    assert_eq!(
+        uncharted_core::render_size::select_boot_image(&dir, &[]),
+        dir.join("boot-linked.bin")
+    );
+    assert_eq!(
+        uncharted_core::render_size::select_boot_image(
+            &dir,
+            &[("BB_GAME_RES".into(), "2560x1440".into())]
+        ),
+        dir.join("boot-res-2560x1440.bin")
+    );
+    assert_eq!(
+        uncharted_core::render_size::select_boot_image(
+            &dir,
+            &[("BB_GAME_RES".into(), "1920x1080".into())]
+        ),
+        dir.join("boot-linked.bin")
+    );
+    assert_eq!(
+        uncharted_core::render_size::select_boot_image(
+            &dir,
+            &[("BB_GAME_RES".into(), "3840x2160".into())]
+        ),
+        dir.join("boot-linked.bin")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

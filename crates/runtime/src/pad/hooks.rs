@@ -715,7 +715,7 @@ static GUEST_CALLBACKS: [GuestCallback; 44] = [
         c"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec 88 01 00 00 \
           49 89 d7 48 89 f3 49 89 fe 4c 8b 25 ?? ?? ?? ?? 49 8b 04 24 \
           48 89 45 d0 80 bb f4 01 00 00 00",
-    
+
     0x0, 6, u1_cover_camera),
     // Raw mouse (mouse_raw=1), build 102: U2 aim controller and cover camera update
     hook(c"U2 aim controller (raw mouse)",
