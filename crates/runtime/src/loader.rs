@@ -35,6 +35,7 @@ const MAX_PATCH_FILES: usize = 4;
 
 /// Parsed `uncharted-run` command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     Probe,
     ForceFault,
@@ -55,6 +56,7 @@ pub struct BootOptions {
     pub app0: Option<String>,
     pub user_dir: Option<String>,
     pub patch_files: Vec<String>,
+    pub mod_overlay: Option<String>,
     pub guest_argv_file: Option<String>,
     pub trophy_dir: Option<String>,
     pub timeout_seconds: u64,
@@ -71,6 +73,7 @@ impl BootOptions {
             app0: None,
             user_dir: None,
             patch_files: Vec::new(),
+            mod_overlay: None,
             guest_argv_file: None,
             trophy_dir: None,
             timeout_seconds: 10,
@@ -134,6 +137,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 }
                 opts.patch_files.push(next(&mut i)?);
             }
+            "--mods" => opts.mod_overlay = Some(next(&mut i)?),
             "--guest-argv" => opts.guest_argv_file = Some(next(&mut i)?),
             "--trophies" => opts.trophy_dir = Some(next(&mut i)?),
             "--timeout" => {
