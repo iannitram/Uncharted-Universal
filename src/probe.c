@@ -1913,6 +1913,15 @@ int main(int argc, char **argv) {
     }
 #ifdef _WIN32
     printf("Guest TCB loads redirected to the TEB TLS slot: %" PRIu64 "\n", patch_tcb_loads(segments, ns));
+#endif
+    {
+        uint64_t code[64][2];
+        size_t n=0;
+        for (uint64_t s=0;s<ns;++s)
+            if (segments[s].flags&1) { code[n][0]=segments[s].address; code[n][1]=segments[s].size; ++n; }
+        cpu_patch_image(image, size, (const uint64_t (*)[2])code, n);
+    }
+#ifdef _WIN32
     /* Last code patch: Windows exception frames and the red zone of leaf functions (crates/runtime/src/red_zone.rs). */
     {
         RedZoneSegment *loaded=calloc(ns ? ns : 1,sizeof(*loaded));
@@ -1922,13 +1931,6 @@ int main(int argc, char **argv) {
         free(loaded);
     }
 #endif
-    {
-        uint64_t code[64][2];
-        size_t n=0;
-        for (uint64_t s=0;s<ns;++s)
-            if (segments[s].flags&1) { code[n][0]=segments[s].address; code[n][1]=segments[s].size; ++n; }
-        cpu_patch_image(image, size, (const uint64_t (*)[2])code, n);
-    }
     protect(traps, round_page((import_count + 1) * 32), 5);
     protect(image, round_page(size), 0);
     int executable_entry = 0;

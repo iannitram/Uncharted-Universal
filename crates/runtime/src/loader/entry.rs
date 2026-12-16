@@ -1009,40 +1009,11 @@ mod runtime_boot {
             // SAFETY: image segments are mapped and writable.
             let patched = unsafe { hooks::patch_tcb_loads(image_base, &boot.segments, disp) };
             println!("Guest TCB loads redirected to the TEB TLS slot: {patched}");
-            let rz_segs: Vec<crate::red_zone::RedZoneSegment> = boot
-                .segments
-                .iter()
-                .map(|s| crate::red_zone::RedZoneSegment {
-                    address: s.address,
-                    size: s.size,
-                    flags: s.flags,
-                })
-                .collect();
-            // SAFETY: image is mapped and writable.
-            unsafe {
-                crate::red_zone::red_zone_patch(
-                    image_base as usize as *mut u8,
-                    boot.size,
-                    rz_segs.as_ptr(),
-                    rz_segs.len(),
-                );
-            }
         }
 
-        let code_ranges: Vec<[u64; 2]> = boot
-            .segments
-            .iter()
-            .filter(|s| (s.flags & 1) != 0)
-            .map(|s| [s.address, s.size])
-            .collect();
         // SAFETY: image is mapped and writable for `boot.size` bytes.
         unsafe {
-            crate::cpu_patch::cpu_patch_image(
-                image_base as usize as *mut u8,
-                boot.size,
-                code_ranges.as_ptr(),
-                code_ranges.len(),
-            );
+            apply_guest_code_patches(image_base, boot.size, &boot.segments, cfg!(windows));
         }
 
         mapped
@@ -1139,6 +1110,74 @@ mod runtime_boot {
             );
         }
         Err((1, "entry unexpectedly returned".into()))
+    }
+
+    pub(super) unsafe fn apply_guest_code_patches(
+        image_base: u64,
+        image_size: u64,
+        segments: &[super::super::Segment],
+        enable_red_zone: bool,
+    ) {
+        let code_ranges: Vec<[u64; 2]> = segments
+            .iter()
+            .filter(|s| (s.flags & 1) != 0)
+            .map(|s| [s.address, s.size])
+            .collect();
+        // SAFETY: caller guarantees `image_base..image_base+image_size` is mapped and writable.
+        unsafe {
+            crate::cpu_patch::cpu_patch_image(
+                image_base as usize as *mut u8,
+                image_size,
+                code_ranges.as_ptr(),
+                code_ranges.len(),
+            );
+        }
+
+        // Last code patch (`crates/runtime/src/red_zone.rs`): runs after `cpu_patch_image` so
+        // short BMI1/LZCNT/MOVBE prologue instructions rewrite before red-zone thunks displace
+        // neighbouring instructions (#1025).
+        if enable_red_zone {
+            let rz_segs: Vec<crate::red_zone::RedZoneSegment> = segments
+                .iter()
+                .map(|s| crate::red_zone::RedZoneSegment {
+                    address: s.address,
+                    size: s.size,
+                    flags: s.flags,
+                })
+                .collect();
+            // SAFETY: caller guarantees `image_base..image_base+image_size` is mapped and writable.
+            unsafe {
+                crate::red_zone::red_zone_patch(
+                    image_base as usize as *mut u8,
+                    image_size,
+                    rz_segs.as_ptr(),
+                    rz_segs.len(),
+                );
+            }
+        }
+    }
+}
+
+/// Applies architecture-level guest code patches (`cpu_patch_image` and, when `enable_red_zone` is
+/// set, `red_zone_patch`) to a writable mapped guest image.
+///
+/// # Safety
+/// `image_base .. image_base + image_size` must be readable and writable mapped memory covering
+/// every segment in `segments`.
+#[cfg(all(
+    target_arch = "x86_64",
+    any(target_os = "linux", target_os = "windows")
+))]
+#[doc(hidden)]
+pub unsafe fn apply_guest_code_patches(
+    image_base: u64,
+    image_size: u64,
+    segments: &[super::Segment],
+    enable_red_zone: bool,
+) {
+    // SAFETY: upheld by caller.
+    unsafe {
+        runtime_boot::apply_guest_code_patches(image_base, image_size, segments, enable_red_zone);
     }
 }
 
