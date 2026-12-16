@@ -158,3 +158,29 @@ unsafe fn anonymous(address: u64, size: u64, prot: c_int) -> *mut c_void {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memfd_pool_cleans_up_fd_when_ftruncate_fails() {
+        let mut host = MemfdHost::new();
+        // `u64::MAX as off_t` is -1, so `ftruncate` fails with EINVAL after `memfd_create`.
+        assert!(!host.pool(u64::MAX));
+        assert_eq!(host.fd, -1);
+        assert_eq!(host.backing(0), 0);
+
+        // A subsequent valid `pool` call must create and map a real backing view rather than
+        // returning `true` with `backing == 0`.
+        assert!(host.pool(PAGE));
+        assert!(host.fd >= 0);
+        assert_ne!(host.backing(0), 0);
+
+        // SAFETY: unmaps and closes the test pool created above.
+        unsafe {
+            libc::munmap(host.backing as *mut c_void, PAGE as usize);
+            libc::close(host.fd);
+        }
+    }
+}

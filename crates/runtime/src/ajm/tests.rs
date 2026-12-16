@@ -1029,3 +1029,70 @@ fn every_export_resolves_to_a_distinct_function() {
     // SAFETY: a null name resolves to nothing.
     assert_eq!(unsafe { runtime_ajm_resolve(std::ptr::null()) }, 0);
 }
+
+#[test]
+fn inline_chunk_bounds_alignment_and_null_inline_buffer() {
+    let (mut ajm, context, _instance) = rig(1, REVISION);
+
+    // Truncated IDENT_INLINE chunk: claims 256 bytes inside a 64-byte batch buffer.
+    let mut truncated = [0u8; 64];
+    truncated[0..4].copy_from_slice(&IDENT_INLINE.to_le_bytes());
+    truncated[4..8].copy_from_slice(&256u32.to_le_bytes());
+    assert_eq!(
+        ajm.batch_start(context, &truncated),
+        Err(BatchFailure {
+            code: ERR_MALFORMED_BATCH,
+            offset: 0,
+        })
+    );
+
+    // Unaligned IDENT_INLINE chunk: size = 4 (not a multiple of 8) inside a 16-byte buffer.
+    let mut unaligned = [0u8; 16];
+    unaligned[0..4].copy_from_slice(&IDENT_INLINE.to_le_bytes());
+    unaligned[4..8].copy_from_slice(&4u32.to_le_bytes());
+    assert_eq!(
+        ajm.batch_start(context, &unaligned),
+        Err(BatchFailure {
+            code: ERR_MALFORMED_BATCH,
+            offset: 0,
+        })
+    );
+
+    #[cfg(target_arch = "x86_64")]
+    {
+        // Unaligned batch size in ajm_batch_start must still populate *error.
+        let mut buf = [0u8; 16];
+        let mut err_out = BatchError {
+            error_code: 0,
+            job_address: 0,
+            command_offset: u32::MAX,
+            job_return_address: 123,
+        };
+        let mut batch_out = 99u32;
+        let rc = guest::ajm_batch_start(
+            context,
+            buf.as_mut_ptr(),
+            4,
+            0,
+            &mut err_out,
+            &mut batch_out,
+        );
+        assert_eq!(rc, ERR_MALFORMED_BATCH);
+        assert_eq!(err_out.error_code, ERR_MALFORMED_BATCH);
+        assert_eq!(err_out.job_address, buf.as_ptr() as usize);
+        assert_eq!(err_out.command_offset, 0);
+        assert_eq!(batch_out, 99);
+
+        // job_inline with null data and size 0 must not invoke slice::from_raw_parts(null, 0) UB.
+        let mut inline_buf = [0u8; 32];
+        let mut inline_addr = 0usize;
+        let end = guest::job_inline(
+            inline_buf.as_mut_ptr(),
+            std::ptr::null(),
+            0,
+            &mut inline_addr,
+        );
+        assert_eq!(end, inline_buf.as_mut_ptr().wrapping_add(CHUNK));
+        assert_eq!(inline_addr, inline_buf.as_ptr() as usize + CHUNK);
+    }
+}
