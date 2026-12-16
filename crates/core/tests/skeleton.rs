@@ -1,6 +1,4 @@
-//! The skeleton links, its stubs say "not built yet" with a stable code, and the filled-in
-//! constant data reads back. Delete a case here when its module is built (its own tests
-//! replace it).
+//! Core contract smoke checks: error codes stay stable and constant data reads back.
 
 use uncharted_core::artwork;
 use uncharted_core::error::Error;
@@ -8,11 +6,14 @@ use uncharted_core::games::{self, Game};
 use uncharted_core::platform::AppDirs;
 
 #[test]
-fn a_stub_returns_not_built_with_a_stable_code() {
-    let err = games::title_region(games::TITLE_IDS[0]).unwrap_err();
-    assert_eq!(err, Error::NotBuilt("games::title_region"));
+fn not_built_error_retains_stable_code_and_title_region_is_implemented() {
+    let err = Error::NotBuilt("hub serve (this build has no hub feature)");
     assert_eq!(err.code(), "not_built");
-    assert_eq!(err.to_string(), "not built yet: games::title_region");
+    assert_eq!(
+        err.to_string(),
+        "not built yet: hub serve (this build has no hub feature)"
+    );
+    assert_eq!(games::title_region(games::TITLE_IDS[0]), Ok("US"));
 }
 
 #[test]
@@ -48,10 +49,11 @@ fn games_and_their_executables() {
     assert_eq!(Game::from_executable("eboot.bin"), Some(Game::U1));
     assert_eq!(games::supported(Game::U1), ["01.00"]);
     assert_eq!(games::SUPPORTED.len(), 3);
-    assert_eq!(
-        games::title_region("CUSA02320").unwrap_err().code(),
-        "not_built"
-    );
+    assert_eq!(games::title_region("CUSA02320"), Ok("US"));
+    assert_eq!(games::title_region("CUSA02343"), Ok("EU"));
+    assert_eq!(games::title_region("CUSA02344"), Ok("EU"));
+    assert_eq!(games::title_region("CUSA02826"), Ok("EU"));
+    assert_eq!(games::title_region("CUSA01399"), Ok("AS"));
     assert_eq!(
         games::check_revision(Game::U1, "01.02").unwrap_err().code(),
         "wrong_revision"

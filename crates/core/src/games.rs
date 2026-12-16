@@ -163,14 +163,37 @@ mod tests {
     }
 
     #[test]
-    fn title_region_fails_closed_for_unknown_and_unmapped_known_ids() {
+    fn title_region_maps_collection_ids_and_fails_closed_for_unknown() {
+        assert_eq!(title_region("CUSA02320"), Ok("US"));
+        assert_eq!(title_region("CUSA02343"), Ok("EU"));
+        assert_eq!(title_region("CUSA02344"), Ok("EU"));
+        assert_eq!(title_region("CUSA02826"), Ok("EU"));
+        assert_eq!(title_region("CUSA01399"), Ok("AS"));
         assert_eq!(
             title_region("CUSA00000"),
             Err(Error::BadDump("Unknown collection title id.".into()))
         );
         assert_eq!(
-            title_region(TITLE_IDS[0]),
-            Err(Error::NotBuilt("games::title_region"))
+            title_region(""),
+            Err(Error::BadDump("Unknown collection title id.".into()))
+        );
+    }
+
+    #[test]
+    fn crate_skeleton_unused_variables_allow_and_not_built_helpers_are_retired() {
+        let lib_rs = include_str!("lib.rs");
+        let error_rs = include_str!("error.rs");
+        assert!(
+            !lib_rs.contains("#![allow(unused_variables)]"),
+            "crate-wide #![allow(unused_variables)] must be retired (#865)"
+        );
+        assert!(
+            !lib_rs.contains("macro_rules! not_built"),
+            "unused not_built! macro must be retired (#865)"
+        );
+        assert!(
+            !error_rs.contains("pub fn not_built"),
+            "unused error::not_built helper must be retired (#865)"
         );
     }
 

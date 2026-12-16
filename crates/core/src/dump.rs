@@ -178,8 +178,7 @@ mod tests {
         put_sfo_with_title(dir, "CUSA02320", version);
     }
 
-    fn put_sfo_with_title(dir: &Path, title_id: &str, version: &str) {
-        let pairs = [("TITLE_ID", title_id), ("APP_VER", version)];
+    fn put_sfo_pairs(dir: &Path, pairs: &[(&str, &str)]) {
         let mut keys = Vec::new();
         let mut vals = Vec::new();
         let mut entries = Vec::new();
@@ -207,7 +206,35 @@ mod tests {
         data.extend(entries);
         data.extend(keys);
         data.extend(vals);
+        fs::create_dir_all(dir.join("sce_sys")).unwrap();
         fs::write(dir.join("sce_sys/param.sfo"), data).unwrap();
+    }
+
+    fn put_sfo_with_title(dir: &Path, title_id: &str, version: &str) {
+        put_sfo_pairs(dir, &[("TITLE_ID", title_id), ("APP_VER", version)]);
+    }
+
+    fn synthetic_pkg(
+        content_id: &str,
+        drm_type: u32,
+        content_type: u32,
+        entry_flags: u32,
+    ) -> Vec<u8> {
+        let mut blob = vec![0u8; 0x1040];
+        blob[..4].copy_from_slice(b"\x7fCNT");
+        blob[0x10..0x14].copy_from_slice(&1u32.to_be_bytes()); // entry_count = 1
+        blob[0x18..0x1c].copy_from_slice(&0x1000u32.to_be_bytes()); // table_offset = 0x1000
+        let cid = content_id.as_bytes();
+        let n = cid.len().min(0x23);
+        blob[0x40..0x40 + n].copy_from_slice(&cid[..n]);
+        blob[0x70..0x74].copy_from_slice(&drm_type.to_be_bytes());
+        blob[0x74..0x78].copy_from_slice(&content_type.to_be_bytes());
+        // Single 32-byte entry at 0x1000..0x1020 pointing to 0x1020..0x1030
+        blob[0x1000..0x1004].copy_from_slice(&0x1001u32.to_be_bytes());
+        blob[0x1008..0x100c].copy_from_slice(&entry_flags.to_be_bytes());
+        blob[0x1010..0x1014].copy_from_slice(&0x1020u32.to_be_bytes());
+        blob[0x1014..0x1018].copy_from_slice(&16u32.to_be_bytes());
+        blob
     }
 
     /// A SELF header with one 32-byte entry per flag value (count at offset 24, table at 32).
@@ -364,5 +391,144 @@ mod tests {
                 "param.sfo has an unrecognized CUSA title ID.".into()
             ))
         );
+    }
+
+    #[test]
+    fn reports_actionable_pkg_diagnostics_for_pkg_file_and_pkg_folder() {
+        let dir = TempDir::new("pkg-diag");
+        let pkg_file = dir.0.join("UP9000-CUSA02320_00-UNCHARTEDTRILOGY.pkg");
+        fs::write(
+            &pkg_file,
+            synthetic_pkg(
+                "UP9000-CUSA02320_00-UNCHARTEDTRILOGY",
+                0x0F,
+                0x01,
+                0x8000_0000,
+            ),
+        )
+        .unwrap();
+
+        // Checking the .pkg file directly inspects its header via pkg::analyse.
+        let file_report = check(&pkg_file).expect("expected actionable DumpReport for .pkg file");
+        assert!(!file_report.decrypted);
+        assert!(file_report.games.is_empty());
+        assert_eq!(file_report.title_id.as_deref(), Some("CUSA02320"));
+        assert!(
+            file_report
+                .problems
+                .iter()
+                .any(|p| p.contains(".pkg") && p.contains("UP9000-CUSA02320_00-UNCHARTEDTRILOGY")),
+            "expected .pkg diagnostic with content_id, got: {:?}",
+            file_report.problems
+        );
+
+        // Checking a folder holding unextracted .pkg files inspects them instead of generic missing param.sfo.
+        let folder_report =
+            check(&dir.0).expect("expected actionable DumpReport for .pkg-only folder");
+        assert!(!folder_report.decrypted);
+        assert_eq!(folder_report.title_id.as_deref(), Some("CUSA02320"));
+        assert!(
+            folder_report
+                .problems
+                .iter()
+                .any(|p| p.contains(".pkg") && p.contains("encrypted")),
+            "expected encrypted .pkg diagnostic, got: {:?}",
+            folder_report.problems
+        );
+
+        // Delta patch .pkg reports pkg::analyse's delta patch diagnostic.
+        let delta_dir = TempDir::new("pkg-delta");
+        let delta_pkg = delta_dir.0.join("patch.pkg");
+        fs::write(
+            &delta_pkg,
+            synthetic_pkg("EP9000-CUSA02344_00-UNCHARTEDTRILOGY", 0x0, 0x1E, 0),
+        )
+        .unwrap();
+        let delta_report = check(&delta_pkg).expect("expected DumpReport for delta .pkg");
+        assert!(!delta_report.decrypted);
+        assert!(
+            delta_report
+                .problems
+                .iter()
+                .any(|p| p.contains("delta patch")),
+            "expected delta patch diagnostic, got: {:?}",
+            delta_report.problems
+        );
+    }
+
+    #[test]
+    fn aligns_version_fallback_and_single_game_dumps_with_prepare() {
+        // 1. VERSION fallback when APP_VER is absent or empty, plus Asian CUSA01399 collection ID.
+        let ver_only = TempDir::new("version-fallback");
+        for name in ["u1data", "u2data", "u3data"] {
+            fs::create_dir(ver_only.0.join(name)).unwrap();
+        }
+        for game in Game::ALL {
+            fs::write(
+                ver_only.0.join(game.executable()),
+                b"\x7fELF\x02fake header",
+            )
+            .unwrap();
+        }
+        put_sfo_pairs(
+            &ver_only.0,
+            &[
+                ("TITLE_ID", "CUSA01399"),
+                ("APP_VER", ""),
+                ("VERSION", "01.00"),
+            ],
+        );
+        let ver_report = check(&ver_only.0).unwrap();
+        assert!(ver_report.problems.is_empty(), "{:?}", ver_report.problems);
+        assert_eq!(ver_report.title_id.as_deref(), Some("CUSA01399"));
+        assert_eq!(ver_report.games[0].app_ver.as_deref(), Some("01.00"));
+
+        // Unpadded "1.00" is refused by games::check_revision and must be flagged by dump::check too.
+        let short_ver = good("short-1-00", "1.00");
+        let short_report = check(&short_ver.0).unwrap();
+        assert!(
+            short_report.problems.iter().any(|p| p.contains("version")),
+            "expected 1.00 to be flagged like games::check_revision, got: {:?}",
+            short_report.problems
+        );
+
+        // 2. Split single-game dump from the collection (U2 only: big2-ps4_Shipping.elf + u2data).
+        let split_u2 = TempDir::new("split-u2");
+        fs::create_dir_all(split_u2.0.join("u2data")).unwrap();
+        fs::write(
+            split_u2.0.join(Game::U2.executable()),
+            b"\x7fELF\x02fake header",
+        )
+        .unwrap();
+        put_sfo_pairs(
+            &split_u2.0,
+            &[("TITLE_ID", "CUSA02320"), ("VERSION", "01.00")],
+        );
+        let split_report = check(&split_u2.0).unwrap();
+        assert!(
+            split_report.problems.is_empty(),
+            "{:?}",
+            split_report.problems
+        );
+        assert_eq!(split_report.games.len(), 1);
+        assert_eq!(split_report.games[0].game, Game::U2);
+
+        // 3. Standalone single-game U2 & U3 dumps storing their executable as eboot.bin must NOT
+        //    be misidentified as Uncharted 1.
+        for (label, title_id, data_dir, expected_game) in [
+            ("standalone-u2", "CUSA03281", "u2data", Game::U2),
+            ("standalone-u3", "CUSA07737", "u3data", Game::U3),
+        ] {
+            let standalone = TempDir::new(label);
+            fs::create_dir_all(standalone.0.join(data_dir)).unwrap();
+            fs::write(standalone.0.join("eboot.bin"), b"\x7fELF\x02fake header").unwrap();
+            put_sfo_with_title(&standalone.0, title_id, "01.00");
+            let report = check(&standalone.0).expect(label);
+            assert!(report.problems.is_empty(), "{label}: {:?}", report.problems);
+            assert!(report.decrypted, "{label}");
+            assert_eq!(report.games.len(), 1, "{label}");
+            assert_eq!(report.games[0].game, expected_game, "{label}");
+            assert_eq!(report.games[0].app_ver.as_deref(), Some("01.00"), "{label}");
+        }
     }
 }
