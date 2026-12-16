@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Fails when a folder, an .app, an .ipa or a .zip holds what looks like game data (decision #23:
-# no game files in the repo, a package, a commit or CI). Usage:
+# Fails when a folder, an .app, an .ipa, a .zip or a .tar.gz/.tgz holds what looks like game data
+# (decision #23: no game files in the repo, a package, a commit or CI). Usage:
 #
-#     bash tools/check_no_game_data.sh <directory | .app | .ipa | .zip>...
+#     bash tools/check_no_game_data.sh <directory | .app | .ipa | .zip | .tar.gz | .tgz>...
 #
 # Only generic patterns, nothing taken from a dump: PlayStation 4 package and executable
 # containers by their format magic (SELF, PKG), names that only game dumps carry (.self, .prx,
@@ -12,7 +12,7 @@
 set -euo pipefail
 max_file=${MAX_FILE_BYTES:-67108864}
 max_total=${MAX_TOTAL_BYTES:-536870912}
-(($# > 0)) || { echo "usage: check_no_game_data.sh <directory | .app | .ipa | .zip>..." >&2; exit 2; }
+(($# > 0)) || { echo "usage: check_no_game_data.sh <directory | .app | .ipa | .zip | .tar.gz | .tgz>..." >&2; exit 2; }
 # A missing tool must never read as a clean tree, so check for each one first.
 for tool in find od wc tr basename mktemp; do
     command -v "$tool" >/dev/null || { echo "game data check: needs $tool" >&2; exit 2; }
@@ -55,7 +55,7 @@ scan() { # <directory> <label>
     ((total <= max_total)) || fail "$label: $total bytes in all (limit $max_total)"
 }
 
-# unzip where there is one (macOS, most Linux); Python's zipfile otherwise (a minimal chroot).
+# unzip/tar where there is one (macOS, most Linux); Python's zipfile/tarfile otherwise (a minimal chroot).
 zip_names() {
     if command -v unzip >/dev/null; then unzip -Z1 -- "$1"
     else python3 -c 'import sys, zipfile; print("\n".join(zipfile.ZipFile(sys.argv[1]).namelist()))' "$1"; fi
@@ -63,25 +63,50 @@ zip_names() {
 zip_extract() {
     if command -v unzip >/dev/null; then unzip -q -- "$1" -d "$2"; else python3 -m zipfile -e "$1" "$2"; fi
 }
+tar_names() {
+    if command -v tar >/dev/null; then tar -tzf "$1"
+    else python3 -c 'import sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as tf:
+    print("\n".join(tf.getnames()))' "$1"; fi
+}
+tar_extract() {
+    if command -v tar >/dev/null; then tar -xzf "$1" -C "$2"
+    else python3 -c 'import sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as tf:
+    kw = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+    tf.extractall(sys.argv[2], **kw)' "$1" "$2"; fi
+}
 
 for target in "$@"; do
     if [[ -d $target ]]; then
         scan "$target" "$target"
     elif [[ -f $target ]]; then
         case $target in
-            *.zip|*.ipa)
+            *.zip|*.ipa|*.ZIP|*.IPA)
                 # Names first (cheap), then unpacked for the magic and size checks.
                 names=$work/names.$((++lists))
                 zip_names "$target" > "$names"
                 while IFS= read -r name; do
                     if [[ $name =~ (^|/)(CUSA[0-9]+|sce_sys|sce_module)(/|$) ]]; then fail "$target: $name is a game folder name"; fi
                 done < "$names"
-                dest=$work/$(basename -- "$target").d
+                dest=$work/$(basename -- "$target").$lists.d
                 mkdir -p "$dest"
                 zip_extract "$target" "$dest"
                 scan "$dest" "$target"
                 ;;
-            *) fail "$target: not a directory, .app, .ipa or .zip" ;;
+            *.tar.gz|*.tgz|*.TAR.GZ|*.TGZ)
+                # Names first (cheap), then unpacked for the magic and size checks.
+                names=$work/names.$((++lists))
+                tar_names "$target" > "$names"
+                while IFS= read -r name; do
+                    if [[ $name =~ (^|/)(CUSA[0-9]+|sce_sys|sce_module)(/|$) ]]; then fail "$target: $name is a game folder name"; fi
+                done < "$names"
+                dest=$work/$(basename -- "$target").$lists.d
+                mkdir -p "$dest"
+                tar_extract "$target" "$dest"
+                scan "$dest" "$target"
+                ;;
+            *) fail "$target: not a directory, .app, .ipa, .zip, .tar.gz or .tgz" ;;
         esac
     else
         fail "$target: no such file or directory"

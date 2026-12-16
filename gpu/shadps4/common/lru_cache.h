@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <deque>
 #include <type_traits>
 
@@ -17,24 +18,36 @@ class LeastRecentlyUsedCache {
         TickType tick;
         Item* next{};
         Item* prev{};
+        bool active{};
     };
+
+    static constexpr bool IsTickAtOrAfter(TickType lhs, TickType rhs) noexcept {
+        using UnsignedTick = std::make_unsigned_t<TickType>;
+        using SignedTick = std::make_signed_t<TickType>;
+        const UnsignedTick diff = static_cast<UnsignedTick>(lhs) - static_cast<UnsignedTick>(rhs);
+        return static_cast<SignedTick>(diff) >= 0;
+    }
 
 public:
     LeastRecentlyUsedCache() : first_item{}, last_item{} {}
     ~LeastRecentlyUsedCache() = default;
 
     size_t Insert(ObjectType obj, TickType tick) {
-        const auto new_id = Build();
-        auto& item = item_pool[new_id];
+        const auto pool_idx = Build();
+        auto& item = item_pool[pool_idx];
         item.obj = obj;
         item.tick = tick;
+        item.active = true;
         Attach(item);
-        return new_id;
+        return pool_idx + 1;
     }
 
     void Touch(size_t id, TickType tick) {
-        auto& item = item_pool[id];
-        if (item.tick >= tick) {
+        if (id == 0 || id > item_pool.size()) {
+            return;
+        }
+        auto& item = item_pool[id - 1];
+        if (!item.active || IsTickAtOrAfter(item.tick, tick)) {
             return;
         }
         item.tick = tick;
@@ -46,11 +59,17 @@ public:
     }
 
     void Free(size_t id) {
-        auto& item = item_pool[id];
+        if (id == 0 || id > item_pool.size()) {
+            return;
+        }
+        const size_t pool_idx = id - 1;
+        auto& item = item_pool[pool_idx];
+        if (!item.active) {
+            return;
+        }
+        item.active = false;
         Detach(item);
-        item.prev = nullptr;
-        item.next = nullptr;
-        free_items.push_back(id);
+        free_items.push_back(pool_idx);
     }
 
     template <typename Func>
@@ -59,7 +78,7 @@ public:
             std::is_same_v<std::invoke_result_t<Func, ObjectType>, bool>;
         Item* iterator = first_item;
         while (iterator) {
-            if (static_cast<s64>(tick) - static_cast<s64>(iterator->tick) < 0) {
+            if (!IsTickAtOrAfter(tick, iterator->tick)) {
                 return;
             }
             Item* next = iterator->next;
@@ -77,30 +96,33 @@ public:
 private:
     size_t Build() {
         if (free_items.empty()) {
-            const size_t item_id = item_pool.size();
+            const size_t pool_idx = item_pool.size();
             auto& item = item_pool.emplace_back();
             item.next = nullptr;
             item.prev = nullptr;
-            return item_id;
+            item.active = false;
+            return pool_idx;
         }
-        const size_t item_id = free_items.front();
+        const size_t pool_idx = free_items.front();
         free_items.pop_front();
-        auto& item = item_pool[item_id];
+        auto& item = item_pool[pool_idx];
         item.next = nullptr;
         item.prev = nullptr;
-        return item_id;
+        item.active = false;
+        return pool_idx;
     }
 
     void Attach(Item& item) {
+        item.next = nullptr;
         if (!first_item) {
             first_item = &item;
         }
         if (!last_item) {
+            item.prev = nullptr;
             last_item = &item;
         } else {
             item.prev = last_item;
             last_item->next = &item;
-            item.next = nullptr;
             last_item = &item;
         }
     }
@@ -124,6 +146,8 @@ private:
                 last_item->next = nullptr;
             }
         }
+        item.prev = nullptr;
+        item.next = nullptr;
     }
 
     std::deque<Item> item_pool;

@@ -595,6 +595,15 @@ target_include_directories(shader-preload-test PRIVATE shim "${BB_SHADPS4_CORE_D
 target_compile_options(shader-preload-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(shader-preload-test PRIVATE fmt::fmt)
 
+add_executable(lru-cache-test EXCLUDE_FROM_ALL ../tests/test_lru_cache.cpp)
+target_include_directories(lru-cache-test PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(lru-cache-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
+add_executable(serdes-test EXCLUDE_FROM_ALL ../tests/test_serdes.cpp)
+target_include_directories(serdes-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(serdes-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(serdes-test PRIVATE fmt::fmt)
+
 add_executable(shim-boundary-test EXCLUDE_FROM_ALL ../tests/test_shim_boundary.cpp)
 target_include_directories(shim-boundary-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" shim "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(shim-boundary-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)

@@ -134,6 +134,7 @@ rm -f dist/uncharted-windows.zip
 import pathlib, zipfile
 with zipfile.ZipFile('../../dist/uncharted-windows.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for p in sorted(pathlib.Path('uncharted-windows').rglob('*')): z.write(p)")
+bash tools/check_no_game_data.sh "$dest" dist/uncharted-windows.zip
 
 # Refresh dist/uncharted-windows, keeping what players create there (saves, settings), and only
 # while nothing runs from it: deleting a running launcher's files breaks it.
