@@ -14,6 +14,7 @@
 #include "video_core/texture_cache/image.h"
 #include "video_core/host_shaders/taa_comp.h"
 #include "video_core/host_shaders/taa_sharpen_comp.h"
+#include "video_core/host_shaders/taa_sharpen_ldr_comp.h"
 #include <vk_mem_alloc.h>
 
 int main(int argc, char** argv) {
@@ -42,6 +43,15 @@ int main(int argc, char** argv) {
             .viewType = vk::ImageViewType::e2D, .format = format,
             .subresourceRange = {vk::ImageAspectFlagBits::eColor,0,1,0,1}},nullptr,d).value;
     }
+    VideoCore::UniqueImage ldr_image(device, instance.GetAllocator());
+    ldr_image.Create({.imageType = vk::ImageType::e2D, .format = vk::Format::eR8G8B8A8Unorm,
+        .extent = {W,H,1}, .mipLevels = 1, .arrayLayers = 1,
+        .samples = vk::SampleCountFlagBits::e1, .tiling = vk::ImageTiling::eOptimal,
+        .usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eSampled |
+                 vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst});
+    auto ldr_view = device.createImageViewUnique({.image = vk::Image(ldr_image),
+        .viewType = vk::ImageViewType::e2D, .format = vk::Format::eR8G8B8A8Unorm,
+        .subresourceRange = {vk::ImageAspectFlagBits::eColor,0,1,0,1}},nullptr,d).value;
     std::array<vk::DescriptorSetLayoutBinding,7> bindings{};
     for (u32 i = 0; i < bindings.size(); ++i) {
         bindings[i] = {.binding=i,
@@ -91,6 +101,11 @@ int main(int argc, char** argv) {
     const auto half = [](u16 v) {
         const int exponent=(v>>10)&31;
         const float mantissa=float(v&1023);
+        if (exponent==31) {
+            return mantissa!=0.f ? std::numeric_limits<float>::quiet_NaN()
+                                 : (v&0x8000 ? -std::numeric_limits<float>::infinity()
+                                             : std::numeric_limits<float>::infinity());
+        }
         return (v&0x8000 ? -1.f : 1.f)*
             (exponent==0 ? std::ldexp(mantissa,-24) : std::ldexp(1.f+mantissa/1024.f,exponent-15));
     };
@@ -99,7 +114,7 @@ int main(int argc, char** argv) {
                          float scene_depth=0.5f, float z_translation=0.f,
                          float jitter_x=0.f, bool edge=false, float depth_slope=0.f,
                          bool thin_edge=false, bool history_edge=false,
-                         bool thin_history=false) {
+                         bool thin_history=false, int color_poison=0) {
         auto* pixels = static_cast<float*>(ai.pMappedData);
         for (u32 image = 0; image < 4; ++image) {
             for (u32 p = 0; p < N; ++p) {
@@ -120,6 +135,21 @@ int main(int argc, char** argv) {
         }
         // A dark neighbor and a bright neighbor make history clipping measurable.
         pixels[(center-1)*4]=pixels[(center-1)*4+1]=pixels[(center-1)*4+2]=0.f;
+        if (color_poison == 1) {
+            pixels[center*4] = pixels[center*4+1] = pixels[center*4+2] =
+                std::numeric_limits<float>::quiet_NaN();
+        } else if (color_poison == 2) {
+            pixels[center*4] = std::numeric_limits<float>::infinity();
+            pixels[center*4+1] = std::numeric_limits<float>::infinity();
+            pixels[center*4+2] = -std::numeric_limits<float>::infinity();
+        } else if (color_poison == 3) {
+            pixels[(center+1)*4] = pixels[(center+1)*4+1] = pixels[(center+1)*4+2] =
+                std::numeric_limits<float>::quiet_NaN();
+        } else if (color_poison == 4) {
+            pixels[(center+1)*4] = pixels[(center+1)*4+1] =
+                std::numeric_limits<float>::infinity();
+            pixels[(center+1)*4+2] = -std::numeric_limits<float>::infinity();
+        }
         const auto cmd=scheduler.CommandBuffer();
         std::array<vk::ImageMemoryBarrier2,7> transitions{};
         for (u32 i=0;i<7;++i) {
@@ -166,16 +196,23 @@ int main(int argc, char** argv) {
                 vk::PipelineStageFlagBits2::eHost,vk::AccessFlagBits2::eHostRead);
         scheduler.Finish();
         const auto* result=static_cast<u16*>(ai.pMappedData);
-        if (std::abs(half(result[0])-expected)>=0.001f) {
-            std::fprintf(stderr,"TAA regression: %s: actual %.6f, expected %.6f\n",
-                         label,half(result[0]),expected);
-            std::fflush(stdout);
-        }
-        assert(std::abs(half(result[0])-expected)<0.001f);
         const auto* next=reinterpret_cast<const float*>(static_cast<const char*>(ai.pMappedData)+16);
+        for (u32 ch = 0; ch < 3; ++ch) {
+            const float r_ch = half(result[ch]);
+            const float n_ch = next[ch];
+            if (!std::isfinite(r_ch) || !std::isfinite(n_ch) ||
+                std::abs(r_ch - expected) >= 0.001f || std::abs(n_ch - expected) >= 0.001f) {
+                std::fprintf(stderr,
+                             "TAA regression: %s chan %u: result=%.6f next=%.6f, expected %.6f\n",
+                             label, ch, r_ch, n_ch, expected);
+                std::fflush(stdout);
+            }
+            assert(std::isfinite(r_ch) && std::isfinite(n_ch));
+            assert(std::abs(r_ch - expected) < 0.001f);
+            assert(std::abs(n_ch - expected) < 0.001f);
+        }
         assert(half(result[3])==1.f &&
                std::abs(next[3]-(thin_edge ? 0.99f : scene_depth+jitter_x*depth_slope))<1e-7f);
-        assert(std::abs(next[0]-expected)<0.001f);
         std::printf("TAA shader: %s PASS (%.3f)\n",label,half(result[0]));
     };
     run("reset ignores poisoned history",1,0.75f,0.5f,0,1,0.25f,true);
@@ -206,6 +243,21 @@ int main(int argc, char** argv) {
         false,0.5f,0,0,false,0,false,false,true);
     run("tiny motion at large pixel coordinate",0,0.75f,0.5f,-0.00003f,1,0.739985f,
         false,0.5f,0,0,false,0,false,true);
+    // Default (variant & 8u) == 0u path: NaN/+-Inf in color_tex must never poison result_img or next_history.
+    run("reset sanitizes NaN color_tex",1,0.75f,0.5f,0,1,0.f,
+        false,0.5f,0,0,false,0,false,false,false,1);
+    run("reset sanitizes Inf color_tex",1,0.75f,0.5f,0,1,0.f,
+        false,0.5f,0,0,false,0,false,false,false,2);
+    run("disocclusion sanitizes NaN color_tex",0,0.75f,0.25f,2,1,0.f,
+        false,0.5f,0,0,false,0,false,false,false,1);
+    run("disocclusion sanitizes Inf color_tex",0,0.75f,0.25f,2,1,0.f,
+        false,0.5f,0,0,false,0,false,false,false,2);
+    run("accumulation sanitizes Inf color_tex without poisoning box",0,0.75f,0.5f,0,1,0.735f,
+        false,0.5f,0,0,false,0,false,false,false,2);
+    run("bilinear neighbor NaN does not poison unjittered tap",1,0.75f,0.5f,0,1,0.25f,
+        false,0.5f,0,0,false,0,false,false,false,3);
+    run("bilinear neighbor Inf does not poison subpixel unjitter",1,0.75f,0.5f,0,1,0.125f,
+        false,0.5f,0,0.5f,false,0,false,false,false,4);
     std::array<vk::DescriptorSetLayoutBinding,2> sharpen_bindings{};
     for (u32 i=0;i<2;++i) sharpen_bindings[i]={.binding=i,
         .descriptorType=vk::DescriptorType::eStorageImage,.descriptorCount=1,
@@ -221,11 +273,39 @@ int main(int argc, char** argv) {
     auto sharpen_pipeline=device.createComputePipelineUnique({}, {
         .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=*sharpen_module,.pName="main"},
         .layout=*sharpen_layout},nullptr,d).value;
-    const auto sharpen=[&](const char* label,float strength,float scale,bool flat) {
+    auto sharpen_ldr_module=device.createShaderModuleUnique({.codeSize=sizeof(TAA_SHARPEN_LDR_COMP),
+        .pCode=TAA_SHARPEN_LDR_COMP},nullptr,d).value;
+    auto sharpen_ldr_pipeline=device.createComputePipelineUnique({}, {
+        .stage={.stage=vk::ShaderStageFlagBits::eCompute,.module=*sharpen_ldr_module,.pName="main"},
+        .layout=*sharpen_layout},nullptr,d).value;
+    {
+        const auto cmd = scheduler.CommandBuffer();
+        const vk::ImageMemoryBarrier2 ldr_init{
+            .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .srcAccessMask = vk::AccessFlagBits2::eNone,
+            .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .dstAccessMask = vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eGeneral,
+            .image = vk::Image(ldr_image),
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1}};
+        cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &ldr_init}, d);
+        scheduler.Finish();
+    }
+    const auto sharpen=[&](const char* label, float strength, float scale, bool flat,
+                           bool ldr = false, int poison_mode = 0) {
         auto* input=static_cast<float*>(ai.pMappedData);
         for (u32 p=0;p<N;++p) {
             for (u32 c=0;c<3;++c) input[p*4+c]=(p==center && !flat ? 0.55f : 0.5f)*scale;
             input[p*4+3]=0.99998f;
+        }
+        if (poison_mode == 1) {
+            input[center*4] = std::numeric_limits<float>::quiet_NaN();
+            input[(center-1)*4+1] = std::numeric_limits<float>::quiet_NaN();
+        } else if (poison_mode == 2) {
+            input[center*4] = std::numeric_limits<float>::infinity();
+            input[(center-1)*4+1] = std::numeric_limits<float>::infinity();
+            input[(center+1)*4+2] = -std::numeric_limits<float>::infinity();
         }
         const auto cmd=scheduler.CommandBuffer();
         barrier(cmd,vk::PipelineStageFlagBits2::eAllCommands,
@@ -237,13 +317,16 @@ int main(int argc, char** argv) {
         barrier(cmd,vk::PipelineStageFlagBits2::eTransfer,vk::AccessFlagBits2::eTransferWrite,
                 vk::PipelineStageFlagBits2::eComputeShader,
                 vk::AccessFlagBits2::eShaderStorageRead|vk::AccessFlagBits2::eShaderStorageWrite);
+        const vk::Image out_img = ldr ? vk::Image(ldr_image) : vk::Image(images[4]);
+        const vk::ImageView out_view = ldr ? *ldr_view : *views[4];
         const std::array<vk::DescriptorImageInfo,2> si{{
             {.imageView=*views[5],.imageLayout=vk::ImageLayout::eGeneral},
-            {.imageView=*views[4],.imageLayout=vk::ImageLayout::eGeneral}}};
+            {.imageView=out_view,.imageLayout=vk::ImageLayout::eGeneral}}};
         std::array<vk::WriteDescriptorSet,2> sw{};
         for (u32 i=0;i<2;++i) sw[i]={.dstBinding=i,.descriptorCount=1,
             .descriptorType=vk::DescriptorType::eStorageImage,.pImageInfo=&si[i]};
-        cmd.bindPipeline(vk::PipelineBindPoint::eCompute,*sharpen_pipeline,d);
+        cmd.bindPipeline(vk::PipelineBindPoint::eCompute,
+                         ldr ? *sharpen_ldr_pipeline : *sharpen_pipeline, d);
         cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eCompute,*sharpen_layout,0,sw,d);
         cmd.pushConstants(*sharpen_layout,vk::ShaderStageFlagBits::eCompute,0,4,&strength,d);
         cmd.dispatch((W+7)/8,(H+7)/8,1,d);
@@ -255,28 +338,48 @@ int main(int argc, char** argv) {
         cmd.copyImageToBuffer(vk::Image(images[5]),vk::ImageLayout::eGeneral,staging,history_copy,d);
         const vk::BufferImageCopy output_copy{.bufferOffset=N*32,
             .imageSubresource={vk::ImageAspectFlagBits::eColor,0,0,1},.imageExtent={W,H,1}};
-        cmd.copyImageToBuffer(vk::Image(images[4]),vk::ImageLayout::eGeneral,staging,output_copy,d);
+        cmd.copyImageToBuffer(out_img,vk::ImageLayout::eGeneral,staging,output_copy,d);
         barrier(cmd,vk::PipelineStageFlagBits2::eTransfer,vk::AccessFlagBits2::eTransferWrite,
                 vk::PipelineStageFlagBits2::eHost,vk::AccessFlagBits2::eHostRead);
         scheduler.Finish();
         const auto* bytes=static_cast<const char*>(ai.pMappedData);
         assert(!std::memcmp(bytes,bytes+N*16,N*16)); // Color and depth history remain exact.
-        const auto* output=reinterpret_cast<const u16*>(bytes+N*32);
+        const auto* output_u16=reinterpret_cast<const u16*>(bytes+N*32);
+        const auto* output_u8=reinterpret_cast<const u8*>(bytes+N*32);
+        const auto read_chan=[&](u32 p, u32 c) {
+            return ldr ? float(output_u8[p*4+c]) / 255.f : half(output_u16[p*4+c]);
+        };
+        const float max_allowed = ldr ? 1.f : std::max(1.f, scale);
+        const float tol = ldr ? (2.f / 255.f) : 0.003f;
         for (u32 p=0;p<N;++p) {
             for (u32 c=0;c<3;++c) {
-                const float value=half(output[p*4+c]);
-                assert(std::isfinite(value) && value>=0 && value<=std::max(1.f,scale));
-                if (flat || strength<=0) {
-                    if (std::abs(value-input[p*4+c])>=0.003f)
-                        std::fprintf(stderr,"RCAS %s pixel %u: %.6f expected %.6f\n",label,p,value,input[p*4+c]);
-                    assert(std::abs(value-input[p*4+c])<0.003f);
+                const float value = read_chan(p, c);
+                if (!std::isfinite(value) || value < 0.f || value > max_allowed) {
+                    std::fprintf(stderr, "RCAS %s pixel %u chan %u non-finite/out-of-range: %.6f\n",
+                                 label, p, c, value);
+                }
+                assert(std::isfinite(value) && value >= 0.f && value <= max_allowed);
+                if (poison_mode == 0 && (flat || strength<=0)) {
+                    const float expected_in = ldr ? std::clamp(input[p*4+c], 0.f, 1.f) : input[p*4+c];
+                    if (std::abs(value-expected_in)>=tol)
+                        std::fprintf(stderr,"RCAS %s pixel %u: %.6f expected %.6f\n",label,p,value,expected_in);
+                    assert(std::abs(value-expected_in)<tol);
                 }
             }
-            assert(half(output[p*4+3])==1.f);
+            assert(std::abs(read_chan(p, 3) - 1.f) < (ldr ? 1e-5f : 1e-6f));
         }
-        const float value=half(output[center*4]);
-        if (!flat && strength>0 && scale==1) assert(value>input[center*4]+0.002f);
-        std::printf("TAA RCAS: %s PASS (%.4f), history unchanged\n",label,value);
+        if (poison_mode != 0) {
+            // Sanitized non-finite pixels collapse to 0 on bypass without poisoning finite neighbors.
+            if (strength <= 0.f) {
+                assert(read_chan(center, 0) == 0.f);
+            }
+        }
+        const float value = read_chan(center, 0);
+        if (poison_mode == 0 && !flat && strength>0 && scale==1) {
+            assert(value > input[center*4] + 0.002f);
+        }
+        std::printf("TAA RCAS%s: %s PASS (%.4f), history unchanged\n",
+                    ldr ? " LDR" : "", label, value);
         return value;
     };
     sharpen("zero bypass",0,1,false);
@@ -289,5 +392,21 @@ int main(int argc, char** argv) {
     sharpen("flat black",1,0,true);
     sharpen("flat HDR",1,8,true);
     sharpen("HDR detail",1,8,false);
+    sharpen("NaN input bypass",0,1,false,false,1);
+    sharpen("NaN input sharpen",1,1,false,false,1);
+    sharpen("Inf input bypass",0,1,false,false,2);
+    sharpen("Inf input sharpen",1,1,false,false,2);
+    sharpen("Inf input extra pass",2,1,false,false,2);
+
+    // TAA_SHARPEN_LDR_COMP (LDR_OUTPUT=1, rgba8 storage image).
+    sharpen("LDR zero bypass",0,1,false,true,0);
+    const float ldr_mid = sharpen("LDR half strength",0.5f,1,false,true,0);
+    const float ldr_max = sharpen("LDR full strength",1,1,false,true,0);
+    assert(ldr_max >= ldr_mid);
+    assert(sharpen("LDR above one",2,1,false,true,0) >= ldr_max);
+    sharpen("LDR flat gray",1,1,true,true,0);
+    sharpen("LDR NaN input sharpen",1,1,false,true,1);
+    sharpen("LDR Inf input sharpen",1,1,false,true,2);
+
     vmaDestroyBuffer(instance.GetAllocator(),staging,allocation);
 }

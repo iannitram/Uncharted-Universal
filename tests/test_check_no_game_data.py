@@ -1,8 +1,10 @@
 """tools/check_no_game_data.sh: clean trees pass; generic game-data patterns fail. Synthetic files only."""
 from pathlib import Path
+import io
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -37,6 +39,15 @@ class CheckNoGameDataTests(unittest.TestCase):
             path.write_bytes(data)
         return folder
 
+    def make_tar_gz(self, filename, members):
+        archive = self.root / filename
+        with tarfile.open(archive, "w:gz") as tf:
+            for member_name, payload in members.items():
+                info = tarfile.TarInfo(name=member_name)
+                info.size = len(payload)
+                tf.addfile(info, io.BytesIO(payload))
+        return archive
+
     def test_a_plain_bundle_passes(self):
         folder = self.tree({"Contents/MacOS/app": b"\xcf\xfa\xed\xfe", "Contents/Info.plist": b"<plist/>"})
         self.assertExit(check(folder), 0)
@@ -66,6 +77,37 @@ class CheckNoGameDataTests(unittest.TestCase):
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr(member, b"x")
             self.assertExit(check(archive), 0 if ok else 1, suffix)
+
+    def test_tar_gz_and_tgz_are_unpacked_and_scanned(self):
+        clean_tar_gz = self.make_tar_gz(
+            "uncharted-linux.tar.gz",
+            {"uncharted-linux/uncharted-app": b"\x7fELF\x02\x01\x01\x00", "uncharted-linux/README.txt": b"ok"},
+        )
+        clean_tgz = self.make_tar_gz("uncharted-linux.tgz", {"uncharted-linux/bin/bb-probe": b"binary"})
+        self.assertExit(check(clean_tar_gz, clean_tgz), 0, "clean .tar.gz and .tgz")
+
+        bad_name = self.make_tar_gz("bad-name.tar.gz", {"uncharted-linux/eboot.bin": b"text"})
+        res_name = check(bad_name)
+        self.assertExit(res_name, 1, "eboot.bin inside .tar.gz")
+        self.assertIn("has a game-package file name", res_name.stderr)
+
+        bad_folder = self.make_tar_gz("bad-folder.tgz", {"uncharted-linux/CUSA12345/data.txt": b"text"})
+        res_folder = check(bad_folder)
+        self.assertExit(res_folder, 1, "CUSA folder inside .tgz")
+        self.assertIn("is a game folder name", res_folder.stderr)
+
+        bad_magic = self.make_tar_gz(
+            "bad-magic.tar.gz",
+            {"uncharted-linux/innocent.bin": bytes.fromhex("4f153d1d") + b"\0" * 8},
+        )
+        res_magic = check(bad_magic)
+        self.assertExit(res_magic, 1, "SELF magic inside .tar.gz")
+        self.assertIn("starts with the PS4 SELF magic", res_magic.stderr)
+
+        bad_size = self.make_tar_gz("bad-size.tar.gz", {"uncharted-linux/big.dat": b"\0" * 2048})
+        res_size = check(bad_size, MAX_FILE_BYTES="1024")
+        self.assertExit(res_size, 1, "MAX_FILE_BYTES inside .tar.gz")
+        self.assertIn("limit 1024", res_size.stderr)
 
     def test_missing_target_and_no_argument_fail(self):
         self.assertNotEqual(check(self.root / "absent").returncode, 0)
