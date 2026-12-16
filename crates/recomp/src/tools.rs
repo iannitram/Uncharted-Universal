@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Where the host tools and the generated code's headers are.
+//! How it fits: Called by crates/recomp/src/lib.rs, crates/recomp/src/pipeline.rs; coordinates with standard library / OS primitives.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! Where the host tools and the generated code's headers are.
 
 use std::path::PathBuf;

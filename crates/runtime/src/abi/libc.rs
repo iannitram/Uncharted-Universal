@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Narrow, explicit PS4 libc contracts (the deleted `src/runtime.c`).
+//! How it fits: Called by crates/runtime/src/abi.rs, crates/runtime/src/fiber.rs; coordinates with super::host.
+//! What to read next: crates/runtime/src/lib.rs and crates/runtime/include/uncharted_runtime.h.
+//!
 //! Narrow, explicit PS4 libc contracts (the deleted `src/runtime.c`). No automatic success stubs:
 //! each scoped NID below is a function or variable with a checked contract, and everything else
 //! falls through to the C modules' resolvers.

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: The snippet fuzz: authored encodings (tests/recomp/encodings.txt) through `uu-bbrecomp --snippets`, compiled, then...
+//! How it fits: Called by cargo test / CMake / unittest test runners; coordinates with mod common, uncharted_recomp::tools.
+//! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
+//!
 //! The snippet fuzz: authored encodings (tests/recomp/encodings.txt) through `uu-bbrecomp
 //! --snippets`, compiled, then each one run from random states through the interpreter and
 //! through its generated C (`uu-fuzz-recomp`). Zero mismatches, zero crashes.

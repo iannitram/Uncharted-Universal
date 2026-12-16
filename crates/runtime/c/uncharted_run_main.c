@@ -1,3 +1,6 @@
+/* Teaching guide — What it does: `main` of the Windows CLANG64 `uncharted-run.exe` (roadmap 3.17d, #457).
+ * How it fits: Called by gpu/CMakeLists.txt; coordinates with stdint.h, stdio.h.
+ * What to read next: crates/runtime/src/lib.rs and gpu/CMakeLists.txt. */
 /* `main` of the Windows CLANG64 `uncharted-run.exe` (roadmap 3.17d, #457).
  *
  * Everything the runner does is Rust (crates/runtime/src/loader/cli.rs). CMake links this file

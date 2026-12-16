@@ -1,5 +1,5 @@
-//! Teaching guide — What it does: The C ABI of the runtime, the first module ported from C (piece)...
-//! How it fits: Called by crates/runtime/src/ajm.rs, crates/runtime/src/ajm/tests.rs; coordinates with mod libc, super::{nid_entry.
+//! Teaching guide — What it does: The C ABI of the runtime, the first module ported from C (piece 3.01; order 1 in docs/code-map.md): the NID table...
+//! How it fits: Called by crates/runtime/src/ajm.rs, crates/runtime/src/ajm/tests.rs; coordinates with mod host, mod libc.
 //! What to read next: crates/runtime/src/lib.rs and crates/runtime/include/uncharted_runtime.h.
 //!
 //! The C ABI of the runtime, the first module ported from C (piece 3.01; order 1 in

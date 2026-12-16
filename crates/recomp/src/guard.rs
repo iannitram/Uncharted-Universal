@@ -1,5 +1,5 @@
 //! Teaching guide — What it does: Where `uu-recomp` may write.
-//! How it fits: Called by the CLI/build entry points or tests; coordinates with standard library / OS primitives.
+//! How it fits: Called by crates/recomp/src/lib.rs, crates/recomp/src/main.rs; coordinates with standard library / OS primitives.
 //! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
 //!
 //! Where `uu-recomp` may write. The library carries the owner's game code, so the output is

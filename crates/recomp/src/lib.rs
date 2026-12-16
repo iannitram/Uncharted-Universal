@@ -1,5 +1,5 @@
 //! Teaching guide — What it does: The Apple AOT recompiler foundation (ADR 0006, #396).
-//! How it fits: Called by the CLI/build entry points or tests; coordinates with mod guard, mod pipeline.
+//! How it fits: Called by CLI/launcher/build entry points; coordinates with mod guard, mod pipeline.
 //! What to read next: crates/recomp/src/pipeline.rs and apple/vendor/bbcpu/VENDOR.txt.
 //!
 //! The Apple AOT recompiler foundation (ADR 0006, #396).
