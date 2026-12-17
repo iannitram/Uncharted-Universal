@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -41,13 +42,33 @@ namespace {
     } while (0)
 
 bool ReadFile(const std::string& path, std::vector<unsigned char>& data) {
+    data.clear();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        return false;
+    }
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) {
         return false;
     }
-    data.resize(size_t(file.tellg()));
-    file.seekg(0);
-    return bool(file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size())));
+    const std::streampos end = file.tellg();
+    if (!file || end < 0) {
+        return false;
+    }
+    const auto size = static_cast<std::streamoff>(end);
+    if (size == 0) {
+        return true;
+    }
+    file.seekg(0, std::ios::beg);
+    if (!file) {
+        return false;
+    }
+    data.resize(static_cast<size_t>(size));
+    if (!file.read(reinterpret_cast<char*>(data.data()), size) || file.gcount() != size) {
+        data.clear();
+        return false;
+    }
+    return true;
 }
 
 struct Gpu {
