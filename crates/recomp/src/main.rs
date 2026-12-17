@@ -21,28 +21,44 @@
 
 #[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
 mod apple {
+    use std::ffi::OsString;
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
     use uncharted_core::games::Game;
     use uncharted_core::link::recomp_inputs;
     use uncharted_core::prepare::prepare_recomp_input;
-    use uncharted_recomp::guard::{check_output_dir, expand_home};
+    use uncharted_recomp::guard::{check_output_dir, resolve};
     use uncharted_recomp::pipeline::{run, Request};
 
     const DEFAULT_GAME_DIR: &str = "~/Games/shadps4 games/CUSA02320";
     const USAGE: &str = "usage: uu-recomp --title u1|u2|u3 [--game-dir <folder>] [--out <folder>] [--jobs <n>] [--allow-no-dynamic]";
 
+    #[derive(Debug, PartialEq, Eq)]
     struct Args {
         game: Game,
-        game_dir: String,
-        out: Option<String>,
+        game_dir: PathBuf,
+        out: Option<PathBuf>,
         jobs: usize,
         allow_no_dynamic: bool,
     }
 
-    fn parse(args: &[String]) -> Result<Args, String> {
+    #[derive(Debug, PartialEq, Eq)]
+    enum Action {
+        Help,
+        Run(Args),
+    }
+
+    fn expand_home_path(path: &Path, home: Option<&Path>) -> PathBuf {
+        match (path.strip_prefix("~"), home) {
+            (Ok(rest), Some(home)) if rest.as_os_str().is_empty() => home.to_path_buf(),
+            (Ok(rest), Some(home)) => home.join(rest),
+            _ => path.to_path_buf(),
+        }
+    }
+
+    fn parse(args: &[OsString]) -> Result<Action, String> {
         let mut game = None;
-        let mut game_dir = DEFAULT_GAME_DIR.to_string();
+        let mut game_dir = PathBuf::from(DEFAULT_GAME_DIR);
         let mut out = None;
         let mut jobs = std::thread::available_parallelism()
             .map_or(2, |n| n.get())
@@ -50,45 +66,49 @@ mod apple {
         let mut allow_no_dynamic = false;
         let mut it = args.iter();
         while let Some(arg) = it.next() {
-            let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
-            match arg.as_str() {
-                "--title" => {
+            let mut value = |name: &str| {
+                it.next()
+                    .cloned()
+                    .ok_or_else(|| format!("{name} needs a value"))
+            };
+            match arg.to_str() {
+                Some("--help" | "-h") => return Ok(Action::Help),
+                Some("--title") => {
                     let key = value("--title")?;
-                    game = Some(
-                        Game::from_key(&key)
-                            .ok_or(format!("--title {key}: expected u1, u2 or u3"))?,
-                    );
+                    game = Some(key.to_str().and_then(Game::from_key).ok_or_else(|| {
+                        format!("--title {}: expected u1, u2 or u3", key.to_string_lossy())
+                    })?);
                 }
-                "--game-dir" => game_dir = value("--game-dir")?,
-                "--out" => out = Some(value("--out")?),
-                "--jobs" => {
+                Some("--game-dir") => game_dir = PathBuf::from(value("--game-dir")?),
+                Some("--out") => out = Some(PathBuf::from(value("--out")?)),
+                Some("--jobs") => {
                     jobs = value("--jobs")?
-                        .parse::<usize>()
-                        .ok()
+                        .to_str()
+                        .and_then(|s| s.parse::<usize>().ok())
                         .filter(|n| *n > 0)
-                        .ok_or("--jobs needs a positive number")?
+                        .ok_or_else(|| "--jobs needs a positive number".to_string())?
                 }
-                "--allow-no-dynamic" => allow_no_dynamic = true,
-                other => return Err(format!("unknown argument {other}")),
+                Some("--allow-no-dynamic") => allow_no_dynamic = true,
+                _ => return Err(format!("unknown argument {}", arg.to_string_lossy())),
             }
         }
-        Ok(Args {
+        Ok(Action::Run(Args {
             game: game.ok_or("--title is required")?,
             game_dir,
             out,
             jobs,
             allow_no_dynamic,
-        })
+        }))
     }
 
     pub fn main() -> ExitCode {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        if args.iter().any(|a| a == "--help" || a == "-h") {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
+        let args: Vec<OsString> = std::env::args_os().skip(1).collect();
         let args = match parse(&args) {
-            Ok(args) => args,
+            Ok(Action::Help) => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            Ok(Action::Run(args)) => args,
             Err(message) => {
                 eprintln!("uu-recomp: {message}\n{USAGE}");
                 return ExitCode::from(2);
@@ -105,10 +125,12 @@ mod apple {
 
     fn go(args: &Args) -> Result<(), String> {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let game_dir = expand_home(&args.game_dir, home.as_deref());
+        let game_dir = expand_home_path(&args.game_dir, home.as_deref());
         let key = args.game.key();
-        let out_default = format!("~/Games/Uncharted-Universal/recomp-out/{key}");
-        let out = expand_home(args.out.as_deref().unwrap_or(&out_default), home.as_deref());
+        let out_default = PathBuf::from(format!("~/Games/Uncharted-Universal/recomp-out/{key}"));
+        let out = expand_home_path(args.out.as_deref().unwrap_or(&out_default), home.as_deref());
+        // Resolve game_dir before reading so the kernel cannot follow a different symlink target.
+        let game_dir = resolve(&game_dir).map_err(|e| format!("{}: {e}", game_dir.display()))?;
         // The folder is checked before anything is read, let alone written.
         let out = check_output_dir(&out, &game_dir).map_err(|e| e.to_string())?;
 
@@ -154,6 +176,51 @@ mod apple {
             s.seconds_total
         );
         println!("wrote {}", out.display());
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::os::unix::ffi::OsStringExt;
+
+        fn os(s: &str) -> OsString {
+            OsString::from(s)
+        }
+
+        #[test]
+        fn help_triggers_only_in_option_position() {
+            assert_eq!(parse(&[os("--help")]), Ok(Action::Help));
+            assert_eq!(parse(&[os("-h")]), Ok(Action::Help));
+
+            let out_h = parse(&[os("--title"), os("u1"), os("--out"), os("-h")]).unwrap();
+            match out_h {
+                Action::Run(a) => assert_eq!(a.out, Some(PathBuf::from("-h"))),
+                Action::Help => panic!("--out -h should not trigger help"),
+            }
+
+            let game_help =
+                parse(&[os("--title"), os("u2"), os("--game-dir"), os("--help")]).unwrap();
+            match game_help {
+                Action::Run(a) => assert_eq!(a.game_dir, PathBuf::from("--help")),
+                Action::Help => panic!("--game-dir --help should not trigger help"),
+            }
+        }
+
+        #[test]
+        fn non_utf8_arguments_do_not_panic() {
+            let bad = OsString::from_vec(vec![b'/', b't', b'm', b'p', b'/', 0xff]);
+            let parsed = parse(&[os("--title"), os("u1"), os("--out"), bad.clone()]).unwrap();
+            match parsed {
+                Action::Run(a) => assert_eq!(a.out, Some(PathBuf::from(bad.clone()))),
+                Action::Help => panic!("unexpected help"),
+            }
+
+            let unknown = parse(&[bad.clone()]);
+            assert!(unknown.is_err());
+
+            let bad_title = parse(&[os("--title"), bad]);
+            assert!(bad_title.is_err());
+        }
     }
 }
 

@@ -184,7 +184,11 @@ fn run_tool(command: &mut Command, what: &str) -> Result<String, String> {
 }
 
 fn reset(dir: &Path) -> Result<(), String> {
-    let _ = fs::remove_dir_all(dir);
+    match fs::remove_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    }
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
@@ -457,5 +461,29 @@ mod tests {
         assert!(keys
             .iter()
             .all(|k| !k.contains("offset") && !k.contains("hash") && !k.contains("name")));
+    }
+
+    #[test]
+    fn reset_creates_missing_dir_clears_existing_and_propagates_remove_errors() {
+        let root = std::env::temp_dir().join(format!("uu-recomp-reset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let missing = root.join("missing");
+        reset(&missing).unwrap();
+        assert!(missing.is_dir());
+
+        let stale = missing.join("stale.txt");
+        fs::write(&stale, b"old").unwrap();
+        reset(&missing).unwrap();
+        assert!(missing.is_dir());
+        assert!(!stale.exists());
+
+        let file = root.join("not-a-dir");
+        fs::write(&file, b"plain").unwrap();
+        let err = reset(&file).unwrap_err();
+        assert!(err.contains(&file.display().to_string()), "{err}");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
