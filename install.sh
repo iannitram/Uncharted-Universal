@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 # Teaching guide — What it does: Legacy Linux desktop AppImage installer and uninstaller script (`~/Applications`, `.desktop` entry; `#806`).
 # How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
 # What to read next: docs/code-map.md and ROADMAP.md.
