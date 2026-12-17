@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csetjmp>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -522,10 +523,14 @@ void DrawPreparation::WorkerLoop(std::stop_token stop, u32 index) {
                 } else if (compute_prep && index < target->num_dispatches &&
                            (cs->dispatch_initiator & 1) &&
                            !target->dispatch_taken[index].exchange(true)) {
-                    // The same permutation the GPU thread selects (WorkgroupSplit).
-                    sel.indirect_dispatch =
-                        header->type3.opcode != AmdGpu::PM4ItOpcode::DispatchDirect;
-                    pipeline_cache.PrepareComputePipeline(sel);
+                    try {
+                        // The same permutation the GPU thread selects (WorkgroupSplit).
+                        sel.indirect_dispatch =
+                            header->type3.opcode != AmdGpu::PM4ItOpcode::DispatchDirect;
+                        pipeline_cache.PrepareComputePipeline(sel);
+                    } catch (...) {
+                        runtime_fault_recover = nullptr;
+                    }
                 }
                 return;
             }
@@ -539,10 +544,14 @@ void DrawPreparation::WorkerLoop(std::stop_token stop, u32 index) {
                     abandoned = true;
                 } else if (ordinal < target->num_draws &&
                            !target->draw_taken[ordinal].exchange(true)) {
-                    prep_worker.stages.clear();
-                    prep_worker.failed = false;
-                    sel.draw_indirect_params = {};
-                    pipeline_cache.PrepareGraphicsPipeline(sel);
+                    try {
+                        prep_worker.stages.clear();
+                        prep_worker.failed = false;
+                        sel.draw_indirect_params = {};
+                        pipeline_cache.PrepareGraphicsPipeline(sel);
+                    } catch (...) {
+                        runtime_fault_recover = nullptr;
+                    }
                 }
                 ++ordinal;
                 return;
@@ -552,33 +561,48 @@ void DrawPreparation::WorkerLoop(std::stop_token stop, u32 index) {
                 target->seq >= gpu_seq.load(std::memory_order_acquire)) {
                 target->draw_taken[ordinal].store(true, std::memory_order_relaxed);
                 auto& draw = target->draws[ordinal];
-                prep_worker.stages.clear();
-                prep_worker.failed = false;
-                sel.draw_indirect_params = {};
-                if (pipeline_cache.PrepareGraphicsPipeline(sel)) {
-                    draw.reg_checksum = checksum;
-                    draw.key = sel.graphics_key;
-                    draw.num_stages = static_cast<u32>(prep_worker.stages.size());
-                    for (u32 i = 0; i < draw.num_stages; ++i) {
-                        const auto& stage = prep_worker.stages[i];
-                        draw.stages[i] = {
-                            .program = stage.program,
-                            .hash = stage.hash,
-                            .hw_stage = stage.hw_stage,
-                            .pgm_base = stage.pgm_base,
-                            .flat = arena.Append(*stage.flat),
-                            .flat_size = static_cast<u32>(stage.flat->size()),
-                        };
-                        PrepareResources(prep_worker.infos.at(stage.program), draw.stages[i],
-                                         arena);
+                try {
+                    prep_worker.stages.clear();
+                    prep_worker.failed = false;
+                    sel.draw_indirect_params = {};
+                    if (pipeline_cache.PrepareGraphicsPipeline(sel)) {
+                        draw.reg_checksum = checksum;
+                        draw.key = sel.graphics_key;
+                        draw.num_stages = static_cast<u32>(prep_worker.stages.size());
+                        for (u32 i = 0; i < draw.num_stages; ++i) {
+                            const auto& stage = prep_worker.stages[i];
+                            draw.stages[i] = {
+                                .program = stage.program,
+                                .hash = stage.hash,
+                                .hw_stage = stage.hw_stage,
+                                .pgm_base = stage.pgm_base,
+                                .flat = arena.Append(*stage.flat),
+                                .flat_size = static_cast<u32>(stage.flat->size()),
+                            };
+                            PrepareResources(prep_worker.infos.at(stage.program), draw.stages[i],
+                                             arena);
+                        }
+                        draw.vertex.valid = false;
+                        const auto* vs = sel.infos[static_cast<u32>(Shader::SwStage::Vertex)];
+                        if (vs && sel.fetch_shader) {
+                            sigjmp_buf recover;
+                            ScopedFaultRecovery fault_guard;
+                            if (sigsetjmp(recover, 0)) {
+                                fault_guard.Disarm();
+                                draw.vertex.valid = false;
+                            } else {
+                                fault_guard.Arm(&recover);
+                                PrepareVertexInputs(*vs, *sel.fetch_shader, *regs, draw.vertex,
+                                                    arena);
+                                fault_guard.Disarm();
+                            }
+                        }
+                        draw.state.store(PreparedDraw::Ready, std::memory_order_release);
+                    } else {
+                        draw.state.store(PreparedDraw::Unavailable, std::memory_order_release);
                     }
-                    draw.vertex.valid = false;
-                    const auto* vs = sel.infos[static_cast<u32>(Shader::SwStage::Vertex)];
-                    if (vs && sel.fetch_shader) {
-                        PrepareVertexInputs(*vs, *sel.fetch_shader, *regs, draw.vertex, arena);
-                    }
-                    draw.state.store(PreparedDraw::Ready, std::memory_order_release);
-                } else {
+                } catch (...) {
+                    runtime_fault_recover = nullptr;
                     draw.state.store(PreparedDraw::Unavailable, std::memory_order_release);
                 }
             }

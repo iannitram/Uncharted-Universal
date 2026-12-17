@@ -4,6 +4,7 @@
 #pragma once
 
 #include <numeric>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include "common/assert.h"
@@ -36,6 +37,9 @@ class SlotVector {
 public:
     template <typename ValueType, typename Pointer, typename Reference>
     class Iterator {
+        using Container =
+            std::conditional_t<std::is_const_v<ValueType>, const SlotVector, SlotVector>;
+
     public:
         using iterator_category = std::forward_iterator_tag;
         using value_type = ValueType;
@@ -43,7 +47,7 @@ public:
         using pointer = Pointer;
         using reference = Reference;
 
-        Iterator(SlotVector& vector_, SlotId index_) : vector(vector_), slot(index_) {
+        Iterator(Container& vector_, SlotId index_) : vector(vector_), slot(index_) {
             AdvanceToValid();
         }
 
@@ -82,7 +86,7 @@ public:
             }
         }
 
-        SlotVector& vector;
+        Container& vector;
         SlotId slot;
     };
 
@@ -121,7 +125,10 @@ public:
         return values[id.index].object;
     }
 
-    bool is_allocated(SlotId id) const {
+    bool is_allocated(SlotId id) const noexcept {
+        if (!id || id.index >= values_capacity) {
+            return false;
+        }
         return ReadStorageBit(id.index);
     }
 
@@ -135,6 +142,9 @@ public:
     }
 
     void erase(SlotId id) noexcept {
+        if (!id || id.index >= values_capacity || !ReadStorageBit(id.index)) {
+            return;
+        }
         values[id.index].object.~T();
         free_list.push_back(id.index);
         ResetStorageBit(id.index);

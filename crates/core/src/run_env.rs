@@ -124,6 +124,11 @@ pub fn build_env(
     if let Some(raw) = env.get("BB_BENCHMARK").cloned() {
         let seconds = benchmark_seconds(&raw)?;
         env.insert("BB_BENCHMARK".to_owned(), seconds.to_string());
+        if !player_env.contains_key("BB_OFFLINE_NPID")
+            && !settings.extra.contains_key("BB_OFFLINE_NPID")
+        {
+            env.insert("BB_OFFLINE_NPID".to_owned(), "1".to_owned());
+        }
     }
 
     // Values `run.py` derives again on every start, so a stale one never survives.
