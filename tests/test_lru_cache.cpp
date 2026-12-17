@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Unit tests for Common::LeastRecentlyUsedCache eviction order, capacity bounds, and touch semantics (#889).
+// How it fits: Built as lru-cache-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/common/lru_cache.h and gpu/CMakeLists.txt.
 // Unit tests for Common::LeastRecentlyUsedCache (#889): early-stop callbacks, void callbacks,
 // slot reuse, Free(0)/double-free/bounds/stale-Touch safety, and modular tick wraparound.
 

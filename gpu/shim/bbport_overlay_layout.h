@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Pure M21 overlay scale, settings-menu, resize-banner layout (#899), and M21c camera FOV scale (#897) helpers.
+// How it fits: Included by gpu/shim/bbgpu.cpp, gpu/shim/bbport_overlay.cpp, and tests/test_overlay_layout.cpp.
+// What to read next: gpu/shim/bbport_overlay.cpp and tests/test_overlay_layout.cpp.
 // bbport: pure M21 overlay scale, settings-menu, and resize-banner layout helpers (#899),
 // plus pure M21c camera FOV scale helper (#897).
 #pragma once

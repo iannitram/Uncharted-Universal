@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Verifies generated/shared import name tables stay in their expected runtime locations.
+# How it fits: Run by python -m unittest discover -s tests; coordinates with crates/runtime/build.rs.
+# What to read next: crates/runtime/build.rs and docs/code-map.md.
 """Regression checks for #910: import_names.inc relocated from src/ into crates/runtime/data/."""
 import importlib.util
 from pathlib import Path

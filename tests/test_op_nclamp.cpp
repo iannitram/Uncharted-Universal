@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Regression test verifying GLSLstd450NClamp vs OpFClamp emission under dx10_clamp, spirv-val validation, and Vulkan NaN->0.0 execution (#903).
+// How it fits: Built as op-nclamp-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/shader_recompiler/backend/spirv/emit_spirv_floating_point.cpp and gpu/third_party/sirit/include/sirit/sirit.h.
 
 #include <array>
 #include <cassert>

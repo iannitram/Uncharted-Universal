@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Unit tests for shader pipeline serialization/deserialization version checks and bounds validation (#890, #894).
+// How it fits: Built as serdes-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_serialization.cpp and gpu/CMakeLists.txt.
 // Unit tests for Serialization::Archive, Writer, and Reader (#890): exact-fit sizing,
 // move construction, bounds checks, and zero partial mutation on failed TryRead.
 

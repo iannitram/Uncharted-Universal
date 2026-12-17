@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Unit tests for ClampDlssFrameGenCount (#155), BindState::ShouldBindPipeline live-toggle coherence (#155), and Vram::Legacy/Allows (#140).
+// How it fits: Built as r133-gpu-fixes-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/video_core/renderer_vulkan/vk_frame_generation.h and vk_scheduler.h.
 // Regression tests for R1.33 M8 GPU fixes (Refs #155, Refs #140):
 // - ClampDlssFrameGenCount prevents std::clamp(v, 1, 0) UB when DLSS FG is unavailable or outputs empty.
 // - BindState::ShouldBindPipeline / ForgetCompute / Invalidate keep cached pipeline state coherent

@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit tests for Liverpool::PendingFenceValue WaitRegMem shortcut (#891) and compute-ring AscLazyDrain/AscSkipGfxWaits (upstream 0.3.16 18b8e17b).
+// How it fits: Built as pm4-wait-reg-mem-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/video_core/amdgpu/liverpool.cpp and gpu/shim/bbport_toggles.h.
 // Unit tests for PM4CmdWaitRegMem::TestValue, Liverpool::PendingFenceValue, and
 // ProcessGraphics / ProcessCompute WaitRegMem pending-fence shortcut (#885).
 

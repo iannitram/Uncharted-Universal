@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Teaching guide — What it does: Builds the LGPL-2.1 FFmpeg shared libraries the Linux tarball and AppImage ship in bin/lib/ (#896).
 # How it fits: Called before build.sh and packaging/linux/package.sh; coordinates with packaging/licence_check.py.
 # What to read next: packaging/linux/package.sh and packaging/licence_check.py.

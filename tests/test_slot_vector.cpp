@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit tests for SlotVector multi-chunk VirtualAlloc/mmap commits, invalid/OOB SlotId guards, and double-erase protection (#885, #891).
+// How it fits: Built as slot-vector-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/common/slot_vector.h and gpu/shim/common/slot_vector_pages.cpp.
 // Unit tests for Common::SlotVector (#891):
 // - Basic insert, operator[], is_allocated, erase, and LIFO free-list reuse.
 // - Multi-chunk virtual/committed page growth past 2 MiB with pointer/address stability.

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Unit tests for upstream Supermedo/uncharted_pc 0.3.16 fixes (ReadConstWindowDwords, SharedMemoryBarrierPass wave-local LDS barriers, MovrelWindow, WaitOnAddress, ReadbackGuard).
+// How it fits: Built as upstream-0316-sync-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/shader_recompiler/ir/passes/shared_memory_barrier_pass.cpp and gpu/shim/bbport_wait.h.
 // Regression tests for Supermedo/uncharted_pc 0.3.16 peer sync commits:
 // - e201dce2 (ReadConstWindowDwords, GPL-2.0)
 // - 9c497e2b (WaveLdsBarriers + SharedMemoryBarrierPass EmitWaveStepBarriers, GPL-2.0)

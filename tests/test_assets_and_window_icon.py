@@ -1,3 +1,6 @@
+# Teaching guide — What it does: Checks runtime window icon asset paths and packaging icon inclusion (#864, #902).
+# How it fits: Run by python -m unittest discover -s tests; coordinates with gpu/shim/window.cpp and packaging/linux/package.sh.
+# What to read next: gpu/shim/window.cpp and packaging/linux/package.sh.
 """Regression checks for #864 (unused font/icon cleanup) and #902 (Linux runtime window icon)."""
 from pathlib import Path
 import shutil

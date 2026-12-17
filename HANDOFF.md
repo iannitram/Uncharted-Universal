@@ -1,84 +1,82 @@
-# Uncharted-Universal Handoff (2026-12-16 — Post-Wave-2 Merged, Wave 3 Partially Pushed & Spec Staged)
+# Uncharted-Universal Handoff (2026-12-17 — Wave 3, Upstream 0.3.16, Peer Sync, Track 1 & Track 3 Software Foundation Merged)
 
 ## Hard Rules (Must Follow)
 1. **No game data:** Never commit game data, dumps, extracted assets, keys, firmware, or offsets (`tools/check_no_game_data.sh` must pass).
 2. **Privacy:** Never write the owner's personal first or last name anywhere; always write `"the owner"`.
-3. **Branch safety:** Never push raw unreviewed commits directly to `main`, never force-push, and never delete branches (use PRs + Carbon review + `merge_pull_request`).
-4. **Protected files:** Do not edit `.github/workflows/`; never add secrets. (`SPEC.md` and `PIPELINE.md` were explicitly approved on `2026-12-16`; any new Must/Won't change requires owner approval.)
+3. **Branch safety:** Never push raw unreviewed commits directly to `main`, never force-push, and never delete branches (use PRs + Carbon review + merge).
+4. **Protected files:** Do not edit `.github/workflows/`; never add secrets. (`SPEC.md` and `PIPELINE.md` were approved on `2026-12-16`; any new Must/Won't change requires owner approval.)
 5. **Licensing:** Preserve `GPL-2.0-only` (and upstream `SPDX-License-Identifier`) licence headers.
 6. **`bloodborne-native/*` GPL-3.0 quarantine:** Never pull commits after `2026-12-15T11:08Z` into this `GPL-2.0-only` repo.
+7. **Code-enforced invariants:**
+   - `cargo test -p uncharted-app about` parses `ROADMAP.md` `## Open-source pieces and where they fit` — never alter that table without matching `app/src/vm/about.rs`.
+   - `cargo test -p uncharted_runtime --test header` checks `crates/runtime/include/uncharted_runtime.h` via `cbindgen`.
+   - `cargo test -p uncharted-app --bin uncharted-app lang::` checks all `@tr(...)` / `.tr(...)` strings across all 7 `.po` catalogues.
+   - `python3 packaging/licence_check.py apple` scans `apple/`, `crates/recomp/`, and `tests/recomp/`.
 
 ---
 
-## 2026-12-16 Owner Rulings (Staged on `gemini/spec-approve-2026-12-16`, Ready for PR/Merge)
-1. **iOS / iPadOS Retired:** *"Take ios builds off the table. Ios dev has been too much of a pain-in-the-ass to be a hobby."* — iOS/iPadOS `.ipa` / SideStore / Simulator device builds are retired from `1.0` and `1.x` (`SPEC.md` `Won'ts`); **macOS (Apple silicon)** remains in `1.0` (`M15`, `M16`, `M18`).
-2. **Controller (`M16`) Approved:** *"Controller Approved"* — full controller play, hotplug, controller-driven launcher, and setup-generated Xbox/PlayStation/Nintendo button prompts across all four `1.0` devices (AMD handheld, Strix Halo tablet, RTX 3090 Ti desktop, and Mac).
-3. **Save Relay (`M18`) Approved for `1.0` (Upstream-Trackable):** *"Yes. Use the save relay repo. Don't write it from scratch. Incorporate it such a manner that will make bringing in upstream save relay fixes/commits/easier. But 1.0, yes"* — incorporate `iannitram/save-relay` through clean upstream-trackable boundaries (pinned release locks/C-FFI/CLI contracts verified by `relay/contract.rs`) so upstream fixes pull in directly.
-4. **Android (`M17`, `1.x`) Approved with Dropbox & Google Drive via `save-relay`:** *"Android/thin/resuable - Dropbox/Google Drive downloads. Yes. That's part of the save relay code (you may need to rewrite the code and roadmaps for this.)"* — three thin per-game APKs pulling resumable game-file downloads from Dropbox or Google Drive via `iannitram/save-relay` (`#852`).
-5. **`SPEC.md` & `PIPELINE.md` Approved (`2026-12-16`):** Flipped to **approved `2026-12-16`** on branch `gemini/spec-approve-2026-12-16`, lifting the `Track 3` freeze for `M15` (Mac), `M16` (Controller), and `M18` (Save Relay).
+## Active Owner Rulings (`2026-12-16`, Live on `main` via PR `#1061`)
+1. **iOS / iPadOS Retired:** iOS/iPadOS `.ipa` / SideStore / Simulator device builds are retired from `1.0` and `1.x` (`SPEC.md` `Won'ts`, `crates/core/src/recipe.rs`); **macOS (Apple silicon)** remains in `1.0` (`M15`, `M16`, `M18`).
+2. **Controller (`M16`) Approved:** Full controller play, hotplug, controller-driven launcher, and setup-generated Xbox/PlayStation/Nintendo button prompts across all four `1.0` devices (AMD handheld, Strix Halo tablet, RTX 3090 Ti desktop, and Mac).
+3. **Save Relay (`M18`) Approved for `1.0` (Upstream-Trackable):** Incorporate `iannitram/save-relay` through clean upstream-trackable boundaries (pinned release locks/C-FFI/CLI contracts verified by `relay/contract.rs`) so upstream fixes pull in directly; never rewrite from scratch.
+4. **Android (`M17`, `1.x`) Approved with Dropbox & Google Drive via `save-relay`:** Three thin per-game APKs pulling resumable game-file downloads from Dropbox or Google Drive via `iannitram/save-relay` (`#852`).
+5. **`SPEC.md` & `PIPELINE.md` Approved (`2026-12-16`):** `Track 3` (`M15` Mac, `M16`, `M18`) unblocked and its software foundation is now merged on `main`.
 
 ---
 
-## Live GitHub State (Verified 2026-12-16 End-of-Session)
+## Live GitHub State (`2026-12-17`, `main` @ `8f19252a` + Audit/Handoff PR)
 
-### Merged on `main` (`a0b61b673fd51190bf0064703ddee6f1049b3c80`)
-- **Audit & Wave 1 (`#1033`–`#1043`):** Merged into `main` (`#1024`–`#1030`, `#634`, `#696`–`#707`, `#710`, `#716`, `#717`, `#719`, `#724`, `#727`, `#861`, `#869`, `#907`).
-- **Wave 2 (`#1046`, `#1052`, and rebased Mixdown PR `#1060` superseding `#1044`, `#1045`, `#1047`–`#1051`):** Merged into `main` (`#642`, `#664`, `#669`, `#670`, `#672`, `#674`, `#685`, `#686`, `#688`–`#690`, `#715`, `#718`, `#721`–`#723`, `#725`, `#726`, `#728`, `#780`, `#784`, `#864`, `#865`, `#868`, `#871`, `#879`, `#881`, `#889`, `#890`, `#892`, `#898`, `#902`, `#910`, `#1016`, `#1031`).
+**0 open PRs** were left behind after landing all **19 Carbon-reviewed PRs (`#1061`–`#1079`)** on top of Audit + Waves 1–2 (`#1033`–`#1060`):
 
-### Pushed on Branches (NOT Merged into `main`)
-- **`gemini/spec-approve-2026-12-16`** — Ready to open PR, Carbon-review, and merge into `main`. Contains approved `SPEC.md`, `PIPELINE.md`, updated `ROADMAP.md`, `CHANGELOG.md`, `HANDOFF.md`, and `docs/code-map.md`.
-- **Wave 3 Car 1 (`#667`, `#668`, `#885`, `#887`, `#891`, `#897`, `#899`, `#903`, `#904`, `#908`) — 32 of 40 files pushed & `0`-byte verified:**
-  - `gemini/w3-c1-slice-1` (`8db108d3aca63bc51dba783c96c77f42a599a908`) — **DONE (`0`-byte diff, 2 files):** `gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp` (split cleanly at `Rasterizer::DispatchIndirect`), `gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer_tail.inc`.
-  - `gemini/w3-c1-slice-2` (`2d6db6ac934d2288b94e711e69a630488028196c`) — **DONE (`0`-byte diff, 10 files):** `src/probe.c`, `gpu/CMakeLists.txt`, `tests/test_sampler.cpp`, `crates/runtime/src/benchmark.rs`, `tests/test_pipeline_cache_claims.cpp`, `gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.h`, `gpu/shadps4/video_core/texture_cache/sampler.cpp`, `tests/test_overlay_layout.cpp`, `gpu/shadps4/video_core/texture_cache/sampler.h`, `gpu/shim/bbport_overlay_layout.h`.
-  - `gemini/w3-c1-slice-3` (`8c984729cf22cc1871a0b5831bac9bad76569668`) — **DONE (`0`-byte diff, 10 files):** `gpu/shadps4/video_core/amdgpu/liverpool.cpp`, `tests/test_m21_simulated_windows.cpp`, `crates/runtime/src/pad/hooks.rs`, `tests/test_op_nclamp.cpp`, `gpu/shim/bbgpu.cpp`, `crates/runtime/include/uncharted_runtime.h`, `tests/test_slot_vector.cpp`, `gpu/shadps4/shader_recompiler/frontend/fetch_shader.cpp`, `gpu/shim/core/signals.h`, `gpu/shadps4/shader_recompiler/frontend/decode.h`.
-  - `gemini/w3-c1-slice-4` (`0e4f701a4cd05b480e7792424c3c4bd80771af15`) — **PARTIAL (1 of 9 files pushed):** `crates/runtime/src/services.rs` is pushed (`43 insertions, 2 deletions`); the other 8 files were still in `/tmp/work_w3_car1` when the sandbox container restarted during pause.
-  - `gemini/w3-c1-slice-5` (`cec1ccb99d809cc8e3057ab81542f38dda2b0571`) — **DONE (`0`-byte diff, 9 files):** `gpu/shadps4/video_core/texture_cache/texture_cache.cpp`, `gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp`, `crates/runtime/src/benchmark_run.rs`, `gpu/shadps4/video_core/renderer_vulkan/vk_draw_prep.cpp`, `crates/core/src/tune.rs`, `crates/runtime/src/loader/hooks.rs`, `crates/core/src/run_env.rs`, `gpu/shadps4/common/slot_vector.h`, `tests/test_gpu_runtime_stubs.cpp`.
-  - `gemini/wave3-car1-track1-mixdown` (`b332d26f0ca70ea3767505027a718ed36e57a2a3`) — Still at the Wave 2 mixdown base; do NOT merge slices into it until Slice 4's remaining 8 files are complete.
+| PR | Branch | Area | Key Issues / Commits Landed |
+|---|---|---|---|
+| `#1061` | `gemini/spec-approve-2026-12-16` | Spec Approval | Approved `SPEC.md`, `PIPELINE.md`, `2026-12-16` owner rulings |
+| `#1064` | `gemini/wave3-car1-track1-mixdown` | Wave 3 Car 1 | `Closes #667, #668, #885, #887, #891, #897, #899, #903, #904, #908` (`vk_rasterizer_tail.inc` split, all 8 GPU tests verified on RTX 3090 Ti) |
+| `#1065` | `gemini/wave3-car2-912-eop-and-smoke-tests` | Wave 3 Car 2 | `Closes #912, Refs #619` (`iced_x86` `patch_eop_tick_wait`, 4 `uncharted_run` tests, `src/` test decoupling) |
+| `#1062` | `gemini/upstream-sync-view-chunks` | Upstream `0.3.16` | `Supermedo/uncharted_pc@2f369209` (`BB_VIEW_CHUNKS` 2 MiB Win32 placeholder view chunks in Rust + live `WinHost` test) |
+| `#1063` | `gemini/peer-sync-upstream-0316` | Upstream `0.3.16` | 6 zero-conflict `0.3.16` fixes (`e201dce2`, `9c497e2b`, `deba616f`, `20f1650a`, `146306bb`, `81245c70`) + `upstream-0316-sync-test` (`ShaderBinaryVersion` base `17u`) |
+| `#1066` | `gemini/peer-sync-shadps4` | `shadPS4` Peers | 4 `shadPS4` fixes (`#5742`, `#5769`, `#5771`, `#5796`) + `shadps4-peer-sync-test` |
+| `#1068` | `gemini/upstream-sync-0316` | Upstream `0.3.16` + `spacepepperoni` | Remaining `0.3.16` GPU/raycaster fixes (`e9199e13`, `88916193`, `a3c31e38`, `18b8e17b`, `7abee63a`) + `spacepepperoni@dc00ff68` (`BB_U1_DT_SMOOTH`) |
+| `#1067` | `gemini/r130-runtime-714-720-876` | `R1.30` Runtime | `Closes #714, #720, Refs #876` (Win `thread`/`fiber` resolvers, 16 MiB OS stack + TEB `StackLimit`, signal-safe Linux fault formatting, +128 red-zone sync) |
+| `#1069` | `gemini/r128-hubs-shader-preload` | `R1.28` Hubs & Preload | `Closes #856, #857, #905` (first-run + Fleet `"Serve as Build Hub"`, `bundle.txt`/`fleet.txt`, Tune default benchmark, `BB_SHADER_PRELOAD_DIR` + `MatchesPortable` in `gpu/` + `shader-preload-test`) |
+| `#1070` | `gemini/r301-button-prompts` | `R3.01` (`M16`) | `Closes #863, Refs #439` (setup-time `.bbpr` v1 prompt generator, 3-px glow clear, controller-only `LoadPreparedAtlas`, default `button-prompts-test`) |
+| `#1071` | `gemini/r129-r131-tools-883-877-806-729` | `R1.29` / `R1.31` | `Closes #883, #729, Refs #806, #877` (deleted `tools/gpu_capabilities.c` & `docs/LINUX_BUILD.md`, wired `uncharted-universal report` + `install.sh` + `AppRun`) |
+| `#1072` | `gemini/r129-882-1023-l10n` | `R1.29` L10n & Docs | `Closes #1023, Refs #882` (`docs/apple/mac-playtest-lessons.md`, `@tr(...)` wrapping, all 11 `Choice::ALL` labels + `"Serve as Build Hub"` across all 7 `.po` catalogues) |
+| `#1073` | `gemini/r134-896-lgpl-ffmpeg` | `R1.34` FFmpeg | `Closes #896` (`packaging/linux/build_ffmpeg.sh`, relative-only `$ORIGIN/../lib` RPATH, CI chroot `--disable-x86asm`/Python `tarfile` fallbacks, `licence_check.py ffmpeg`) |
+| `#1074` | `gemini/r131-911-probe-cutover` | `R1.31` (`M20`) | `Refs #911, #619` (all 6 remaining `src/probe.c` patches ported to `loader/game_patches.rs`, desktop `play` + Linux/Windows packaging cut over to GPU-linked `uncharted-run`) |
+| `#1075` | `gemini/r302-mac-recomp` | `R3.02` (`M15`) | `Closes #875, #862, Refs #873, #874, #878, #880` (`uu-recomp` macOS `.app` bundling + `lipo arm64`, retired `Os::Ios` in `recipe.rs`, `prepare_recomp_input` M11 gate, `BB_RECOMP_LIB`) |
+| `#1076` | `gemini/r304-859-860-mac-relay` | `R3.04` (`M15`/`M18`) | `Refs #859, #860, #252` (`--target aarch64-apple-darwin` licence audit, `licence_check.py apple` expanded, `tcb_load` + `call_reenter` nested `e2e.rs` tests) |
+| `#1077` | `gemini/r133-m8-gpu-fixes` | `R1.33` (`M8`) | `Refs #155, #140, #160, #154, #144` (`ClampDlssFrameGenCount`, `BindState::ShouldBindPipeline` live-toggle coherence, `r133-gpu-fixes-test`) |
+| `#1078` | `gemini/r130-876-loader-gating` | `R1.30` Runtime | `Closes #876` (independent `cfg(uncharted_atrac9)` & `cfg(uncharted_sdl3)`, real C99 `LibAtrac9` tests, `build.sh --test` expanded to 32 non-Vulkan C++ targets) |
+| `#1079` | `gemini/r303-mac-metal-route-a` | `R3.03` (`M15` Metal) | `Closes #884, #886, #888, #893, #894, #901, #906, Refs #408` (portable `ReadTickCounter`, `RUSAGE_THREAD`, external surface `BbGpuConfig`, `Shader::Profile` fallbacks, std430 `tiling.comp`, portable no-JIT `SrtOp` walker `ShaderMetaVersion = 11u`, 16 KiB Apple Silicon `PageManager`, `route-a-metal-test`) |
 
-### Lost During Sandbox Container Restart (Need Re-Apply in Next Chat)
-The sandbox container restarted while paused, wiping `/tmp/work_w3_car1` and `/tmp/work_w3_car2`. Nothing already pushed to GitHub was lost. Re-apply these two small sets cleanly on top of the pushed slices:
-1. **Remaining 8 files of `gemini/w3-c1-slice-4`** (check `git diff main..gemini/w3-c1-slice-4` for `services.rs`, already pushed):
-   - `gpu/shim/bbport_overlay.cpp` (`#899` M21e narrow/portrait scaling for `BbOverlay::Menu()` and `ResizeBanner()`)
-   - `tests/test_pm4_wait_reg_mem.cpp` (`#891` `PendingFenceValue` shortcut test)
-   - `gpu/shadps4/video_core/renderer_vulkan/vk_camera_motion.cpp` (`#668` follow-camera hook)
-   - `gpu/shadps4/video_core/texture_cache/texture_cache.h` (`#904` / `#667` cache headers)
-   - `crates/core/tests/run_env.rs` (`#668` `BB_BENCHMARK` env tests)
-   - `tests/test_motion_shaders.cpp` (`#903` / `#887` shader validation test)
-   - `crates/core/tests/bench.rs` (`#668` `Ended::NoGameplay` tests)
-   - `gpu/shim/common/assert.cpp` (`#667` driver-DLL VEH filtering)
-2. **Wave 3 Car 2 (`#912`, Refs `#619`) — 7 files** (branch `gemini/wave3-car2-912-eop-and-smoke-tests` off `gemini/wave3-car1-track1-mixdown`):
-   - `crates/runtime/src/loader/entry.rs` (wire `patch_eop_tick_wait`)
-   - `crates/runtime/src/loader/hooks.rs` (port `patch_eop_tick_wait` via `iced_x86` + unit tests)
-   - `crates/runtime/tests/uncharted_run.rs` (4 integration tests)
-   - `tests/test_boot_smoke.py`, `tests/test_eop_matcher.c`, `tests/test_probe.py`, `tests/test_runtime.c` (decouple from `src/`)
+**Codebase Annotation & Map Status (`2026-12-17`):**
+- **Teaching guide annotations:** `419 / 419` (100%) own-code source and test files carry Teaching guide headers (`What it does:`, `How it fits:`, `What to read next:`), and `packaging/linux/build_ffmpeg.sh` carries `SPDX-License-Identifier: GPL-2.0-only`.
+- **`docs/code-map.md`, `ROADMAP.md`, `CHANGELOG.md`, `HANDOFF.md`:** Synchronized to `main` (`8f19252a` + this audit PR), with all 18 newly added source/test files mapped.
 
 ---
 
-## Immediate Next Steps (Next Chat)
-1. **Finish `gemini/w3-c1-slice-4`:** Re-apply the 8 remaining files above on `gemini/w3-c1-slice-4` (preserving `services.rs`), merge `gemini/w3-c1-slice-1..5` into `gemini/wave3-car1-track1-mixdown`, run `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, full `cargo test`, C/Python tests, and `tools/check_no_game_data.sh`.
-2. **Open, Carbon-review & merge Wave 3 Car 1 PR** (`gemini/wave3-car1-track1-mixdown` -> `main`, `Closes #667, #668, #885, #887, #891, #897, #899, #903, #904, #908`).
-3. **Re-apply, push, Carbon-review & merge Wave 3 Car 2 PR** (`#912`, `Refs #619`, 7 files above) into `main`.
-4. **Open, Carbon-review & merge `gemini/spec-approve-2026-12-16` -> `main`** so approved `SPEC.md`, `PIPELINE.md`, `ROADMAP.md`, `CHANGELOG.md`, `HANDOFF.md`, and `docs/code-map.md` are live on `main`.
+## Remaining Work to 1.0 & 1.x
 
----
+### 1. Owner-Only `.github/workflows/` Edits (Agents Cannot Edit `.github/workflows/`)
+- **`#911` / `#619` (`src/` deletion):** Remove the remaining `bb-probe` references in `.github/workflows/build.yml:98,268`, then delete the remaining 6 files in `src/` to close `#911` and `#619`.
+- **`#913`:** Wire `tools/ci_unittest.py` and `tools/check_no_game_data.sh` on Windows/Linux release archives in `.github/workflows/`.
+- **`#872`:** Upload release `manifest.json` in release workflow.
+- **`#909`:** Set `BB_PGO_MAX_UNMATCHED` in `build.yml` and refresh `pgo/merged.profdata`.
+- **iOS Retirement Cleanup:** Retire/remove `.github/workflows/apple-ios.yml` (per 2026-12-16 ruling).
 
-## Remaining Unblocked Work to 1.0 (After Wave 3 + Spec Approval Merge)
+### 2. Remaining Track 1 / Track 3 Software Polish (No Hardware Required)
+- **`R1.29` Docs & Localization:** Remaining doc cleanup issues (`#821`–`#850`), remaining `#806` installer polish, and any remaining dynamic Rust strings in `#882`.
+- **`R1.31` Stub Cleanup:** `#877` (`crates/runtime/c/uncharted_run_main.c` Win64 CMake stub decision once `bb-probe` is retired) and `#803` / `#639` / `#641`.
+- **`R3.02` / `R3.04` Non-x86_64 Runtime & Mac Polish:** `#880` (non-x86_64 HLE resolvers & AAPCS64 guest entries), `#873` / `#874` / `#878` Mac runtime integration, `#409` / `#410` / `#441` Mac app + GameController + Metal prompts.
 
-### 1. Track 1 Remaining (`M1`–`M14`, `M19`–`M21`)
-- **`R1.28` (Hubs & Shader Preload):** `#856` (GUI Build Hub serving & pairing code), `#857` (remaining `bundle.txt`/`fleet.txt` publishing hooks), `#905` (M12 end-to-end `shaders/` + `shader_preload`).
-- **`R1.29` (Localization, Docs & Installer):** `#882` (M10 dynamic Rust/Slint localization across `.po` catalogues), `#806` (`install.sh`), `#729`, `#821`–`#850` (docs), `#1023`.
-- **`R1.30` (Runtime Remaining):** `#714`, `#720`, `#876` (`cfg(uncharted_loader)` gating), `#173` (device run).
-- **`R1.31` (`src/` Deletion / M20):** `#911` (port remaining `src/probe.c` patches to `uncharted-run` & cut desktop play/packaging over from `bb-probe`), `#883` (`tools/gpu_capabilities.c`), `#877` (`uncharted_run_main.c`), `#803`, `#639`, `#641`, `#619` (delete remaining `src/`).
-- **`R1.33` (Remaining `M8` GPU Bugs):** `#108`, `#128`–`#130`, `#140`, `#144`, `#154`, `#155`, `#160`, `#733`–`#800`.
-- **`R1.34` (Linux LGPL-2.1 FFmpeg):** `#896`.
+### 3. Track 2 — Hardware Acceptance (`needs-owner-device`)
+- **`5.01` (Strix Halo tablet):** Prepare U1/U2/U3 from Game Mode, 1-hour play per game, zero crashes.
+- **`5.02` (AMD handheld):** LAN pull from Strix Halo (`M12`), Steam artwork (`M13`), 30-min `BB_BENCHMARK` (`#173`), `M8` GPU bug closure (`#108`, `#128`–`#160`), U2 (`#77`) & U3 (`#78`) playthroughs.
+- **`6.02` (RTX 3090 Ti Windows desktop):** 1-hour play per game with physical controller (`M14`), 30-min cutscene soak (`#592`), museum DLSS FG check (`#155`).
+- **`8.05` / `8.06` / `9.02` (macOS Apple silicon + 4-device Save Relay round trip):** Verify Mac app, GameController, Metal prompts, and Save Relay round trip across all four `1.0` devices.
+- **`10.01` (`#647`):** Final design pass across all launcher pages and M21 aspect targets.
 
-### 2. Track 3 Unblocked (`M15` Mac Apple Silicon, `M16` Prompts, `M18` Save Relay 1.0)
-- **`R3.01` (`M16` Dump Icon-Sheet Prompt Generator):** `#863`, `#439` (`3.23`).
-- **`R3.02` (`M15` Mac Recompiler & Packaging):** `#396`, `#862`, `#873`–`#875`, `#878`, `#880` (`8.03`, macOS Apple silicon scope — no iOS `.ipa` builds).
-- **`R3.03` (`M15` Mac Route A Metal Renderer):** `#408`, `#884`, `#886`, `#888`, `#893`, `#894`, `#901`, `#906` (`8.04`, macOS ARM64).
-- **`R3.04` (`M15`/`M16`/`M18` Mac App, GameController & Upstream-Trackable Save Relay):** `#409` (Mac app half), `#410` (Mac GameController), `#441` (Mac Metal button prompts), `#252` (`9.03` Mac Save Relay), `#859`, `#860`, and 4-device `9.02` Save Relay round trip.
-
-### 3. Owner-Only & Post-1.0 (`1.x`)
-- **`.github/workflows/` edits (owner-only):** `#913` (`ci_unittest.py` workflow wiring), `#872` (release `manifest.json` upload), `#909`, and removing/retiring `apple-ios.yml` if desired.
-- **Track 2 (`needs-owner-device`):** `5.01` (Strix Halo), `5.02` (AMD handheld), `6.02` (RTX 3090 Ti desktop), `8.05`/`8.06`/`9.02` (Mac + 4-device Save Relay round trip), `10.01` (final design pass).
-- **Track 4 (`1.x` Android & Won'ts):** `R4.01`–`R4.02` (Android thin APKs + `#852` rewriting custom `GameDownload.java` onto upstream-trackable `iannitram/save-relay` resumable Dropbox & Google Drive downloads + `#536`/`#895` Tensor/Mali + `#620` full Android game boot), `R4.03` (`8.08` Mac 1-hr soak, `8.10` Mac M21 resize, `#158`, `#167`, `#900`).
+### 4. Track 4 — Post-1.0 (`1.x` Scope: Android `M17` & Mac Soaks)
+- **`R4.01`–`R4.02`:** Three thin per-game Android APKs + **`#852`** rewriting custom `GameDownload.java` onto upstream-trackable `iannitram/save-relay` resumable **Dropbox & Google Drive** downloads + Tensor/Mali 16-lane subgroups (`#536`, `#895`) + full Android boot (`#620`).
+- **`R4.03`:** Mac 1-hour soak (`8.08`), Mac M21 window resize (`8.10`), 5120x2160 ultrawide (`#158`), Game Mode in-game menu (`#167`), `fsr4_411/` support detection (`#900`).
