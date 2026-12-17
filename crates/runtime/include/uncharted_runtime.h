@@ -222,28 +222,28 @@ struct RuntimeDisplaySize runtime_display_auto(uint8_t *image,
                                                uint32_t height);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // Sets this thread's `runtime_ndgi_open` flag (used by `pad/hooks.rs` and `job_lock_wait`).
 void runtime_ndgi_set(int open);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // Returns this thread's `runtime_ndgi_open` flag.
 int runtime_ndgi_is_open(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // For fault reports (no allocation, any thread): the guest fiber running here, or null.
 const char *runtime_fiber_name_here(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // # Safety
 // `name` must be null or a valid NUL-terminated C string.
 uintptr_t runtime_fiber_resolve(const char *name);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 void runtime_fiber_report(void);
 #endif
 
@@ -501,39 +501,39 @@ uintptr_t runtime_rwlock_resolve(const char *name);
 void runtime_rwlock_report(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 void runtime_set_main_tls(const void *data, uint64_t filesz, uint64_t memsz, uint64_t align);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // Windows: returns the TEB `TlsSlots` byte offset (`gs:[offset]`) holding the guest TCB.
 uint32_t runtime_thread_tcb_offset(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // # Safety
 // `name` must be null or a valid NUL-terminated C string.
 void runtime_thread_attach_host(const char *name);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 const char *runtime_thread_name_here(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 void runtime_thread_attach_main(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 int32_t *runtime_errno(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // The PS4's floating-point state for guest code on this thread (MXCSR 0x9fc0, x87 control word 0x037f).
 void runtime_set_guest_fpu(void);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // Co-op: guest threads started by host libraries (NP matching/signaling threads).
 //
 // # Safety
@@ -545,19 +545,19 @@ int32_t runtime_thread_spawn(void **out,
                              const char *name);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // # Safety
 // `thread` must be a handle returned by `runtime_thread_spawn`; `result` must be null or writable.
 int32_t runtime_thread_join_spawned(void *thread, void **result);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 // # Safety
 // `name` must be null or a valid NUL-terminated C string.
 uintptr_t runtime_thread_resolve(const char *name);
 #endif
 
-#if (defined(__linux__) && defined(__x86_64__))
+#if ((defined(__linux__) || defined(_WIN32)) && defined(__x86_64__))
 void runtime_thread_report(void);
 #endif
 

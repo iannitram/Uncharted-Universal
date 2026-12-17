@@ -711,6 +711,32 @@ target_include_directories(stereo-test PRIVATE .. shim "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(stereo-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_link_libraries(stereo-test PRIVATE fmt::fmt)
 
+add_executable(shadps4-peer-sync-test EXCLUDE_FROM_ALL
+    ../tests/test_shadps4_peer_sync.cpp
+    ../tests/test_gpu_runtime_stubs.cpp
+    shim/common/assert.cpp
+    shim/common/logging/log.cpp)
+target_include_directories(shadps4-peer-sync-test PRIVATE shim)
+target_include_directories(shadps4-peer-sync-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(shadps4-peer-sync-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-variable)
+target_link_libraries(shadps4-peer-sync-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt)
+if (WIN32)
+    target_link_libraries(shadps4-peer-sync-test PRIVATE ws2_32)
+endif()
+
+add_executable(upstream-0316-sync-test EXCLUDE_FROM_ALL
+    ../tests/test_upstream_0316_sync.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(upstream-0316-sync-test PRIVATE shim)
+target_include_directories(upstream-0316-sync-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}" ${SHADER_INCLUDE} third_party/magic_enum/include)
+target_compile_options(upstream-0316-sync-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+set_source_files_properties(../tests/test_upstream_0316_sync.cpp PROPERTIES
+    COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
+target_link_libraries(upstream-0316-sync-test PRIVATE bbgpu Boost::headers Threads::Threads Vulkan::Vulkan)
+if (WIN32)
+    target_link_libraries(upstream-0316-sync-test PRIVATE synchronization)
+endif()
+
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(fsr4-bench EXCLUDE_FROM_ALL tools/fsr4_bench.cpp
     ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)

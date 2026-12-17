@@ -10,7 +10,8 @@ use super::Host;
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Instant;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, SetLastError, ERROR_COMMITMENT_LIMIT, ERROR_COMMITMENT_MINIMUM,
     ERROR_NOT_ENOUGH_MEMORY, ERROR_NO_SYSTEM_RESOURCES, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
@@ -27,6 +28,37 @@ use windows_sys::Win32::System::ProcessStatus::K32GetMappedFileNameA;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const MEM_COALESCE_PLACEHOLDERS: u32 = 0x0000_0001;
+
+/// Maximum guest view chunk size on Windows (2 MiB).
+///
+/// Ported from `Supermedo/uncharted_pc@2f369209` (originally from BilalReloaded's
+/// Uncharted port, GPL-2.0, #52): Windows only unmaps whole views of a memory section, so
+/// unmapping a 1 MiB slice of a large mapping otherwise unmaps and remaps the entire
+/// range and restores every page's protection. Splitting mappings at 2 MiB boundaries
+/// limits each unmap to at most the two boundary chunks.
+const VIEW_CHUNK: u64 = 2 << 20;
+
+fn view_chunks_enabled_from(env: Option<&str>) -> bool {
+    !matches!(env, Some(v) if v.starts_with('0'))
+}
+
+fn view_chunks_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let env = std::env::var("BB_VIEW_CHUNKS").ok();
+        view_chunks_enabled_from(env.as_deref())
+    })
+}
+
+fn next_view_chunk_end(at: u64, end: u64, chunked: bool) -> u64 {
+    if !chunked {
+        return end;
+    }
+    (at / VIEW_CHUNK)
+        .saturating_add(1)
+        .saturating_mul(VIEW_CHUNK)
+        .min(end)
+}
 
 #[derive(Clone, Copy)]
 struct HostRegion {
@@ -210,6 +242,13 @@ impl WinHost {
     }
 
     fn carve_host(&self, regions: &mut Vec<HostRegion>, a: u64, b: u64) -> Option<usize> {
+        let start = Instant::now();
+        let res = self.carve_host_regions(regions, a, b);
+        super::abi::record_host_carve(start.elapsed().as_nanos() as u64);
+        res
+    }
+
+    fn carve_host_regions(&self, regions: &mut Vec<HostRegion>, a: u64, b: u64) -> Option<usize> {
         if a >= b {
             return None;
         }
@@ -226,6 +265,7 @@ impl WinHost {
         }
         let lo = regions[first].start;
         let hi = regions[last - 1].end;
+        super::abi::record_host_carve_span(hi - lo);
         let left = regions[first];
         let right = regions[last - 1];
         let keep_left = left.mapped && lo < a;
@@ -463,16 +503,49 @@ impl Host for WinHost {
             return false;
         };
         let mut regions = self.regions.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(idx) = self.carve_host(&mut regions, address, end) else {
+        let Some(mut idx) = self.carve_host(&mut regions, address, end) else {
             return false;
         };
         if reserved {
             return true;
         }
-        regions[idx].phys = phys;
-        regions[idx].mapped = true;
-        let region = regions[idx];
-        self.view_map(&region, win_prot(prot));
+        let protect = win_prot(prot);
+        // Mappings whose address or section offset is not 64 KiB aligned stay one view so
+        // view offsets keep the allocation granularity Windows requires.
+        let chunked = view_chunks_enabled() && (address & 0xffff) == 0 && (phys & 0xffff) == 0;
+        let mut at = address;
+        while at < end {
+            let next = next_view_chunk_end(at, end, chunked);
+            if next < end {
+                // SAFETY: splitting `[at, next)` out of placeholder `[at, end)`.
+                let ok = unsafe {
+                    VirtualFree(
+                        at as *mut c_void,
+                        (next - at) as usize,
+                        MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER,
+                    )
+                };
+                if ok == 0 {
+                    win_fail("splitting a placeholder", at, next - at);
+                }
+                regions[idx].end = next;
+                regions.insert(
+                    idx + 1,
+                    HostRegion {
+                        start: next,
+                        end,
+                        phys: 0,
+                        mapped: false,
+                    },
+                );
+            }
+            regions[idx].phys = phys + (at - address);
+            regions[idx].mapped = true;
+            let region = regions[idx];
+            self.view_map(&region, protect);
+            at = next;
+            idx += 1;
+        }
         true
     }
 
@@ -625,4 +698,187 @@ pub fn image_map(size: u64, prot: i32) -> *mut c_void {
         at += 0x10_0000;
     }
     ptr::null_mut()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_chunks_env_default_on_and_zero_disables() {
+        assert!(view_chunks_enabled_from(None));
+        assert!(view_chunks_enabled_from(Some("")));
+        assert!(view_chunks_enabled_from(Some("1")));
+        assert!(!view_chunks_enabled_from(Some("0")));
+        assert!(!view_chunks_enabled_from(Some("00")));
+    }
+
+    #[test]
+    fn next_view_chunk_end_splits_at_2mb_boundaries() {
+        let base = 0x10_0000_0000u64;
+        // Aligned 5 MiB mapping -> 2 MiB + 2 MiB + 1 MiB.
+        let end = base + (5 << 20);
+        assert_eq!(next_view_chunk_end(base, end, true), base + (2 << 20));
+        assert_eq!(
+            next_view_chunk_end(base + (2 << 20), end, true),
+            base + (4 << 20)
+        );
+        assert_eq!(next_view_chunk_end(base + (4 << 20), end, true), end);
+
+        // Unaligned start (+1 MiB) cuts at the next 2 MiB boundary first.
+        let start_unaligned = base + (1 << 20);
+        assert_eq!(
+            next_view_chunk_end(start_unaligned, end, true),
+            base + (2 << 20)
+        );
+
+        // Disabled chunking returns `end` directly.
+        assert_eq!(next_view_chunk_end(base, end, false), end);
+    }
+
+    #[test]
+    fn next_view_chunk_end_clamps_small_and_near_max_ranges() {
+        let base = 0x10_0000_0000u64;
+        let small_end = base + 0x1_0000;
+        assert_eq!(next_view_chunk_end(base, small_end, true), small_end);
+        assert_eq!(
+            next_view_chunk_end(u64::MAX - 0x1000, u64::MAX, true),
+            u64::MAX
+        );
+    }
+
+    #[test]
+    fn winhost_maps_2mb_view_chunks_and_unmap_carves_only_overlapping_chunk() {
+        use windows_sys::Win32::System::Memory::UnmapViewOfFile;
+
+        let reserve_size = 10u64 << 20;
+        let pool_size = 8u64 << 20;
+        // Reserve an OS-chosen placeholder outside [USER_MIN, USER_MAX) so we never collide
+        // with the process's guest reservation.
+        // SAFETY: reserving an isolated test placeholder from the OS.
+        let raw = unsafe {
+            VirtualAlloc2(
+                ptr::null_mut(),
+                ptr::null(),
+                reserve_size as usize,
+                MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
+                PAGE_NOACCESS,
+                ptr::null_mut(),
+                0,
+            )
+        };
+        assert!(!raw.is_null(), "VirtualAlloc2 test placeholder failed");
+        let raw_start = raw as u64;
+        let raw_end = raw_start + reserve_size;
+        // Align `base` to a 2 MiB boundary inside `[raw_start, raw_end)` so a 6 MiB mapping
+        // splits deterministically into three 2 MiB chunks.
+        let base = (raw_start + (VIEW_CHUNK - 1)) & !(VIEW_CHUNK - 1);
+        assert!(base + (6 << 20) <= raw_end);
+
+        let mut host = WinHost::new();
+        {
+            let mut regions = host.regions.lock().unwrap_or_else(PoisonError::into_inner);
+            regions.push(HostRegion {
+                start: raw_start,
+                end: raw_end,
+                phys: 0,
+                mapped: false,
+            });
+        }
+        assert!(host.pool(pool_size));
+        assert!(host.commit(0, pool_size));
+
+        // Map 6 MiB RW (prot = PROT_READ | PROT_WRITE = 3) at `base` with `phys = 0`.
+        assert!(host.map(base, 6 << 20, 3, false, 0));
+
+        // Verify three 2 MiB mapped views with matching physical offsets.
+        {
+            let regions = host.regions.lock().unwrap_or_else(PoisonError::into_inner);
+            let mapped: Vec<(u64, u64, u64)> = regions
+                .iter()
+                .filter(|r| r.mapped)
+                .map(|r| (r.start, r.end, r.phys))
+                .collect();
+            assert_eq!(
+                mapped,
+                vec![
+                    (base, base + (2 << 20), 0),
+                    (base + (2 << 20), base + (4 << 20), 2 << 20),
+                    (base + (4 << 20), base + (6 << 20), 4 << 20),
+                ]
+            );
+        }
+
+        // Write distinct sentinel bytes at each 1 MiB offset across the 6 MiB mapping.
+        for mib in 0u64..6 {
+            let p = (base + (mib << 20)) as *mut u8;
+            // SAFETY: `[base, base + 6 MiB)` is mapped RW and committed.
+            unsafe { p.write(0xA0 + mib as u8) };
+        }
+        // Protect chunk 0 and chunk 2 as read-only (prot = PROT_READ = 1).
+        assert!(host.protect(base, 2 << 20, 1));
+        assert!(host.protect(base + (4 << 20), 2 << 20, 1));
+
+        // Unmap the 1 MiB slice `[base + 2 MiB, base + 3 MiB)` inside chunk 1.
+        assert!(host.unmap(base + (2 << 20), 1 << 20));
+
+        // Only chunk 1 should have been carved; chunk 0 and chunk 2 remain intact 2 MiB views.
+        {
+            let regions = host.regions.lock().unwrap_or_else(PoisonError::into_inner);
+            let mapped: Vec<(u64, u64, u64)> = regions
+                .iter()
+                .filter(|r| r.mapped)
+                .map(|r| (r.start, r.end, r.phys))
+                .collect();
+            assert_eq!(
+                mapped,
+                vec![
+                    (base, base + (2 << 20), 0),
+                    (base + (3 << 20), base + (4 << 20), 3 << 20),
+                    (base + (4 << 20), base + (6 << 20), 4 << 20),
+                ]
+            );
+        }
+
+        // Verify sentinel bytes and protections survived on all remaining mapped slices.
+        for mib in [0u64, 1, 3, 4, 5] {
+            let p = (base + (mib << 20)) as *const u8;
+            // SAFETY: remaining slices are still mapped and readable.
+            let got = unsafe { p.read() };
+            assert_eq!(got, 0xA0 + mib as u8, "sentinel mismatch at +{mib} MiB");
+        }
+        for check_addr in [base, base + (4 << 20)] {
+            let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: querying protection on a mapped test view.
+            let queried = unsafe {
+                VirtualQuery(
+                    check_addr as *const c_void,
+                    &mut info,
+                    std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+                )
+            };
+            assert!(queried > 0);
+            assert_eq!(info.Protect, PAGE_READONLY);
+        }
+
+        // Clean up: unmap all views (coalescing back to one placeholder), release placeholder,
+        // unmap backing view, and close section handle.
+        assert!(host.unmap(raw_start, reserve_size));
+        // SAFETY: releasing the coalesced test placeholder `[raw_start, raw_end)`.
+        assert_ne!(unsafe { VirtualFree(raw, 0, MEM_RELEASE) }, 0);
+        let backing = host.backing.swap(0, Ordering::AcqRel);
+        if backing != 0 {
+            // SAFETY: unmapping our test section's backing view.
+            unsafe {
+                UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
+                    Value: backing as *mut c_void,
+                });
+            }
+        }
+        let sec = host.section.swap(0, Ordering::AcqRel) as HANDLE;
+        if !sec.is_null() {
+            // SAFETY: closing our test section handle.
+            unsafe { CloseHandle(sec) };
+        }
+    }
 }

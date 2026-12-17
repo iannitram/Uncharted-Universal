@@ -172,6 +172,7 @@ void Translator::EmitVectorMemory(const GcnInst& inst) {
 
     case Opcode::IMAGE_SAMPLE:
     case Opcode::IMAGE_SAMPLE_D:
+    case Opcode::IMAGE_SAMPLE_D_CL: // shadps4-emu/shadPS4 #5771 (0579998122, GPL-2.0-or-later)
     case Opcode::IMAGE_SAMPLE_L:
     case Opcode::IMAGE_SAMPLE_B:
     case Opcode::IMAGE_SAMPLE_LZ:
