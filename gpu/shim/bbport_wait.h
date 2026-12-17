@@ -12,9 +12,9 @@
 #include "bbport_toggles.h"
 
 #ifdef _WIN32
-extern "C" __declspec(dllimport) int __stdcall WaitOnAddress(volatile void* address, void* compare,
-                                                             std::size_t size, unsigned long ms);
-extern "C" __declspec(dllimport) void __stdcall WakeByAddressSingle(void* address);
+extern "C" int __stdcall WaitOnAddress(volatile void* address, void* compare,
+                                       std::size_t size, unsigned long ms);
+extern "C" void __stdcall WakeByAddressSingle(void* address);
 #endif
 
 namespace BbWait {

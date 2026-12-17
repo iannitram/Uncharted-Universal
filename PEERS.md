@@ -309,3 +309,27 @@ Read-only inspection of upstreams, shadPS4, Uncharted forks, sibling repos, and 
 | [maxjivi05/PS3Native](https://github.com/maxjivi05/PS3Native) | [`4e46dc0b7c7b`](https://github.com/maxjivi05/PS3Native/commit/4e46dc0b7c7b) | [root `LICENSE`](https://github.com/maxjivi05/PS3Native/blob/android-refresh/LICENSE), GPL-2.0 | Upstream-aligned RPCS3 Android port (`build-ffmpeg-android.sh`, `build-llvm-android.sh`, Gradle NDK setup). |
 | [thecrixux/DukePS3](https://github.com/thecrixux/DukePS3) | [`81c109e900ed`](https://github.com/thecrixux/DukePS3/commit/81c109e900ed) | [root `LICENSE`](https://github.com/thecrixux/DukePS3/blob/android-refresh/LICENSE), GPL-2.0 | Android PS3 port derived from `PS3Native` with mobile frame-pacing and scaling experiments. |
 | [aenu1/aps3e](https://github.com/aenu1/aps3e) | [`b5ae1af50d5e`](https://github.com/aenu1/aps3e/commit/b5ae1af50d5e) | No root `LICENSE` found | Experimental Android PS3 emulator based on RPCS3 with native Android UI and Mali Valhall Vulkan workarounds. Learn only; do not copy code until license terms are established. |
+
+## Peer & upstream sync scan (2026-12-17)
+
+Read-only inspection of upstreams, shadPS4, Uncharted forks, sibling repos, and Metal peers (`bloodborne-native/*` untouched per GPL-3.0 quarantine after `2026-12-15T11:08Z`; iOS-only changes skipped per 2026-12-16 ruling).
+
+### Ported in this sync (upstream 0.3.16 zero-conflict batch)
+
+| Source | License | What was ported |
+|---|---|---|
+| [`Supermedo/uncharted_pc` `e201dce2`](https://github.com/Supermedo/uncharted_pc/commit/e201dce20db85d86d1e28b4d63bb2faf3f2a5537) | GPL-2.0 | `ReadConstWindowDwords()` (`256 -> 8192` dwords, `BB_READCONST_WINDOW_DWORDS`) in `srt.h`, `flatten_extended_userdata_pass.cpp`, `emit_spirv_context_get_set.cpp`, and `vk_pipeline_serialization.cpp` (base `ShaderBinaryVersion` bumped `16u -> 17u`, preserving `ShaderMetaVersion = 9u`). |
+| [`Supermedo/uncharted_pc` `9c497e2b`](https://github.com/Supermedo/uncharted_pc/commit/9c497e2b4fc3bb1c7b29bf0b71811b4e8b5666f9) | GPL-2.0 | `WaveLdsBarriers()` (`BB_WAVE_LDS_BARRIERS`) in `ir_passes.h`, `shared_memory_barrier_pass.cpp`, and `vk_pipeline_serialization.cpp`: wave-local LDS barriers for workgroups > 64 threads (U3 Cartagena auto-exposure fix on 32-lane subgroups). |
+| [`Supermedo/uncharted_pc` `deba616f`](https://github.com/Supermedo/uncharted_pc/commit/deba616f4adfa6f8046b24aa28db641473109a29) | GPL-2.0 | Bounded `V_MOVREL` select window (`BB_MOVREL_WINDOW`) in `translate.h` and `vector_alu.cpp` for U2 tiled deferred lighting. |
+| [`Supermedo/uncharted_pc` `20f1650a`](https://github.com/Supermedo/uncharted_pc/commit/20f1650a81da77872e532589e3f6daa334495b4b) | GPL-2.0 | `gpu/shim/bbport_wait.h` (`WaitOnAddress` / `WakeByAddressSingle` on Windows, `BbToggle::SleepingWaits` bit 62) wired into `vk_bind_helper.h` and `vk_draw_pipe.h`. |
+| [`Supermedo/uncharted_pc` `146306bb`](https://github.com/Supermedo/uncharted_pc/commit/146306bb4eb8a666ae4323770e5564684c348d87) | GPL-2.0 | Uncharted 1 square QTE prompt entry in `gpu/shadps4/video_core/texture_cache/button_prompts.cpp`. |
+| [`Supermedo/uncharted_pc` `81245c70`](https://github.com/Supermedo/uncharted_pc/commit/81245c70c61bf5d4b0076df15ab7d930109323d6) | GPL-2.0 | Readback guard (`BB_READBACK_GUARD`, `LandGuarded`, `NoteGpuBytesWritten`) in `buffer_cache.h` / `buffer_cache.cpp` so late GPU landings never overwrite CPU-changed 64-byte lines. |
+
+Tested in `tests/test_upstream_0316_sync.cpp` (`upstream-0316-sync-test`).
+
+### Checked and already present, deferred, or skipped
+
+- `Supermedo/uncharted_pc`: `dd971389` (`TryReadBacking`), `80e71363` (`BB_ARENA_RECLAIM`), `6be392d0` (covered by `shared_memory_bounds_pass.cpp`), and `584e18c8` (Rust `std::fs::metadata` already follows Windows symlinks) are already present or superseded. `2f369209` (`BB_VIEW_CHUNKS`), `e9199e13`, `88916193`, `a3c31e38`, `18b8e17b`, and `7abee63a` are tracked separately.
+- `spacepepperoni/uncharted_Linux`: PR #89 (`d00e94d1`) is a subset of upstream 0.3.16; `dc00ff68` (`BB_U1_DT_SMOOTH`) deferred until Wave 3 Car 1 merges.
+- `Mevlock/uncharted_pc-dev`, `drakolordx7/uncharted_pc`, `Pepin208/uncharted_pc_linux`, `AdilDevStuff/uncharted_pc_linux`, `zorde23/Uncharted_Collection_PC`, `Huax-1839/bloodborne-macos`, `revvv991/uncharted-android`: no new portable code changes since the 2026-11-24 scan.
+- `shadps4-emu/shadPS4`: 5 surgical video_core/shader_recompiler fixes (`#5796`, `#5742`, `#5778`, `#5769`, `#5771`) tracked in a dedicated peer-sync PR (`gemini/peer-sync-shadps4`); `#5820` (`9c7b7382`) deferred until Wave 3 Car 1 merges `texture_cache.cpp`.
