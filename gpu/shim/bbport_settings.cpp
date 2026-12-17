@@ -152,14 +152,32 @@ int ParseDeviceProfile(const std::string& value) {
     return -1;
 }
 
-int ParseStereoMode(const std::string& value) {
-    for (int m = 0; m < StereoModeCount; ++m) {
-        if (value == StereoModeName(m)) return m;
+int TryParseStereoMode(const char* value) {
+    if (!value || !value[0]) {
+        return -1;
     }
-    if (value == "0") return StereoOff;
-    if (value == "1") return StereoSideBySide;
-    if (value == "2") return StereoTopBottom;
-    if (value == "3") return StereoAnaglyph;
+    std::string lower;
+    for (const char* p = value; *p; ++p) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(*p))));
+    }
+    if (lower == "off" || lower == "0") {
+        return StereoOff;
+    }
+    if (lower == "passthrough" || lower == "sequential" || lower == "frame-sequential" ||
+        lower == "alternate" || lower == "1") {
+        return StereoPassthrough;
+    }
+    if (lower == "side-by-side" || lower == "sbs" || lower == "left-right" || lower == "lr" ||
+        lower == "2") {
+        return StereoSideBySide;
+    }
+    if (lower == "top-bottom" || lower == "tb" || lower == "over-under" || lower == "ou" ||
+        lower == "3") {
+        return StereoTopBottom;
+    }
+    if (lower == "anaglyph" || lower == "red-cyan" || lower == "4") {
+        return StereoAnaglyph;
+    }
     return -1;
 }
 
@@ -222,7 +240,9 @@ void Set(Values& v, const std::string& key, const std::string& value) {
     } else if (key == "fps_limit") {
         v.fps_limit = i < 0 ? -1 : (i == 0 ? 0 : std::clamp(i, 15, 240));
     } else if (key == "stereo_mode") {
-        v.stereo_mode = ParseStereoMode(value.c_str());
+        if (const int m = TryParseStereoMode(value.c_str()); m >= 0) {
+            v.stereo_mode = m;
+        }
     } else if (key == "output_res") {
         for (int r = 0; r < OutputCount; ++r) {
             if (value == std::to_string(OutputWidths[r]) + "x" + std::to_string(OutputHeights[r])) {
@@ -784,29 +804,8 @@ const char* ProfileLabel(int profile) {
 }
 
 int ParseStereoMode(const char* value) {
-    if (!value || !value[0]) {
-        return StereoOff;
-    }
-    std::string lower;
-    for (const char* p = value; *p; ++p) {
-        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(*p))));
-    }
-    if (lower == "passthrough" || lower == "sequential" || lower == "frame-sequential" ||
-        lower == "alternate" || lower == "1") {
-        return StereoPassthrough;
-    }
-    if (lower == "side-by-side" || lower == "sbs" || lower == "left-right" || lower == "lr" ||
-        lower == "2") {
-        return StereoSideBySide;
-    }
-    if (lower == "top-bottom" || lower == "tb" || lower == "over-under" || lower == "ou" ||
-        lower == "3") {
-        return StereoTopBottom;
-    }
-    if (lower == "anaglyph" || lower == "red-cyan" || lower == "4") {
-        return StereoAnaglyph;
-    }
-    return StereoOff;
+    const int mode = TryParseStereoMode(value);
+    return mode >= 0 ? mode : StereoOff;
 }
 
 const char* StereoModeName(int stereo_mode) {
