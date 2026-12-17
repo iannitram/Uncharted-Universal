@@ -13,6 +13,7 @@ no_includes = true
 # Only x86-64 hosts run guest code (src/abi.rs).
 "target_arch = x86_64" = "__x86_64__"
 "target_os = linux" = "__linux__"
+"target_os = windows" = "_WIN32"
 
 [export]
 # The benchmark glue keeps its own declarations (src/runtime.h and the GPU library, #173), and so does

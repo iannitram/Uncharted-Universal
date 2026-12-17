@@ -543,6 +543,7 @@ fn prepares_a_whole_install_and_writes_the_manifest_last() {
             "prompts/manifest.json",
             "prompts/nintendo.bbpr",
             "prompts/xbox.bbpr",
+            "shaders/preload.manifest",
         ]
     );
     let json: serde_json::Value =

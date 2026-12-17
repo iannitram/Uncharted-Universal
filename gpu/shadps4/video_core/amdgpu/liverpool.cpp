@@ -398,79 +398,6 @@ void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
     }
 }
 
-// Linux fork: a compute queue's ReleaseMem fence (memory data, no GDS), in order with the draws
-// and dispatches handed to the draw recording thread, like the graphics end-of-pipe fence:
-// written once the guest memory copies queued before it are done, without the GPU command
-// thread draining the pipe and waiting for them (Uncharted 2's convoy: ~930 fences a frame,
-// 13-15 ms of each frame waited on the Steam Deck). BB_ASC_FENCE_PIPE=0: the old inline wait.
-struct ComputeFence {
-    PM4CmdReleaseMem release_mem;
-    u32 pipe_id;
-};
-
-void SignalComputeFence(const ComputeFence& fence) {
-    // Through the backing memory like SignalEop: this runs on a copy thread, where a store into
-    // a page the GPU caches track would fault and wait for the GPU command thread, which may be
-    // waiting for this very signal (Uncharted 3 froze ~15 s into gameplay).
-    const auto& release_mem = fence.release_mem;
-    u64 data = 0;
-    u32 num_bytes = 0;
-    switch (release_mem.data_sel.Value()) {
-    case DataSelect::Data32Low:
-        data = release_mem.DataDWord();
-        num_bytes = sizeof(u32);
-        break;
-    case DataSelect::Data64:
-        data = release_mem.DataQWord();
-        num_bytes = sizeof(u64);
-        break;
-    case DataSelect::GpuClock64:
-        data = GetGpuClock64();
-        num_bytes = sizeof(u64);
-        break;
-    case DataSelect::PerfCounter:
-        data = GetGpuPerfCounter();
-        num_bytes = sizeof(u64);
-        break;
-    default:
-        break;
-    }
-    if (num_bytes) {
-        void* address = release_mem.Address<void*>();
-        BbWriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes, BbWriteLog::Fence);
-        BbStats::NoteFenceWrite(reinterpret_cast<u64>(address), BbStats::FenceCompute);
-        if (!Core::Memory::Instance()->TryWriteBacking(address, &data, num_bytes)) {
-            std::memcpy(address, &data, num_bytes);
-        }
-    }
-    const auto irq = release_mem.int_sel.Value();
-    if (irq == InterruptSelect::IrqUndocumented || irq == InterruptSelect::IrqWhenWriteConfirm) {
-        Platform::IrqC::Instance()->Signal(static_cast<Platform::InterruptId>(fence.pipe_id));
-    }
-}
-
-void RunComputeReleaseMem(Vulkan::Rasterizer& rasterizer, const u8* data) {
-    const auto fence = *reinterpret_cast<const ComputeFence*>(data);
-    rasterizer.ProcessDownloadImages();
-    rasterizer.GetBufferCache().CheckStableBindings();
-    rasterizer.CheckConstants();
-    if (Vulkan::DrawPipe::OnStageB() && !BbToggle::Disabled(BbToggle::RecorderFences)) {
-        rasterizer.SignalAfterHostCopies([fence] { SignalComputeFence(fence); });
-    } else {
-        rasterizer.WaitHostCopies();
-        rasterizer.WaitDeferredSignals();
-        SignalComputeFence(fence);
-    }
-}
-
-bool PipelinedComputeFences() {
-    static const bool enabled = [] {
-        const char* env = std::getenv("BB_ASC_FENCE_PIPE");
-        return !(env && env[0] == '0');
-    }();
-    return enabled;
-}
-
 void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
     const auto* dma_data = reinterpret_cast<const PM4DmaData*>(data);
     ASSERT(dma_data->command.das == 0);
@@ -549,6 +476,105 @@ void RunWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
                      (header->type3.count.Value() - 2) * sizeof(u32), BbWriteLog::WriteData);
     std::memcpy(write_data->Address<u64*>(), write_data->data,
                 (header->type3.count.Value() - 2) * sizeof(u32));
+}
+
+// bbport (AscLazyDrain, issue #764): a compute ring's WriteData, in order with the work handed
+// to the draw recording thread instead of draining it first (~500 a frame in U1 "Sanctuary?").
+// There it joins the deferred fences without waiting: written once the copies before it are done
+// and the raycaster copies registered before it have landed.
+void RunAscWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
+    const auto* header = reinterpret_cast<const PM4Header*>(data);
+    const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(data);
+    const u32 num_bytes = (header->type3.count.Value() - 2) * sizeof(u32);
+    auto* address = write_data->Address<u8*>();
+    if (Vulkan::DrawPipe::OnStageB() && !BbToggle::Disabled(BbToggle::RecorderFences)) {
+        const u64 landing_seq = VideoCore::LandingGate::Pending();
+        rasterizer.GetBufferCache().CheckStableBindings();
+        rasterizer.CheckConstants();
+        const auto* bytes = reinterpret_cast<const u8*>(write_data->data);
+        rasterizer.SignalAfterHostCopies(
+            [address, value = std::vector<u8>(bytes, bytes + num_bytes)] {
+                BbWriteLog::Note(reinterpret_cast<u64>(address), value.data(),
+                                 static_cast<u32>(value.size()), BbWriteLog::WriteData);
+                if (!Core::Memory::Instance()->TryWriteBacking(address, value.data(),
+                                                               value.size())) {
+                    std::memcpy(address, value.data(), value.size());
+                }
+            },
+            landing_seq);
+        return;
+    }
+    rasterizer.WaitHostCopies();
+    rasterizer.WaitDeferredSignals();
+    VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
+    rasterizer.GetBufferCache().CheckStableBindings();
+    rasterizer.CheckConstants();
+    BbWriteLog::Note(reinterpret_cast<u64>(address), write_data->data, num_bytes,
+                     BbWriteLog::WriteData);
+    std::memcpy(address, write_data->data, num_bytes);
+}
+
+// bbport (AscLazyDrain): a compute ring's ReleaseMem (~33000 a second in U1 "Sanctuary?", each
+// draining the draw pipe before), likewise in order on the draw recording thread. The fence and
+// its interrupt follow the copies before it there; GDS stores copy on the GPU at once, as before.
+struct AscReleaseMem {
+    PM4CmdReleaseMem packet;
+    u32 pipe_id;
+};
+
+void RunAscReleaseMem(Vulkan::Rasterizer& rasterizer, const u8* data) {
+    const auto release = *reinterpret_cast<const AscReleaseMem*>(data);
+    rasterizer.ProcessDownloadImages();
+    rasterizer.GetBufferCache().CheckStableBindings();
+    rasterizer.CheckConstants();
+    const auto irq = [pipe_id = release.pipe_id] {
+        Platform::IrqC::Instance()->Signal(static_cast<Platform::InterruptId>(pipe_id));
+    };
+    if (release.packet.data_sel.Value() != DataSelect::GdsMemStore &&
+        Vulkan::DrawPipe::OnStageB() && !BbToggle::Disabled(BbToggle::RecorderFences)) {
+        // As SignalFence, but written like the deferred graphics fences (this may run on the
+        // landing or a copy thread: no raw store into write-tracked guest memory).
+        rasterizer.SignalAfterHostCopies(
+            [packet = release.packet, irq] {
+                u64 value = 0;
+                u32 num_bytes = 8;
+                switch (packet.data_sel.Value()) {
+                case DataSelect::Data32Low:
+                    value = packet.DataDWord();
+                    num_bytes = 4;
+                    break;
+                case DataSelect::Data64:
+                    value = packet.DataQWord();
+                    break;
+                case DataSelect::GpuClock64:
+                    value = GetGpuClock64();
+                    break;
+                case DataSelect::PerfCounter:
+                    value = GetGpuPerfCounter();
+                    break;
+                default:
+                    UNREACHABLE();
+                }
+                auto* address = packet.Address<void*>();
+                BbWriteLog::Note(reinterpret_cast<u64>(address), &value, num_bytes,
+                                 BbWriteLog::Fence);
+                BbStats::NoteFenceWrite(reinterpret_cast<u64>(address), BbStats::FenceCompute);
+                if (!Core::Memory::Instance()->TryWriteBacking(address, &value, num_bytes)) {
+                    std::memcpy(address, &value, num_bytes);
+                }
+                if (packet.int_sel.Value() != InterruptSelect::None) {
+                    irq();
+                }
+            },
+            VideoCore::LandingGate::Pending());
+        return;
+    }
+    rasterizer.WaitHostCopies();
+    rasterizer.WaitDeferredSignals();
+    VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
+    release.packet.SignalFence(irq, [&rasterizer](VAddr dst, u16 gds_index, u16 num_dwords) {
+        rasterizer.CopyBuffer(dst, gds_index, num_dwords * sizeof(u32), false, true);
+    });
 }
 
 void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
@@ -1685,36 +1711,6 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
     FIBER_EXIT;
 }
 
-namespace {
-/// Linux fork: compute queue packets that must not run before the draw pipe ran dry. The others
-/// hand their work to the pipe (dispatches), drain it themselves (DMA: CopyBuffer, FillBuffer),
-/// or only write registers.
-bool AscPacketNeedsDrain(PM4ItOpcode opcode) {
-    static const bool all = [] {
-        const char* env = std::getenv("BB_ASC_DRAIN");
-        return env && std::string_view{env} == "all";
-    }();
-    if (all) {
-        return true;
-    }
-    switch (opcode) {
-    case PM4ItOpcode::Nop:
-    case PM4ItOpcode::SetShReg:
-    case PM4ItOpcode::SetQueueReg:
-    case PM4ItOpcode::AcquireMem:
-    case PM4ItOpcode::DispatchDirect:
-    case PM4ItOpcode::DispatchIndirect:
-    case PM4ItOpcode::DmaData:
-    case PM4ItOpcode::IndirectBuffer: // its own packets decide
-    case PM4ItOpcode::WaitRegMem:     // waits for the recording thread only while unmet
-        return false;
-    case PM4ItOpcode::ReleaseMem: // handed to the pipe, or drains itself (GDS, BB_ASC_FENCE_PIPE=0)
-        return !PipelinedComputeFences();
-    default:
-        return true;
-    }
-}
-} // namespace
 
 template <bool is_indirect>
 Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
@@ -1729,8 +1725,45 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
 
     auto base_addr = reinterpret_cast<VAddr>(acb.data());
     size_t acb_size = acb.size_bytes();
+    // bbport (AscSkipGfxWaits): host copies and landings registered since the previous packet
+    // of this ring began are its own (or, after a yield, possibly the graphics ring's: waited
+    // for too, which is only slower). Its fences wait for these marks, not for everything.
+    u64 own_copies_from = rasterizer ? rasterizer->HostCopiesIssued() : 0;
+    u64 own_landings_from = VideoCore::LandingGate::Registered();
+    const auto mark_own = [&] {
+        if (!rasterizer) {
+            return;
+        }
+        if (const u64 issued = rasterizer->HostCopiesIssued(); issued != own_copies_from) {
+            asc_host_copy_mark = std::max(asc_host_copy_mark, issued);
+        }
+        if (const u64 registered = VideoCore::LandingGate::Registered();
+            registered != own_landings_from) {
+            asc_landing_mark = std::max(asc_landing_mark, registered);
+        }
+    };
+    // bbport: compute work uses the caches; the draw recording thread must be done first.
+    // What the recording thread issued while draining (this ring's dispatches among it) is marked
+    // before the next packet starts counting.
+    const auto drain = [&] {
+        if (rasterizer) {
+            rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonCompute);
+            mark_own();
+            own_copies_from = rasterizer->HostCopiesIssued();
+            own_landings_from = VideoCore::LandingGate::Registered();
+        }
+    };
+    // AscLazyDrain (issue #764): only before the packets that write or wait on memory the guest
+    // sees. Register writes go to this ring's own state (copied into the draw pipe with each
+    // dispatch), dispatches and DMA drain by themselves where needed (rasterizer).
+    // Read per packet: the ring's task lives as long as the game (toggled live).
     while (!acb.empty()) {
+        const bool lazy_drain = !BbToggle::Disabled2(BbToggle::AscLazyDrain);
+        mark_own();
         ProcessCommands();
+        if (!lazy_drain) {
+            drain();
+        }
 
         auto* header = reinterpret_cast<const PM4Header*>(acb.data());
         u32 next_dw_off = header->type3.NumWords() + 1;
@@ -1772,13 +1805,17 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         }
 
         const PM4ItOpcode opcode = header->type3.opcode;
-        // bbport: compute work uses the caches the draw recording thread owns, so the pipe is
-        // drained first. Linux fork: not for packets that are pipelined or drain themselves
-        // (dispatches, DMA, register writes): Uncharted 1 drained ~10000 times a second here,
-        // 20% of the GPU thread at 60 FPS on the Steam Deck. BB_ASC_DRAIN=all: every packet.
-        if (rasterizer && AscPacketNeedsDrain(opcode)) {
-            // The opcode as the reason: the frame stats name what the compute queue drains for.
-            rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+        if (lazy_drain) {
+            switch (opcode) {
+            // WaitRegMem drains lazily inside its handler only if PendingFenceValue does not
+            // already satisfy the wait (#891).
+            case PM4ItOpcode::MemSemaphore:
+            case PM4ItOpcode::Rewind:
+                drain();
+                break;
+            default:
+                break;
+            }
         }
 
         const auto* it_body = reinterpret_cast<const u32*>(header) + 1;
@@ -1932,12 +1969,33 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             break;
         }
         case PM4ItOpcode::WriteData: {
+            // AscLazyDrain: in order with the work handed to the draw recording thread.
+            if (lazy_drain && rasterizer) {
+                const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
+                ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
+                ASSERT(!write_data->wr_one_addr.Value());
+                const u32 count = header->type3.count.Value();
+                if (rasterizer->RunInOrder(&RunAscWriteData, header, (count + 1) * sizeof(u32),
+                                           BbToggle::PipelinedMemoryWrites)) {
+                    NotePendingWrite(*write_data, (count - 2) * sizeof(u32));
+                    rasterizer->NotePendingGpuWrite(write_data->Address<VAddr>(),
+                                                    (count - 2) * sizeof(u32));
+                }
+                break;
+            }
             // bbport: copies deferred to the recording thread precede writes the guest sees, and
             // so do graphics fences deferred to it (the pipe was drained before this packet).
             if (rasterizer) {
-                rasterizer->WaitHostCopies();
-                rasterizer->WaitDeferredSignals();
-                VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
+                if (!BbToggle::Disabled2(BbToggle::AscSkipGfxWaits)) {
+                    mark_own();
+                    rasterizer->WaitHostCopiesUpTo(asc_host_copy_mark);
+                    rasterizer->WaitDeferredSignals();
+                    VideoCore::LandingGate::Wait(asc_landing_mark);
+                } else {
+                    rasterizer->WaitHostCopies();
+                    rasterizer->WaitDeferredSignals();
+                    VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
+                }
             }
             const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
             ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
@@ -1994,24 +2052,41 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             break;
         }
         case PM4ItOpcode::ReleaseMem: {
-            if (rasterizer && PipelinedComputeFences()) {
-                const auto* fence_packet = reinterpret_cast<const PM4CmdReleaseMem*>(header);
-                if (fence_packet->data_sel.Value() != DataSelect::GdsMemStore) {
-                    const ComputeFence fence{*fence_packet, queue.pipe_id};
-                    rasterizer->RunInOrder(&RunComputeReleaseMem, &fence, sizeof(fence));
-                    if (FenceShortcut()) {
-                        NotePendingComputeFence(*fence_packet);
+            // AscLazyDrain: in order with the work handed to the draw recording thread.
+            if (lazy_drain && rasterizer) {
+                const AscReleaseMem release{*reinterpret_cast<const PM4CmdReleaseMem*>(header),
+                                            queue.pipe_id};
+                if (rasterizer->RunInOrder(&RunAscReleaseMem, &release, sizeof(release),
+                                           BbToggle::PipelinedMemoryWrites)) {
+                    // A WaitRegMem on this label waits for the recording thread while unmet.
+                    const auto& packet = release.packet;
+                    const bool dword = packet.data_sel.Value() == DataSelect::Data32Low;
+                    if (dword || packet.data_sel.Value() == DataSelect::Data64) {
+                        const u32 num_bytes = dword ? 4 : 8;
+                        pending_fences.push_back(
+                            {packet.Address<VAddr>(),
+                             dword ? packet.DataDWord() : packet.DataQWord(), num_bytes,
+                             rasterizer->DrawPipeHead(),
+                             BbStats::fence_write_pos.load(std::memory_order_acquire)});
+                        rasterizer->NotePendingGpuWrite(packet.Address<VAddr>(), num_bytes);
                     }
-                    break;
                 }
-                rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                break;
             }
             // bbport: copies deferred to the recording thread precede writes the guest sees, and
             // so do graphics fences deferred to it (the pipe was drained before this packet).
             if (rasterizer) {
-                rasterizer->WaitHostCopies();
-                rasterizer->WaitDeferredSignals();
-                VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
+                // AscSkipGfxWaits (issue #764): this ring's own copies and landings only.
+                if (!BbToggle::Disabled2(BbToggle::AscSkipGfxWaits)) {
+                    mark_own();
+                    rasterizer->WaitHostCopiesUpTo(asc_host_copy_mark);
+                    rasterizer->WaitDeferredSignals();
+                    VideoCore::LandingGate::Wait(asc_landing_mark);
+                } else {
+                    rasterizer->WaitHostCopies();
+                    rasterizer->WaitDeferredSignals();
+                    VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
+                }
                 rasterizer->GetBufferCache().CheckStableBindings();
                 rasterizer->CheckConstants();
             }
@@ -2044,6 +2119,7 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             *queue.read_addr %= queue.ring_size_dw;
         }
     }
+    mark_own();
 
     FIBER_EXIT;
 }

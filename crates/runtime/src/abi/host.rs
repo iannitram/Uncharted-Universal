@@ -174,13 +174,25 @@ pub(super) fn resolve_chain(name: &CStr) -> Option<usize> {
         // SAFETY: the sync resolvers take a NUL-terminated name and only read it.
         Some(unsafe { resolve(name.as_ptr()) }).filter(|&address| address != 0)
     };
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64"
+    ))]
     let thread_hit = || crate::thread::resolve(name);
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64"
+    )))]
     let thread_hit = || None;
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64"
+    ))]
     let fiber_hit = || crate::fiber::resolve(name);
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64"
+    )))]
     let fiber_hit = || None;
     #[cfg(any(target_os = "linux", target_os = "android", windows))]
     let memory_hit = || ask(crate::memory::abi::runtime_memory_resolve);
@@ -234,14 +246,27 @@ pub(super) fn report_modules() {
 /// Without the loader only the modules already in Rust report, in the same order.
 #[cfg(not(uncharted_loader))]
 pub(super) fn report_modules() {
+    #[cfg(all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64"
+    ))]
+    crate::thread::runtime_thread_report();
     sync::runtime_mutex_report();
     sync::runtime_rwlock_report();
     sync::runtime_sema_report();
     crate::content::ffi::runtime_content_report();
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
+    crate::memory::abi::runtime_memory_report();
     crate::ajm::runtime_ajm_report();
     crate::audio::runtime_audio_report();
+    crate::pad::runtime_pad_report();
     crate::savedata::runtime_savedata_report();
     crate::file::report();
+    #[cfg(all(
+        any(target_os = "linux", target_os = "windows"),
+        target_arch = "x86_64"
+    ))]
+    crate::fiber::runtime_fiber_report();
 }
 
 /// Ends the process: the loader's `runtime_quit` (log flushed, shader cache saved, no
@@ -269,4 +294,20 @@ pub(crate) fn flush() {
     }
     // SAFETY: a null stream flushes every C stream; no Rust state is involved.
     unsafe { fflush(std::ptr::null_mut()) };
+}
+
+#[cfg(all(
+    test,
+    not(uncharted_loader),
+    any(target_os = "linux", target_os = "windows"),
+    target_arch = "x86_64"
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_chain_includes_thread_and_fiber_without_loader() {
+        assert!(resolve_chain(c"aI+OeCz8xrQ#p#J").is_some());
+        assert!(resolve_chain(c"hVYD7Ou2pCQ#libSceFiber").is_some());
+    }
 }

@@ -449,6 +449,8 @@ pub const CONTENT_FILE: &str = "content.bin";
 pub const CONTENT_JSON_FILE: &str = "content-profile.json";
 /// `patches::to_patches_bin` of the selected third-party patches.
 pub const PATCHES_FILE: &str = "patches.bin";
+/// GPU-independent shader preload manifest under `shaders/` (M12, #905).
+pub const SHADER_PRELOAD_FILE: &str = "shaders/preload.manifest";
 
 /// Prepare `game` from the dump folder `dump_dir` into `install_dir`: gate on the revision
 /// (`games::check_revision`), build and link the boot image, write the content profile,
@@ -530,6 +532,7 @@ fn prepare_with(
         link::REPORT_FILE,
         CONTENT_FILE,
         CONTENT_JSON_FILE,
+        SHADER_PRELOAD_FILE,
     ] {
         remove_if_present(&install_dir.join(stale))?;
     }
@@ -595,6 +598,24 @@ fn prepare_with(
 
     let prompt_files = crate::artwork::generate_prompt_sheets_for_dump(dump_dir, install_dir)?;
     files.extend(prompt_files);
+    // M12 (#905): emit a GPU-independent shader preload manifest under `shaders/` so hub bundles
+    // classify it as `Kind::ShaderTranslation` and client launches discover `BB_SHADER_PRELOAD_DIR`.
+    let preload =
+        crate::shader_preload::PreloadManifest::new(crate::shader_preload::CacheKey::portable(
+            game,
+            app_ver.clone(),
+            crate::shader_preload::MANIFEST_VERSION,
+            0,
+        ));
+    let preload_json = preload.to_json_string()?;
+    let shaders_dir = install_dir.join(crate::bundle::SHADER_DIR);
+    fs::create_dir_all(&shaders_dir)?;
+    put(
+        install_dir,
+        &mut files,
+        SHADER_PRELOAD_FILE,
+        preload_json.as_bytes(),
+    )?;
 
     files.sort();
     if let Some(name) = files.iter().find(|name| bundle::is_forbidden(name)) {

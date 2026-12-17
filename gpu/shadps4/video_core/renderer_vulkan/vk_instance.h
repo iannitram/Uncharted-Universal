@@ -106,6 +106,12 @@ public:
         return sparse_queue;
     }
 
+    /// bbport (issue #764): a further graphics-family queue for compute chains submitted beside
+    /// the frame (Scheduler::BeginChainDispatch); null when BB_ASYNC_CHAIN=0 or not available.
+    vk::Queue GetChainQueue() const {
+        return chain_queue;
+    }
+
     vk::Queue GetPresentQueue() const {
         return present_queue;
     }
@@ -593,6 +599,8 @@ private:
     u32 side_queue_family_index{};
     vk::Queue sparse_queue;
     u32 sparse_queue_family_index{};
+    vk::Queue chain_queue;
+    u32 chain_queue_index{};
     vk::Queue graphics_queue;
     std::vector<vk::PhysicalDevice> physical_devices;
     std::vector<std::string> available_extensions;

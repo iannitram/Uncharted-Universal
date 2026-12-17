@@ -352,3 +352,17 @@ Tested in `tests/test_upstream_0316_sync.cpp` (`upstream-0316-sync-test`).
 - `spacepepperoni/uncharted_Linux`: PR #89 (`d00e94d1`) is a subset of upstream 0.3.16; `dc00ff68` (`BB_U1_DT_SMOOTH`) deferred until Wave 3 Car 1 merges.
 - `Mevlock/uncharted_pc-dev`, `drakolordx7/uncharted_pc`, `Pepin208/uncharted_pc_linux`, `AdilDevStuff/uncharted_pc_linux`, `zorde23/Uncharted_Collection_PC`, `Huax-1839/bloodborne-macos`, `revvv991/uncharted-android`: no new portable code changes since the 2026-11-24 scan.
 - `shadps4-emu/shadPS4`: 5 surgical video_core/shader_recompiler fixes (`#5796`, `#5742`, `#5778`, `#5769`, `#5771`) tracked in a dedicated peer-sync PR (`gemini/peer-sync-shadps4`); `#5820` (`9c7b7382`) deferred until Wave 3 Car 1 merges `texture_cache.cpp`.
+
+## Upstream 0.3.16 GPU/raycaster & U1 frame-time sync (2026-12-17)
+
+| Source | License | What was ported |
+|---|---|---|
+| [`Supermedo/uncharted_pc` `e9199e13`](https://github.com/Supermedo/uncharted_pc/commit/e9199e13d0e1d28474f7ab376f54e326c7749341) | GPL-2.0 | Interleaved written buffer views tracked up to record end (`BbToggle::InterleavedWriteRanges`, `vk_rasterizer_tail.inc`). |
+| [`Supermedo/uncharted_pc` `88916193`](https://github.com/Supermedo/uncharted_pc/commit/88916193d349564f52217cc6fd15e68fc3c3aeb1) | GPL-2.0 | Dispatch barrier flush cap (`BB_TRACKER_CAP`, `BbToggle::TrackerCap`, `vk_runtime.h`/`.cpp`, `vk_rasterizer.cpp`). |
+| [`Supermedo/uncharted_pc` `a3c31e38`](https://github.com/Supermedo/uncharted_pc/commit/a3c31e38e7f6a07cad9ef45c47c8abcc9909af39) | GPL-2.0 | Memoized exact texture sets survive image registrations (`BbToggle::TextureSetExact`, `vk_rasterizer.h`, `vk_rasterizer_tail.inc`). |
+| [`Supermedo/uncharted_pc` `18b8e17b`](https://github.com/Supermedo/uncharted_pc/commit/18b8e17b184973c42b14719f4e5532fec2ac3d81) | GPL-2.0 | Compute-ring raycaster path for U1 "Sanctuary?" (`AscSkipGfxWaits`/`AsyncChain`/`AscLazyDrain` on bits 16–18 of `runtime_disabled_optimizations2`, `liverpool.cpp`, `vk_instance`, `vk_scheduler`, `vk_rasterizer`, `buffer_cache`, `landing_gate.h`). |
+| [`Supermedo/uncharted_pc` `7abee63a`](https://github.com/Supermedo/uncharted_pc/commit/7abee63a9e7316bfab91836b6cc6b6463d534f46) | GPL-2.0 | Raycaster chain prep/feed-copy routing (`BB_CHAIN_PREP`, `BB_CHAIN_FEED_COPY`, `vk_rasterizer.cpp`). |
+| [`spacepepperoni/uncharted_Linux` `dc00ff68`](https://github.com/spacepepperoni/uncharted_Linux/commit/dc00ff68327bf9e8a0942f509b9dd798cfcbc1e8) (PR #86) | GPL-2.0 | Uncharted 1 smoothed frame time (`BB_U1_DT_SMOOTH`, `U1DtSmoother`, `u1_frame_time` callback + unit tests in `crates/runtime/src/pad/hooks.rs`). |
+
+### Checked and already mitigated
+- `shadps4-emu/shadPS4` `#5820` (`9c7b7382`, GC texture-download race): our `TextureCache::GarbageCollectImages` (`texture_cache.cpp:1533`) already runs `DownloadImageMemory(image_id, true)` synchronously before `FreeImage(image_id)` untracks/unregisters the image, preventing the deferred write-back race by design.

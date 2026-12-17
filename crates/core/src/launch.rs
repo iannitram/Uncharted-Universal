@@ -177,6 +177,14 @@ impl Session<'_> {
         }
         env.insert("BB_LOADEXEC_FILE".to_owned(), text(paths.loadexec_file()));
         env.insert("BB_EXE".to_owned(), game.executable().to_owned());
+        let shaders_dir = paths.game_out_dir(game).join(crate::bundle::SHADER_DIR);
+        if shaders_dir
+            .join(crate::shader_preload::SHADER_PRELOAD_FILENAME)
+            .is_file()
+        {
+            env.entry(crate::shader_preload::ENV_SHADER_PRELOAD_DIR.to_owned())
+                .or_insert_with(|| text(shaders_dir));
+        }
 
         let env_vec: Vec<(String, String)> =
             env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();

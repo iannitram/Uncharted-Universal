@@ -14,7 +14,7 @@ cd -- "$(dirname -- "$0")/../.."
 ROOT=$PWD
 # shellcheck source=packaging/rust_faces.sh
 source packaging/rust_faces.sh
-[[ -f out/bb-probe && -f out/gpu/libbbgpu.so && -f out/bb-gpu-capabilities ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
+[[ -f out/bb-probe && -f out/gpu/libbbgpu.so ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
 
 python=${PYTHON:-python3}
 
@@ -23,7 +23,6 @@ rm -rf -- out/stage
 mkdir -p "$dest/bin/gpu" "$dest/bin/lib" "$dest/licenses" "$dest/share/icons/hicolor/256x256/apps"
 for face in "${faces[@]}"; do strip --strip-debug -o "$dest/$face" "$faces_dir/$face"; done
 strip --strip-debug -o "$dest/bin/bb-probe" out/bb-probe
-strip --strip-debug -o "$dest/bin/bb-gpu-capabilities" out/bb-gpu-capabilities
 strip --strip-debug -o "$dest/bin/gpu/libbbgpu.so" out/gpu/libbbgpu.so
 # Linux fork: NVIDIA DLSS (DLAA) when packaging/linux/build_dlss.sh has put the bridge and the
 # SDK's DLSS library in out/dlss: next to bb-probe, where vk_dlss.cpp looks for them.
@@ -42,7 +41,7 @@ for face in "${faces[@]}"; do
     foreign=$(readelf -d "$dest/$face" | foreign_needed)
     [[ -z $foreign ]] || { echo "$face links libraries a player's system may lack: $foreign" >&2; exit 1; }
 done
-ldd out/bb-probe out/gpu/libbbgpu.so out/bb-gpu-capabilities | awk '/=> \// {print $1, $3}' | sort -u |
+ldd out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u |
     while read -r name path; do
         # Arch and SteamOS list the loader as /lib64/ld-linux-x86-64.so.2 => ...: match by file name.
         name=$(basename -- "$name")

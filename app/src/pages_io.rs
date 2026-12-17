@@ -190,6 +190,40 @@ pub fn run_probe() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Default on-device benchmark duration (in seconds) when tuning from Settings (#857).
+pub const DEFAULT_TUNE_BENCHMARK_SECS: u32 = 30;
+
+/// `uncharted-universal` CLI beside this program.
+pub fn cli_path() -> PathBuf {
+    let cli_name = format!("uncharted-universal{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(&cli_name)))
+        .unwrap_or_else(|| PathBuf::from(cli_name))
+}
+
+/// Parses `BB_TUNE_BENCHMARK` for Settings Tune (#857):
+/// - unset (`None`): run the short default benchmark (`DEFAULT_TUNE_BENCHMARK_SECS`)
+/// - `"0"` or empty: skip the benchmark (probe only)
+/// - positive integer: run for that many seconds
+pub fn tune_benchmark_seconds(env_val: Option<&str>) -> Option<u32> {
+    match env_val {
+        None => Some(DEFAULT_TUNE_BENCHMARK_SECS),
+        Some(raw) => raw.trim().parse::<u32>().ok().filter(|&s| s > 0),
+    }
+}
+
+/// Builds a `Command` that runs `uncharted-universal play <game>` with `BB_BENCHMARK=<seconds>`
+/// and `BB_OFFLINE_NPID=1` so Settings tuning can invoke on-device benchmarks (#857, #668).
+pub fn benchmark_command(game: uncharted_core::games::Game, seconds: u32) -> std::process::Command {
+    let mut cmd = std::process::Command::new(cli_path());
+    cmd.args(["play", game.key()])
+        .env("BB_BENCHMARK", seconds.to_string())
+        .env("BB_OFFLINE_NPID", "1")
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
 /// The benchmark reports (`benchmark.json`) in these save folders; a missing or damaged one is
 /// left out.
 pub fn read_reports(folders: &[PathBuf]) -> Vec<Value> {
@@ -436,5 +470,21 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0]["avg_fps"], 61.0);
         assert!(tune_from("not json", &reports).is_err());
+
+        let cmd = benchmark_command(uncharted_core::games::Game::U2, 90);
+        let envs: std::collections::BTreeMap<_, _> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
+            .collect();
+        assert_eq!(envs.get("BB_BENCHMARK").map(String::as_str), Some("90"));
+        assert_eq!(envs.get("BB_OFFLINE_NPID").map(String::as_str), Some("1"));
+        assert_eq!(
+            tune_benchmark_seconds(None),
+            Some(DEFAULT_TUNE_BENCHMARK_SECS)
+        );
+        assert_eq!(tune_benchmark_seconds(Some("0")), None);
+        assert_eq!(tune_benchmark_seconds(Some("")), None);
+        assert_eq!(tune_benchmark_seconds(Some("bad")), None);
+        assert_eq!(tune_benchmark_seconds(Some("45")), Some(45));
     }
 }

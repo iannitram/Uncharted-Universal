@@ -25,7 +25,7 @@ Then, in the repository:
 
 ```bash
 git submodule update --init --recursive
-bash build.sh                      # out/bb-probe.exe, out/bb-gpu-capabilities.exe
+bash build.sh                      # out/bb-probe.exe, out/uncharted-run.exe
 bash packaging/windows/build_ffmpeg.sh  # out/ffmpeg-lgpl/: the LGPL-2.1 FFmpeg DLLs the zip ships
 bash packaging/windows/package.sh  # dist/uncharted-windows/ and .zip: uncharted-app.exe + DLLs
 ```
@@ -38,8 +38,7 @@ FFmpeg (#625, owner ruling 2026-11-26): `bb-probe.exe` imports avcodec, avformat
 swresample and swscale at load time. MSYS2's FFmpeg (the one it compiles against) is configured
 with `--enable-gpl --enable-version3` and cannot ship with this GPL-2.0-only project (#299), so
 `build_ffmpeg.sh` builds the same release from the official tarball (pinned SHA256) as LGPL-2.1,
-with no external libraries. `package.sh` copies exactly the DLLs `bb-probe.exe` and
-`bb-gpu-capabilities.exe` import and the DLLs those import (`dll_imports.py closure`, read with
+with no external libraries. `package.sh` copies exactly the DLLs `bb-probe.exe` imports and the DLLs those import (`dll_imports.py closure`, read with
 `llvm-objdump -p`), FFmpeg from `out/ffmpeg-lgpl/bin` and the rest from CLANG64; refuses any FFmpeg
 DLL whose embedded configure line has `--enable-gpl`, `--enable-version3` or `--enable-nonfree`
 (`licence_check.py ffmpeg`); and writes `licenses/ffmpeg/` (COPYING.LGPLv2.1, FFmpeg-NOTICE.txt with
@@ -70,7 +69,7 @@ loads the DLL at run time (`vk_xess.cpp`, no MSVC needed) with the same inputs a
 Visual C++ 2022 x64 Redistributable. `BB_XESS=0` turns it off, `BB_XESS_DLL=<file>` picks another copy.
 
 The icon (`crates/core/data/icons/uncharted.ico`/`.png`) is built into `bb-probe.exe` (the game
-window) and `bb-gpu-capabilities.exe`.
+window) and `uncharted-run.exe`.
 
 ## What is different from Linux
 
