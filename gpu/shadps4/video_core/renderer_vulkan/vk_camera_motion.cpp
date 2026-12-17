@@ -50,6 +50,32 @@ std::array<float, 12> Multiply(const std::array<float, 12>& a, const std::array<
     return out;
 }
 
+/// M21c (#897): mirrors ScaleSceneConstantsForFov in vk_rasterizer.cpp so CameraMotion's tracked
+/// projection matches the Hor+ / Vert+ projection bound to the GPU constant ring.
+std::array<float, 2> FovProjectionScale(float proj_x, float proj_y) noexcept {
+    static const bool enabled = [] {
+        const char* env = std::getenv("BB_FOV_PROJ_SCALE");
+        return !(env && env[0] == '0');
+    }();
+    if (!enabled || !std::isfinite(proj_x) || !std::isfinite(proj_y) || proj_x == 0.0f ||
+        proj_y == 0.0f) {
+        return {1.0f, 1.0f};
+    }
+    const BbFovScale fov = bbgpu_fov_scale();
+    constexpr float kNativeAspect = 16.0f / 9.0f;
+    const float proj_aspect = std::abs(proj_y / proj_x);
+    if (fov.mode == 2 && fov.vertical > 1.0f) {
+        const float inv_v = 1.0f / fov.vertical;
+        return {proj_aspect < kNativeAspect * 0.99f ? inv_v : 1.0f, inv_v};
+    }
+    if (fov.mode == 1 && fov.horizontal > 1.0f) {
+        if (std::abs(proj_aspect - kNativeAspect) <= kNativeAspect * 0.015f) {
+            return {1.0f / fov.horizontal, 1.0f};
+        }
+    }
+    return {1.0f, 1.0f};
+}
+
 } // namespace
 
 CameraMotion::CameraMotion(const Instance& instance_, Scheduler& scheduler_,
@@ -380,7 +406,8 @@ void CameraMotion::OnConstants(const float* data) {
     previous = current;
     std::memcpy(current.view.data(), data + 8, 12 * sizeof(float));
     std::memcpy(current.inv_view.data(), data + 180, 12 * sizeof(float));
-    current.proj = {data[52], data[57], data[62], data[63]};
+    const auto [sx, sy] = FovProjectionScale(data[52], data[57]);
+    current.proj = {data[52] * sx, data[57] * sy, data[62], data[63]};
     current.valid = current.proj[0] != 0.0f && current.proj[1] != 0.0f;
     const std::array<u32, 2> size{u32(data[4]), u32(data[5])};
     if (size != render_size) {
