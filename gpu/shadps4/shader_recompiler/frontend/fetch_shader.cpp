@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cstdint>
 #include <cstring>
 #include <unordered_map>
 #include <vector>
@@ -44,8 +45,13 @@ static bool IsTypedBufferLoad(const Gcn::GcnInst& inst) {
 }
 
 const u32* GetFetchShaderCode(const Info& info, u32 sgpr_base) {
-    const u32* code;
-    std::memcpy(&code, &info.UserData()[sgpr_base], sizeof(code));
+    const auto ud = info.UserData();
+    constexpr size_t PtrWords = sizeof(const u32*) / sizeof(u32);
+    if (static_cast<size_t>(sgpr_base) + PtrWords > ud.size()) {
+        return nullptr;
+    }
+    const u32* code = nullptr;
+    std::memcpy(&code, &ud[sgpr_base], sizeof(code));
     return code;
 }
 
@@ -55,6 +61,9 @@ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
     }
 
     const auto* code = GetFetchShaderCode(info, info.fetch_shader_sgpr_base);
+    if (!code || (reinterpret_cast<uintptr_t>(code) & 3u) != 0) {
+        return std::nullopt;
+    }
 
     // bbport: the pipeline cache parses the fetch shader on every draw. Results are cached
     // per thread by code address and revalidated against a copy of the code, which is
@@ -70,8 +79,9 @@ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
         return it->second.data;
     }
 
+    constexpr u32 MaxFetchShaderWords = 512;
     FetchShaderData data{};
-    GcnCodeSlice code_slice(code, code + std::numeric_limits<u32>::max());
+    GcnCodeSlice code_slice(code, code + MaxFetchShaderWords);
     GcnDecodeContext decoder;
 
     struct VsharpLoad {
@@ -81,15 +91,23 @@ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
     std::array<VsharpLoad, 104> loads{};
 
     u32 semantic_index = 0;
+    bool saw_setpc = false;
     while (!code_slice.atEnd()) {
+        if (GetInstructionEncoding(code_slice.at(0)) == InstEncoding::ILLEGAL) {
+            return std::nullopt;
+        }
         const auto inst = decoder.decodeInstruction(code_slice);
         data.size += inst.length;
 
         if (inst.opcode == Opcode::S_SETPC_B64) {
+            saw_setpc = true;
             break;
         }
 
         if (inst.inst_class == InstClass::ScalarMemRd) {
+            if (inst.dst[0].code >= loads.size()) {
+                return std::nullopt;
+            }
             loads[inst.dst[0].code] = VsharpLoad{inst.control.smrd.offset, inst.src[0].code * 2};
             continue;
         }
@@ -105,13 +123,16 @@ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
                 data.instance_offset_sgpr = sgpr;
                 break;
             default:
-                UNREACHABLE();
+                return std::nullopt;
             }
         }
 
         if (inst.inst_class == InstClass::VectorMemBufFmt) {
-            // SRSRC is in units of 4 SPGRs while SBASE is in pairs of SGPRs
+            // SRSRC is in units of 4 SGPRs while SBASE is in pairs of SGPRs
             const u32 base_sgpr = inst.src[2].code * 4;
+            if (base_sgpr >= loads.size()) {
+                return std::nullopt;
+            }
             auto& attrib = data.attributes.emplace_back();
             attrib.semantic = semantic_index++;
             attrib.dest_vgpr = inst.src[1].code;
@@ -125,6 +146,10 @@ std::optional<FetchShaderData> ParseFetchShader(const Shader::Info& info) {
                 attrib.num_format = inst.control.mtbuf.nfmt;
             }
         }
+    }
+
+    if (!saw_setpc) {
+        return std::nullopt;
     }
 
     if (cache.size() >= 4096) {

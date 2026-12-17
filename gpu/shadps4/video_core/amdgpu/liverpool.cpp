@@ -19,18 +19,24 @@
 #include "common/debug.h"
 #include "common/polyfill_thread.h"
 #include "common/thread.h"
+#ifndef BB_LIVERPOOL_STANDALONE_TEST
 #include "core/debug_state.h"
+#endif
 #include "core/emulator_settings.h"
 #include "core/libraries/kernel/process.h"
 #include "core/libraries/videoout/driver.h"
 #include "core/memory.h"
+#ifndef BB_LIVERPOOL_STANDALONE_TEST
 #include "core/platform.h"
+#endif
 #include "video_core/amdgpu/liverpool.h"
 #include "bbport_write_log.h"
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/landing_gate.h"
 #include "video_core/renderdoc.h"
+#ifndef BB_LIVERPOOL_STANDALONE_TEST
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#endif
 
 namespace AmdGpu {
 
@@ -598,7 +604,7 @@ void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
 } // namespace
 
 void Liverpool::NotePendingFences(const auto& event) {
-    const u64 position = rasterizer->DrawPipeHead();
+    const u64 position = rasterizer ? rasterizer->DrawPipeHead() : 0;
     DropWrittenFences();
     constexpr bool is_eop = requires { event.SignalFence([](void*, u64, u32) {}, [] {}); };
     const auto note = [&](void* address, u64 data, u32 num_bytes) {
@@ -606,7 +612,9 @@ void Liverpool::NotePendingFences(const auto& event) {
                                is_eop ? BbWriteLog::FenceIntent : BbWriteLog::EosIntent);
         pending_fences.push_back({reinterpret_cast<VAddr>(address), data, num_bytes, position,
                                   BbStats::fence_write_pos.load(std::memory_order_acquire)});
-        rasterizer->NotePendingGpuWrite(reinterpret_cast<VAddr>(address), num_bytes);
+        if (rasterizer) {
+            rasterizer->NotePendingGpuWrite(reinterpret_cast<VAddr>(address), num_bytes);
+        }
     };
     if constexpr (requires { event.SignalFence(note, [] {}); }) {
         event.SignalFence(note, [] {});
@@ -615,18 +623,23 @@ void Liverpool::NotePendingFences(const auto& event) {
     }
 }
 
+template void Liverpool::NotePendingFences<PM4CmdEventWriteEop>(const PM4CmdEventWriteEop&);
+template void Liverpool::NotePendingFences<PM4CmdEventWriteEos>(const PM4CmdEventWriteEos&);
+
 void Liverpool::NotePendingWrite(const PM4CmdWriteData& write_data, u32 num_bytes) {
     if (num_bytes > sizeof(u64)) {
         return; // labels are small; larger writes are not waited on
     }
     u64 data = 0;
     std::memcpy(&data, write_data.data, num_bytes);
-    pending_fences.push_back({write_data.Address<VAddr>(), data, num_bytes, rasterizer->DrawPipeHead(),
+    const u64 position = rasterizer ? rasterizer->DrawPipeHead() : 0;
+    pending_fences.push_back({write_data.Address<VAddr>(), data, num_bytes, position,
                               BbStats::fence_write_pos.load(std::memory_order_acquire)});
 }
 
 void Liverpool::DropWrittenFences() {
-    while (!pending_fences.empty() && rasterizer->DrawPipeReached(pending_fences.front().position) &&
+    while (!pending_fences.empty() && rasterizer &&
+           rasterizer->DrawPipeReached(pending_fences.front().position) &&
            (!FenceShortcut() || pending_fences.size() > 256 ||
             BbStats::FenceWrittenSince(pending_fences.front().address,
                                        pending_fences.front().writes_before))) {
@@ -647,14 +660,14 @@ void Liverpool::NotePendingComputeFence(const PM4CmdReleaseMem& release_mem) {
         return;
     }
     DropWrittenFences();
-    pending_fences.push_back({release_mem.Address<VAddr>(), data, num_bytes,
-                              rasterizer->DrawPipeHead(),
+    const u64 position = rasterizer ? rasterizer->DrawPipeHead() : 0;
+    pending_fences.push_back({release_mem.Address<VAddr>(), data, num_bytes, position,
                               BbStats::fence_write_pos.load(std::memory_order_acquire)});
 }
 
 bool Liverpool::PendingFenceValue(VAddr address, u32& value) {
     for (auto it = pending_fences.rbegin(); it != pending_fences.rend(); ++it) {
-        if (rasterizer->DrawPipeReached(it->position) &&
+        if (rasterizer && rasterizer->DrawPipeReached(it->position) &&
             (!FenceShortcut() || BbStats::FenceWrittenSince(it->address, it->writes_before))) {
             break; // written already: memory holds it (or a later write)
         }
@@ -1525,7 +1538,7 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 // there are no other submits to yield to we can sleep the thread
                 // instead and allow other tasks to run.
                 const u64* wait_addr = wait_reg_mem->Address<u64*>();
-                if (vo_port->IsVoLabel(wait_addr) &&
+                if (vo_port && vo_port->IsVoLabel(wait_addr) &&
                     num_submits == mapped_queues[GfxQueueId].submits.size()) {
                     // bbport: a display buffer the presenter has released already needs no
                     // drain: the recording thread goes on with the previous frame while this one
@@ -1693,6 +1706,7 @@ bool AscPacketNeedsDrain(PM4ItOpcode opcode) {
     case PM4ItOpcode::DispatchIndirect:
     case PM4ItOpcode::DmaData:
     case PM4ItOpcode::IndirectBuffer: // its own packets decide
+    case PM4ItOpcode::WaitRegMem:     // waits for the recording thread only while unmet
         return false;
     case PM4ItOpcode::ReleaseMem: // handed to the pipe, or drains itself (GDS, BB_ASC_FENCE_PIPE=0)
         return !PipelinedComputeFences();
@@ -1955,9 +1969,23 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         case PM4ItOpcode::WaitRegMem: {
             const auto* wait_reg_mem = reinterpret_cast<const PM4CmdWaitRegMem*>(header);
             ASSERT(wait_reg_mem->engine.Value() == PM4CmdWaitRegMem::Engine::Me);
+            const auto satisfied_by_pending = [&] {
+                u32 value = 0;
+                return wait_reg_mem->mem_space.Value() == PM4CmdWaitRegMem::MemSpace::Memory &&
+                       !BbToggle::Disabled(BbToggle::PendingFenceWaits) &&
+                       PendingFenceValue(wait_reg_mem->Address<VAddr>(), value) &&
+                       wait_reg_mem->TestValue(value);
+            };
+            if (satisfied_by_pending()) {
+                break;
+            }
             if (!wait_reg_mem->Test(regs.reg_array)) {
                 const auto wait_start = std::chrono::steady_clock::now();
-                while (!wait_reg_mem->Test(regs.reg_array)) {
+                while (!satisfied_by_pending() && !wait_reg_mem->Test(regs.reg_array)) {
+                    if (rasterizer && !rasterizer->DrawPipeIdle()) {
+                        rasterizer->DrainDrawPipe(static_cast<u32>(opcode));
+                        continue;
+                    }
                     YIELD_ASC(vqid);
                 }
                 BbStats::NoteQueueWait(BbStats::asc_wait_ns, BbStats::asc_waits, wait_start,

@@ -1023,6 +1023,7 @@ static void install_game_callbacks(Segment *segments, uint64_t ns, uint64_t imag
         used+=(k+15)&~(size_t)15;
         installed[i]=1;
         if (strstr(c->name,"(raw mouse)")) runtime_raw_mouse_hooks=1; /* runtime_pad.c: US 1.02 only */
+        if (strstr(c->name,"follow camera")) runtime_benchmark_require_gameplay();
         printf("Callbacks: %s at %#" PRIx64 "\n",c->name,offset);
     }
     /* Names start with the game ("U2 ..."): a callback missing from a game whose other callbacks

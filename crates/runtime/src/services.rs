@@ -571,13 +571,29 @@ mod guest {
         NP_SIGNED_OUT
     }
 
+    pub(super) fn offline_npid_enabled(
+        offline_npid: Option<&std::ffi::OsStr>,
+        benchmark: Option<&std::ffi::OsStr>,
+    ) -> bool {
+        if offline_npid.is_some() {
+            return flag(offline_npid.map(std::ffi::OsString::from));
+        }
+        benchmark.is_some_and(|v| !v.is_empty() && v != "0")
+    }
+
     /// `BB_OFFLINE_NPID=1`: the player's NP ID and online ID are a local one ("Player") instead
     /// of "signed out". The games ask for the NP ID once after Continue or New Game and, without
     /// one, stop on a "friends' stats are not available" notice. Sign-in state stays signed out:
-    /// nothing goes online.
+    /// nothing goes online. Enabled by default during `BB_BENCHMARK` unless `BB_OFFLINE_NPID` is
+    /// explicitly set.
     fn offline_npid() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
-        *ON.get_or_init(|| flag(std::env::var_os("BB_OFFLINE_NPID")))
+        *ON.get_or_init(|| {
+            offline_npid_enabled(
+                std::env::var_os("BB_OFFLINE_NPID").as_deref(),
+                std::env::var_os("BB_BENCHMARK").as_deref(),
+            )
+        })
     }
 
     /// Writes the local ID "Player" into `size` bytes at `out` (an `SceNpOnlineId` is 16
@@ -2486,6 +2502,31 @@ mod tests {
                     0x80DF_0001
                 );
             }
+        }
+
+        #[test]
+        fn offline_npid_defaults_on_for_benchmarks_unless_explicitly_set() {
+            use std::ffi::OsStr;
+
+            assert!(!offline_npid_enabled(None, None));
+            assert!(!offline_npid_enabled(None, Some(OsStr::new(""))));
+            assert!(!offline_npid_enabled(None, Some(OsStr::new("0"))));
+            assert!(offline_npid_enabled(None, Some(OsStr::new("15"))));
+            assert!(offline_npid_enabled(None, Some(OsStr::new("1"))));
+
+            assert!(!offline_npid_enabled(
+                Some(OsStr::new("0")),
+                Some(OsStr::new("15"))
+            ));
+            assert!(!offline_npid_enabled(
+                Some(OsStr::new("")),
+                Some(OsStr::new("15"))
+            ));
+            assert!(offline_npid_enabled(Some(OsStr::new("1")), None));
+            assert!(offline_npid_enabled(
+                Some(OsStr::new("1")),
+                Some(OsStr::new("0"))
+            ));
         }
     }
 }

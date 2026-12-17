@@ -3,6 +3,7 @@
 // How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_overlay.h, algorithm.
 // What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_overlay.h"
+#include "bbport_overlay_layout.h"
 
 #include <algorithm>
 #include <atomic>
@@ -310,10 +311,13 @@ void Hint(const char* text) {
 void Menu() {
     auto& s = BbSettings::Get();
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + 40.0f * base_scale,
-                                   viewport->WorkPos.y + 40.0f * base_scale),
-                            ImGuiCond_Appearing);
-    ImGui::SetNextWindowSize(ImVec2(620.0f * base_scale, 0.0f), ImGuiCond_Appearing);
+    const BbOverlay::MenuPlacement placement = BbOverlay::ComputeMenuPlacement(
+        viewport->WorkPos.x, viewport->WorkPos.y, viewport->WorkSize.x, viewport->WorkSize.y,
+        base_scale);
+    ImGui::SetNextWindowPos(ImVec2(placement.pos_x, placement.pos_y), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(placement.min_w, 0.0f),
+                                        ImVec2(placement.max_w, placement.max_h));
+    ImGui::SetNextWindowSize(ImVec2(placement.init_w, 0.0f), ImGuiCond_Appearing);
     bool keep_open = true;
     if (!ImGui::Begin(T("Uncharted — settings  (Insert / L3+R3)###menu",
                         "Uncharted — настройки  (Insert / L3+R3)###menu"),
@@ -1069,24 +1073,27 @@ void ResizeBanner() {
     const float s = base_scale;
     const float alpha = std::min(1.0f, (ResizeBannerSeconds - elapsed) / 0.6f);
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f,
-               viewport->WorkPos.y + viewport->WorkSize.y - 24.0f * s),
-        ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+    const BbOverlay::BannerPlacement banner = BbOverlay::ComputeBannerPlacement(
+        viewport->WorkPos.x, viewport->WorkPos.y, viewport->WorkSize.x, viewport->WorkSize.y, s);
+    ImGui::SetNextWindowPos(ImVec2(banner.center_x, banner.bottom_y), ImGuiCond_Always,
+                            ImVec2(0.5f, 1.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(banner.max_w, banner.max_h));
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * s, 8.0f * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(banner.pad_x, banner.pad_y));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * s);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.07f, 0.09f, 0.90f));
     ImGui::Begin("##resize_restart_banner", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                      ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + banner.wrap_w);
     ImGui::TextColored(
         ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
         T("Resized to %ux%u — open menu (Insert / L3+R3) to restart for full re-render",
           "Размер изменён (%ux%u) — откройте меню (Insert / L3+R3) для перезапуска"),
         resize_restart_w.load(std::memory_order_relaxed),
         resize_restart_h.load(std::memory_order_relaxed));
+    ImGui::PopTextWrapPos();
     ImGui::End();
     ImGui::PopStyleColor(1);
     ImGui::PopStyleVar(3);
@@ -1400,8 +1407,8 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(float(extent.width), float(extent.height));
     io.DeltaTime = ms > 0.0f && ms < 1000.0f ? ms / 1000.0f : 1.0f / 60.0f;
-    // UI scale follows the display height (1080p = 1).
-    const float scale = std::max(float(extent.height) / 1080.0f, 0.75f);
+    // UI scale follows both width / 1920 and height / 1080 so narrow/portrait displays fit (#899).
+    const float scale = BbOverlay::ComputeOverlayBaseScale(extent.width, extent.height);
     if (std::abs(scale - base_scale) > 0.01f) {
         ImGuiStyle& style = ImGui::GetStyle();
         style.ScaleAllSizes(scale / base_scale);

@@ -49,8 +49,25 @@ const REPORTED_SETTINGS: &[&str] = &[
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub seconds: u32,
+    /// Optional gameplay-wait timeout override from `BB_BENCHMARK_GAMEPLAY_TIMEOUT=<seconds>`.
+    pub gameplay_timeout_seconds: Option<u32>,
     /// Public runtime settings only. Paths and file names are deliberately excluded.
     pub settings: BTreeMap<String, String>,
+}
+
+fn parse_bounded_seconds(
+    value: &str,
+    whole_err: &'static str,
+    range_err: &'static str,
+) -> io::Result<u32> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid(whole_err));
+    }
+    let seconds = value.parse::<u32>().map_err(|_| invalid(range_err))?;
+    if seconds == 0 || seconds > MAX_BENCHMARK_SECONDS {
+        return Err(invalid(range_err));
+    }
+    Ok(seconds)
 }
 
 impl Config {
@@ -65,23 +82,32 @@ impl Config {
         let Some(value) = benchmark else {
             return Ok(None);
         };
-        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err(invalid("BB_BENCHMARK must be a whole number of seconds"));
-        }
-        let seconds = value
-            .parse::<u32>()
-            .map_err(|_| invalid("BB_BENCHMARK is outside the supported range"))?;
-        if seconds == 0 || seconds > MAX_BENCHMARK_SECONDS {
-            return Err(invalid("BB_BENCHMARK must be between 1 and 86400 seconds"));
-        }
+        let seconds = parse_bounded_seconds(
+            value,
+            "BB_BENCHMARK must be a whole number of seconds",
+            "BB_BENCHMARK must be between 1 and 86400 seconds",
+        )?;
 
-        let settings = environment
-            .into_iter()
-            .filter_map(|(key, value)| {
-                normalize_report_setting(&key, &value).map(|value| (key, value))
-            })
-            .collect();
-        Ok(Some(Self { seconds, settings }))
+        let mut gameplay_timeout_seconds = None;
+        let mut settings = BTreeMap::new();
+        for (key, value) in environment {
+            if key == "BB_BENCHMARK_GAMEPLAY_TIMEOUT" {
+                gameplay_timeout_seconds = Some(parse_bounded_seconds(
+                    &value,
+                    "BB_BENCHMARK_GAMEPLAY_TIMEOUT must be a whole number of seconds",
+                    "BB_BENCHMARK_GAMEPLAY_TIMEOUT must be between 1 and 86400 seconds",
+                )?);
+                continue;
+            }
+            if let Some(normalized) = normalize_report_setting(&key, &value) {
+                settings.insert(key, normalized);
+            }
+        }
+        Ok(Some(Self {
+            seconds,
+            gameplay_timeout_seconds,
+            settings,
+        }))
     }
 
     /// Read the benchmark setting and safe `BB_*` settings from the process environment.
@@ -94,6 +120,11 @@ impl Config {
                     .map_err(|_| invalid("BB_BENCHMARK is not valid UTF-8"))?,
             ),
         };
+        if let Some(raw_timeout) = std::env::var_os("BB_BENCHMARK_GAMEPLAY_TIMEOUT") {
+            if raw_timeout.to_str().is_none() {
+                return Err(invalid("BB_BENCHMARK_GAMEPLAY_TIMEOUT is not valid UTF-8"));
+            }
+        }
         let settings = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value.to_str()?.to_owned())))
             .collect::<Vec<_>>();
@@ -229,6 +260,7 @@ impl Game {
 pub enum Ended {
     Ok,
     Crash,
+    NoGameplay,
 }
 
 impl Ended {
@@ -236,6 +268,7 @@ impl Ended {
         match self {
             Self::Ok => "ok",
             Self::Crash => "crash",
+            Self::NoGameplay => "no_gameplay",
         }
     }
 }
@@ -266,7 +299,8 @@ impl Samples {
         Ok(())
     }
 
-    /// Build the stable JSON shape required by #173. At least one frame is required.
+    /// Build the stable JSON shape required by #173. At least one frame is required unless
+    /// `ended` is [`Ended::NoGameplay`].
     pub fn finish(
         &self,
         game: Game,
@@ -274,10 +308,22 @@ impl Samples {
         settings: BTreeMap<String, String>,
         ended: Ended,
     ) -> io::Result<Report> {
+        self.finish_with_gameplay(game, seconds, settings, ended, ended != Ended::NoGameplay)
+    }
+
+    /// Build a [`Report`] with an explicit `reached_gameplay` flag.
+    pub fn finish_with_gameplay(
+        &self,
+        game: Game,
+        seconds: u32,
+        settings: BTreeMap<String, String>,
+        ended: Ended,
+        reached_gameplay: bool,
+    ) -> io::Result<Report> {
         if seconds == 0 || seconds > MAX_BENCHMARK_SECONDS {
             return Err(invalid("benchmark duration is outside the supported range"));
         }
-        if self.frame_ms.is_empty() {
+        if self.frame_ms.is_empty() && ended != Ended::NoGameplay {
             return Err(invalid("benchmark has no frame samples"));
         }
         // Keep the privacy boundary here as well as in Config::from_values: callers may
@@ -288,23 +334,39 @@ impl Samples {
                 normalize_report_setting(&key, &value).map(|value| (key, value))
             })
             .collect();
-        let mut sorted = self.frame_ms.clone();
-        sorted.sort_by(f64::total_cmp);
-        let total_ms: f64 = sorted.iter().sum();
-        let frame_count = sorted.len() as f64;
+        let (frame_ms, avg_fps) = if self.frame_ms.is_empty() {
+            (
+                Percentiles {
+                    p50: 0.0,
+                    p95: 0.0,
+                    p99: 0.0,
+                },
+                0.0,
+            )
+        } else {
+            let mut sorted = self.frame_ms.clone();
+            sorted.sort_by(f64::total_cmp);
+            let total_ms: f64 = sorted.iter().sum();
+            let frame_count = sorted.len() as f64;
+            (
+                Percentiles {
+                    p50: nearest_rank(&sorted, 0.50),
+                    p95: nearest_rank(&sorted, 0.95),
+                    p99: nearest_rank(&sorted, 0.99),
+                },
+                frame_count * 1_000.0 / total_ms,
+            )
+        };
         Ok(Report {
             game,
             seconds,
             settings,
-            frame_ms: Percentiles {
-                p50: nearest_rank(&sorted, 0.50),
-                p95: nearest_rank(&sorted, 0.95),
-                p99: nearest_rank(&sorted, 0.99),
-            },
-            avg_fps: frame_count * 1_000.0 / total_ms,
+            frame_ms,
+            avg_fps,
             vram_peak_mib: self.vram_peak_mib,
             stalls_over_40ms: self.stalls_over_40ms,
             ended,
+            reached_gameplay: reached_gameplay && ended != Ended::NoGameplay,
         })
     }
 }
@@ -325,6 +387,7 @@ pub struct Report {
     pub vram_peak_mib: u64,
     pub stalls_over_40ms: u64,
     pub ended: Ended,
+    pub reached_gameplay: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -359,6 +422,7 @@ impl Report {
             "vram_peak_mib": self.vram_peak_mib,
             "stalls_over_40ms": self.stalls_over_40ms,
             "ended": self.ended.as_str(),
+            "reached_gameplay": self.reached_gameplay,
         }))
         .map_err(io::Error::other)
     }
@@ -569,7 +633,8 @@ mod tests {
                 "settings": {"BB_RESOLUTION": "1280x720"},
                 "frame_ms": {"p50": 16.0, "p95": 16.0, "p99": 16.0},
                 "avg_fps": 62.5, "vram_peak_mib": 5120,
-                "stalls_over_40ms": 0, "ended": "crash"
+                "stalls_over_40ms": 0, "ended": "crash",
+                "reached_gameplay": true
             })
         );
         let dir = TempDir::new();
@@ -651,5 +716,70 @@ mod tests {
         assert!(samples
             .finish(Game::U1, 0, BTreeMap::new(), Ended::Ok)
             .is_err());
+        assert!(Samples::default()
+            .finish(Game::U1, 10, BTreeMap::new(), Ended::Crash)
+            .is_err());
+    }
+
+    #[test]
+    fn no_gameplay_allows_zero_samples_and_reports_unreached_gameplay() {
+        let report = Samples::default()
+            .finish(
+                Game::U1,
+                15,
+                BTreeMap::from([("BB_RESOLUTION".into(), "1280x720".into())]),
+                Ended::NoGameplay,
+            )
+            .unwrap();
+        assert_eq!(report.ended, Ended::NoGameplay);
+        assert!(!report.reached_gameplay);
+        assert_eq!(report.avg_fps, 0.0);
+        assert_eq!(
+            report.frame_ms,
+            Percentiles {
+                p50: 0.0,
+                p95: 0.0,
+                p99: 0.0,
+            }
+        );
+        assert_eq!(report.vram_peak_mib, 0);
+        assert_eq!(report.stalls_over_40ms, 0);
+
+        let json: serde_json::Value = serde_json::from_slice(&report.to_json().unwrap()).unwrap();
+        assert_eq!(json["ended"], "no_gameplay");
+        assert_eq!(json["reached_gameplay"], false);
+        assert_eq!(json["avg_fps"], 0.0);
+        assert_eq!(
+            json["frame_ms"],
+            serde_json::json!({"p50": 0.0, "p95": 0.0, "p99": 0.0})
+        );
+    }
+
+    #[test]
+    fn config_parses_optional_gameplay_timeout_without_leaking_to_settings() {
+        let config = Config::from_values(
+            Some("15"),
+            [
+                ("BB_RESOLUTION".into(), "1920x1080".into()),
+                ("BB_BENCHMARK_GAMEPLAY_TIMEOUT".into(), "45".into()),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(config.gameplay_timeout_seconds, Some(45));
+        assert!(!config
+            .settings
+            .contains_key("BB_BENCHMARK_GAMEPLAY_TIMEOUT"));
+
+        for invalid in ["", "0", "-1", "abc", "86401"] {
+            assert!(
+                Config::from_values(
+                    Some("15"),
+                    [("BB_BENCHMARK_GAMEPLAY_TIMEOUT".into(), invalid.into())],
+                )
+                .is_err(),
+                "{invalid:?}"
+            );
+        }
     }
 }

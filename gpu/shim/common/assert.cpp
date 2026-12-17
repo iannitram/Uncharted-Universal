@@ -52,13 +52,40 @@ void assert_fail_debug_msg(const char* msg) {
     assert_fail_impl();
 }
 
+extern "C" bool bbgpu_fault_module_allows_recover(const void* fault_module,
+                                                  const void* exe_module,
+                                                  const void* self_module) noexcept {
+    // Unowned JIT code (e.g. Xbyak SRT walker) has no module handle and may recover.
+    if (fault_module == nullptr) {
+        return true;
+    }
+    return fault_module == exe_module || fault_module == self_module;
+}
+
 extern "C" int bbgpu_fault_recover(int sig_or_code, void* context) {
 #ifdef _WIN32
     if (static_cast<DWORD>(sig_or_code) == EXCEPTION_ACCESS_VIOLATION && runtime_fault_recover) {
+        auto* info = static_cast<EXCEPTION_POINTERS*>(context);
+        if (!info || !info->ContextRecord) {
+            return 0;
+        }
+        CONTEXT* c = info->ContextRecord;
+        HMODULE fault_mod = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(c->Rip), &fault_mod);
+        HMODULE exe_mod = GetModuleHandleA(nullptr);
+        HMODULE self_mod = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(&bbgpu_fault_recover), &self_mod);
+        // Never longjmp out of an external driver or OS DLL (e.g. nvoglv64.dll / vulkan-1.dll):
+        // doing so would leak driver locks or bypass driver SEH (#667).
+        if (!bbgpu_fault_module_allows_recover(fault_mod, exe_mod, self_mod)) {
+            return 0;
+        }
         unsigned long long* buffer = *runtime_fault_recover;
         runtime_fault_recover = nullptr;
-        auto* info = static_cast<EXCEPTION_POINTERS*>(context);
-        CONTEXT* c = info->ContextRecord;
         c->Rsp = ((c->Rsp - 128) & ~static_cast<DWORD64>(15)) - 40;
         c->Rcx = reinterpret_cast<DWORD64>(buffer);
         c->Rdx = 1;
