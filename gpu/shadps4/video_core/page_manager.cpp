@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <boost/container/small_vector.hpp>
+#include "bbport_page_align.h"
 #include "bbport_toggles.h"
 #include "common/assert.h"
 #include "common/debug.h"
@@ -41,8 +42,15 @@
 
 namespace VideoCore {
 
+#if defined(__APPLE__) && defined(__aarch64__)
+// Apple Silicon macOS uses 16 KiB OS pages (#906): matching PageManager granularity avoids
+// mprotect(EINVAL) on 4 KiB subpages and cuts static PageState memory 4x.
+constexpr size_t PM_PAGE_SIZE = 16_KB;
+constexpr size_t PM_PAGE_BITS = 14;
+#else
 constexpr size_t PM_PAGE_SIZE = 4_KB;
 constexpr size_t PM_PAGE_BITS = 12;
+#endif
 
 struct PageManager::Impl {
     struct PageState {
@@ -426,7 +434,9 @@ struct SignalImpl : public PageManager::Impl {
         auto& impl = memory->GetAddressSpace();
         ASSERT_MSG(perms != Core::MemoryPermission::Write,
                    "Attempted to protect region as write-only which is not a valid permission");
-        impl.Protect(address, size, perms);
+        const auto [aligned_addr, aligned_size] =
+            BbPageAlign::AlignProtectRange(address, size, BbPageAlign::HostPageSize());
+        impl.Protect(aligned_addr, aligned_size, perms);
     }
 
 };

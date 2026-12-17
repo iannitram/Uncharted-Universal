@@ -3,6 +3,7 @@
 // How it fits: Called by CLI/launcher/build entry points; coordinates with bbport_write_log.h, array.
 // What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_write_log.h"
+#include "bbport_threads.h"
 
 #include <array>
 #include <atomic>
@@ -12,11 +13,15 @@
 #ifdef _WIN32
 #include <windows.h>
 #undef near
-#else
+#elif defined(__linux__)
 #include <ucontext.h>
 #include <unistd.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
+#include <unistd.h>
+#else
+#include <unistd.h>
 #endif
-#include <x86intrin.h>
 
 namespace BbWriteLog {
 namespace {
@@ -64,8 +69,20 @@ void Note(std::uint64_t address, const void* data, std::uint64_t size, Source so
 }
 
 void Record(std::uint64_t address, const void* data, std::uint64_t size, Source source) {
-    static thread_local const std::uint32_t tid = static_cast<std::uint32_t>(gettid());
-    Entry e{address, size, 0, __rdtsc(), source, tid};
+    static thread_local const std::uint32_t tid = []() -> std::uint32_t {
+#ifdef _WIN32
+        return static_cast<std::uint32_t>(GetCurrentThreadId());
+#elif defined(__APPLE__)
+        std::uint64_t id = 0;
+        pthread_threadid_np(nullptr, &id);
+        return static_cast<std::uint32_t>(id);
+#elif defined(__linux__)
+        return static_cast<std::uint32_t>(gettid());
+#else
+        return 0;
+#endif
+    }();
+    Entry e{address, size, 0, BbThreads::ReadTickCounter(), source, tid};
     std::memcpy(&e.first, data, size < 8 ? size : 8);
     Push(ring, head, e);
     // Only small writes are scanned: scanning downloads of megabytes delays them enough to hide
@@ -92,17 +109,20 @@ extern "C" void bbgpu_dump_guest_writes(void* ucontext) {
     if (Mode() == 0) {
         return;
     }
-#ifdef _WIN32
+#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
     // The loader passes EXCEPTION_POINTERS (see signal_context.cpp).
     const CONTEXT* c = static_cast<const EXCEPTION_POINTERS*>(ucontext)->ContextRecord;
     const std::uint64_t regs[] = {c->Rax, c->Rbx, c->Rcx, c->Rdx, c->Rsi, c->Rdi, c->R14, c->R15};
-#else
+#elif defined(__linux__) && defined(__x86_64__)
     const auto* uc = static_cast<const ucontext_t*>(ucontext);
     const auto* g = uc->uc_mcontext.gregs;
     const std::uint64_t regs[] = {std::uint64_t(g[REG_RAX]), std::uint64_t(g[REG_RBX]),
                                   std::uint64_t(g[REG_RCX]), std::uint64_t(g[REG_RDX]),
                                   std::uint64_t(g[REG_RSI]), std::uint64_t(g[REG_RDI]),
                                   std::uint64_t(g[REG_R14]), std::uint64_t(g[REG_R15])};
+#else
+    (void)ucontext;
+    const std::uint64_t regs[8] = {};
 #endif
     const char* names[] = {"rax", "rbx", "rcx", "rdx", "rsi", "rdi", "r14", "r15"};
     for (int i = 0; i < 8; ++i) {
@@ -110,7 +130,7 @@ extern "C" void bbgpu_dump_guest_writes(void* ucontext) {
     }
     const char* sources[] = {"backing",      "WriteData",           "fence",
                              "EOP (decoded)", "WriteData (decoded)", "EOS (decoded)"};
-    const std::uint64_t now = __rdtsc();
+    const std::uint64_t now = BbThreads::ReadTickCounter();
     const auto print = [&](const Entry& e, const char* what) {
         std::fprintf(stderr,
                      "Write log: %s %s %#llx +%llu first %#llx tid %u, %.3f s before the fault\n",

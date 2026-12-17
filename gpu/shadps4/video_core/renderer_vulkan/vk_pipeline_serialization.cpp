@@ -38,7 +38,7 @@ namespace Serialization {
 static u32 ShaderBinaryVersion() {
     return 17u | (u32(Shader::WaveLdsBarriers()) << 7) | (Shader::ReadConstWindowDwords() << 8);
 }
-static constexpr u32 ShaderMetaVersion = 10u; // bbport: ImageResource::needs_native; RuntimeInfo::Properties::dx10_clamp (Linux line, 8); InfoPersistent::cs_split_eligible (upstream, 8); both (9); ImageResource::post_op_dw1_mask (shadPS4 #5769, 10)
+static constexpr u32 ShaderMetaVersion = 11u; // bbport: ImageResource::needs_native; RuntimeInfo::Properties::dx10_clamp (Linux line, 8); InfoPersistent::cs_split_eligible (upstream, 8); both (9); ImageResource::post_op_dw1_mask (shadPS4 #5769, 10); PersistentSrtInfo portable_ops (#894, 11)
 static constexpr u32 PipelineKeyVersion = 6u; // bbport: Info layout (cs_split_eligible)
 /// bbport (BilalReloaded): the cache name of a shader's SPIR-V. Shaders that gained multi-wave
 /// LDS barriers get a new name, so their binaries cached before the fix are not found and only
@@ -737,21 +737,26 @@ bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
 void PersistentSrtInfo::Serialize(Serialization::Archive& ar) const {
     Serialization::Writer srt{ar};
 
-    srt.Write(this, sizeof(*this));
+    srt.Write(flattened_bufsize_dw);
+    srt.Write(walker_func_size);
     if (walker_func_size) {
         srt.Write(reinterpret_cast<void*>(walker_func), walker_func_size);
     }
+    srt.Write(portable_ops);
 }
 
 bool PersistentSrtInfo::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader srt{ar};
 
-    srt.Read(this, sizeof(*this));
+    walker_func = nullptr;
+    srt.Read(flattened_bufsize_dw);
+    srt.Read(walker_func_size);
 
     if (walker_func_size) {
         walker_func = RegisterWalkerCode(ar.CurrPtr(), walker_func_size);
         ar.Advance(walker_func_size);
     }
+    srt.Read(portable_ops);
 
     return true;
 }

@@ -21,7 +21,6 @@
 #include <cstring>
 #include <memory>
 #include <thread>
-#include <x86intrin.h>
 
 #include "common/assert.h"
 #include "common/thread.h"
@@ -110,10 +109,10 @@ public:
         ++drains;
         const u32 slot = reason < NumReasons ? reason : ReasonRasterizer;
         ++drains_by_reason[slot];
-        const u64 start = __rdtsc();
+        const u64 start = BbThreads::ReadTickCounter();
         for (u32 spins = 0; consumed.load(std::memory_order_acquire) != head; ++spins) {
             if (spins < 4096) {
-                __builtin_ia32_pause();
+                BbThreads::SpinPause();
             } else if (spins < 4096 + 32) {
                 std::this_thread::yield();
             } else {
@@ -127,7 +126,7 @@ public:
                 drainer_waiting.store(false, std::memory_order_relaxed);
             }
         }
-        const u64 waited = __rdtsc() - start;
+        const u64 waited = BbThreads::ReadTickCounter() - start;
         drain_cycles += waited;
         cycles_by_reason[slot] += waited;
     }
@@ -205,9 +204,9 @@ private:
                 Consumed(at);
                 continue;
             }
-            const u64 start = __rdtsc();
+            const u64 start = BbThreads::ReadTickCounter();
             handler(context, reinterpret_cast<const u8*>(header + 1), header->payload);
-            busy_cycles.fetch_add(__rdtsc() - start, std::memory_order_relaxed);
+            busy_cycles.fetch_add(BbThreads::ReadTickCounter() - start, std::memory_order_relaxed);
             at += header->size;
             Consumed(at);
         }

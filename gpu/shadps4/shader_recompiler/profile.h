@@ -57,6 +57,11 @@ struct Profile {
     bool needs_unorm_fixup{};
     bool needs_clip_distance_emulation{};
     bool supports_shader_stencil_export{};
+    /// Route A / Metal capability flags (#886): default true for desktop Vulkan.
+    bool supports_demote_to_helper_invocation{true};
+    bool supports_storage_image_read_without_format{true};
+    bool supports_group_non_uniform_quad{true};
+    bool supports_sparse_page_table{true};
 
     bool operator==(const Profile&) const = default;
 };

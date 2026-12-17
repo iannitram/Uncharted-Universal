@@ -1381,7 +1381,12 @@ impl<H: Host> Space<H> {
             if write {
                 want |= HOST_WRITE | HOST_READ;
             }
-            self.host.protect(a, b - a, guest & want);
+            if !self.host.protect(a, b - a, guest & want) {
+                eprintln!(
+                    "runtime: gpu_protect failed for {a:#x}..{b:#x} (prot={:#x})",
+                    guest & want
+                );
+            }
         }
     }
 

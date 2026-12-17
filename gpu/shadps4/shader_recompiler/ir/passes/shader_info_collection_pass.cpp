@@ -85,6 +85,10 @@ void Visit(Info& info, const IR::Inst& inst) {
     case IR::Opcode::UnpackDouble2x32:
         info.uses_fp64 = true;
         break;
+    case IR::Opcode::ImageRead:
+        info.has_storage_images = true;
+        info.has_storage_image_reads = true;
+        break;
     case IR::Opcode::ImageWrite:
         info.has_storage_images = true;
         break;

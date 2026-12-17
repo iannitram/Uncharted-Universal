@@ -13,7 +13,7 @@ struct SDL_Window;
 
 namespace Frontend {
 
-enum class WindowSystemType : u8 { Headless, Windows, X11, Wayland, Metal };
+enum class WindowSystemType : u8 { Headless, Windows, X11, Wayland, Metal, Android };
 
 struct WindowSystemInfo {
     void* display_connection = nullptr;
@@ -25,9 +25,17 @@ struct WindowSystemInfo {
 class WindowSDL {
 public:
     WindowSDL(s32 width, s32 height, const char* title, bool follow_display);
+    /// Host-owned native surface (CAMetalLayer / ANativeWindow / headless, #888): no SDL window.
+    WindowSDL(s32 width, s32 height, WindowSystemInfo external_info);
     ~WindowSDL();
     s32 GetWidth() const { return width.load(std::memory_order_relaxed); }
     s32 GetHeight() const { return height.load(std::memory_order_relaxed); }
+    void SetSize(s32 w, s32 h) {
+        if (w > 0 && h > 0) {
+            width.store(w, std::memory_order_relaxed);
+            height.store(h, std::memory_order_relaxed);
+        }
+    }
     SDL_Window* GetSDLWindow() const { return window; }
     WindowSystemInfo GetWindowInfo() const { return window_info; }
     bool IsOpen() const { return is_open.load(std::memory_order_relaxed); }

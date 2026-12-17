@@ -10,7 +10,6 @@
 #include <atomic>
 #include <chrono>
 #include <thread>
-#include <x86intrin.h>
 
 #include "bbport_threads.h"
 #include "common/thread.h"
@@ -72,12 +71,12 @@ public:
         }
         const u64 target = posted.load(std::memory_order_relaxed);
         if (done.load(std::memory_order_acquire) != target) {
-            const u64 start = __rdtsc();
+            const u64 start = BbThreads::ReadTickCounter();
             BbThreads::WaitBackoff backoff{0, 4096, 16, std::chrono::microseconds{50}};
             while (done.load(std::memory_order_acquire) != target) {
                 backoff.WaitOnce();
             }
-            wait_cycles += __rdtsc() - start;
+            wait_cycles += BbThreads::ReadTickCounter() - start;
         }
         active = false;
     }
@@ -111,9 +110,9 @@ private:
                 break;
             }
             seen = now;
-            const u64 start = __rdtsc();
+            const u64 start = BbThreads::ReadTickCounter();
             task(context);
-            task_cycles.fetch_add(__rdtsc() - start, std::memory_order_relaxed);
+            task_cycles.fetch_add(BbThreads::ReadTickCounter() - start, std::memory_order_relaxed);
             done.store(seen, std::memory_order_release);
         }
     }

@@ -10,7 +10,11 @@
 
 namespace VideoCore {
 
+#if defined(__APPLE__) && defined(__aarch64__)
+constexpr u64 TRACKER_PAGE_BITS = 14; // 16K pages on Apple Silicon (#906)
+#else
 constexpr u64 TRACKER_PAGE_BITS = 12; // 4K pages
+#endif
 constexpr u64 TRACKER_BYTES_PER_PAGE = 1ULL << TRACKER_PAGE_BITS;
 
 constexpr u64 TRACKER_HIGHER_PAGE_BITS = 22; // each region is 4MB

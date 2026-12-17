@@ -347,6 +347,24 @@ public:
         return shader_clock && shader_clock_features.shaderSubgroupClock;
     }
 
+    /// Route A / Metal capability queries (#886).
+    bool IsDemoteToHelperInvocationSupported() const {
+        return vk13_features.shaderDemoteToHelperInvocation;
+    }
+
+    bool IsStorageImageReadWithoutFormatSupported() const {
+        return features.shaderStorageImageReadWithoutFormat;
+    }
+
+    bool IsSubgroupQuadSupported() const {
+        return static_cast<bool>(vk11_props.subgroupSupportedOperations &
+                                 vk::SubgroupFeatureFlagBits::eQuad);
+    }
+
+    bool IsSparsePageTableSupported() const {
+        return static_cast<bool>(sparse_queue);
+    }
+
     /// Returns the vendor ID of the physical device
     u32 GetVendorID() const {
         return properties.vendorID;

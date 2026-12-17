@@ -384,6 +384,12 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .needs_unorm_fixup = instance.GetDriverID() == vk::DriverId::eMesaKosmickrisp,
         .needs_clip_distance_emulation = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
+        .supports_demote_to_helper_invocation = instance_.IsDemoteToHelperInvocationSupported(),
+        .supports_storage_image_read_without_format =
+            instance_.IsStorageImageReadWithoutFormatSupported(),
+        .supports_group_non_uniform_quad = instance_.IsSubgroupQuadSupported(),
+        .supports_sparse_page_table =
+            sparse_page_shift != 0 && instance_.IsSparsePageTableSupported(),
     };
     // bbport: the driver's own pipeline cache lives on disk beside the shader blobs, so a second
     // run does not have the driver compile the same pipelines again. The stored pipelines are

@@ -13,6 +13,14 @@ typedef struct {
     uint32_t width, height;
 } BbRenderSize;
 
+/* Native surface kinds for host-owned surfaces (#888). */
+enum {
+    BB_SURFACE_NONE = 0,     /* SDL creates and owns the window (desktop default) */
+    BB_SURFACE_METAL = 1,    /* CAMetalLayer* (macOS Route A) */
+    BB_SURFACE_ANDROID = 2,  /* ANativeWindow* (Android NativeActivity) */
+    BB_SURFACE_HEADLESS = 3, /* Offscreen/headless */
+};
+
 typedef struct {
     const char *title;          /* window title */
     const char *serial;         /* CUSA id, names the pipeline cache */
@@ -23,6 +31,11 @@ typedef struct {
     /* Optional: called with the initial window's pixel size before creating the presenter. */
     BbRenderSize (*prepare_render)(uint32_t width, uint32_t height, void *context);
     void *render_context;
+    /* Optional host-owned native surface & lifecycle (#888, zero = desktop SDL default). */
+    void *native_surface;         /* CAMetalLayer* / ANativeWindow* */
+    void *native_display;         /* optional display connection (or NULL) */
+    uint32_t native_surface_type; /* BB_SURFACE_* */
+    uint32_t external_lifecycle;  /* non-zero: host owns lifecycle (no detached thread / _Exit) */
 } BbGpuConfig;
 /* Registers kernel event queues (needed with or without graphics). */
 void bbgpu_register_kernel(void);
@@ -47,6 +60,10 @@ BbMovieRect bbgpu_movie_fit_rect(uint32_t screen_w, uint32_t screen_h, uint32_t 
 BbMovieRect bbgpu_safe_area(uint32_t screen_w, uint32_t screen_h);
 /* Presenter resize notification (M21e, #436): returns 1 if a restart prompt is advised. */
 int bbgpu_notify_resize(uint32_t width, uint32_t height);
+/* Host-owned surface resize hook (#888): updates window dimensions and notifies presenter. */
+void bbgpu_resize(uint32_t width, uint32_t height);
+/* Explicit teardown for host-owned lifecycle (#888): flushes pipeline cache without _Exit. */
+void bbgpu_shutdown(void);
 /* Function for an imported NID ("NID#lib#mod"), or 0 when the GPU library does not provide it. */
 uintptr_t bbgpu_resolve(const char *scoped_nid);
 /* Called first by the loader's SIGSEGV handler: 1 when a GPU page-tracking fault was handled. */
