@@ -1603,6 +1603,10 @@ mod tests {
                 height: 1080,
                 prepare_render: None,
                 render_context: std::ptr::null_mut(),
+                native_surface: std::ptr::null_mut(),
+                native_display: std::ptr::null_mut(),
+                native_surface_type: 0,
+                external_lifecycle: 0,
             };
             bbgpu_init(&cfg).unwrap();
             runtime_quit(20);
