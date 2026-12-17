@@ -328,6 +328,7 @@ pub fn parse_bench(json: &str) -> Result<BenchReport> {
     let damaged = || Error::Launch("The benchmark report is damaged".into());
     let report: Value = serde_json::from_str(json).map_err(|_| damaged())?;
     let positive = |value: &Value| value.as_f64().filter(|n| n.is_finite() && *n > 0.0);
+    let non_negative = |value: &Value| value.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
     let game = report["game"].as_str().ok_or_else(damaged)?;
     if !matches!(game, "u1" | "u2" | "u3") {
         return Err(damaged());
@@ -337,15 +338,33 @@ pub fn parse_bench(json: &str) -> Result<BenchReport> {
         .and_then(|n| u32::try_from(n).ok())
         .filter(|n| *n > 0)
         .ok_or_else(damaged)?;
-    let avg_fps = positive(&report["avg_fps"]).ok_or_else(damaged)?;
-    let finished = match report["ended"].as_str() {
-        Some("ok") => true,
-        Some("crash") => false,
+    let ended = report["ended"].as_str().ok_or_else(damaged)?;
+    let mut finished = match ended {
+        "ok" => true,
+        "crash" | "no_gameplay" => false,
         _ => return Err(damaged()),
     };
+    if let Some(reached) = report.get("reached_gameplay") {
+        if !reached.as_bool().ok_or_else(damaged)? {
+            finished = false;
+        }
+    }
+    let zero_frames_allowed = ended == "no_gameplay"
+        && report
+            .get("frames")
+            .map_or(Ok(0), |v| v.as_u64().ok_or_else(damaged))?
+            == 0;
+    let metric = |value: &Value| {
+        if zero_frames_allowed {
+            non_negative(value)
+        } else {
+            positive(value)
+        }
+    };
+    let avg_fps = metric(&report["avg_fps"]).ok_or_else(damaged)?;
     let frame_ms_ok = ["p50", "p95", "p99"]
         .iter()
-        .all(|key| positive(&report["frame_ms"][*key]).is_some());
+        .all(|key| metric(&report["frame_ms"][*key]).is_some());
     if !frame_ms_ok
         || !report["settings"].is_object()
         || report["vram_peak_mib"].as_u64().is_none()
