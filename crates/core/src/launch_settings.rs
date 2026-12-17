@@ -6,7 +6,7 @@
 use crate::profile::{self, DeviceProfile};
 use crate::run_env;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Display fields shared by the app and launchers; UI-only settings remain in the app.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -17,7 +17,22 @@ pub struct Display {
     pub anti_aliasing: String,
     pub upscale_preset: String,
     pub frame_generation: String,
+    pub frame_gen_multiplier: Option<u32>,
     pub stereo_mode: String,
+}
+
+fn parse_frame_gen_multiplier(value: Option<&Value>) -> Option<u32> {
+    let n = match value? {
+        Value::Number(num) => num.as_u64().and_then(|v| u32::try_from(v).ok()),
+        Value::String(s) => match s.as_str() {
+            "2" => Some(2),
+            "3" => Some(3),
+            "4" => Some(4),
+            _ => None,
+        },
+        _ => None,
+    }?;
+    (2..=4).contains(&n).then_some(n)
 }
 
 impl Display {
@@ -36,6 +51,7 @@ impl Display {
             anti_aliasing: get("anti_aliasing"),
             upscale_preset: get("upscale_preset"),
             frame_generation: get("frame_generation"),
+            frame_gen_multiplier: parse_frame_gen_multiplier(value.get("frame_gen_multiplier")),
             stereo_mode: get("stereo_mode"),
         }
     }
@@ -50,8 +66,66 @@ impl Display {
         ]
         .iter()
         .any(|s| !s.is_empty())
+            || self
+                .frame_gen_multiplier
+                .is_some_and(|m| (2..=4).contains(&m))
             || (!self.stereo_mode.is_empty() && self.stereo_mode != "off")
     }
+}
+
+/// Optional packaged upscaler payloads found alongside the launcher/runtime (`#867`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PackagedUpscalers {
+    pub fsr411: bool,
+    pub xess: bool,
+}
+
+fn upscaler_search_dirs(exe_dir: Option<&Path>) -> Vec<PathBuf> {
+    let Some(dir) = exe_dir else {
+        return Vec::new();
+    };
+    let mut dirs = vec![dir.to_path_buf(), dir.join("bin")];
+    if let Some(parent) = dir.parent() {
+        dirs.push(parent.join("bin"));
+        dirs.push(parent.to_path_buf());
+    }
+    dirs
+}
+
+/// Probe for packaged `fsr4_411/` assets and `libxess.dll` in `exe_dir`, `exe_dir/bin`,
+/// `exe_dir.parent()/bin`, and `exe_dir.parent()`, honoring `BB_FSR411_DIR` / `BB_XESS_DLL`
+/// overrides when set.
+pub fn probe_packaged_upscalers_with_env(
+    exe_dir: Option<&Path>,
+    fsr411_dir_env: Option<&str>,
+    xess_dll_env: Option<&str>,
+) -> PackagedUpscalers {
+    let dirs = upscaler_search_dirs(exe_dir);
+    let fsr411 = match fsr411_dir_env.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(path) => Path::new(path).is_dir(),
+        None => dirs.iter().any(|dir| dir.join("fsr4_411").is_dir()),
+    };
+    let xess = match xess_dll_env.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(path) => Path::new(path).is_file(),
+        None => dirs.iter().any(|dir| dir.join("libxess.dll").is_file()),
+    };
+    PackagedUpscalers { fsr411, xess }
+}
+
+/// Probe for packaged `fsr4_411/` assets and `libxess.dll` relative to `exe_dir` without env
+/// overrides.
+pub fn probe_packaged_upscalers(exe_dir: Option<&Path>) -> PackagedUpscalers {
+    probe_packaged_upscalers_with_env(exe_dir, None, None)
+}
+
+/// Detect packaged upscaler payloads next to the running executable (or via `BB_FSR411_DIR` /
+/// `BB_XESS_DLL`).
+pub fn detect_packaged_upscalers() -> PackagedUpscalers {
+    let exe = std::env::current_exe().ok();
+    let exe_dir = exe.as_deref().and_then(Path::parent);
+    let fsr411_env = std::env::var("BB_FSR411_DIR").ok();
+    let xess_env = std::env::var("BB_XESS_DLL").ok();
+    probe_packaged_upscalers_with_env(exe_dir, fsr411_env.as_deref(), xess_env.as_deref())
 }
 
 pub fn profile_rate(profile: &DeviceProfile) -> &'static str {
@@ -114,10 +188,14 @@ pub fn run_settings(stored: &Display, profile: &DeviceProfile) -> run_env::Setti
             upscaler
         },
     );
-    extra.insert(
-        "BB_FRAME_GEN".into(),
-        or_off("frame_generation", &stored.frame_generation),
-    );
+    let frame_gen = or_off("frame_generation", &stored.frame_generation);
+    extra.insert("BB_FRAME_GEN".into(), frame_gen.clone());
+    if let Some(mult) = stored.frame_gen_multiplier.filter(|m| (2..=4).contains(m)) {
+        let dlss_fg_allowed = profile_allows(profile, "frame_generation", "dlss");
+        if dlss_fg_allowed && (frame_gen == "dlss" || stored.frame_generation.is_empty()) {
+            extra.insert("BB_FRAME_GEN_MULTIPLIER".into(), mult.to_string());
+        }
+    }
     if !stored.stereo_mode.is_empty() && stored.stereo_mode != "off" {
         extra.insert("BB_STEREO_MODE".into(), stored.stereo_mode.clone());
     }
@@ -184,6 +262,25 @@ mod tests {
         }
     }
 
+    struct Dir(std::path::PathBuf);
+    impl Dir {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "uu-packaged-upscalers-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn absent_invalid_and_non_display_data_preserve_launch_defaults() {
         let file = File::new();
@@ -238,12 +335,13 @@ mod tests {
     fn profile_restrictions_and_invalid_profile_follow_existing_policy() {
         let detected = profile::by_id("amd-handheld").unwrap();
         let file = File::new();
-        file.write(r#"{"device_profile":"invalid","frame_rate":"120","anti_aliasing":"dlss","upscale_preset":"quality","frame_generation":"dlss"}"#);
+        file.write(r#"{"device_profile":"invalid","frame_rate":"120","anti_aliasing":"dlss","upscale_preset":"quality","frame_generation":"dlss","frame_gen_multiplier":4}"#);
         let got = load_for_launch(&file.0, detected);
         assert_eq!(got.profile.id, detected.id);
         assert_eq!(got.settings.extra["BB_VBLANK_HZ"], profile_rate(detected));
         assert_eq!(got.settings.extra["BB_UPSCALER"], "off");
         assert_eq!(got.settings.extra["BB_FRAME_GEN"], "off");
+        assert!(!got.settings.extra.contains_key("BB_FRAME_GEN_MULTIPLIER"));
         assert_eq!(got.settings.upscale_quality.as_deref(), Some("off"));
     }
 
@@ -262,5 +360,124 @@ mod tests {
         file.write(r#"{"device_profile":"desktop","stereo_mode":"off"}"#);
         let off = load_for_launch(&file.0, detected);
         assert_eq!(off.settings, run_env::Settings::default());
+    }
+
+    #[test]
+    fn frame_gen_multiplier_parses_emits_for_dlss_and_respects_profile_gates() {
+        let desktop = profile::by_id("desktop").unwrap();
+        let handheld = profile::by_id("amd-handheld").unwrap();
+        let file = File::new();
+
+        // Integer multiplier with DLSS FG active.
+        file.write(
+            r#"{"device_profile":"desktop","frame_generation":"dlss","frame_gen_multiplier":4}"#,
+        );
+        let got = load_for_launch(&file.0, handheld);
+        assert_eq!(
+            got.settings
+                .extra
+                .get("BB_FRAME_GEN_MULTIPLIER")
+                .map(String::as_str),
+            Some("4")
+        );
+
+        // String multiplier in partial settings (frame_generation omitted) on desktop.
+        file.write(r#"{"device_profile":"desktop","frame_gen_multiplier":"3"}"#);
+        let partial = load_for_launch(&file.0, handheld);
+        assert_eq!(
+            partial
+                .settings
+                .extra
+                .get("BB_FRAME_GEN_MULTIPLIER")
+                .map(String::as_str),
+            Some("3")
+        );
+
+        // Suppressed when frame_generation is fsr3 or off.
+        for fg in ["fsr3", "off"] {
+            file.write(&format!(
+                r#"{{"device_profile":"desktop","frame_generation":"{fg}","frame_gen_multiplier":3}}"#
+            ));
+            let got = load_for_launch(&file.0, desktop);
+            assert!(
+                !got.settings.extra.contains_key("BB_FRAME_GEN_MULTIPLIER"),
+                "multiplier should be suppressed for frame_generation={fg}"
+            );
+        }
+
+        // Suppressed on handheld even when frame_generation is omitted or dlss.
+        file.write(r#"{"device_profile":"amd-handheld","frame_gen_multiplier":3}"#);
+        let blocked = load_for_launch(&file.0, desktop);
+        assert!(!blocked
+            .settings
+            .extra
+            .contains_key("BB_FRAME_GEN_MULTIPLIER"));
+
+        // Out-of-range or invalid multipliers are ignored.
+        for bad in ["1", "5", "\"1\"", "\"5\"", "\"3x\"", "true"] {
+            file.write(&format!(
+                r#"{{"device_profile":"desktop","frame_gen_multiplier":{bad}}}"#
+            ));
+            let got = load_for_launch(&file.0, desktop);
+            assert_eq!(got.settings, run_env::Settings::default(), "bad={bad}");
+        }
+    }
+
+    #[test]
+    fn probe_packaged_upscalers_checks_exe_bin_parent_and_env_overrides() {
+        let root = Dir::new();
+        let app_dir = root.0.join("app");
+        let bin_dir = root.0.join("bin");
+        let app_bin = app_dir.join("bin");
+        std::fs::create_dir_all(&app_bin).unwrap();
+        std::fs::create_dir_all(&bin_dir).unwrap();
+
+        assert_eq!(
+            probe_packaged_upscalers(Some(&app_dir)),
+            PackagedUpscalers::default()
+        );
+
+        // Parent `bin/` lookup for libxess.dll and `exe_dir/bin/` for fsr4_411/.
+        std::fs::write(bin_dir.join("libxess.dll"), b"dll").unwrap();
+        std::fs::create_dir_all(app_bin.join("fsr4_411")).unwrap();
+        assert_eq!(
+            probe_packaged_upscalers(Some(&app_dir)),
+            PackagedUpscalers {
+                fsr411: true,
+                xess: true,
+            }
+        );
+
+        // Env overrides take precedence over discovered paths.
+        let custom = Dir::new();
+        let custom_fsr = custom.0.join("custom_fsr411");
+        let custom_xess = custom.0.join("custom_xess.dll");
+        let missing_fsr = custom.0.join("missing_fsr411");
+        let missing_xess = custom.0.join("missing_xess.dll");
+        std::fs::create_dir_all(&custom_fsr).unwrap();
+        std::fs::write(&custom_xess, b"dll").unwrap();
+
+        assert_eq!(
+            probe_packaged_upscalers_with_env(
+                Some(&app_dir),
+                Some(missing_fsr.to_str().unwrap()),
+                Some(missing_xess.to_str().unwrap()),
+            ),
+            PackagedUpscalers {
+                fsr411: false,
+                xess: false,
+            }
+        );
+        assert_eq!(
+            probe_packaged_upscalers_with_env(
+                None,
+                Some(custom_fsr.to_str().unwrap()),
+                Some(custom_xess.to_str().unwrap()),
+            ),
+            PackagedUpscalers {
+                fsr411: true,
+                xess: true,
+            }
+        );
     }
 }
