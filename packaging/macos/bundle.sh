@@ -30,10 +30,33 @@ rm -rf -- "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/licenses"
 sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
 for face in "${faces[@]}"; do cp "$faces_dir/$face$exe_suffix" "$app/Contents/MacOS/$face"; done
+# Copy uu-recomp host tools (uu-scan, uu-bbrecomp) and vendored C headers + notices (#875).
+recomp_tools_dir=""
+for candidate in "$faces_dir"/build/uncharted_recomp-*/out/tools; do
+    if [[ -f "$candidate/uu-scan" && -f "$candidate/uu-bbrecomp" ]]; then
+        recomp_tools_dir="$candidate"
+    fi
+done
+recomp_tools=()
+if [[ -n "$recomp_tools_dir" ]]; then
+    cp "$recomp_tools_dir/uu-scan" "$recomp_tools_dir/uu-bbrecomp" "$app/Contents/MacOS/"
+    recomp_tools=(uu-scan uu-bbrecomp)
+fi
+mkdir -p "$app/Contents/Resources/recomp/vendor/bbcpu"          "$app/Contents/Resources/recomp/vendor/zydis/dependencies/zycore"
+cp -R apple/vendor/bbcpu/src "$app/Contents/Resources/recomp/vendor/bbcpu/"
+cp -R apple/vendor/zydis/include "$app/Contents/Resources/recomp/vendor/zydis/"
+cp -R apple/vendor/zydis/dependencies/zycore/include "$app/Contents/Resources/recomp/vendor/zydis/dependencies/zycore/"
+for vend in bbcpu bloodborne-recomp zydis; do
+    for notice in LICENSE VENDOR.txt; do
+        if [[ -f "apple/vendor/$vend/$notice" ]]; then
+            cp "apple/vendor/$vend/$notice" "$app/Contents/Resources/licenses/recomp-$vend-$notice"
+        fi
+    done
+done
 cp LICENSE "$app/Contents/Resources/licenses/"
 python3 packaging/macos/bundle_relay.py "$app/Contents/MacOS" "$app/Contents/Resources" "${RELAY_CACHE:-out/relay-cache}"
 # Everything in Contents/MacOS runs on Apple silicon only: refuse any other architecture.
-for exe in "${faces[@]}" save-relay; do
+for exe in "${faces[@]}" "${recomp_tools[@]}" save-relay; do
     [[ $(lipo -archs "$app/Contents/MacOS/$exe") == arm64 ]] || { echo "$exe is not arm64" >&2; exit 1; }
 done
 python3 packaging/rust_licences.py "$app/Contents/Resources/licenses/rust-crates.txt"

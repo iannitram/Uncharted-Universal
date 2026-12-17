@@ -1159,3 +1159,33 @@ fn session_env_sets_bb_prompt_atlas_dir_when_prepared_prompts_exist() {
         .map(|(_, v)| v.as_str());
     assert_eq!(got_override, Some("/custom/prompts"));
 }
+
+#[test]
+fn session_env_sets_bb_recomp_lib_on_mac_when_dylib_exists() {
+    let mut fx = Fixture::new(&[]);
+    let dylib = fx.paths.game_out_dir(Game::U2).join("librecomp-u2.dylib");
+    fs::create_dir_all(dylib.parent().unwrap()).unwrap();
+    fs::write(&dylib, b"fake-macho-dylib").unwrap();
+
+    // Linux does not set BB_RECOMP_LIB.
+    let linux_env = fx.session(Os::Linux).env(Game::U2).unwrap();
+    assert!(!linux_env.iter().any(|(k, _)| k == "BB_RECOMP_LIB"));
+
+    // macOS sets BB_RECOMP_LIB to the prepared dylib.
+    let mac_env = fx.session(Os::Mac).env(Game::U2).unwrap();
+    let got = mac_env
+        .iter()
+        .find(|(k, _)| k == "BB_RECOMP_LIB")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(got, Some(dylib.to_string_lossy().as_ref()));
+
+    // Player override wins.
+    fx.player
+        .insert("BB_RECOMP_LIB".into(), "/custom/librecomp-u2.dylib".into());
+    let overridden = fx.session(Os::Mac).env(Game::U2).unwrap();
+    let got_override = overridden
+        .iter()
+        .find(|(k, _)| k == "BB_RECOMP_LIB")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(got_override, Some("/custom/librecomp-u2.dylib"));
+}

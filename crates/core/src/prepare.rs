@@ -480,6 +480,53 @@ pub fn prepare(
     prepare_with(dump_dir, install_dir, game, options, &games::SUPPORTED)
 }
 
+/// Validated executable bytes and loaded image prepared for `uu-recomp` (SPEC.md M11, #873).
+///
+/// Enforces `sce_sys/param.sfo` parsing and `games::check_revision` before reading any executable,
+/// resolves standalone `eboot.bin` dumps via [`executable_in`], and validates the executable via
+/// [`load_image`].
+#[derive(Debug)]
+pub struct RecompInput {
+    pub executable: String,
+    pub title_id: String,
+    pub app_ver: String,
+    pub bytes: Vec<u8>,
+    pub image: Image,
+}
+
+/// Gate `dump_dir` against the shipped revision table (`games::SUPPORTED`) and load the
+/// executable bytes for `uu-recomp` (#873).
+pub fn prepare_recomp_input(dump_dir: &Path, game: Game) -> Result<RecompInput> {
+    prepare_recomp_input_with(dump_dir, game, &games::SUPPORTED)
+}
+
+fn prepare_recomp_input_with(
+    dump_dir: &Path,
+    game: Game,
+    supported: &[(Game, &[&str])],
+) -> Result<RecompInput> {
+    let sfo_bytes = read_dump(dump_dir, "sce_sys/param.sfo")?;
+    let values = sfo::parse(&sfo_bytes)?;
+    let app_ver = sfo::app_version(&values)
+        .ok_or_else(|| Error::BadDump("param.sfo has no APP_VER or VERSION.".into()))?
+        .to_owned();
+    games::check_revision_in(game, &app_ver, supported)?;
+    let title_id = sfo::text(&values, sfo::TITLE_ID)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| Error::BadDump("param.sfo has no TITLE_ID.".into()))?
+        .to_owned();
+    let executable = executable_in(dump_dir, game);
+    let bytes = read_dump(dump_dir, &executable)?;
+    let image = load_image(&bytes)?;
+    Ok(RecompInput {
+        executable,
+        title_id,
+        app_ver,
+        bytes,
+        image,
+    })
+}
+
 /// [`prepare`] against an explicit revision table (tests open the gate with it).
 fn prepare_with(
     dump_dir: &Path,
