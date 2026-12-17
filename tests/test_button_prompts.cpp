@@ -33,6 +33,25 @@ using VideoCore::ButtonPrompts::Shown;
 using VideoCore::ButtonPrompts::Style;
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--atlas-loaded") == 0) {
+        // Expects BB_PROMPT_ATLAS_DIR to contain a valid 512x512 nintendo.bbpr filled with
+        // (0x12, 0x34, 0x56, 0xFF) and a corrupt xbox.bbpr that must fall back cleanly.
+        constexpr u64 u2_sheet_hash = 0x97779d0906f16551ULL;
+        SetDevice(3);
+        assert(Shown() == Style::Nintendo);
+        const auto* nintendo = Find(u2_sheet_hash, 512, 512, 1, Format::Rgba8);
+        assert(nintendo != nullptr && !nintendo->empty());
+        const auto& p0 = (*nintendo)[0];
+        assert(p0.data.size() >= 4);
+        assert(p0.data[0] == 0x12 && p0.data[1] == 0x34 && p0.data[2] == 0x56 && p0.data[3] == 0xFF);
+
+        // Corrupt xbox.bbpr must not crash and must fall back cleanly to runtime drawing.
+        SetDevice(2);
+        assert(Shown() == Style::Xbox);
+        const auto* xbox = Find(u2_sheet_hash, 512, 512, 1, Format::Rgba8);
+        assert(xbox != nullptr && xbox->size() == nintendo->size());
+        return 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--forced-nintendo") == 0) {
         SetDevice(1); // PlayStation
         assert(Shown() == Style::Nintendo);

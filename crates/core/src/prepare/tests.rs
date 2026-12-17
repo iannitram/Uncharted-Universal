@@ -539,6 +539,10 @@ fn prepares_a_whole_install_and_writes_the_manifest_last() {
             "libc-link.json",
             "link.json",
             "patches.bin",
+            "prompts/keyboard.bbpr",
+            "prompts/manifest.json",
+            "prompts/nintendo.bbpr",
+            "prompts/xbox.bbpr",
         ]
     );
     let json: serde_json::Value =

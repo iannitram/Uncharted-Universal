@@ -541,6 +541,10 @@ fn prepare_with(
             fs::remove_file(entry.path())?;
         }
     }
+    let stale_prompts = install_dir.join(crate::artwork::PROMPT_ATLAS_DIR);
+    if stale_prompts.exists() {
+        fs::remove_dir_all(&stale_prompts)?;
+    }
 
     let mut files = Vec::new();
     put(install_dir, &mut files, BOOT_FILE, &boot.file)?;
@@ -588,6 +592,9 @@ fn prepare_with(
             meta.to_string().as_bytes(),
         )?;
     }
+
+    let prompt_files = crate::artwork::generate_prompt_sheets_for_dump(dump_dir, install_dir)?;
+    files.extend(prompt_files);
 
     files.sort();
     if let Some(name) = files.iter().find(|name| bundle::is_forbidden(name)) {

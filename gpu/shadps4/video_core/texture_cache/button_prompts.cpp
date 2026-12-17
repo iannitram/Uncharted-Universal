@@ -1049,10 +1049,71 @@ void StorePixel(u8* out, const float* src, Layer layer) {
     }
 }
 
+/// Load a setup-generated `.bbpr` prompt atlas from `BB_PROMPT_ATLAS_DIR` (R3.01, #863, M16).
+/// Format: 16-byte LE header ("BBPR", version=1, width, height) + width*height*4 RGBA8 bytes.
+/// Returns false when unset, missing, or malformed so Build() falls back to runtime drawing.
+bool LoadPreparedAtlas(Canvas& canvas, Style style) {
+    const char* dir = std::getenv("BB_PROMPT_ATLAS_DIR");
+    if (!dir || !*dir) {
+        return false;
+    }
+    const char* name = style == Style::Xbox       ? "xbox.bbpr"
+                     : style == Style::Nintendo   ? "nintendo.bbpr"
+                     : style == Style::Keyboard   ? "keyboard.bbpr"
+                                                  : nullptr;
+    if (!name) {
+        return false;
+    }
+    std::string path = dir;
+    if (!path.empty() && path.back() != '/' && path.back() != '\\') {
+        path.push_back('/');
+    }
+    path += name;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) {
+        return false;
+    }
+    u8 header[16]{};
+    const bool got_header = std::fread(header, 1, sizeof(header), f) == sizeof(header);
+    const auto read_u32 = [](const u8* p) -> u32 {
+        return u32(p[0]) | (u32(p[1]) << 8) | (u32(p[2]) << 16) | (u32(p[3]) << 24);
+    };
+    if (!got_header || std::memcmp(header, "BBPR", 4) != 0 || read_u32(header + 4) != 1u) {
+        std::fclose(f);
+        return false;
+    }
+    const u32 w = read_u32(header + 8);
+    const u32 h = read_u32(header + 12);
+    if (w != canvas.width || h != canvas.height || w == 0 || h == 0) {
+        std::fclose(f);
+        return false;
+    }
+    const u64 pixel_bytes = u64(w) * u64(h) * 4ull;
+    if (pixel_bytes > 64ull * 1024ull * 1024ull) {
+        std::fclose(f);
+        return false;
+    }
+    std::vector<u8> raw(static_cast<size_t>(pixel_bytes));
+    const bool got_pixels = std::fread(raw.data(), 1, raw.size(), f) == raw.size();
+    u8 extra = 0;
+    const bool has_trailing = std::fread(&extra, 1, 1, f) != 0;
+    std::fclose(f);
+    if (!got_pixels || has_trailing) {
+        return false;
+    }
+    constexpr float inv255 = 1.0f / 255.0f;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        canvas.px[i] = raw[i] * inv255;
+    }
+    std::printf("Button prompts: loaded setup-generated %s atlas from %s\n", name, path.c_str());
+    return true;
+}
+
 std::vector<Patch> Build(const Sheet& sheet, u32 levels, Style style) {
+    Canvas canvas{sheet.width, sheet.height};
+    if (!LoadPreparedAtlas(canvas, style)) {
     const Bindings bindings = LoadBindings();
     const Font font;
-    Canvas canvas{sheet.width, sheet.height};
     for (const Slot& s : sheet.slots) {
         if (style == Style::Nintendo) {
             DrawNintendo(canvas, font, s);
@@ -1072,6 +1133,7 @@ std::vector<Patch> Build(const Sheet& sheet, u32 levels, Style style) {
             }
             DrawKey(canvas, font, s, s.icon == Move ? label : "LOOK");
         }
+    }
     }
 
     std::vector<Patch> patches;

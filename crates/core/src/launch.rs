@@ -168,6 +168,13 @@ impl Session<'_> {
         }
         env.entry("BB_RESTART_EXIT".to_owned())
             .or_insert_with(|| RESTART_EXIT.to_string());
+        let prompts_dir = paths
+            .game_out_dir(game)
+            .join(crate::artwork::PROMPT_ATLAS_DIR);
+        if prompts_dir.is_dir() {
+            env.entry("BB_PROMPT_ATLAS_DIR".to_owned())
+                .or_insert_with(|| text(prompts_dir));
+        }
         env.insert("BB_LOADEXEC_FILE".to_owned(), text(paths.loadexec_file()));
         env.insert("BB_EXE".to_owned(), game.executable().to_owned());
 

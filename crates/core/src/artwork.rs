@@ -587,3 +587,883 @@ mod tests {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Setup-time button prompt sheet generator (SPEC.md M16, M9; R3.01, #863, #439)
+// ---------------------------------------------------------------------------
+
+/// Subdirectory inside a prepared game install holding setup-generated prompt atlases.
+pub const PROMPT_ATLAS_DIR: &str = "prompts";
+
+/// File header magic for setup-generated RGBA8 prompt atlases (`.bbpr`).
+pub const PROMPT_ATLAS_MAGIC: [u8; 4] = *b"BBPR";
+
+/// Current `.bbpr` format version.
+pub const PROMPT_ATLAS_VERSION: u32 = 1;
+
+/// Standard `ps4_sheet` dimensions (pixels, square) shared by U1, U2, and U3.
+pub const PROMPT_SHEET_SIZE: u32 = 512;
+
+/// Controller prompt families generated at setup (PlayStation uses the game's original sheet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PromptFamily {
+    Xbox,
+    Nintendo,
+    Keyboard,
+}
+
+/// Every generated prompt family, in deterministic order.
+pub const ALL_PROMPT_FAMILIES: [PromptFamily; 3] = [
+    PromptFamily::Xbox,
+    PromptFamily::Nintendo,
+    PromptFamily::Keyboard,
+];
+
+impl PromptFamily {
+    /// File name written under [`PROMPT_ATLAS_DIR`].
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::Xbox => "xbox.bbpr",
+            Self::Nintendo => "nintendo.bbpr",
+            Self::Keyboard => "keyboard.bbpr",
+        }
+    }
+
+    /// Lower-case family name used in `prompts/manifest.json` and `BB_BUTTON_PROMPTS`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Xbox => "xbox",
+            Self::Nintendo => "nintendo",
+            Self::Keyboard => "keyboard",
+        }
+    }
+}
+
+/// Logical icon kind occupying a slot on `ps4_sheet` (matches `button_prompts.cpp`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PromptIcon {
+    Cross,
+    Circle,
+    Square,
+    Triangle,
+    L1,
+    R1,
+    L2,
+    R2,
+    L3,
+    R3,
+    Options,
+    Touchpad,
+    Move,
+    Look,
+    /// D-pad with a 4-bit lit mask: bit 0 = Up, 1 = Down, 2 = Left, 3 = Right.
+    DPad(u8),
+}
+
+/// One icon rectangle on the 512x512 `ps4_sheet` (exclusive `x1`, `y1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromptSlot {
+    pub x0: u16,
+    pub y0: u16,
+    pub x1: u16,
+    pub y1: u16,
+    pub icon: PromptIcon,
+}
+
+const LIT_UP: u8 = 1;
+const LIT_DOWN: u8 = 2;
+const LIT_LEFT: u8 = 4;
+const LIT_RIGHT: u8 = 8;
+
+/// The 29 `ps4_sheet` slots shared across Uncharted 1, 2, and 3 (mirrors `button_prompts.cpp`).
+/// SHARE is intentionally omitted so it stays untouched when a dump sheet is supplied.
+pub const PS4_SHEET_SLOTS: [PromptSlot; 29] = [
+    PromptSlot {
+        x0: 5,
+        y0: 81,
+        x1: 59,
+        y1: 134,
+        icon: PromptIcon::Circle,
+    },
+    PromptSlot {
+        x0: 69,
+        y0: 80,
+        x1: 123,
+        y1: 134,
+        icon: PromptIcon::Square,
+    },
+    PromptSlot {
+        x0: 134,
+        y0: 81,
+        x1: 187,
+        y1: 134,
+        icon: PromptIcon::Triangle,
+    },
+    PromptSlot {
+        x0: 197,
+        y0: 81,
+        x1: 251,
+        y1: 134,
+        icon: PromptIcon::Cross,
+    },
+    PromptSlot {
+        x0: 7,
+        y0: 144,
+        x1: 58,
+        y1: 194,
+        icon: PromptIcon::R2,
+    },
+    PromptSlot {
+        x0: 70,
+        y0: 144,
+        x1: 121,
+        y1: 194,
+        icon: PromptIcon::L2,
+    },
+    PromptSlot {
+        x0: 132,
+        y0: 148,
+        x1: 198,
+        y1: 186,
+        icon: PromptIcon::Move,
+    },
+    PromptSlot {
+        x0: 153,
+        y0: 196,
+        x1: 208,
+        y1: 239,
+        icon: PromptIcon::Options,
+    },
+    PromptSlot {
+        x0: 14,
+        y0: 202,
+        x1: 61,
+        y1: 248,
+        icon: PromptIcon::Move,
+    },
+    PromptSlot {
+        x0: 88,
+        y0: 202,
+        x1: 135,
+        y1: 248,
+        icon: PromptIcon::Look,
+    },
+    PromptSlot {
+        x0: 7,
+        y0: 256,
+        x1: 76,
+        y1: 300,
+        icon: PromptIcon::Touchpad,
+    },
+    PromptSlot {
+        x0: 96,
+        y0: 259,
+        x1: 150,
+        y1: 291,
+        icon: PromptIcon::R1,
+    },
+    PromptSlot {
+        x0: 173,
+        y0: 250,
+        x1: 227,
+        y1: 282,
+        icon: PromptIcon::L1,
+    },
+    PromptSlot {
+        x0: 15,
+        y0: 306,
+        x1: 61,
+        y1: 351,
+        icon: PromptIcon::L3,
+    },
+    PromptSlot {
+        x0: 89,
+        y0: 306,
+        x1: 135,
+        y1: 351,
+        icon: PromptIcon::R3,
+    },
+    PromptSlot {
+        x0: 263,
+        y0: 5,
+        x1: 314,
+        y1: 55,
+        icon: PromptIcon::R2,
+    },
+    PromptSlot {
+        x0: 326,
+        y0: 5,
+        x1: 377,
+        y1: 55,
+        icon: PromptIcon::L2,
+    },
+    PromptSlot {
+        x0: 406,
+        y0: 55,
+        x1: 466,
+        y1: 101,
+        icon: PromptIcon::Options,
+    },
+    PromptSlot {
+        x0: 270,
+        y0: 63,
+        x1: 317,
+        y1: 109,
+        icon: PromptIcon::Move,
+    },
+    PromptSlot {
+        x0: 344,
+        y0: 63,
+        x1: 391,
+        y1: 109,
+        icon: PromptIcon::Look,
+    },
+    PromptSlot {
+        x0: 429,
+        y0: 111,
+        x1: 483,
+        y1: 143,
+        icon: PromptIcon::L1,
+    },
+    PromptSlot {
+        x0: 352,
+        y0: 120,
+        x1: 406,
+        y1: 152,
+        icon: PromptIcon::R1,
+    },
+    PromptSlot {
+        x0: 271,
+        y0: 167,
+        x1: 317,
+        y1: 212,
+        icon: PromptIcon::L3,
+    },
+    PromptSlot {
+        x0: 345,
+        y0: 167,
+        x1: 391,
+        y1: 212,
+        icon: PromptIcon::R3,
+    },
+    PromptSlot {
+        x0: 4,
+        y0: 3,
+        x1: 71,
+        y1: 72,
+        icon: PromptIcon::DPad(0),
+    },
+    PromptSlot {
+        x0: 79,
+        y0: 3,
+        x1: 146,
+        y1: 72,
+        icon: PromptIcon::DPad(LIT_LEFT | LIT_RIGHT),
+    },
+    PromptSlot {
+        x0: 154,
+        y0: 3,
+        x1: 221,
+        y1: 72,
+        icon: PromptIcon::DPad(LIT_UP | LIT_DOWN),
+    },
+    PromptSlot {
+        x0: 247,
+        y0: 224,
+        x1: 315,
+        y1: 294,
+        icon: PromptIcon::DPad(LIT_UP),
+    },
+    PromptSlot {
+        x0: 4,
+        y0: 358,
+        x1: 71,
+        y1: 427,
+        icon: PromptIcon::DPad(LIT_DOWN),
+    },
+];
+
+/// Candidate relative paths in a dump directory where an unpacked 512x512 icon sheet may live.
+const DUMP_ICON_SHEET_CANDIDATES: [&str; 3] = [
+    "prompts/ps4_sheet.png",
+    "sce_sys/button_prompts.png",
+    "sce_sys/icon_sheet.png",
+];
+
+/// Look for an unpacked 512x512 RGBA8 icon sheet inside `dump_dir`.
+///
+/// Returns `Ok(None)` when no unpacked icon sheet PNG exists or its dimensions are not 512x512.
+pub fn discover_dump_icon_sheet(dump_dir: &Path) -> Result<Option<RgbaImage>> {
+    for rel in DUMP_ICON_SHEET_CANDIDATES {
+        let path = dump_dir.join(rel);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(Error::Io(format!("{}: {e}", path.display()))),
+        };
+        if let Ok(img) = image::load_from_memory(&bytes) {
+            let rgba = img.to_rgba8();
+            if rgba.dimensions() == (PROMPT_SHEET_SIZE, PROMPT_SHEET_SIZE) {
+                return Ok(Some(rgba));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Encode an RGBA8 prompt sheet into the dependency-free `.bbpr` binary format:
+/// 16-byte little-endian header (`"BBPR"`, version `1u32`, `width: u32`, `height: u32`)
+/// followed by `width * height * 4` RGBA8 bytes.
+pub fn encode_bbpr(image: &RgbaImage) -> Vec<u8> {
+    let (w, h) = image.dimensions();
+    let raw = image.as_raw();
+    let mut out = Vec::with_capacity(16 + raw.len());
+    out.extend_from_slice(&PROMPT_ATLAS_MAGIC);
+    out.extend_from_slice(&PROMPT_ATLAS_VERSION.to_le_bytes());
+    out.extend_from_slice(&w.to_le_bytes());
+    out.extend_from_slice(&h.to_le_bytes());
+    out.extend_from_slice(raw);
+    out
+}
+
+/// Decode a `.bbpr` prompt atlas, validating magic, version, dimensions, and exact byte length.
+pub fn decode_bbpr(bytes: &[u8]) -> Result<RgbaImage> {
+    if bytes.len() < 16 {
+        return Err(Error::Prepare(
+            "prompt atlas is truncated (< 16 bytes)".into(),
+        ));
+    }
+    if bytes[0..4] != PROMPT_ATLAS_MAGIC {
+        return Err(Error::Prepare("prompt atlas has invalid magic".into()));
+    }
+    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if version != PROMPT_ATLAS_VERSION {
+        return Err(Error::Prepare(format!(
+            "unsupported prompt atlas version {version}"
+        )));
+    }
+    let width = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let height = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return Err(Error::Prepare(format!(
+            "prompt atlas dimensions {width}x{height} out of range"
+        )));
+    }
+    let expected = usize::try_from(width)
+        .ok()
+        .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
+        .and_then(|px| px.checked_mul(4))
+        .and_then(|n| n.checked_add(16))
+        .ok_or_else(|| Error::Prepare("prompt atlas size overflow".into()))?;
+    if bytes.len() != expected {
+        return Err(Error::Prepare(format!(
+            "prompt atlas length {} does not match header {}x{} (expected {expected})",
+            bytes.len(),
+            width,
+            height
+        )));
+    }
+    RgbaImage::from_raw(width, height, bytes[16..].to_vec())
+        .ok_or_else(|| Error::Prepare("prompt atlas RGBA8 buffer mismatch".into()))
+}
+
+/// Render one 512x512 RGBA8 replacement prompt sheet for `family`.
+///
+/// When `base_sheet` is `Some`, pixels outside [`PS4_SHEET_SLOTS`] (e.g. SHARE) are preserved
+/// verbatim from the owner's dump icon sheet while all 29 button slots are redrawn with original
+/// procedural glyphs for `family`. When `None`, a transparent 512x512 canvas is used.
+pub fn render_prompt_sheet(
+    base_sheet: Option<&RgbaImage>,
+    family: PromptFamily,
+) -> Result<RgbaImage> {
+    let mut canvas = match base_sheet {
+        Some(sheet) => {
+            if sheet.dimensions() != (PROMPT_SHEET_SIZE, PROMPT_SHEET_SIZE) {
+                return Err(Error::Prepare(format!(
+                    "prompt base sheet must be {PROMPT_SHEET_SIZE}x{PROMPT_SHEET_SIZE}, got {}x{}",
+                    sheet.width(),
+                    sheet.height()
+                )));
+            }
+            sheet.clone()
+        }
+        None => RgbaImage::from_pixel(PROMPT_SHEET_SIZE, PROMPT_SHEET_SIZE, Rgba([0, 0, 0, 0])),
+    };
+
+    for slot in PS4_SHEET_SLOTS {
+        clear_slot(&mut canvas, slot);
+        draw_prompt_slot(&mut canvas, slot, family);
+    }
+    Ok(canvas)
+}
+
+/// Generate all three controller-family `.bbpr` prompt atlases and `prompts/manifest.json`
+/// under `out_dir/prompts/`. Returns the sorted list of relative paths written.
+pub fn generate_prompt_sheets(
+    base_sheet: Option<&RgbaImage>,
+    out_dir: &Path,
+) -> Result<Vec<String>> {
+    let prompts_dir = out_dir.join(PROMPT_ATLAS_DIR);
+    std::fs::create_dir_all(&prompts_dir)?;
+
+    let mut files = Vec::with_capacity(ALL_PROMPT_FAMILIES.len() + 1);
+    for family in ALL_PROMPT_FAMILIES {
+        let img = render_prompt_sheet(base_sheet, family)?;
+        let encoded = encode_bbpr(&img);
+        let rel = format!("{PROMPT_ATLAS_DIR}/{}", family.file_name());
+        std::fs::write(out_dir.join(&rel), encoded)?;
+        files.push(rel);
+    }
+
+    let source = if base_sheet.is_some() {
+        "dump"
+    } else {
+        "synthetic"
+    };
+    let manifest = serde_json::json!({
+        "version": PROMPT_ATLAS_VERSION,
+        "width": PROMPT_SHEET_SIZE,
+        "height": PROMPT_SHEET_SIZE,
+        "slots": PS4_SHEET_SLOTS.len(),
+        "source": source,
+        "families": {
+            "xbox": PromptFamily::Xbox.file_name(),
+            "nintendo": PromptFamily::Nintendo.file_name(),
+            "keyboard": PromptFamily::Keyboard.file_name(),
+        }
+    });
+    let manifest_rel = format!("{PROMPT_ATLAS_DIR}/manifest.json");
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|e| Error::Prepare(format!("encoding prompt manifest: {e}")))?;
+    std::fs::write(out_dir.join(&manifest_rel), manifest_bytes)?;
+    files.push(manifest_rel);
+    files.sort();
+    Ok(files)
+}
+
+/// Discover an optional unpacked icon sheet in `dump_dir` and generate all setup-time prompt
+/// sheets into `install_dir/prompts/`.
+pub fn generate_prompt_sheets_for_dump(dump_dir: &Path, install_dir: &Path) -> Result<Vec<String>> {
+    let base = discover_dump_icon_sheet(dump_dir)?;
+    generate_prompt_sheets(base.as_ref(), install_dir)
+}
+
+fn clear_slot(canvas: &mut RgbaImage, slot: PromptSlot) {
+    let x0 = u32::from(slot.x0).min(canvas.width());
+    let y0 = u32::from(slot.y0).min(canvas.height());
+    let x1 = u32::from(slot.x1).min(canvas.width());
+    let y1 = u32::from(slot.y1).min(canvas.height());
+    for y in y0..y1 {
+        for x in x0..x1 {
+            canvas.put_pixel(x, y, Rgba([0, 0, 0, 0]));
+        }
+    }
+}
+
+fn prompt_label(icon: PromptIcon, family: PromptFamily) -> &'static str {
+    match (family, icon) {
+        (PromptFamily::Xbox, PromptIcon::Cross) => "A",
+        (PromptFamily::Xbox, PromptIcon::Circle) => "B",
+        (PromptFamily::Xbox, PromptIcon::Square) => "X",
+        (PromptFamily::Xbox, PromptIcon::Triangle) => "Y",
+        (PromptFamily::Xbox, PromptIcon::L1) => "LB",
+        (PromptFamily::Xbox, PromptIcon::R1) => "RB",
+        (PromptFamily::Xbox, PromptIcon::L2) => "LT",
+        (PromptFamily::Xbox, PromptIcon::R2) => "RT",
+        (PromptFamily::Xbox, PromptIcon::L3) => "LS",
+        (PromptFamily::Xbox, PromptIcon::R3) => "RS",
+        (PromptFamily::Xbox, PromptIcon::Options) => "MNU",
+        (PromptFamily::Xbox, PromptIcon::Touchpad) => "VW",
+        (PromptFamily::Xbox, PromptIcon::Move) => "L",
+        (PromptFamily::Xbox, PromptIcon::Look) => "R",
+        (PromptFamily::Xbox, PromptIcon::DPad(_)) => "DP",
+
+        // Nintendo Switch face buttons follow Nintendo physical positions (A right, B bottom, X top, Y left).
+        (PromptFamily::Nintendo, PromptIcon::Cross) => "B",
+        (PromptFamily::Nintendo, PromptIcon::Circle) => "A",
+        (PromptFamily::Nintendo, PromptIcon::Square) => "Y",
+        (PromptFamily::Nintendo, PromptIcon::Triangle) => "X",
+        (PromptFamily::Nintendo, PromptIcon::L1) => "L",
+        (PromptFamily::Nintendo, PromptIcon::R1) => "R",
+        (PromptFamily::Nintendo, PromptIcon::L2) => "ZL",
+        (PromptFamily::Nintendo, PromptIcon::R2) => "ZR",
+        (PromptFamily::Nintendo, PromptIcon::L3) => "L3",
+        (PromptFamily::Nintendo, PromptIcon::R3) => "R3",
+        (PromptFamily::Nintendo, PromptIcon::Options) => "+",
+        (PromptFamily::Nintendo, PromptIcon::Touchpad) => "-",
+        (PromptFamily::Nintendo, PromptIcon::Move) => "L",
+        (PromptFamily::Nintendo, PromptIcon::Look) => "R",
+        (PromptFamily::Nintendo, PromptIcon::DPad(_)) => "DP",
+
+        (PromptFamily::Keyboard, PromptIcon::Cross) => "SPC",
+        (PromptFamily::Keyboard, PromptIcon::Circle) => "C",
+        (PromptFamily::Keyboard, PromptIcon::Square) => "F",
+        (PromptFamily::Keyboard, PromptIcon::Triangle) => "E",
+        (PromptFamily::Keyboard, PromptIcon::L1) => "Q",
+        (PromptFamily::Keyboard, PromptIcon::R1) => "G",
+        (PromptFamily::Keyboard, PromptIcon::L2) => "RMB",
+        (PromptFamily::Keyboard, PromptIcon::R2) => "LMB",
+        (PromptFamily::Keyboard, PromptIcon::L3) => "SHF",
+        (PromptFamily::Keyboard, PromptIcon::R3) => "V",
+        (PromptFamily::Keyboard, PromptIcon::Options) => "ESC",
+        (PromptFamily::Keyboard, PromptIcon::Touchpad) => "TAB",
+        (PromptFamily::Keyboard, PromptIcon::Move) => "WAD",
+        (PromptFamily::Keyboard, PromptIcon::Look) => "MSE",
+        (PromptFamily::Keyboard, PromptIcon::DPad(_)) => "ARR",
+    }
+}
+
+fn prompt_colors(icon: PromptIcon, family: PromptFamily) -> (Rgba<u8>, Rgba<u8>, Rgba<u8>) {
+    // Returns (fill, border, text).
+    match (family, icon) {
+        (PromptFamily::Xbox, PromptIcon::Cross) => (
+            Rgba([34, 139, 34, 255]),
+            Rgba([220, 255, 220, 255]),
+            Rgba([255, 255, 255, 255]),
+        ),
+        (PromptFamily::Xbox, PromptIcon::Circle) => (
+            Rgba([192, 42, 42, 255]),
+            Rgba([255, 220, 220, 255]),
+            Rgba([255, 255, 255, 255]),
+        ),
+        (PromptFamily::Xbox, PromptIcon::Square) => (
+            Rgba([38, 96, 196, 255]),
+            Rgba([220, 235, 255, 255]),
+            Rgba([255, 255, 255, 255]),
+        ),
+        (PromptFamily::Xbox, PromptIcon::Triangle) => (
+            Rgba([206, 158, 24, 255]),
+            Rgba([255, 245, 200, 255]),
+            Rgba([24, 24, 24, 255]),
+        ),
+        (PromptFamily::Xbox, _) => (
+            Rgba([42, 46, 52, 255]),
+            Rgba([180, 190, 200, 255]),
+            Rgba([245, 245, 245, 255]),
+        ),
+        (
+            PromptFamily::Nintendo,
+            PromptIcon::Cross | PromptIcon::Circle | PromptIcon::Square | PromptIcon::Triangle,
+        ) => (
+            Rgba([48, 48, 54, 255]),
+            Rgba([235, 235, 240, 255]),
+            Rgba([255, 255, 255, 255]),
+        ),
+        (PromptFamily::Nintendo, _) => (
+            Rgba([32, 34, 40, 255]),
+            Rgba([210, 60, 72, 255]),
+            Rgba([245, 245, 245, 255]),
+        ),
+        (PromptFamily::Keyboard, _) => (
+            Rgba([232, 228, 220, 255]),
+            Rgba([72, 72, 76, 255]),
+            Rgba([24, 24, 28, 255]),
+        ),
+    }
+}
+
+fn draw_prompt_slot(canvas: &mut RgbaImage, slot: PromptSlot, family: PromptFamily) {
+    let x0 = u32::from(slot.x0);
+    let y0 = u32::from(slot.y0);
+    let x1 = u32::from(slot.x1).min(canvas.width());
+    let y1 = u32::from(slot.y1).min(canvas.height());
+    if x1 <= x0 + 4 || y1 <= y0 + 4 {
+        return;
+    }
+
+    if let PromptIcon::DPad(lit) = slot.icon {
+        draw_dpad_glyph(canvas, x0, y0, x1, y1, lit, family);
+        return;
+    }
+
+    let (fill, border, fg) = prompt_colors(slot.icon, family);
+    let is_face = matches!(
+        slot.icon,
+        PromptIcon::Cross | PromptIcon::Circle | PromptIcon::Square | PromptIcon::Triangle
+    );
+    let w = (x1 - x0) as f32;
+    let h = (y1 - y0) as f32;
+    let cx = x0 as f32 + w * 0.5;
+    let cy = y0 as f32 + h * 0.5;
+
+    if is_face && family != PromptFamily::Keyboard {
+        let r = w.min(h) * 0.44;
+        let inner = (r - 2.2).max(1.0);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let dx = x as f32 + 0.5 - cx;
+                let dy = y as f32 + 0.5 - cy;
+                let d = (dx * dx + dy * dy).sqrt();
+                if d <= inner {
+                    canvas.put_pixel(x, y, fill);
+                } else if d <= r {
+                    canvas.put_pixel(x, y, border);
+                }
+            }
+        }
+    } else {
+        let pad = 2u32;
+        let bx0 = x0 + pad;
+        let by0 = y0 + pad;
+        let bx1 = x1 - pad;
+        let by1 = y1 - pad;
+        for y in by0..by1 {
+            for x in bx0..bx1 {
+                let on_edge = x < bx0 + 2 || x + 2 >= bx1 || y < by0 + 2 || y + 2 >= by1;
+                canvas.put_pixel(x, y, if on_edge { border } else { fill });
+            }
+        }
+    }
+
+    let label = prompt_label(slot.icon, family);
+    draw_bitmap_label(canvas, x0, y0, x1, y1, label, fg);
+}
+
+fn draw_dpad_glyph(
+    canvas: &mut RgbaImage,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    lit: u8,
+    family: PromptFamily,
+) {
+    let w = x1 - x0;
+    let h = y1 - y0;
+    let arm_w = (w / 3).max(6);
+    let arm_h = (h / 3).max(6);
+    let cx0 = x0 + (w - arm_w) / 2;
+    let cy0 = y0 + (h - arm_h) / 2;
+
+    let base = match family {
+        PromptFamily::Keyboard => Rgba([220, 216, 208, 255]),
+        PromptFamily::Nintendo => Rgba([44, 44, 52, 255]),
+        PromptFamily::Xbox => Rgba([52, 56, 62, 255]),
+    };
+    let highlight = Rgba([244, 168, 42, 255]);
+
+    let fill_rect = |img: &mut RgbaImage, rx0: u32, ry0: u32, rx1: u32, ry1: u32, col: Rgba<u8>| {
+        for y in ry0..ry1.min(img.height()) {
+            for x in rx0..rx1.min(img.width()) {
+                img.put_pixel(x, y, col);
+            }
+        }
+    };
+
+    // Center + four arms, lighting whichever directions `lit` specifies.
+    fill_rect(canvas, cx0, cy0, cx0 + arm_w, cy0 + arm_h, base);
+    fill_rect(
+        canvas,
+        cx0,
+        y0 + 3,
+        cx0 + arm_w,
+        cy0,
+        if lit & LIT_UP != 0 { highlight } else { base },
+    );
+    fill_rect(
+        canvas,
+        cx0,
+        cy0 + arm_h,
+        cx0 + arm_w,
+        y1 - 3,
+        if lit & LIT_DOWN != 0 { highlight } else { base },
+    );
+    fill_rect(
+        canvas,
+        x0 + 3,
+        cy0,
+        cx0,
+        cy0 + arm_h,
+        if lit & LIT_LEFT != 0 { highlight } else { base },
+    );
+    fill_rect(
+        canvas,
+        cx0 + arm_w,
+        cy0,
+        x1 - 3,
+        cy0 + arm_h,
+        if lit & LIT_RIGHT != 0 {
+            highlight
+        } else {
+            base
+        },
+    );
+}
+
+/// Minimal 3x5 bitmap glyphs (original drawing, zero external assets) for deterministic labels.
+fn glyph_3x5(ch: u8) -> [u8; 5] {
+    match ch {
+        b'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
+        b'B' => [0b110, 0b101, 0b110, 0b101, 0b110],
+        b'C' => [0b011, 0b100, 0b100, 0b100, 0b011],
+        b'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
+        b'E' => [0b111, 0b100, 0b110, 0b100, 0b111],
+        b'F' => [0b111, 0b100, 0b110, 0b100, 0b100],
+        b'G' => [0b011, 0b100, 0b101, 0b101, 0b011],
+        b'H' => [0b101, 0b101, 0b111, 0b101, 0b101],
+        b'L' => [0b100, 0b100, 0b100, 0b100, 0b111],
+        b'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
+        b'N' => [0b110, 0b101, 0b101, 0b101, 0b101],
+        b'P' => [0b110, 0b101, 0b110, 0b100, 0b100],
+        b'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
+        b'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
+        b'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
+        b'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+        b'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
+        b'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
+        b'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
+        b'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
+        b'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
+        b'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+        b'3' => [0b110, 0b001, 0b010, 0b001, 0b110],
+        b'+' => [0b000, 0b010, 0b111, 0b010, 0b000],
+        b'-' => [0b000, 0b000, 0b111, 0b000, 0b000],
+        _ => [0b111, 0b101, 0b101, 0b101, 0b111],
+    }
+}
+
+fn draw_bitmap_label(
+    canvas: &mut RgbaImage,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    label: &str,
+    fg: Rgba<u8>,
+) {
+    let chars = label.as_bytes();
+    if chars.is_empty() {
+        return;
+    }
+    let cols = (chars.len() as u32) * 4 - 1;
+    let avail_w = (x1 - x0).saturating_sub(8);
+    let avail_h = (y1 - y0).saturating_sub(8);
+    let scale = (avail_w / cols.max(1)).min(avail_h / 5).clamp(1, 4);
+    let text_w = cols * scale;
+    let text_h = 5 * scale;
+    let start_x = x0 + (x1 - x0).saturating_sub(text_w) / 2;
+    let start_y = y0 + (y1 - y0).saturating_sub(text_h) / 2;
+
+    for (idx, &ch) in chars.iter().enumerate() {
+        let rows = glyph_3x5(ch);
+        let gx = start_x + (idx as u32) * 4 * scale;
+        for (ry, &bits) in rows.iter().enumerate() {
+            for rx in 0..3u32 {
+                if (bits >> (2 - rx)) & 1 != 0 {
+                    for sy in 0..scale {
+                        for sx in 0..scale {
+                            let px = gx + rx * scale + sx;
+                            let py = start_y + (ry as u32) * scale + sy;
+                            if px < x1 && py < y1 {
+                                canvas.put_pixel(px, py, fg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod prompt_sheet_tests {
+    use super::*;
+
+    #[test]
+    fn generates_distinct_deterministic_sheets_preserving_non_slot_pixels() {
+        // Synthetic 512x512 icon sheet in the ps4_sheet layout with a sentinel outside the 29 slots.
+        let mut synthetic = RgbaImage::from_pixel(
+            PROMPT_SHEET_SIZE,
+            PROMPT_SHEET_SIZE,
+            Rgba([12, 34, 56, 255]),
+        );
+        // Sentinel in SHARE/unused corner (480, 480) must survive verbatim.
+        let sentinel = Rgba([0xDE, 0xAD, 0xBE, 0xEF]);
+        synthetic.put_pixel(480, 480, sentinel);
+
+        let xbox1 = render_prompt_sheet(Some(&synthetic), PromptFamily::Xbox).unwrap();
+        let xbox2 = render_prompt_sheet(Some(&synthetic), PromptFamily::Xbox).unwrap();
+        let nintendo = render_prompt_sheet(Some(&synthetic), PromptFamily::Nintendo).unwrap();
+        let keyboard = render_prompt_sheet(Some(&synthetic), PromptFamily::Keyboard).unwrap();
+
+        assert_eq!(xbox1, xbox2);
+        assert_ne!(xbox1.as_raw(), nintendo.as_raw());
+        assert_ne!(xbox1.as_raw(), keyboard.as_raw());
+        assert_ne!(nintendo.as_raw(), keyboard.as_raw());
+
+        // Non-slot pixel preserved from the dump's icon sheet.
+        assert_eq!(*xbox1.get_pixel(480, 480), sentinel);
+        assert_eq!(*nintendo.get_pixel(480, 480), sentinel);
+        assert_eq!(*keyboard.get_pixel(480, 480), sentinel);
+
+        // Slot pixels were replaced (no longer the uniform synthetic fill).
+        assert_ne!(*xbox1.get_pixel(224, 107), Rgba([12, 34, 56, 255]));
+        assert_ne!(*nintendo.get_pixel(210, 107), *xbox1.get_pixel(210, 107));
+    }
+
+    #[test]
+    fn bbpr_encode_decode_roundtrip_and_rejects_malformed() {
+        let img = render_prompt_sheet(None, PromptFamily::Nintendo).unwrap();
+        let encoded = encode_bbpr(&img);
+        assert_eq!(
+            encoded.len(),
+            16 + (PROMPT_SHEET_SIZE * PROMPT_SHEET_SIZE * 4) as usize
+        );
+        let decoded = decode_bbpr(&encoded).unwrap();
+        assert_eq!(decoded, img);
+
+        assert!(decode_bbpr(b"short").is_err());
+        let mut bad_magic = encoded.clone();
+        bad_magic[0] = b'X';
+        assert!(decode_bbpr(&bad_magic).is_err());
+        let mut bad_ver = encoded.clone();
+        bad_ver[4] = 99;
+        assert!(decode_bbpr(&bad_ver).is_err());
+        assert!(decode_bbpr(&encoded[..encoded.len() - 4]).is_err());
+    }
+
+    #[test]
+    fn generate_prompt_sheets_for_dump_discovers_sheet_or_falls_back() {
+        let root = std::env::temp_dir().join(format!("uncharted-prompts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dump = root.join("dump");
+        let install = root.join("install");
+        std::fs::create_dir_all(&dump).unwrap();
+
+        // Without unpacked sheet -> synthetic source.
+        let files = generate_prompt_sheets_for_dump(&dump, &install).unwrap();
+        assert_eq!(
+            files,
+            vec![
+                "prompts/keyboard.bbpr",
+                "prompts/manifest.json",
+                "prompts/nintendo.bbpr",
+                "prompts/xbox.bbpr",
+            ]
+        );
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(install.join("prompts/manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest["source"], "synthetic");
+        assert_eq!(manifest["slots"], 29);
+
+        // With unpacked 512x512 dump sheet -> dump source and sentinel preserved.
+        let sheet_path = dump.join("prompts/ps4_sheet.png");
+        std::fs::create_dir_all(sheet_path.parent().unwrap()).unwrap();
+        let mut base = RgbaImage::from_pixel(512, 512, Rgba([1, 2, 3, 255]));
+        base.put_pixel(490, 490, Rgba([99, 88, 77, 255]));
+        base.save(&sheet_path).unwrap();
+
+        let install2 = root.join("install2");
+        generate_prompt_sheets_for_dump(&dump, &install2).unwrap();
+        let manifest2: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(install2.join("prompts/manifest.json")).unwrap())
+                .unwrap();
+        assert_eq!(manifest2["source"], "dump");
+        let xbox =
+            decode_bbpr(&std::fs::read(install2.join("prompts/xbox.bbpr")).unwrap()).unwrap();
+        assert_eq!(*xbox.get_pixel(490, 490), Rgba([99, 88, 77, 255]));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
