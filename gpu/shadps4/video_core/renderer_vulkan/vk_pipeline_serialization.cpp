@@ -29,7 +29,15 @@
 
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
-static constexpr u32 ShaderBinaryVersion = 16u; // bbport: motion shaders hold address stand-ins (10); scalar instructions split EXEC scopes (11); both lines merged, GCN NaN semantics (shadPS4 PR #5257) and WorkgroupSplit (12); both on merging upstream 0.3.11 (13); shared memory bounds pass + compute runtime_info shared_memory_size (14); NaN guard on float ImageWrite (15); page table watch bit (16)
+// bbport: motion shaders hold address stand-ins (10); scalar instructions split EXEC scopes (11);
+// both lines merged, GCN NaN semantics (shadPS4 PR #5257) and WorkgroupSplit (12); both on merging
+// upstream 0.3.11 (13); shared memory bounds pass + compute runtime_info shared_memory_size (14);
+// NaN guard on float ImageWrite (15); page table watch bit (16); upstream 0.3.16 ReadConst windows
+// (Supermedo/uncharted_pc e201dce2, GPL-2.0), wave-local LDS barriers (9c497e2b, GPL-2.0), and
+// bounded V_MOVREL windows (deba616f, GPL-2.0) (17).
+static u32 ShaderBinaryVersion() {
+    return 17u | (u32(Shader::WaveLdsBarriers()) << 7) | (Shader::ReadConstWindowDwords() << 8);
+}
 static constexpr u32 ShaderMetaVersion = 10u; // bbport: ImageResource::needs_native; RuntimeInfo::Properties::dx10_clamp (Linux line, 8); InfoPersistent::cs_split_eligible (upstream, 8); both (9); ImageResource::post_op_dw1_mask (shadPS4 #5769, 10)
 static constexpr u32 PipelineKeyVersion = 6u; // bbport: Info layout (cs_split_eligible)
 /// bbport (BilalReloaded): the cache name of a shader's SPIR-V. Shaders that gained multi-wave
@@ -104,7 +112,7 @@ void RegisterShaderMeta(const Shader::Info& info,
     Serialization::Writer meta{ar};
 
     meta.Write(Serialization::ShaderMetaVersion);
-    meta.Write(Serialization::ShaderBinaryVersion);
+    meta.Write(Serialization::ShaderBinaryVersion());
 
     meta.Write(perm_hash);
     meta.Write(perm_idx);
@@ -137,7 +145,7 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
     }
 
     u32 binary_version{};
-    if (!meta.TryRead(binary_version) || binary_version != Serialization::ShaderBinaryVersion) {
+    if (!meta.TryRead(binary_version) || binary_version != Serialization::ShaderBinaryVersion()) {
         return false;
     }
 
@@ -305,7 +313,7 @@ void PipelineCache::WarmUpThread() {
     const auto& elf_info = Common::ElfInfo::Instance();
     BbShaderPreload::CacheIdentity current_identity{
         .meta_version = Serialization::ShaderMetaVersion,
-        .binary_version = Serialization::ShaderBinaryVersion,
+        .binary_version = Serialization::ShaderBinaryVersion(),
         .pipeline_key_version = Serialization::PipelineKeyVersion,
         .vendor_id = instance.GetVendorID(),
         .device_id = instance.GetDeviceID(),

@@ -85,6 +85,8 @@ enum : std::uint64_t {
     UntrackedStreamReads = 1ull << 58,
     /// One upscaler frame start per frame (Uncharted draws twice into its display buffer).
     OneFrameStart = 1ull << 59,
+    // Bits 60-61 reserved for upstream InterleavedWriteRanges / TrackerCap.
+    SleepingWaits = 1ull << 62, ///< waits on atomics sleep (WaitOnAddress, bbport_wait.h; Supermedo/uncharted_pc 20f1650a, GPL-2.0)
     /// TextureCache::GetSampler answers repeated samplers from a per-thread table within a GC
     /// tick (no hash, no lock): ~5% of the draw recording thread in U1 chapter 2.
     SamplerMemo = 1ull << 63,
