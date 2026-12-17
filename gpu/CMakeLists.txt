@@ -598,7 +598,7 @@ target_compile_options(slot-vector-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(slot-vector-test PRIVATE fmt::fmt)
 
 add_executable(pm4-wait-reg-mem-test EXCLUDE_FROM_ALL
-    ../tests/test_pm4_wait_reg_mem.cpp
+    ../tests/test_pm4_wait_reg-mem.cpp
     ../tests/test_gpu_runtime_stubs.cpp
     shim/common/slot_vector_pages.cpp
     shim/common/assert.cpp
@@ -734,6 +734,13 @@ add_executable(upscaler-latch-test EXCLUDE_FROM_ALL
 target_include_directories(upscaler-latch-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(upscaler-latch-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-variable)
 target_link_libraries(upscaler-latch-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt)
+
+add_executable(fsr411-safety-test EXCLUDE_FROM_ALL
+    ../tests/test_fsr411_safety.cpp
+    ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)
+target_include_directories(fsr411-safety-test PRIVATE "${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411")
+target_compile_options(fsr411-safety-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-missing-field-initializers)
+target_link_libraries(fsr411-safety-test PRIVATE Vulkan::Vulkan)
 
 add_executable(stereo-test EXCLUDE_FROM_ALL
     ../tests/test_stereo.cpp
