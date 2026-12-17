@@ -382,6 +382,34 @@ pub mod linux {
         }
 
         let rip = *rip_ref as u64;
+        // Emit the signal-safe Crash: and FPU lines before any dladdr/allocation so a fault
+        // inside malloc/dladdr still produces a diagnostic.
+        let (mxcsr, fpucw) = if !uc.uc_mcontext.fpregs.is_null() {
+            // SAFETY: kernel-provided `fpregs` in `ucontext_t`.
+            let fp = unsafe { &*uc.uc_mcontext.fpregs };
+            (fp.mxcsr, fp.cwd)
+        } else {
+            let mut m: u32 = 0;
+            let mut c: u16 = 0;
+            // SAFETY: reads current thread's MXCSR and x87 control word.
+            unsafe {
+                core::arch::asm!("stmxcsr [{}]", in(reg) &mut m, options(nostack));
+                core::arch::asm!("fnstcw [{}]", in(reg) &mut c, options(nostack));
+            }
+            (m, c)
+        };
+        let mut fpu_buf = [0u8; 128];
+        let fpu_len = crash::format_fpu_state_line(&mut fpu_buf, mxcsr, fpucw);
+        unsafe {
+            crash::report_linux_fault_signal_safe(
+                sig,
+                rip,
+                image_base,
+                fault_addr as usize as u64,
+                None,
+            );
+            libc::write(2, fpu_buf.as_ptr() as *const c_void, fpu_len);
+        }
         let mut dl: libc::Dl_info = unsafe { std::mem::zeroed() };
         let host_where = unsafe {
             if libc::dladdr(rip as usize as *const c_void, &mut dl) != 0 && !dl.dli_fname.is_null()
@@ -401,38 +429,13 @@ pub mod linux {
                 None
             }
         };
-
         let host_ref = host_where
             .as_ref()
             .map(|(f, off, s)| (f.as_str(), *off, s.as_deref()));
         let line =
             crash::format_linux_fault(sig, rip, image_base, fault_addr as usize as u64, host_ref);
-        let (mxcsr, fpucw) = if !uc.uc_mcontext.fpregs.is_null() {
-            // SAFETY: kernel-provided `fpregs` in `ucontext_t`.
-            let fp = unsafe { &*uc.uc_mcontext.fpregs };
-            (fp.mxcsr, fp.cwd)
-        } else {
-            let mut m: u32 = 0;
-            let mut c: u16 = 0;
-            // SAFETY: reads current thread's MXCSR and x87 control word.
-            unsafe {
-                core::arch::asm!("stmxcsr [{}]", in(reg) &mut m, options(nostack));
-                core::arch::asm!("fnstcw [{}]", in(reg) &mut c, options(nostack));
-            }
-            (m, c)
-        };
-        let mut fpu_buf = [0u8; 128];
-        let fpu_len = crash::format_fpu_state_line(&mut fpu_buf, mxcsr, fpucw);
         unsafe {
             libc::write(2, line.as_ptr() as *const c_void, line.len());
-            libc::write(2, fpu_buf.as_ptr() as *const c_void, fpu_len);
-            crash::report_linux_fault_signal_safe(
-                sig,
-                rip,
-                image_base,
-                fault_addr as usize as u64,
-                host_ref,
-            );
             if gpu_enabled {
                 let fn_ptr = GPU_DUMP_WRITES_FN.load(Ordering::Acquire);
                 if fn_ptr != 0 {
@@ -790,7 +793,7 @@ pub mod windows {
             let fpu_len = crash::format_fpu_state_line(&mut fpu_buf, ctx.MxCsr, unsafe {
                 ctx.Anonymous.FltSave.ControlWord
             });
-            let _ = std::io::Write::write_all(&mut std::io::stderr(), &fpu_buf[..fpu_len]);
+            crash::write_stderr_raw(&fpu_buf[..fpu_len]);
             if gpu_enabled {
                 let fn_ptr = GPU_DUMP_WRITES_FN.load(Ordering::Acquire);
                 if fn_ptr != 0 {

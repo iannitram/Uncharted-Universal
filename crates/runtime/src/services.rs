@@ -1323,14 +1323,9 @@ mod guest {
     static PLAYGO_LANGUAGES: AtomicU64 = AtomicU64::new(u64::MAX);
 
     /// The chunk count from the header of the package's `playgo-chunk.dat` (bytes 10 and 11),
-    /// read through the file module (loader build); `None` without one.
-    #[cfg(uncharted_loader)]
+    /// read directly through `crate::file::ffi`.
     fn playgo_chunk_count() -> Option<i32> {
-        extern "C" {
-            fn runtime_file_open(path: *const c_char, flags: i32, mode: i32) -> i64;
-            fn runtime_file_read(fd: i32, buffer: *mut c_void, size: u64) -> i64;
-            fn runtime_file_close(fd: i32) -> i64;
-        }
+        use crate::file::ffi::{runtime_file_close, runtime_file_open, runtime_file_read};
         // SAFETY: a NUL-terminated guest path, read-only.
         let fd =
             unsafe { runtime_file_open(c"/app0/sce_sys/playgo-chunk.dat".as_ptr(), 0, 0) } as i32;
@@ -1341,14 +1336,8 @@ mod guest {
         // SAFETY: a live buffer of the size passed; `fd` was just opened.
         let read = unsafe { runtime_file_read(fd, header.as_mut_ptr().cast(), 12) };
         // SAFETY: closes the file opened above.
-        unsafe { runtime_file_close(fd) };
+        runtime_file_close(fd);
         (read == 12).then(|| i32::from(header[10]) | i32::from(header[11]) << 8)
-    }
-
-    /// Without the file module there is no package to read.
-    #[cfg(not(uncharted_loader))]
-    fn playgo_chunk_count() -> Option<i32> {
-        None
     }
 
     pub(super) extern "sysv64" fn playgo_init(_params: *const c_void) -> i32 {

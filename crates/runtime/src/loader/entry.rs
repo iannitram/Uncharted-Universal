@@ -460,7 +460,7 @@ core::arch::global_asm!(
     "mov rbp, rsp",
     "push rdi",
     "push rsi",
-    "sub rsp, 160",
+    "sub rsp, 176",
     "movdqu [rbp - 176], xmm6",
     "movdqu [rbp - 160], xmm7",
     "movdqu [rbp - 144], xmm8",
@@ -471,12 +471,23 @@ core::arch::global_asm!(
     "movdqu [rbp - 64], xmm13",
     "movdqu [rbp - 48], xmm14",
     "movdqu [rbp - 32], xmm15",
+    "mov rax, gs:[0x08]",
+    "mov [rbp - 192], rax",
+    "mov rax, gs:[0x10]",
+    "mov [rbp - 184], rax",
     "and r9, -16",
+    "mov gs:[0x08], r9",
+    "lea rax, [r9 - 0x800000]",
+    "mov gs:[0x10], rax",
     "mov rsp, r9",
     "mov rax, rcx",
     "mov rdi, rdx",
     "mov rsi, r8",
     "call rax",
+    "mov rax, [rbp - 192]",
+    "mov gs:[0x08], rax",
+    "mov rax, [rbp - 184]",
+    "mov gs:[0x10], rax",
     "movdqu xmm6, [rbp - 176]",
     "movdqu xmm7, [rbp - 160]",
     "movdqu xmm8, [rbp - 144]",
@@ -1134,24 +1145,40 @@ mod runtime_boot {
         let guest_argv = GuestArgv::from_file(opts.guest_argv_file.as_deref().map(Path::new));
         let mut params = guest_argv.as_params();
 
-        const MAIN_STACK: usize = 8 * 1024 * 1024;
-        let stack = crate::memory::abi::runtime_low_map(MAIN_STACK, 3);
-        if stack.is_null() {
-            return Err((1, "cannot allocate guest main stack".into()));
-        }
-
         // Keep the guest image mapped for the lifetime of the process.
         let _ = mapped.into_raw();
 
-        // SAFETY: `image_base + boot.entry` is in a validated executable segment, `params` and
-        // `guest_exit` remain valid, and `stack + MAIN_STACK - 64` is 16-byte aligned.
-        unsafe {
-            enter_on_stack(
-                (image_base + boot.entry) as usize as *const c_void,
-                (&raw mut params).cast(),
-                guest_exit as *const () as *mut c_void,
-                stack.cast::<u8>().add(MAIN_STACK - 64).cast(),
-            );
+        #[cfg(windows)]
+        {
+            // Stay on the 16 MiB committed OS stack (build.rs / CMakeLists.txt) so TEB bounds
+            // and SEH unwind info stay intact across host GPU/C++ calls and VEH dispatch.
+            // SAFETY: `image_base + boot.entry` is in a validated executable segment.
+            let entry_fn: unsafe extern "sysv64" fn(*mut c_void, *mut c_void) =
+                unsafe { std::mem::transmute((image_base + boot.entry) as usize) };
+            unsafe {
+                entry_fn(
+                    (&raw mut params).cast(),
+                    guest_exit as *const () as *mut c_void,
+                )
+            };
+        }
+        #[cfg(not(windows))]
+        {
+            const MAIN_STACK: usize = 8 * 1024 * 1024;
+            let stack = crate::memory::abi::runtime_low_map(MAIN_STACK, 3);
+            if stack.is_null() {
+                return Err((1, "cannot allocate guest main stack".into()));
+            }
+            // SAFETY: `image_base + boot.entry` is in a validated executable segment, `params` and
+            // `guest_exit` remain valid, and `stack + MAIN_STACK - 64` is 16-byte aligned.
+            unsafe {
+                enter_on_stack(
+                    (image_base + boot.entry) as usize as *const c_void,
+                    (&raw mut params).cast(),
+                    guest_exit as *const () as *mut c_void,
+                    stack.cast::<u8>().add(MAIN_STACK - 64).cast(),
+                );
+            }
         }
         Err((1, "entry unexpectedly returned".into()))
     }
