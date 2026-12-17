@@ -539,6 +539,7 @@ fn prepares_a_whole_install_and_writes_the_manifest_last() {
             "libc-link.json",
             "link.json",
             "patches.bin",
+            "shaders/preload.manifest",
         ]
     );
     let json: serde_json::Value =

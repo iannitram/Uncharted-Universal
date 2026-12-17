@@ -168,7 +168,7 @@ fn hub_path_from_dump_to_steam() {
         ok(Game::U3),
     ]));
     let view = page.view();
-    assert_eq!(view.options, [NEXT, TRY_AGAIN, CHOOSE_ANOTHER]);
+    assert_eq!(view.options, [NEXT, SERVE_HUB, TRY_AGAIN, CHOOSE_ANOTHER]);
     assert_eq!(
         view.lines,
         [
@@ -183,7 +183,7 @@ fn hub_path_from_dump_to_steam() {
         Job::Prepare(vec![(Game::U2, PathBuf::from("/dump"))])
     );
     page.event(Event::Prepared(vec![ok(Game::U2)]));
-    assert_eq!(page.view().options, [NEXT, CHOOSE_ANOTHER]);
+    assert_eq!(page.view().options, [NEXT, SERVE_HUB, CHOOSE_ANOTHER]);
     assert_eq!(press(&mut page, NEXT), Job::None);
     assert_eq!(page.view().title, "Add to Steam");
     assert_eq!(page.view().step, "Step 4 of 5");
@@ -990,5 +990,74 @@ fn field_preserves_leading_and_trailing_spaces_in_nextcloud_passwords() {
             account: "elena".into(),
             password: " pad pw ".into(),
         }
+    );
+}
+
+#[test]
+fn serve_hub_flow_shows_pairing_code_and_activity_then_continues() {
+    let mut page = FirstRun::new(None, false);
+    page.ready.push(Game::U2);
+    page.go(Step::Prepared {
+        lines: vec!["Uncharted 2: ready.".into()],
+        retry: Vec::new(),
+    });
+    let view = page.view();
+    assert!(view.options.iter().any(|o| o == SERVE_HUB));
+
+    assert_eq!(
+        press(&mut page, SERVE_HUB),
+        Job::ServeHub { stop_after: None }
+    );
+    assert_eq!(page.view().title, "Serving as a hub");
+
+    assert_eq!(
+        page.event(Event::HubServing {
+            code: "483 921".into(),
+            addr: "0.0.0.0:47210".into(),
+            targets: vec![Os::Linux, Os::Android],
+        }),
+        Job::None
+    );
+    let serving = page.view();
+    assert!(serving.lines.iter().any(|l| l.contains("483 921")));
+    assert!(serving.lines.iter().any(|l| l.contains("linux, android")));
+
+    assert_eq!(
+        page.event(Event::HubServed("Paired with steam-deck.".into())),
+        Job::None
+    );
+    assert!(page
+        .view()
+        .lines
+        .iter()
+        .any(|l| l.contains("Paired with steam-deck.")));
+
+    assert_eq!(press(&mut page, DONE_SERVING), Job::None);
+    assert_eq!(page.view().title, "Save sync");
+}
+
+#[test]
+fn standalone_serve_hub_returns_finish_on_done_and_back() {
+    let mut page = FirstRun::serve_hub();
+    assert_eq!(page.view().step, "Build hub");
+    assert_eq!(page.view().title, "Serving as a hub");
+    assert_eq!(
+        page.event(Event::HubServing {
+            code: "123 456".into(),
+            addr: "0.0.0.0:47210".into(),
+            targets: vec![Os::Windows],
+        }),
+        Job::None
+    );
+    assert!(page.view().lines.iter().any(|l| l.contains("123 456")));
+    assert_eq!(
+        press(&mut page, DONE_SERVING),
+        Job::Finish { start_steam: false }
+    );
+
+    let mut page2 = FirstRun::serve_hub();
+    assert_eq!(
+        page2.handle(Key::Input(Input::Back)),
+        Job::Finish { start_steam: false }
     );
 }

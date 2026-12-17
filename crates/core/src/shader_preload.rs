@@ -27,6 +27,15 @@ pub const MANIFEST_MAGIC: &str = "uncharted-shader-preload";
 /// Environment variable that disables shader preload when set to `"0"`.
 pub const ENV_WARM_MODE: &str = "BB_WARM_MODE";
 
+/// Environment variable pointing the runtime at a prepared install's `shaders/` directory.
+pub const ENV_SHADER_PRELOAD_DIR: &str = "BB_SHADER_PRELOAD_DIR";
+
+/// File name written inside `<install>/shaders/` by `prepare` for hub-portable shader preload.
+pub const SHADER_PRELOAD_FILENAME: &str = "preload.manifest";
+
+/// Sentinel `driver_uuid` marking a GPU-independent hub-prepared shader preload manifest.
+pub const PORTABLE_DRIVER_UUID: &str = "portable";
+
 /// Feature flag bitmask values that affect shader translation or pipeline state.
 pub mod feature_flags {
     pub const SAFE_SHADERS: u64 = 1 << 0;
@@ -87,6 +96,100 @@ pub enum MismatchReason {
 }
 
 impl CacheKey {
+    /// Builds a GPU-independent hub cache key (zero GPU/driver IDs and [`PORTABLE_DRIVER_UUID`])
+    /// so hubs can bundle shader preload manifests without tying them to one GPU or driver (#905).
+    pub fn portable(
+        game: Game,
+        game_revision: impl Into<String>,
+        shader_version: u32,
+        feature_flags: u64,
+    ) -> Self {
+        Self {
+            game,
+            game_revision: game_revision.into(),
+            shader_version,
+            gpu_vendor_id: 0,
+            gpu_device_id: 0,
+            driver_id: 0,
+            driver_version: 0,
+            driver_uuid: PORTABLE_DRIVER_UUID.to_owned(),
+            feature_flags,
+        }
+    }
+
+    /// True when this key represents a GPU-independent hub manifest.
+    pub fn is_portable(&self) -> bool {
+        self.gpu_vendor_id == 0
+            && self.gpu_device_id == 0
+            && self.driver_id == 0
+            && self.driver_version == 0
+            && self.driver_uuid == PORTABLE_DRIVER_UUID
+    }
+
+    /// Checks compatibility with `current`, allowing GPU-independent hub manifests
+    /// ([`Self::is_portable`]) to match across different GPUs/drivers while still requiring exact
+    /// game, revision, shader version, and feature-flag agreement.
+    pub fn check_compatible_or_portable(
+        &self,
+        current: &CacheKey,
+    ) -> std::result::Result<(), MismatchReason> {
+        if self.game != current.game {
+            return Err(MismatchReason::GameMismatch {
+                expected: current.game,
+                found: self.game,
+            });
+        }
+        if self.game_revision != current.game_revision {
+            return Err(MismatchReason::GameRevisionMismatch {
+                expected: current.game_revision.clone(),
+                found: self.game_revision.clone(),
+            });
+        }
+        if self.shader_version != current.shader_version {
+            return Err(MismatchReason::ShaderVersionMismatch {
+                expected: current.shader_version,
+                found: self.shader_version,
+            });
+        }
+        if !self.is_portable() {
+            if (self.gpu_vendor_id, self.gpu_device_id)
+                != (current.gpu_vendor_id, current.gpu_device_id)
+            {
+                return Err(MismatchReason::GpuMismatch {
+                    expected: (current.gpu_vendor_id, current.gpu_device_id),
+                    found: (self.gpu_vendor_id, self.gpu_device_id),
+                });
+            }
+            if (self.driver_id, self.driver_version, &self.driver_uuid)
+                != (
+                    current.driver_id,
+                    current.driver_version,
+                    &current.driver_uuid,
+                )
+            {
+                return Err(MismatchReason::DriverMismatch {
+                    expected: (
+                        current.driver_id,
+                        current.driver_version,
+                        current.driver_uuid.clone(),
+                    ),
+                    found: (
+                        self.driver_id,
+                        self.driver_version,
+                        self.driver_uuid.clone(),
+                    ),
+                });
+            }
+        }
+        if self.feature_flags != current.feature_flags {
+            return Err(MismatchReason::FeatureFlagsMismatch {
+                expected: current.feature_flags,
+                found: self.feature_flags,
+            });
+        }
+        Ok(())
+    }
+
     /// Checks whether `self` (the cached key) is compatible with `current` (the live runtime).
     pub fn check_compatible(&self, current: &CacheKey) -> std::result::Result<(), MismatchReason> {
         if self.game != current.game {
@@ -510,7 +613,7 @@ pub fn warm_manifest(
         };
     }
 
-    if let Err(reason) = manifest.cache_key.check_compatible(current_key) {
+    if let Err(reason) = manifest.cache_key.check_compatible_or_portable(current_key) {
         return PreloadReport {
             skipped_disabled: false,
             invalidated: Some(reason),
@@ -561,6 +664,39 @@ pub fn warm_manifest(
         failed: progress.failed,
         cancelled: progress.cancelled,
     }
+}
+
+/// Loads `<install_dir>/shaders/preload.manifest` for launch if present, enabled (`BB_WARM_MODE`),
+/// and compatible with `current_key` (accepting GPU-independent hub manifests across GPUs).
+/// Returns `Ok(None)` when disabled, absent, or incompatible so launch falls back cleanly.
+pub fn load_for_launch(
+    install_dir: &Path,
+    current_key: &CacheKey,
+    env_warm_mode: Option<&str>,
+) -> Result<Option<PreloadManifest>> {
+    if !is_warm_enabled(|k| {
+        (k == ENV_WARM_MODE)
+            .then_some(env_warm_mode)
+            .flatten()
+            .map(str::to_owned)
+    }) {
+        return Ok(None);
+    }
+    let path = install_dir
+        .join(crate::bundle::SHADER_DIR)
+        .join(SHADER_PRELOAD_FILENAME);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let (manifest, _skipped) = read_manifest(&path, true)?;
+    if manifest
+        .cache_key
+        .check_compatible_or_portable(current_key)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    Ok(Some(manifest))
 }
 
 #[cfg(test)]

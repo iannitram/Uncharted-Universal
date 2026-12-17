@@ -27,6 +27,8 @@ use std::path::{Path, PathBuf};
 pub const DUMP_NOTE: &str = "dump_dir";
 /// The paired devices, in the launcher's config folder (`hub::read_peers`).
 pub const PEERS_FILE: &str = "peers.json";
+/// The fleet records file in the launcher's config folder (`fleet::upsert_file`).
+pub const FLEET_FILE: &str = "fleet.txt";
 /// The name of the Steam shortcut: the collection, as `shortcut_name` in the old launcher.
 pub const SHORTCUT_NAME: &str = "Uncharted: The Nathan Drake Collection";
 /// How deep under a search root `dump_candidates` looks for a dump folder.
@@ -462,7 +464,8 @@ pub mod client {
     }
 
     /// Pair with a [`hub::HubService`] at `hub`, pull the prepared games for `target` into
-    /// `staged` (`hub::pull_game_from_service`) and install each (`install_all_pulled`).
+    /// `staged` (`hub::pull_game_from_service`), pull any published shader translations via
+    /// `hub::pull_from_service`, record this device in `fleet.txt`, and install each game.
     pub fn pair_and_pull_service(
         hub: SocketAddr,
         code: &str,
@@ -474,7 +477,38 @@ pub mod client {
         let peer = hub::pair_with_service(hub, &code, own_name, &peers_file(dirs))?;
         let staged = staging(dirs);
         let bytes = hub::pull_game_from_service(hub, &peer, own_name, target, &staged)?;
-        install_staged_games(&staged, dirs, bytes, None)
+        let pulled = install_staged_games(&staged, dirs, bytes, None)?;
+
+        // M12 (#857, #905): pull shader translations if the hub published a bundle for `target`.
+        let bundle_stage = dirs.data.join("pull-bundle");
+        let _ = std::fs::remove_dir_all(&bundle_stage);
+        let mut build_id = "local".to_owned();
+        let mut patch_level = 0u32;
+        if let Ok(bundle) = hub::pull_from_service(hub, &peer, own_name, target, &bundle_stage) {
+            build_id = bundle.build_id.clone();
+            patch_level = bundle.patch_level;
+            for file in &bundle.files {
+                if file.kind != crate::bundle::Kind::ShaderTranslation {
+                    continue;
+                }
+                let src = bundle_stage.join(&file.path);
+                let Some(fname) = Path::new(&file.path).file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                for game in &pulled.games {
+                    let prefix = format!("{}-", game.key());
+                    let target_name = fname.strip_prefix(&prefix).unwrap_or(fname);
+                    if fname.starts_with(&prefix) || !fname.contains('-') {
+                        let dst_dir = dirs.install(game.key()).join(crate::bundle::SHADER_DIR);
+                        let _ = std::fs::create_dir_all(&dst_dir);
+                        let _ = std::fs::copy(&src, dst_dir.join(target_name));
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&bundle_stage);
+        }
+        let _ = super::record_local_fleet(dirs, own_name, target, &build_id, patch_level);
+        Ok(pulled)
     }
 
     fn install_staged_games(
@@ -496,6 +530,128 @@ pub mod client {
             peer_note,
         })
     }
+}
+
+/// Where a hub publishes build bundles (`builds/<build name>/bundle.txt`, M12).
+pub fn builds_dir(dirs: &AppDirs) -> PathBuf {
+    dirs.data.join("builds")
+}
+
+/// Copies non-forbidden prepared files (including `shaders/preload.manifest`) from all installed
+/// games under `dirs` into a build folder under `<data>/builds/`, computes its [`crate::bundle::Bundle`],
+/// and writes `bundle.txt` (`#857`, `#905`).
+pub fn publish_hub_bundle(
+    dirs: &AppDirs,
+    target: Os,
+    patch_level: u32,
+) -> Result<crate::bundle::Bundle> {
+    use crate::bundle::{self, SHADER_DIR};
+    const BUNDLE_TEXT: &str = "bundle.txt";
+
+    let installed = installed_games(dirs);
+    if installed.is_empty() {
+        return Err(Error::Hub(
+            "no prepared games to publish into a hub bundle".into(),
+        ));
+    }
+
+    let staging = dirs
+        .data
+        .join("builds")
+        .join(format!(".staging-{}", target.key()));
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging)?;
+
+    for game in &installed {
+        let src = dirs.install(game.key());
+        stage_allowed_tree(&src, &src, &staging, game.key(), SHADER_DIR)?;
+    }
+
+    let manifest = bundle::manifest(&staging, target, patch_level)?;
+    let short_id: String = manifest.build_id.chars().take(12).collect();
+    let final_dir = builds_dir(dirs).join(format!("{}-{short_id}", target.key()));
+    let _ = fs::remove_dir_all(&final_dir);
+    fs::create_dir_all(final_dir.parent().unwrap_or_else(|| Path::new(".")))?;
+    fs::rename(&staging, &final_dir)?;
+    fs::write(final_dir.join(BUNDLE_TEXT), bundle::to_text(&manifest))?;
+    Ok(manifest)
+}
+
+/// Publishes hub bundles for every target OS served by `hub` (`recipe::serves(hub)`, `#856`, `#857`).
+pub fn publish_hub_bundles_for_hub(
+    dirs: &AppDirs,
+    hub: crate::recipe::Hub,
+    patch_level: u32,
+) -> Vec<(Os, Result<crate::bundle::Bundle>)> {
+    crate::recipe::serves(hub)
+        .iter()
+        .copied()
+        .map(|target| (target, publish_hub_bundle(dirs, target, patch_level)))
+        .collect()
+}
+
+fn stage_allowed_tree(
+    root: &Path,
+    dir: &Path,
+    staging: &Path,
+    game_key: &str,
+    shader_dir: &str,
+) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .map_err(|e| Error::Hub(e.to_string()))?;
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if meta.is_dir() {
+            stage_allowed_tree(root, &path, staging, game_key, shader_dir)?;
+        } else if meta.is_file() {
+            // Keep `shaders/<file>` under the bundle's top-level `shaders/` so `bundle::manifest`
+            // classifies it as `Kind::ShaderTranslation`; prefix other files by `<game_key>/`.
+            let dst_rel = if let Some(rest) = rel_str.strip_prefix(&format!("{shader_dir}/")) {
+                format!("{shader_dir}/{game_key}-{rest}")
+            } else {
+                format!("{game_key}/{rel_str}")
+            };
+            if crate::bundle::is_forbidden(&dst_rel) {
+                continue;
+            }
+            let dst = staging.join(&dst_rel);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::copy(&path, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+/// Records or updates this device's entry in `<config>/fleet.txt` (`fleet::upsert_file`, `#857`).
+pub fn record_local_fleet(
+    dirs: &AppDirs,
+    device: &str,
+    os: Os,
+    build_id: &str,
+    patch_level: u32,
+) -> Result<Vec<crate::fleet::DeviceRecord>> {
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let record = crate::fleet::DeviceRecord {
+        device: device.to_owned(),
+        os,
+        build_id: build_id.to_owned(),
+        patch_level,
+        last_sync_unix: now_unix,
+        free_bytes: 0,
+    };
+    crate::fleet::upsert_file(&dirs.config.join(FLEET_FILE), record)
 }
 
 /// The launcher's Steam shortcut: [`SHORTCUT_NAME`], the app at `app_exe`, started in its

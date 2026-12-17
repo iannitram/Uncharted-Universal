@@ -263,6 +263,7 @@ fn show_fleet(window: &AppWindow, fleet: &FleetVm) {
     window.set_fleet_warning(fleet.warning().unwrap_or_default().into());
     window.set_fleet_empty(fleet.empty_text().unwrap_or_default().into());
     window.set_fleet_back_index(fleet.back_index() as i32);
+    window.set_fleet_serve_hub_index(fleet.serve_hub_index() as i32);
     window.set_fleet_focus(fleet.focused() as i32);
 }
 
@@ -728,6 +729,7 @@ enum Cmd {
     Saves(SavesCommand),
     Settings(SettingsCommand),
     Trophies(TrophiesCommand),
+    ServeHub,
 }
 
 /// The screen, the page over it and the window, redrawn after every change.
@@ -825,6 +827,15 @@ impl Ui {
     fn open_save_sync(&self) {
         let game_mode = work::is_game_mode(|k| std::env::var(k).ok());
         *self.first.borrow_mut() = Some(FirstRun::save_sync(game_mode));
+        if let Some(window) = self.window.upgrade() {
+            window.set_fr_field_text(SharedString::new());
+        }
+        self.redraw();
+    }
+
+    /// Open Build Hub serving mode directly from the Fleet page (#856).
+    fn open_serve_hub(&self) {
+        *self.first.borrow_mut() = Some(FirstRun::serve_hub());
         if let Some(window) = self.window.upgrade() {
             window.set_fr_field_text(SharedString::new());
         }
@@ -1222,6 +1233,10 @@ impl Ui {
                 window.invoke_follow_focus();
             }
             Effect::Press(index) => return Cmd::Screen(self.press(index)),
+            Effect::ServeHub => {
+                self.redraw();
+                return Cmd::ServeHub;
+            }
             Effect::Scroll(steps) => window.invoke_scroll_about(steps),
             Effect::Close => {
                 // B on the after-crash screen closes it alone.
@@ -1719,6 +1734,7 @@ fn main() -> Result<(), slint::PlatformError> {
             conflict_phases,
             keep_tx,
             sign_out_tx,
+            event_tx,
         ) = (
             ui.clone(),
             places.clone(),
@@ -1729,6 +1745,7 @@ fn main() -> Result<(), slint::PlatformError> {
             conflict_phases.clone(),
             keep_tx.clone(),
             sign_out_tx.clone(),
+            event_tx.clone(),
         );
         move |command| match command {
             Cmd::Screen(Command::None)
@@ -1994,9 +2011,35 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             Cmd::Settings(SettingsCommand::Tune) => {
                 let probe = probe_tx.clone();
+                let first_game = places.borrow().first().map(|p| p.game);
+                let bench_secs = pages_io::tune_benchmark_seconds(
+                    std::env::var("BB_TUNE_BENCHMARK").ok().as_deref(),
+                );
+                let has_reports = !pages_io::read_reports(&relay_dirs(&places.borrow())).is_empty();
+                let should_bench = bench_secs.is_some()
+                    && first_game.is_some()
+                    && pages_io::cli_path().is_file()
+                    && (!has_reports || std::env::var_os("BB_TUNE_BENCHMARK").is_some());
+                if should_bench {
+                    if let Shown::Settings(vm) = &mut *ui.shown.borrow_mut() {
+                        vm.set_status("Running benchmark and hardware probe...");
+                    }
+                    ui.redraw();
+                }
                 std::thread::spawn(move || {
+                    if should_bench {
+                        if let (Some(game), Some(secs)) = (first_game, bench_secs) {
+                            let _ = pages_io::benchmark_command(game, secs).status();
+                        }
+                    }
                     let _ = probe.send(pages_io::run_probe());
                 });
+            }
+            Cmd::ServeHub => {
+                ui.open_serve_hub();
+                if let Some(cx) = &cx {
+                    work::start(Job::ServeHub { stop_after: None }, cx, event_tx.clone());
+                }
             }
             Cmd::Trophies(_) => {}
         }
@@ -2035,7 +2078,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 );
                 ui.screen.borrow_mut().reload(games);
                 ui.lang.borrow_mut().reload(cx.as_ref().map(|c| &c.dirs));
-                let _ = ui.window.upgrade().map(|w| ui.lang.borrow().show(&w));
+                *ui.fleet.borrow_mut() =
+                    FleetFocus::new(load_fleet(cx.as_ref().map(|c| c.dirs.config.as_path())));
+                if let Some(w) = ui.window.upgrade() {
+                    ui.lang.borrow().show(&w);
+                    show_fleet(&w, ui.fleet.borrow().fleet());
+                }
                 refresh_relay();
                 ui.redraw();
             }

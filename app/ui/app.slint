@@ -655,6 +655,7 @@ export component AppWindow inherits Window {
     in property <[FleetRow]> fleet-rows;
     in property <int> fleet-focus: 0;
     in property <int> fleet-back-index: 0;
+    in property <int> fleet-serve-hub-index: 1;
     in property <string> fleet-warning;
     in property <string> fleet-empty;
 
@@ -1935,11 +1936,18 @@ export component AppWindow inherits Window {
 
             HorizontalLayout {
                 alignment: start;
+                spacing: root.unit * 0.75;
                 LauncherButton {
                     unit: root.unit;
                     label: root.prompt-hints.back + "  " + @tr("Back");
                     focused: root.fleet-focus == root.fleet-back-index;
                     activated => { root.clicked(8, root.fleet-back-index); }
+                }
+                LauncherButton {
+                    unit: root.unit;
+                    label: @tr("Serve as Build Hub");
+                    focused: root.fleet-focus == root.fleet-serve-hub-index;
+                    activated => { root.clicked(8, root.fleet-serve-hub-index); }
                 }
             }
         }

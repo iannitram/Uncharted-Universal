@@ -136,11 +136,86 @@ void TestWarmUpProgressAndCancellation() {
     assert(snap.done);
 }
 
+void TestPortableIdentityAndPreloadImport() {
+    auto hub_id = SampleIdentity();
+    hub_id.vendor_id = 0;
+    hub_id.device_id = 0;
+    hub_id.driver_id = 0;
+    hub_id.driver_version = 0;
+    hub_id.pipeline_cache_uuid = {};
+    assert(hub_id.IsPortable());
+
+    auto client_id = SampleIdentity();
+    client_id.vendor_id = 0x10DE;
+    client_id.device_id = 0x2208;
+    client_id.driver_version = 999999;
+    client_id.pipeline_cache_uuid[0] ^= 0xFF;
+    assert(!client_id.IsPortable());
+
+    std::string reason;
+    assert(hub_id.MatchesPortable(client_id, reason));
+    assert(reason.empty());
+
+    auto wrong_ver = client_id;
+    wrong_ver.binary_version += 1;
+    assert(!hub_id.MatchesPortable(wrong_ver, reason));
+    assert(!reason.empty());
+
+    auto wrong_app = client_id;
+    wrong_app.app_ver = "01.00";
+    assert(!hub_id.MatchesPortable(wrong_app, reason));
+    assert(!reason.empty());
+
+    const auto tmp = std::filesystem::temp_directory_path() / "uu_test_portable_preload";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    std::filesystem::create_directories(tmp, ec);
+
+    auto write_bin = [&](const char* name, const std::vector<u8>& bytes) {
+        std::ofstream out(tmp / name, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    };
+    write_bin("identity.bin", hub_id.Serialize());
+    write_bin("shader_a.spv", {0x03, 0x02, 0x23, 0x07});
+    write_bin("shader_a.meta", {0x01, 0x02, 0x03});
+    write_bin("pipe_a.key", {0x04, 0x05});
+    write_bin("vulkan_driver.vkc", {0xDE, 0xAD, 0xBE, 0xEF});
+
+    size_t spv = 0, meta = 0, key = 0;
+    const size_t count = BbShaderPreload::ImportPortableBlobs(
+        tmp, client_id,
+        [&](std::string_view ext, const std::string&, std::vector<u8>&&) {
+            if (ext == ".spv") {
+                ++spv;
+            } else if (ext == ".meta") {
+                ++meta;
+            } else if (ext == ".key") {
+                ++key;
+            } else {
+                assert(false && "unexpected extension imported");
+            }
+        });
+    assert(count == 3);
+    assert(spv == 1 && meta == 1 && key == 1);
+
+    // Mismatched app_ver in identity.bin must reject import cleanly.
+    std::string skip_reason;
+    const size_t rejected = BbShaderPreload::ImportPortableBlobs(
+        tmp, wrong_app, [&](std::string_view, const std::string&, std::vector<u8>&&) {},
+        &skip_reason);
+    assert(rejected == 0);
+    assert(!skip_reason.empty());
+
+    std::filesystem::remove_all(tmp, ec);
+}
+
 } // namespace
 
 int main() {
     TestIdentityRoundTripAndMismatch();
     TestCorruptBlobRejection();
     TestWarmUpProgressAndCancellation();
+    TestPortableIdentityAndPreloadImport();
     return 0;
 }
