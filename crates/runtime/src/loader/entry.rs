@@ -447,6 +447,10 @@ core::arch::global_asm!(
 core::arch::global_asm!(
     ".globl uncharted_enter_on_stack",
     "uncharted_enter_on_stack:",
+    "mov rax, [rsp + 40]",
+    "and r9, -16",
+    "mov gs:[0x08], r9",
+    "mov gs:[0x10], rax",
     "mov rsp, r9",
     "mov rax, rcx",
     "mov rdi, rdx",
@@ -475,9 +479,9 @@ core::arch::global_asm!(
     "mov [rbp - 192], rax",
     "mov rax, gs:[0x10]",
     "mov [rbp - 184], rax",
+    "mov rax, [rbp + 48]",
     "and r9, -16",
     "mov gs:[0x08], r9",
-    "lea rax, [r9 - 0x800000]",
     "mov gs:[0x10], rax",
     "mov rsp, r9",
     "mov rax, rcx",
@@ -517,6 +521,7 @@ extern "C" {
         arg0: *mut c_void,
         arg1: *mut c_void,
         top: *mut c_void,
+        stack_limit: *mut c_void,
     ) -> !;
 
     fn uncharted_call_on_stack(
@@ -524,6 +529,7 @@ extern "C" {
         arg0: *mut c_void,
         arg1: *mut c_void,
         top: *mut c_void,
+        stack_limit: *mut c_void,
     );
 }
 
@@ -542,9 +548,10 @@ pub unsafe fn enter_on_stack(
     arg0: *mut c_void,
     arg1: *mut c_void,
     top: *mut c_void,
+    stack_limit: *mut c_void,
 ) {
     // SAFETY: forwarded from caller.
-    unsafe { uncharted_call_on_stack(entry, arg0, arg1, top) };
+    unsafe { uncharted_call_on_stack(entry, arg0, arg1, top, stack_limit) };
 }
 
 /// Value looked up from a PS4 `param.sfo` (`\0PSF`) file.
@@ -1177,6 +1184,7 @@ mod runtime_boot {
                     (&raw mut params).cast(),
                     guest_exit as *const () as *mut c_void,
                     stack.cast::<u8>().add(MAIN_STACK - 64).cast(),
+                    stack.cast(),
                 );
             }
         }
@@ -1529,6 +1537,7 @@ mod tests {
                 0x1111_2222usize as *mut c_void,
                 0x3333_4444usize as *mut c_void,
                 top,
+                lo as usize as *mut c_void,
             );
         }
 

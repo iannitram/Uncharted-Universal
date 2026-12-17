@@ -308,6 +308,32 @@ pub fn movbe_decode(code: &[u8], regs: &[u64; 16], rip: u64) -> Option<MovbeAcce
 }
 
 /// Formats a single-line Linux fault summary matching `src/probe.c`.
+/// Formats a Linux fault line into `out` without allocating (async-signal-safe).
+pub fn format_linux_fault_into(
+    out: &mut [u8],
+    sig: i32,
+    rip: u64,
+    image_base: u64,
+    fault_addr: u64,
+) -> usize {
+    let mut buf = StackBuf::new(out);
+    let w: &mut dyn FmtWrite = &mut buf;
+    if image_base != 0 && rip.wrapping_sub(image_base) < 0x1000_0000 {
+        let _ = writeln!(
+            w,
+            "Guest fault (signal {sig}) at guest offset {:#x}, address {:#x}",
+            rip.wrapping_sub(image_base),
+            fault_addr
+        );
+    } else {
+        let _ = writeln!(
+            w,
+            "Fault (signal {sig}) at RIP {rip:#x}, address {fault_addr:#x}"
+        );
+    }
+    buf.pos
+}
+
 pub fn format_linux_fault(
     sig: i32,
     rip: u64,

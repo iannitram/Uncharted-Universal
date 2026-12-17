@@ -410,32 +410,16 @@ pub mod linux {
             );
             libc::write(2, fpu_buf.as_ptr() as *const c_void, fpu_len);
         }
-        let mut dl: libc::Dl_info = unsafe { std::mem::zeroed() };
-        let host_where = unsafe {
-            if libc::dladdr(rip as usize as *const c_void, &mut dl) != 0 && !dl.dli_fname.is_null()
-            {
-                let fname = CStr::from_ptr(dl.dli_fname).to_string_lossy();
-                let sname = if dl.dli_sname.is_null() {
-                    None
-                } else {
-                    Some(CStr::from_ptr(dl.dli_sname).to_string_lossy())
-                };
-                Some((
-                    fname.into_owned(),
-                    rip.wrapping_sub(dl.dli_fbase as usize as u64),
-                    sname.map(|s| s.into_owned()),
-                ))
-            } else {
-                None
-            }
-        };
-        let host_ref = host_where
-            .as_ref()
-            .map(|(f, off, s)| (f.as_str(), *off, s.as_deref()));
-        let line =
-            crash::format_linux_fault(sig, rip, image_base, fault_addr as usize as u64, host_ref);
+        let mut line_buf = [0u8; 256];
+        let line_len = crash::format_linux_fault_into(
+            &mut line_buf,
+            sig,
+            rip,
+            image_base,
+            fault_addr as usize as u64,
+        );
         unsafe {
-            libc::write(2, line.as_ptr() as *const c_void, line.len());
+            libc::write(2, line_buf.as_ptr() as *const c_void, line_len);
             if gpu_enabled {
                 let fn_ptr = GPU_DUMP_WRITES_FN.load(Ordering::Acquire);
                 if fn_ptr != 0 {

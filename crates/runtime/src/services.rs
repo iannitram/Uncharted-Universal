@@ -1319,7 +1319,7 @@ mod guest {
     // ---- PlayGo: a fully installed package ----
 
     static PLAYGO_HANDLE: AtomicI32 = AtomicI32::new(0);
-    static PLAYGO_CHUNKS: AtomicI32 = AtomicI32::new(-1);
+    pub(super) static PLAYGO_CHUNKS: AtomicI32 = AtomicI32::new(-1);
     static PLAYGO_LANGUAGES: AtomicU64 = AtomicU64::new(u64::MAX);
 
     /// The chunk count from the header of the package's `playgo-chunk.dat` (bytes 10 and 11),
@@ -1350,7 +1350,7 @@ mod guest {
     }
 
     extern "sysv64" fn playgo_open(handle: *mut i32, _param: *const c_void) -> i32 {
-        if PLAYGO_CHUNKS.load(Ordering::Acquire) < 0 {
+        if guest::PLAYGO_CHUNKS.load(std::sync::atomic::Ordering::Acquire) < 0 {
             return PLAYGO_NOT_INITIALIZED;
         }
         // SAFETY: the guest passes null or its handle.
@@ -2391,7 +2391,7 @@ mod tests {
             // SAFETY: the types of these functions.
             unsafe {
                 let mut handle = 0;
-                assert_eq!(playgo_init(std::ptr::null()), 0);
+                assert_eq!(guest::playgo_init(std::ptr::null()), 0);
                 assert_eq!(
                     function::<Open>("scePlayGoOpen")(std::ptr::null_mut(), std::ptr::null())
                         as u32,
@@ -2517,5 +2517,27 @@ mod tests {
                 Some(OsStr::new("0"))
             ));
         }
+    }
+
+    #[test]
+    fn playgo_init_reads_mounted_playgo_chunk_dat_without_loader() {
+        let dir = std::env::temp_dir().join(format!("uncharted-playgo-{}", std::process::id()));
+        let sce_sys = dir.join("sce_sys");
+        std::fs::create_dir_all(&sce_sys).unwrap();
+        let mut dat = [0u8; 12];
+        dat[10] = 5;
+        dat[11] = 0;
+        std::fs::write(sce_sys.join("playgo-chunk.dat"), dat).unwrap();
+        let dir_c = std::ffi::CString::new(dir.to_string_lossy().as_ref()).unwrap();
+        assert!(
+            unsafe { crate::file::ffi::runtime_file_mount(c"/app0".as_ptr(), dir_c.as_ptr()) } == 0
+        );
+        assert_eq!(guest::playgo_init(std::ptr::null()), 0);
+        assert_eq!(
+            guest::PLAYGO_CHUNKS.load(std::sync::atomic::Ordering::Acquire),
+            5
+        );
+        unsafe { crate::file::ffi::runtime_file_unmount(c"/app0".as_ptr()) };
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
