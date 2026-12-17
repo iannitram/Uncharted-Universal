@@ -180,6 +180,15 @@ done
 # an older libbbgpu.so would otherwise be used silently. The same variable gives the Rust side
 # the loader build, cfg(uncharted_loader), which calls the GPU library.
 command -v cargo >/dev/null || { echo 'Need cargo (rustup): crates/runtime is part of the loader.' >&2; exit 1; }
+# Linux LGPL-2.1 FFmpeg (#896): build and use out/ffmpeg-lgpl by default so release builds never
+# link distro GPL-3.0 FFmpeg (set BB_SYSTEM_FFMPEG=1 to opt out for local dev).
+if [[ ${BB_SYSTEM_FFMPEG:-0} != 1 ]]; then
+    if [[ ! -f $PWD/out/ffmpeg-lgpl/lib/pkgconfig/libavcodec.pc ]]; then
+        bash packaging/linux/build_ffmpeg.sh
+    fi
+    export PKG_CONFIG_PATH="$PWD/out/ffmpeg-lgpl/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+    export LD_LIBRARY_PATH="$PWD/out/ffmpeg-lgpl/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 gpu_cmake=(-DCMAKE_BUILD_TYPE=RelWithDebInfo -DBB_PGO="$pgo" -DBB_LTO="${BB_LTO:-ON}" -DBB_PGO_DIR="$PWD/pgo"
     -DVulkan_INCLUDE_DIR="$vulkan_headers")
 echo "GPU library: PGO $pgo, LTO ${BB_LTO:-ON}"

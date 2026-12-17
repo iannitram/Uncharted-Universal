@@ -41,15 +41,37 @@ for face in "${faces[@]}"; do
     foreign=$(readelf -d "$dest/$face" | foreign_needed)
     [[ -z $foreign ]] || { echo "$face links libraries a player's system may lack: $foreign" >&2; exit 1; }
 done
-ldd out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u |
-    while read -r name path; do
-        # Arch and SteamOS list the loader as /lib64/ld-linux-x86-64.so.2 => ...: match by file name.
-        name=$(basename -- "$name")
-        # The GPU library is bin/gpu's stripped copy (bb-probe's RUNPATH): an unstripped second
-        # copy here, first on LD_LIBRARY_PATH, was the one loaded and added 60 MB to the AppImage.
-        [[ $name == libbbgpu.so ]] && continue
-        [[ $name =~ $system ]] || cp -L "$path" "$dest/bin/lib/$name"
-    done
+# LGPL-2.1 FFmpeg built from official release source (packaging/linux/build_ffmpeg.sh, #896):
+# distro FFmpeg packages are typically built with --enable-gpl/--enable-version3 and cannot ship
+# with this GPL-2.0-only project (#299, owner ruling 2026-11-26 / #625).
+ffmpeg=out/ffmpeg-lgpl
+[[ -f $ffmpeg/SOURCE.txt && -f $ffmpeg/COPYING.LGPLv2.1 ]] ||
+    { echo 'Build the LGPL-2.1 FFmpeg libraries first: bash packaging/linux/build_ffmpeg.sh' >&2; exit 1; }
+ffmpeg_lib=$ROOT/$ffmpeg/lib
+ffmpeg_libs=()
+non_ffmpeg_bundled=()
+while read -r name path; do
+    # Arch and SteamOS list the loader as /lib64/ld-linux-x86-64.so.2 => ...: match by file name.
+    name=$(basename -- "$name")
+    # The GPU library is bin/gpu's stripped copy (bb-probe's RUNPATH): an unstripped second
+    # copy here, first on LD_LIBRARY_PATH, was the one loaded and added 60 MB to the AppImage.
+    [[ $name == libbbgpu.so ]] && continue
+    if [[ $name =~ $system ]]; then continue; fi
+    cp -L "$path" "$dest/bin/lib/$name"
+    if "$python" -I -c "import sys; sys.path.insert(0, 'packaging'); import licence_check; sys.exit(0 if licence_check.is_ffmpeg_library(sys.argv[1]) else 1)" "$name"; then
+        [[ $path == "$ffmpeg_lib"/* ]] || {
+            echo "FFmpeg library not from the LGPL-2.1 build ($ffmpeg_lib): $path" >&2
+            echo 'Rebuild with: bash packaging/linux/build_ffmpeg.sh && bash build.sh' >&2
+            exit 1
+        }
+        ffmpeg_libs+=("$dest/bin/lib/$name")
+    else
+        non_ffmpeg_bundled+=("$path")
+    fi
+done < <(LD_LIBRARY_PATH="$ffmpeg_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u)
+[[ ${#ffmpeg_libs[@]} -gt 0 ]] || { echo 'bb-probe / libbbgpu.so links no FFmpeg library: check ldd output' >&2; exit 1; }
+"$python" -I packaging/licence_check.py ffmpeg "${ffmpeg_libs[@]}" ||
+    { echo 'Refusing to package: FFmpeg must be an LGPL-2.1 build (no GPL, version 3 or nonfree parts).' >&2; exit 1; }
 cp LICENSE "$dest/"
 cp README.md "$dest/README.md"
 cp crates/core/data/icons/uncharted.ico "$dest/uncharted.ico"
@@ -69,13 +91,32 @@ if [[ -n ${SAVE_RELAY_BIN:-} && -f ${SAVE_RELAY_BIN} ]]; then
 else
     "$python" packaging/linux/bundle_relay.py "$dest" out/component-cache
 fi
-# The bundled libraries' own copyright files (Debian keeps them per package). A library whose
-# package has no copyright file fails the package step with its name (#302).
-bundled=()
-for library in "$dest"/bin/lib/*; do
-    [[ -e $library ]] && bundled+=("/usr/lib/x86_64-linux-gnu/$(basename "$library")")
-done
-"$python" packaging/licence_check.py linux "$dest/licenses" "${bundled[@]}"
+# FFmpeg (LGPL-2.1): the licence, the notice and where its source is (#896).
+mkdir -p "$dest/licenses/ffmpeg"
+cp "$ffmpeg/COPYING.LGPLv2.1" "$dest/licenses/ffmpeg/COPYING.LGPLv2.1"
+{
+    echo 'This package includes FFmpeg (https://ffmpeg.org), licensed under the GNU Lesser General'
+    echo 'Public License version 2.1 or later (COPYING.LGPLv2.1 in this folder). FFmpeg is a trademark'
+    echo 'of Fabrice Bellard. These shared libraries are built from the unmodified official release'
+    echo 'source, without --enable-gpl, --enable-version3 or --enable-nonfree and without external'
+    echo 'libraries:'
+    printf '  %s\n' "${ffmpeg_libs[@]##*/}"
+    echo
+    sed 's/^/  /' "$ffmpeg/SOURCE.txt"
+    echo
+    echo 'Source offer: the complete corresponding source of this FFmpeg build is the tarball above,'
+    echo 'also kept with this project'"'"'s build script (packaging/linux/build_ffmpeg.sh, which holds'
+    echo 'the exact configure line) at https://github.com/iannitram/Uncharted-Universal. For three years'
+    echo 'from the date you received this package you may also ask for a copy of that source through'
+    echo 'https://github.com/iannitram/Uncharted-Universal/issues. You may replace these shared'
+    echo 'libraries with your own build of the same FFmpeg version (same SONAMEs).'
+} > "$dest/licenses/ffmpeg/FFmpeg-NOTICE.txt"
+# The other bundled libraries' own copyright files (Debian keeps them per package). FFmpeg is not
+# a Debian package here: its texts are in licenses/ffmpeg/ (above). A library whose package has no
+# copyright file fails the package step with its name (#302).
+if [[ ${#non_ffmpeg_bundled[@]} -gt 0 ]]; then
+    "$python" packaging/licence_check.py linux "$dest/licenses" "${non_ffmpeg_bundled[@]}"
+fi
 # The crates statically linked into the Rust faces.
 "$python" packaging/rust_licences.py "$dest/licenses/rust-crates.txt"
 bash "$ROOT/tools/check_no_game_data.sh" "$dest"
