@@ -84,7 +84,7 @@ fn map_time_report() {
     let carve_ns = MT_CARVE_NS.swap(0, Ordering::Relaxed);
     let span = MT_CARVE_SPAN.swap(0, Ordering::Relaxed);
     say(&format!(
-        "Runtime: memory map time: {maps} maps {:.1} ms, {unmaps} unmaps {:.1} ms,          {releases} releases {:.1} ms; host carves {carves} ({:.1} ms, largest span {:.1} MiB)",
+        "Runtime: memory map time: {maps} maps {:.1} ms, {unmaps} unmaps {:.1} ms, {releases} releases {:.1} ms; host carves {carves} ({:.1} ms, largest span {:.1} MiB)",
         map_ns as f64 / 1e6,
         unmap_ns as f64 / 1e6,
         release_ns as f64 / 1e6,

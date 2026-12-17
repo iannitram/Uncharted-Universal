@@ -746,4 +746,139 @@ mod tests {
             u64::MAX
         );
     }
+
+    #[test]
+    fn winhost_maps_2mb_view_chunks_and_unmap_carves_only_overlapping_chunk() {
+        use windows_sys::Win32::System::Memory::UnmapViewOfFile;
+
+        let reserve_size = 10u64 << 20;
+        let pool_size = 8u64 << 20;
+        // Reserve an OS-chosen placeholder outside [USER_MIN, USER_MAX) so we never collide
+        // with the process's guest reservation.
+        // SAFETY: reserving an isolated test placeholder from the OS.
+        let raw = unsafe {
+            VirtualAlloc2(
+                ptr::null_mut(),
+                ptr::null(),
+                reserve_size as usize,
+                MEM_RESERVE | MEM_RESERVE_PLACEHOLDER,
+                PAGE_NOACCESS,
+                ptr::null_mut(),
+                0,
+            )
+        };
+        assert!(!raw.is_null(), "VirtualAlloc2 test placeholder failed");
+        let raw_start = raw as u64;
+        let raw_end = raw_start + reserve_size;
+        // Align `base` to a 2 MiB boundary inside `[raw_start, raw_end)` so a 6 MiB mapping
+        // splits deterministically into three 2 MiB chunks.
+        let base = (raw_start + (VIEW_CHUNK - 1)) & !(VIEW_CHUNK - 1);
+        assert!(base + (6 << 20) <= raw_end);
+
+        let mut host = WinHost::new();
+        {
+            let mut regions = host.regions.lock().unwrap_or_else(PoisonError::into_inner);
+            regions.push(HostRegion {
+                start: raw_start,
+                end: raw_end,
+                phys: 0,
+                mapped: false,
+            });
+        }
+        assert!(host.pool(pool_size));
+        assert!(host.commit(0, pool_size));
+
+        // Map 6 MiB RW (prot = PROT_READ | PROT_WRITE = 3) at `base` with `phys = 0`.
+        assert!(host.map(base, 6 << 20, 3, false, 0));
+
+        // Verify three 2 MiB mapped views with matching physical offsets.
+        {
+            let regions = host.regions.lock().unwrap_or_else(PoisonError::into_inner);
+            let mapped: Vec<(u64, u64, u64)> = regions
+                .iter()
+                .filter(|r| r.mapped)
+                .map(|r| (r.start, r.end, r.phys))
+                .collect();
+            assert_eq!(
+                mapped,
+                vec![
+                    (base, base + (2 << 20), 0),
+                    (base + (2 << 20), base + (4 << 20), 2 << 20),
+                    (base + (4 << 20), base + (6 << 20), 4 << 20),
+                ]
+            );
+        }
+
+        // Write distinct sentinel bytes at each 1 MiB offset across the 6 MiB mapping.
+        for mib in 0u64..6 {
+            let p = (base + (mib << 20)) as *mut u8;
+            // SAFETY: `[base, base + 6 MiB)` is mapped RW and committed.
+            unsafe { p.write(0xA0 + mib as u8) };
+        }
+        // Protect chunk 0 and chunk 2 as read-only (prot = PROT_READ = 1).
+        assert!(host.protect(base, 2 << 20, 1));
+        assert!(host.protect(base + (4 << 20), 2 << 20, 1));
+
+        // Unmap the 1 MiB slice `[base + 2 MiB, base + 3 MiB)` inside chunk 1.
+        assert!(host.unmap(base + (2 << 20), 1 << 20));
+
+        // Only chunk 1 should have been carved; chunk 0 and chunk 2 remain intact 2 MiB views.
+        {
+            let regions = host.regions.lock().unwrap_or_else(PoisonError::into_inner);
+            let mapped: Vec<(u64, u64, u64)> = regions
+                .iter()
+                .filter(|r| r.mapped)
+                .map(|r| (r.start, r.end, r.phys))
+                .collect();
+            assert_eq!(
+                mapped,
+                vec![
+                    (base, base + (2 << 20), 0),
+                    (base + (3 << 20), base + (4 << 20), 3 << 20),
+                    (base + (4 << 20), base + (6 << 20), 4 << 20),
+                ]
+            );
+        }
+
+        // Verify sentinel bytes and protections survived on all remaining mapped slices.
+        for mib in [0u64, 1, 3, 4, 5] {
+            let p = (base + (mib << 20)) as *const u8;
+            // SAFETY: remaining slices are still mapped and readable.
+            let got = unsafe { p.read() };
+            assert_eq!(got, 0xA0 + mib as u8, "sentinel mismatch at +{mib} MiB");
+        }
+        for check_addr in [base, base + (4 << 20)] {
+            let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: querying protection on a mapped test view.
+            let queried = unsafe {
+                VirtualQuery(
+                    check_addr as *const c_void,
+                    &mut info,
+                    std::mem::size_of::<MEMORY_BASIC_INFORMATION>(),
+                )
+            };
+            assert!(queried > 0);
+            assert_eq!(info.Protect, PAGE_READONLY);
+        }
+
+        // Clean up: unmap all views (coalescing back to one placeholder), release placeholder,
+        // unmap backing view, and close section handle.
+        assert!(host.unmap(raw_start, reserve_size));
+        // SAFETY: releasing the coalesced test placeholder `[raw_start, raw_end)`.
+        assert_ne!(unsafe { VirtualFree(raw, 0, MEM_RELEASE) }, 0);
+        let backing = host.backing.swap(0, Ordering::AcqRel);
+        if backing != 0 {
+            // SAFETY: unmapping our test section's backing view.
+            unsafe {
+                UnmapViewOfFile(MEMORY_MAPPED_VIEW_ADDRESS {
+                    Value: backing as *mut c_void,
+                });
+            }
+        }
+        let sec = host.section.swap(0, Ordering::AcqRel) as HANDLE;
+        if !sec.is_null() {
+            // SAFETY: closing our test section handle.
+            unsafe { CloseHandle(sec) };
+        }
+    }
 }
