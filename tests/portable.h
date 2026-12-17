@@ -30,6 +30,14 @@
 #define bb_mkdtemp mkdtemp
 #endif
 
+static inline int bb_mkdir(const char *path) {
+#ifdef _WIN32
+    return _mkdir(path);
+#else
+    return mkdir(path, 0755);
+#endif
+}
+
 #ifdef _WIN32
 /* mkdtemp for native Windows, under the user's temp directory so the path never
  * needs admin rights. Returns target, or NULL. */
@@ -55,8 +63,9 @@ static int bb_test_link(const char *source, const char *link) {
     /* A directory symlink needs the privilege too; use a junction there. */
     DWORD attributes = GetFileAttributesA(source);
     if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)) {
-        char command[MAX_PATH * 3];
-        _snprintf(command, sizeof(command), "cmd /C mklink /J \"%s\" \"%s\"", link, source);
+        char command[BB_TEST_PATH_MAX * 2 + 192];
+        int n = snprintf(command, sizeof(command), "cmd /C mklink /J \"%s\" \"%s\"", link, source);
+        if (n < 0 || (size_t)n >= sizeof(command)) return -1;
         return system(command);
     }
     return CreateHardLinkA(link, source, NULL) ? 0 : -1;

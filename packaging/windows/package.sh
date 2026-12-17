@@ -12,6 +12,16 @@ cd -- "$(dirname -- "$0")/../.."
 # The Rust faces, with the host's (MSVC) toolchain, before CLANG64 comes first on PATH. The C
 # runtime is linked into these faces. The separately released Save Relay helper needs the x64 VC++ runtime.
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS:-} -C target-feature=+crt-static"
+# Ensure MSVC link.exe under cargo (packaging/rust_faces.sh) has a writable Windows temp dir
+# before msys2-env.sh is sourced (#630, #805). Normalize unset or POSIX (/*) TMP/TEMP values
+# while preserving valid Windows paths (e.g. C:\Users\...).
+if command -v cygpath >/dev/null 2>&1; then
+    TMP=${TMP:-${TEMP:-/tmp}}
+    TEMP=${TEMP:-$TMP}
+    if [[ $TMP == /* ]]; then TMP=$(cygpath -w "$TMP"); fi
+    if [[ $TEMP == /* ]]; then TEMP=$(cygpath -w "$TEMP"); fi
+    export TMP TEMP
+fi
 # shellcheck source=packaging/rust_faces.sh
 source packaging/rust_faces.sh
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
@@ -126,7 +136,7 @@ MSYS2_LICENSES=$(cygpath -m /clang64/share/licenses) MSYS2_ARG_CONV_EXCL='*' \
 # which a clean Windows lacks: the app-local copy comes from Visual Studio's Redist folder
 # (Microsoft's Distributable Code), or BB_VC_CRT names that Microsoft.VC14x.CRT folder.
 crt=${BB_VC_CRT:-$(ls -d /c/Program\ Files*/Microsoft\ Visual\ Studio/*/*/VC/Redist/MSVC/*/x64/Microsoft.VC14*.CRT \
-    2>/dev/null | sort -V | tail -n 1)}
+    2>/dev/null | sort -V | tail -n 1 || true)}
 python3 -I packaging/windows/dll_imports.py check "$(cygpath -m "$dest")" ${crt:+--crt "$(cygpath -m "$crt")"} ||
     { echo 'Refusing to package: a shipped program imports a DLL the zip does not have (see above).' >&2; exit 1; }
 mkdir -p dist
