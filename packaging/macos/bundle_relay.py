@@ -112,7 +112,7 @@ def bundle(macos_dir, resources_dir, cache, from_source=None, source_dir=None):
     link = macos_dir / "save-relay-manifests"
     if link.is_symlink() or link.exists():
         link.unlink()
-    link.symlink_to(os.path.relpath(manifests, macos_dir))
+    link.symlink_to(os.path.relpath(manifests, macos_dir), target_is_directory=True)
     for number in range(1, 4):
         name = f"uncharted-{number}.json"
         shutil.copyfile(ASSETS / name, manifests / name)
