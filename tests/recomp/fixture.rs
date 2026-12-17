@@ -25,6 +25,8 @@ pub struct Fixture {
     pub functions: Vec<Function>,
     /// Where the guest's import stub jumps through (8 bytes the host fills with a function).
     pub import_slot: u64,
+    /// Second import slot used for non-setjmp callback re-entry tests.
+    pub callback_slot: u64,
 }
 
 impl Fixture {
@@ -57,6 +59,7 @@ struct Body {
 enum Data {
     SwitchTable,
     ImportSlot,
+    CallbackSlot,
 }
 
 fn body(name: &'static str, unwind: bool, code: &[u8]) -> Body {
@@ -177,7 +180,12 @@ fn bodies() -> Vec<Body> {
         &[0x64, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0xc3],
     ));
 
-    // call_reenter(a, b): invokes import_stub(a, b) for nested guest->host->guest callback tests.
+    // callback_stub: jmp qword [rip+callback_slot] (non-setjmp host import for re-entry tests).
+    let mut cb_stub = body("callback_stub", true, &[0xff, 0x25, 0, 0, 0, 0]);
+    cb_stub.data.push((2, Data::CallbackSlot));
+    all.push(cb_stub);
+
+    // call_reenter(a, b): invokes callback_stub(a, b) for nested guest->host->guest callback tests.
     let mut reenter = body(
         "call_reenter",
         true,
@@ -185,7 +193,7 @@ fn bodies() -> Vec<Body> {
             0x48, 0x83, 0xec, 0x08, 0xe8, 0, 0, 0, 0, 0x48, 0x83, 0xc4, 0x08, 0xc3,
         ],
     );
-    reenter.calls.push((5, "import_stub"));
+    reenter.calls.push((5, "callback_stub"));
     all.push(reenter);
 
     all
@@ -225,7 +233,8 @@ pub fn build() -> Fixture {
     let table_at = align(at, 4);
     let table_len = case_values.len() * 4;
     let slot_at = align(table_at + table_len, 8);
-    let data_end = slot_at + 8;
+    let callback_slot_at = slot_at + 8;
+    let data_end = callback_slot_at + 8;
     let hdr_at = align(data_end, 8);
 
     let offset_of = |name: &str| -> usize {
@@ -257,6 +266,7 @@ pub fn build() -> Fixture {
             let target = match data {
                 Data::SwitchTable => table_at,
                 Data::ImportSlot => slot_at,
+                Data::CallbackSlot => callback_slot_at,
             };
             let rel = target as i64 - (start + position + 4) as i64;
             code[*position..position + 4].copy_from_slice(&(rel as i32).to_le_bytes());
@@ -341,5 +351,6 @@ pub fn build() -> Fixture {
         elf: image,
         functions,
         import_slot: slot_at as u64,
+        callback_slot: callback_slot_at as u64,
     }
 }

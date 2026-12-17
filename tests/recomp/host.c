@@ -80,6 +80,9 @@ int main(int argc, char **argv) {
     uint8_t *image = map_image(argv[1]);
     g_image = image;
     bb_image_base = (uint64_t)(uintptr_t)image;
+    static uint64_t g_tcb[4];
+    g_tcb[0] = (uint64_t)(uintptr_t)&g_tcb[0];
+    bbcpu_set_thread_pointer((uintptr_t)&g_tcb[0]);
     int i = 2;
     for (; i < argc && strcmp(argv[i], "--"); ++i) {
         if (!strcmp(argv[i], "--patch") && i + 1 < argc) {

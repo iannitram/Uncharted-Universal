@@ -85,13 +85,16 @@ fn calls(f: &Fixture) -> (Vec<String>, Vec<u64>) {
     expected.push(12);
     calls.push(call(f, "call_import", &["3", "4"]));
     expected.push(3 * 1000 + 4 + 7); // the host's import
-    calls.push(call(f, "tcb_load", &[]));
-    expected.push(0);
     (calls, expected)
 }
 
 fn host_args(f: &Fixture, extra: &[String]) -> Vec<String> {
-    let mut args = vec!["--import".to_string(), format!("{:#x}", f.import_slot)];
+    let mut args = vec![
+        "--import".to_string(),
+        format!("{:#x}", f.import_slot),
+        "--import".to_string(),
+        format!("{:#x}", f.callback_slot),
+    ];
     args.extend_from_slice(extra);
     args
 }
@@ -102,12 +105,12 @@ fn the_generated_library_matches_the_interpreter_and_the_expected_results() {
     let f = &built.fixture;
     let s = &built.summary;
     // Nine functions: eight have unwind entries, add3 is a leaf the scan reaches through the call.
-    assert_eq!(s.functions_found, 11);
-    assert_eq!(s.functions_unwound, 10);
+    assert_eq!(s.functions_found, 12);
+    assert_eq!(s.functions_unwound, 11);
     // The stub is named setjmp from its slot: it and its caller stay with the translator.
-    assert_eq!(s.import_stubs, 1);
-    assert_eq!(s.setjmp_callers_left, 2);
-    assert_eq!(s.import_stubs_left, 1);
+    assert_eq!(s.import_stubs, 2);
+    assert_eq!(s.setjmp_callers_left, 1);
+    assert_eq!(s.import_stubs_left, 2);
     assert_eq!(s.functions_generated, 8);
     assert!(
         s.instructions_in_c > 0 && s.instructions_in_c < s.instructions,
@@ -126,7 +129,7 @@ fn the_generated_library_matches_the_interpreter_and_the_expected_results() {
     assert_eq!(interpreter.recompiled(), 0);
     assert_eq!(
         library.recompiled(),
-        7,
+        8,
         "every generated function matches its code"
     );
     assert_eq!(interpreter.rax(), expected);
@@ -158,7 +161,7 @@ fn a_patched_byte_makes_the_hash_check_fall_back() {
     let library = run_host(&built.elf, Some(&built.library), &args, &calls);
     assert_eq!(library.code(), Some(0), "{}", library.stderr());
     // One fewer function is replaced: the patched one is left to the interpreter.
-    assert_eq!(library.recompiled(), 6);
+    assert_eq!(library.recompiled(), 7);
     assert!(
         library.stdout().contains("1 changed by patches"),
         "{}",
@@ -205,6 +208,8 @@ fn the_driver_builds_a_library_from_a_game_folder_and_refuses_unsafe_outputs() {
     let fixture = fixture::build();
     let game = temp_dir("driver-game");
     std::fs::write(game.join("eboot.bin"), &fixture.elf).unwrap();
+    std::fs::create_dir_all(game.join("sce_sys")).unwrap();
+    std::fs::write(game.join("sce_sys/param.sfo"), minimal_u1_sfo()).unwrap();
     let work = temp_dir("driver-work");
     let driver = env!("CARGO_BIN_EXE_uu-recomp");
     let run = |args: &[&str]| Command::new(driver).args(args).output().unwrap();
@@ -243,9 +248,9 @@ fn the_driver_builds_a_library_from_a_game_folder_and_refuses_unsafe_outputs() {
     assert!(out.join("librecomp-u1.dylib").is_file());
     let summary: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(summary["functions_found"], 9);
+    assert_eq!(summary["functions_found"], 12);
     // With no import names, nothing is left out: all nine are generated and load.
-    assert_eq!(summary["functions_generated"], 9);
+    assert_eq!(summary["functions_generated"], 12);
     let f = &fixture;
     let args = host_args(f, &[]);
     let calls = vec![
@@ -259,7 +264,7 @@ fn the_driver_builds_a_library_from_a_game_folder_and_refuses_unsafe_outputs() {
         &calls,
     );
     assert_eq!(library.rax(), vec![7, 10], "{}", library.stderr());
-    assert_eq!(library.recompiled(), 9);
+    assert_eq!(library.recompiled(), 12);
 
     // The default folders are not used by tests; unsafe ones are refused before anything is read.
     let checkout = temp_dir("driver-checkout");
@@ -324,6 +329,48 @@ fn the_driver_builds_a_library_from_a_game_folder_and_refuses_unsafe_outputs() {
     assert_eq!(run(&[]).status.code(), Some(2));
 }
 
+fn minimal_u1_sfo() -> Vec<u8> {
+    let keys = b"APP_VER TITLE_ID ";
+    let vals = b"01.00   CUSA02320    ";
+    let key_table_off = 20u32 + 2 * 16;
+    let data_table_off = key_table_off + keys.len() as u32;
+    let mut sfo = Vec::new();
+    sfo.extend_from_slice(b" PSF");
+    sfo.extend_from_slice(&0x0101u32.to_le_bytes());
+    sfo.extend_from_slice(&key_table_off.to_le_bytes());
+    sfo.extend_from_slice(&data_table_off.to_le_bytes());
+    sfo.extend_from_slice(&2u32.to_le_bytes());
+    // Entry 0: APP_VER
+    sfo.extend_from_slice(&0u16.to_le_bytes());
+    sfo.extend_from_slice(&0x0204u16.to_le_bytes());
+    sfo.extend_from_slice(&6u32.to_le_bytes());
+    sfo.extend_from_slice(&8u32.to_le_bytes());
+    sfo.extend_from_slice(&0u32.to_le_bytes());
+    // Entry 1: TITLE_ID
+    sfo.extend_from_slice(&8u16.to_le_bytes());
+    sfo.extend_from_slice(&0x0204u16.to_le_bytes());
+    sfo.extend_from_slice(&10u32.to_le_bytes());
+    sfo.extend_from_slice(&12u32.to_le_bytes());
+    sfo.extend_from_slice(&8u32.to_le_bytes());
+    sfo.extend_from_slice(keys);
+    sfo.extend_from_slice(vals);
+    sfo
+}
+
+#[test]
+fn tcb_load_matches_interpreter() {
+    let built = build("tcb");
+    let f = &built.fixture;
+    let args = host_args(f, &[]);
+    let calls = vec![call(f, "tcb_load", &[])];
+    let interpreter = run_host(&built.elf, None, &args, &calls);
+    let compiled = run_host(&built.elf, Some(&built.library), &args, &calls);
+    assert_eq!(interpreter.code(), Some(0), "{}", interpreter.stderr());
+    assert_eq!(compiled.code(), Some(0), "{}", compiled.stderr());
+    assert_ne!(compiled.rax()[0], 0);
+    assert_eq!(compiled.rax(), interpreter.rax());
+}
+
 #[test]
 fn nested_guest_host_guest_callback_matches_interpreter() {
     let built = build("reenter");
@@ -333,6 +380,8 @@ fn nested_guest_host_guest_callback_matches_interpreter() {
     let calls = vec![call(f, "call_reenter", &["4", "5"])];
     let interpreter = run_host(&built.elf, None, &args, &calls);
     let compiled = run_host(&built.elf, Some(&built.library), &args, &calls);
-    assert_eq!(compiled.results, vec![4 + 5 + 10]);
-    assert_eq!(compiled.results, interpreter.results);
+    assert_eq!(interpreter.code(), Some(0), "{}", interpreter.stderr());
+    assert_eq!(compiled.code(), Some(0), "{}", compiled.stderr());
+    assert_eq!(compiled.rax(), vec![4 + 5 + 10]);
+    assert_eq!(compiled.rax(), interpreter.rax());
 }
