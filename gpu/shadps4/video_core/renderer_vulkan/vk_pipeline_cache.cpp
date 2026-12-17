@@ -48,6 +48,10 @@ constexpr static auto SpirvVersion1_6 = 0x00010600U;
 
 static PipelineCache* g_exit_pipeline_cache = nullptr;
 
+// bbport: shader/pipeline compile time on the GPU thread, reported by BB_FRAME_STATS.
+std::atomic<u64> g_bb_compile_ns;
+std::atomic<u32> g_bb_compiles;
+
 constexpr static std::array DescriptorHeapSizes = {
     vk::DescriptorPoolSize{vk::DescriptorType::eUniformBuffer, 512},
     vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 8192},
@@ -168,11 +172,31 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(PipelineSelection& se
         info.hw.gs.in_vertex_data_size = regs.vgt_esgs_ring_itemsize;
         info.hw.gs.out_vertex_data_size = regs.vgt_gs_vert_itemsize[0];
         info.hw.gs.mode = regs.vgt_gs_mode.mode;
-        const auto params_vc = AmdGpu::GetParams(regs.vs_program);
-        info.hw.gs.vs_copy = params_vc.code;
-        info.hw.gs.vs_copy_hash = params_vc.hash;
-        DumpShader(info.hw.gs.vs_copy, info.hw.gs.vs_copy_hash, Shader::HwStage::Vertex, 0,
-                   "copy.bin");
+        if (sel.worker) {
+            if (!regs.vs_program.Address<u32*>()) {
+                sel.worker->failed = true;
+                break;
+            }
+            std::optional<Shader::ShaderParams> params_vc;
+            sigjmp_buf recover;
+            ScopedFaultRecovery fault_guard;
+            if (sigsetjmp(recover, 0)) {
+                fault_guard.Disarm();
+                sel.worker->failed = true;
+                break;
+            }
+            fault_guard.Arm(&recover);
+            params_vc.emplace(AmdGpu::GetParams(regs.vs_program));
+            fault_guard.Disarm();
+            info.hw.gs.vs_copy = params_vc->code;
+            info.hw.gs.vs_copy_hash = params_vc->hash;
+        } else {
+            const auto params_vc = AmdGpu::GetParams(regs.vs_program);
+            info.hw.gs.vs_copy = params_vc.code;
+            info.hw.gs.vs_copy_hash = params_vc.hash;
+            DumpShader(info.hw.gs.vs_copy, info.hw.gs.vs_copy_hash, Shader::HwStage::Vertex, 0,
+                       "copy.bin");
+        }
         break;
     }
     case HwStage::Vertex: {
@@ -294,7 +318,8 @@ const Shader::RuntimeInfo& PipelineCache::BuildRuntimeInfo(PipelineSelection& se
 PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                              AmdGpu::Liverpool* liverpool_, u32 sparse_page_shift)
     : instance{instance_}, scheduler{scheduler_}, liverpool{liverpool_},
-      desc_heap{instance, scheduler.GetWorkSemaphore(), DescriptorHeapSizes} {
+      desc_heap{instance, scheduler.GetWorkSemaphore(), DescriptorHeapSizes},
+      claim_tracker{&g_bb_compile_ns} {
     sel.regs = &liverpool->regs;
     const auto& vk12_props = instance.GetVk12Properties();
     profile = Shader::Profile{
@@ -529,9 +554,6 @@ void FlushPipelineCacheForExit() {
     }
 }
 
-// bbport: shader/pipeline compile time on the GPU thread, reported by BB_FRAME_STATS.
-std::atomic<u64> g_bb_compile_ns;
-std::atomic<u32> g_bb_compiles;
 static std::atomic<s64> g_last_compile_ms{-1000000};
 static s64 NowMs() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -549,8 +571,10 @@ struct CompileTimer {
     u32 extra;
     bool worker;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-    CompileTimer(const char* kind_, u64 id_ = 0, u32 extra_ = 0)
-        : kind{kind_}, id{id_}, extra{extra_}, worker{std::strstr(kind_, "-w") != nullptr} {
+    CompileTimer(const char* kind_, u64 id_ = 0, u32 extra_ = 0,
+                 std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now())
+        : kind{kind_}, id{id_}, extra{extra_}, worker{std::strstr(kind_, "-w") != nullptr},
+          start{start_} {
         g_last_compile_ms.store(NowMs(), std::memory_order_relaxed);
     }
     ~CompileTimer() {
@@ -599,6 +623,7 @@ bool PipelineCache::PrepareGraphicsPipeline(PipelineSelection& worker_sel) {
 /// repeating it). The stages keep pointing at the programs' own Infos, which the GPU thread
 /// refreshes per draw; the worker's copies only serve the construction.
 void PipelineCache::EnsureWorkerPipeline(PipelineSelection& worker_sel) {
+    SuspendFaultRecovery no_recovery;
     auto& worker = *worker_sel.worker;
     // Without dynamic vertex input the constructor reads the vertex buffers' sharps.
     if (!instance.IsVertexInputDynamicState()) {
@@ -629,55 +654,40 @@ void PipelineCache::EnsureWorkerPipeline(PipelineSelection& worker_sel) {
     const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(key);
     const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
     BbThreads::ScopedNormalPriority boost; // the GPU thread may wait for this claim
-    AcquireClaim(claim_id);
+    auto claim = Claim(claim_id);
     {
         std::shared_lock lock{pipelines_mutex};
         if (graphics_pipelines.contains(key) || refused_graphics_pipelines.contains(key)) {
-            ReleaseClaim(claim_id);
             return;
         }
     }
-    // A guest buffer the worker reads may be unmapped by now: the draw is left to the GPU thread.
-    sigjmp_buf recover;
-    if (sigsetjmp(recover, 0)) {
-        ReleaseClaim(claim_id);
-        worker.failed = true;
+    // GraphicsPipeline with dynamic vertex input reads only host-flattened user data (`worker.infos`),
+    // never guest memory; fault recovery MUST stay disarmed across Vulkan driver calls and locks.
+    CompileTimer timer{"gpipe-w", pipeline_hash, key.motion_vectors};
+    GraphicsPipeline::SerializationSupport sdata{};
+    auto pipeline = std::make_unique<GraphicsPipeline>(
+        instance, scheduler, desc_heap, profile, key, *pipeline_cache, worker_sel.infos,
+        worker_sel.runtime_infos, worker_sel.fetch_shader, worker_sel.modules, sdata, false);
+    // bbport: the driver refused it. Nothing is stored or saved; the key is remembered so
+    // the GPU thread does not compile it again on every draw.
+    if (!pipeline->IsValid()) {
+        std::unique_lock lock{pipelines_mutex};
+        refused_graphics_pipelines.insert(key);
         return;
     }
-    runtime_fault_recover = &recover;
-    {
-        CompileTimer timer{"gpipe-w", pipeline_hash, key.motion_vectors};
-        GraphicsPipeline::SerializationSupport sdata{};
-        auto pipeline = std::make_unique<GraphicsPipeline>(
-            instance, scheduler, desc_heap, profile, key, *pipeline_cache, worker_sel.infos,
-            worker_sel.runtime_infos, worker_sel.fetch_shader, worker_sel.modules, sdata, false);
-        // bbport: the driver refused it. Nothing is stored or saved; the key is remembered so
-        // the GPU thread does not compile it again on every draw.
-        if (!pipeline->IsValid()) {
-            {
-                std::unique_lock lock{pipelines_mutex};
-                refused_graphics_pipelines.insert(key);
-            }
-            runtime_fault_recover = nullptr;
-            ReleaseClaim(claim_id);
-            return;
-        }
-        pipeline->RebindStages(program_infos);
-        RegisterPipelineData(key, pipeline_hash, sdata);
-        num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
-        driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
-        std::unique_lock lock{pipelines_mutex};
-        if (EmulatorSettings.IsShaderCollect()) {
-            for (auto stage = 0; stage < MaxShaderStages; ++stage) {
-                if (worker_sel.infos[stage]) {
-                    module_related_pipelines[worker_sel.modules[stage]].emplace_back(key);
-                }
+    pipeline->RebindStages(program_infos);
+    RegisterPipelineData(key, pipeline_hash, sdata);
+    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
+    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
+    std::unique_lock lock{pipelines_mutex};
+    if (EmulatorSettings.IsShaderCollect()) {
+        for (auto stage = 0; stage < MaxShaderStages; ++stage) {
+            if (worker_sel.infos[stage]) {
+                module_related_pipelines[worker_sel.modules[stage]].emplace_back(key);
             }
         }
-        graphics_pipelines.emplace(key, std::move(pipeline));
     }
-    runtime_fault_recover = nullptr;
-    ReleaseClaim(claim_id);
+    graphics_pipelines.emplace(key, std::move(pipeline));
 }
 
 const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& prepared) {
@@ -742,16 +752,14 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     // repeating the compile.
     const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
     const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
-    AcquireClaim(claim_id);
+    auto claim = Claim(claim_id);
     {
         std::shared_lock lock{pipelines_mutex};
         const auto it = graphics_pipelines.find(sel.graphics_key);
         if (it != graphics_pipelines.end()) {
-            ReleaseClaim(claim_id);
             return it->second.get();
         }
         if (refused_graphics_pipelines.contains(sel.graphics_key)) {
-            ReleaseClaim(claim_id);
             return nullptr;
         }
     }
@@ -769,7 +777,6 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
             std::unique_lock lock{pipelines_mutex};
             refused_graphics_pipelines.insert(sel.graphics_key);
         }
-        ReleaseClaim(claim_id);
         sel.fetch_shader.reset();
         return nullptr;
     }
@@ -793,7 +800,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
         result = graphics_pipelines.try_emplace(sel.graphics_key, std::move(pipeline))
                      .first->second.get();
     }
-    ReleaseClaim(claim_id);
+    claim.Release();
     sel.fetch_shader.reset();
     return result;
 }
@@ -818,16 +825,14 @@ const ComputePipeline* PipelineCache::GetComputePipeline(bool indirect) {
     // repeating the compile.
     const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
     const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
-    AcquireClaim(claim_id);
+    auto claim = Claim(claim_id);
     {
         std::shared_lock lock{pipelines_mutex};
         const auto it = compute_pipelines.find(compute_key);
         if (it != compute_pipelines.end()) {
-            ReleaseClaim(claim_id);
             return it->second.get();
         }
         if (refused_compute_pipelines.contains(compute_key)) {
-            ReleaseClaim(claim_id);
             return nullptr;
         }
     }
@@ -840,11 +845,8 @@ const ComputePipeline* PipelineCache::GetComputePipeline(bool indirect) {
                                                       sel.modules[0], sdata, false);
     // bbport: as for graphics pipelines, remembered as refused and not saved.
     if (!pipeline->IsValid()) {
-        {
-            std::unique_lock lock{pipelines_mutex};
-            refused_compute_pipelines.insert(compute_key);
-        }
-        ReleaseClaim(claim_id);
+        std::unique_lock lock{pipelines_mutex};
+        refused_compute_pipelines.insert(compute_key);
         return nullptr;
     }
     RegisterPipelineData(compute_key, sdata);
@@ -861,7 +863,6 @@ const ComputePipeline* PipelineCache::GetComputePipeline(bool indirect) {
         // The preload may have inserted the same one meanwhile: keep that.
         result = compute_pipelines.try_emplace(compute_key, std::move(pipeline)).first->second.get();
     }
-    ReleaseClaim(claim_id);
     return result;
 }
 
@@ -878,27 +879,32 @@ void PipelineCache::PrepareComputePipeline(PipelineSelection& worker_sel) {
     }
     worker.stages.clear();
     worker.failed = false;
-    // The program's code is read from guest memory, which may be reused by now.
-    sigjmp_buf recover;
-    if (sigsetjmp(recover, 0)) {
-        runtime_fault_recover = nullptr;
-        return;
-    }
-    runtime_fault_recover = &recover;
     const auto& cs_pgm = *worker_sel.cs;
     if (!cs_pgm.Address<u32*>()) {
-        runtime_fault_recover = nullptr;
         return;
     }
-    const auto cs_params = AmdGpu::GetParams(cs_pgm);
-    runtime_fault_recover = nullptr;
+    // The program's code is read from guest memory, which may be reused by now.
+    std::optional<Shader::ShaderParams> cs_params;
+    {
+        sigjmp_buf recover;
+        ScopedFaultRecovery fault_guard;
+        if (sigsetjmp(recover, 0)) {
+            fault_guard.Disarm();
+            worker.failed = true;
+            return;
+        }
+        fault_guard.Arm(&recover);
+        cs_params.emplace(AmdGpu::GetParams(cs_pgm));
+        fault_guard.Disarm();
+    }
     Shader::Backend::Bindings binding{};
     ComputePipelineKey key{};
     std::tie(worker_sel.infos[0], worker_sel.modules[0], worker_sel.fetch_shader, key.value) =
-        GetProgram(worker_sel, HwStage::Compute, SwStage::Compute, cs_params, binding);
+        GetProgram(worker_sel, HwStage::Compute, SwStage::Compute, *cs_params, binding);
     if (worker.failed || !worker_sel.infos[0] || worker.stages.empty()) {
         return;
     }
+    SuspendFaultRecovery no_recovery;
     const Program* program = worker.stages.back().program;
     {
         std::shared_lock lock{pipelines_mutex};
@@ -909,50 +915,35 @@ void PipelineCache::PrepareComputePipeline(PipelineSelection& worker_sel) {
     const auto pipeline_hash = std::hash<ComputePipelineKey>{}(key);
     const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
     BbThreads::ScopedNormalPriority boost; // the GPU thread may wait for this claim
-    AcquireClaim(claim_id);
+    auto claim = Claim(claim_id);
     {
         std::shared_lock lock{pipelines_mutex};
         if (compute_pipelines.contains(key) || refused_compute_pipelines.contains(key)) {
-            ReleaseClaim(claim_id);
             return;
         }
     }
-    // The sharps of the program's buffers are read from guest memory.
-    sigjmp_buf recover_build;
-    if (sigsetjmp(recover_build, 0)) {
-        runtime_fault_recover = nullptr;
-        ReleaseClaim(claim_id);
+    // ComputePipeline reads sharps exclusively from `worker_sel.infos[0]->FlatUserData()` (host
+    // memory); fault recovery MUST stay disarmed across Vulkan driver calls and mutexes.
+    CompileTimer timer{"cpipe-w", pipeline_hash, u32(liverpool->CurrentQueueId())};
+    ComputePipeline::SerializationSupport sdata{};
+    auto pipeline = std::make_unique<ComputePipeline>(
+        instance, scheduler, desc_heap, profile, *pipeline_cache, key, *worker_sel.infos[0],
+        worker_sel.modules[0], sdata, false);
+    // bbport: refused by the driver: remembered, not stored or saved (see EnsureWorkerPipeline).
+    if (!pipeline->IsValid()) {
+        std::unique_lock lock{pipelines_mutex};
+        refused_compute_pipelines.insert(key);
         return;
     }
-    runtime_fault_recover = &recover_build;
-    {
-        CompileTimer timer{"cpipe-w", pipeline_hash, u32(liverpool->CurrentQueueId())};
-        ComputePipeline::SerializationSupport sdata{};
-        auto pipeline = std::make_unique<ComputePipeline>(
-            instance, scheduler, desc_heap, profile, *pipeline_cache, key, *worker_sel.infos[0],
-            worker_sel.modules[0], sdata, false);
-        // bbport: refused by the driver: remembered, not stored or saved (see EnsureWorkerPipeline).
-        if (!pipeline->IsValid()) {
-            {
-                std::unique_lock lock{pipelines_mutex};
-                refused_compute_pipelines.insert(key);
-            }
-            runtime_fault_recover = nullptr;
-            ReleaseClaim(claim_id);
-            return;
-        }
-        pipeline->RebindStage(&program->info);
-        RegisterPipelineData(key, sdata);
-        num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
-        driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
-        std::unique_lock lock{pipelines_mutex};
-        if (EmulatorSettings.IsShaderCollect()) {
-            module_related_pipelines[worker_sel.modules[0]].emplace_back(key);
-        }
-        compute_pipelines.try_emplace(key, std::move(pipeline));
+    pipeline->RebindStage(&program->info);
+    RegisterPipelineData(key, sdata);
+    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
+    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
+    std::unique_lock lock{pipelines_mutex};
+    if (EmulatorSettings.IsShaderCollect()) {
+        module_related_pipelines[worker_sel.modules[0]].emplace_back(key);
     }
-    runtime_fault_recover = nullptr;
-    ReleaseClaim(claim_id);
+    compute_pipelines.try_emplace(key, std::move(pipeline));
 }
 
 bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
@@ -1158,11 +1149,31 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
             return false;
         }
 
-        const auto params = AmdGpu::GetParams(*pgm);
+        std::optional<Shader::ShaderParams> params;
+        if (sel.worker) {
+            sigjmp_buf recover;
+            ScopedFaultRecovery fault_guard;
+            if (sigsetjmp(recover, 0)) {
+                fault_guard.Disarm();
+                sel.worker->failed = true;
+                key.stage_hashes[stage_out_idx] = 0;
+                sel.infos[stage_out_idx] = nullptr;
+                return false;
+            }
+            fault_guard.Arm(&recover);
+            params.emplace(AmdGpu::GetParams(*pgm));
+            fault_guard.Disarm();
+        } else {
+            params.emplace(AmdGpu::GetParams(*pgm));
+        }
+
         std::optional<Shader::Gcn::FetchShaderData> fetch_shader_;
         std::tie(sel.infos[stage_out_idx], sel.modules[stage_out_idx], fetch_shader_,
                  key.stage_hashes[stage_out_idx]) =
-            GetProgram(sel, stage_in, stage_out, params, binding);
+            GetProgram(sel, stage_in, stage_out, *params, binding);
+        if (sel.worker && sel.worker->failed) {
+            return false;
+        }
         if (fetch_shader_) {
             sel.fetch_shader = fetch_shader_;
         }
@@ -1173,6 +1184,9 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
     sel.modules.fill(nullptr);
 
     bind_stage(HwStage::Fragment, SwStage::Fragment);
+    if (sel.worker && sel.worker->failed) {
+        return false;
+    }
 
     const auto* fs_info = sel.infos[static_cast<u32>(SwStage::Fragment)];
     key.mrt_mask = fs_info ? fs_info->mrt_mask : 0u;
@@ -1236,6 +1250,9 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
         break;
     case AmdGpu::ShaderStageEnable::VgtStages::Vs:
         bind_stage(HwStage::Vertex, SwStage::Vertex);
+        if (sel.worker && sel.worker->failed) {
+            return false;
+        }
         break;
     default:
         LOG_WARNING(Render_Vulkan, "unimplemented shader stage {}", (u32)regs.stage_enable.raw);
@@ -1259,14 +1276,37 @@ bool PipelineCache::RefreshGraphicsStages(PipelineSelection& sel) {
     if (vs_info && sel.fetch_shader && !instance.IsVertexInputDynamicState()) {
         // Without vertex input dynamic state, the pipeline needs to specialize on format.
         // Stride will still be handled outside the pipeline using dynamic state.
-        u32 vertex_binding = 0;
-        for (const auto& attrib : sel.fetch_shader->attributes) {
-            const auto& buffer = attrib.GetSharp(*vs_info);
-            ASSERT_MSG(vertex_binding < MaxVertexBufferCount,
-                       "Vertex attribute binding count exceeded limit: {} >= {}", vertex_binding,
-                       MaxVertexBufferCount);
-            key.vertex_buffer_formats[vertex_binding++] =
-                Vulkan::LiverpoolToVK::SurfaceFormat(buffer.GetDataFmt(), buffer.GetNumberFmt());
+        if (sel.worker) {
+            sigjmp_buf recover;
+            ScopedFaultRecovery fault_guard;
+            if (sigsetjmp(recover, 0)) {
+                fault_guard.Disarm();
+                sel.worker->failed = true;
+                return false;
+            }
+            fault_guard.Arm(&recover);
+            u32 vertex_binding = 0;
+            for (const auto& attrib : sel.fetch_shader->attributes) {
+                const auto& buffer = attrib.GetSharp(*vs_info);
+                ASSERT_MSG(vertex_binding < MaxVertexBufferCount,
+                           "Vertex attribute binding count exceeded limit: {} >= {}",
+                           vertex_binding, MaxVertexBufferCount);
+                key.vertex_buffer_formats[vertex_binding++] =
+                    Vulkan::LiverpoolToVK::SurfaceFormat(buffer.GetDataFmt(),
+                                                         buffer.GetNumberFmt());
+            }
+            fault_guard.Disarm();
+        } else {
+            u32 vertex_binding = 0;
+            for (const auto& attrib : sel.fetch_shader->attributes) {
+                const auto& buffer = attrib.GetSharp(*vs_info);
+                ASSERT_MSG(vertex_binding < MaxVertexBufferCount,
+                           "Vertex attribute binding count exceeded limit: {} >= {}",
+                           vertex_binding, MaxVertexBufferCount);
+                key.vertex_buffer_formats[vertex_binding++] =
+                    Vulkan::LiverpoolToVK::SurfaceFormat(buffer.GetDataFmt(),
+                                                         buffer.GetNumberFmt());
+            }
         }
     }
 
@@ -1282,21 +1322,45 @@ bool PipelineCache::RefreshComputeKey() {
     return true;
 }
 
-vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
-                                              const std::span<const u32>& code, size_t perm_idx,
-                                              Shader::Backend::Bindings& binding,
-                                              Shader::Pools& translate_pools) {
-    LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
-             perm_idx != 0 ? "(permutation)" : "");
-    DumpShader(code, info.pgm_hash, info.hw_stage, perm_idx, "bin");
-    CompileTimer timer{&translate_pools == &pools ? "shader" : "shader-w", info.pgm_hash, u32(perm_idx) | (u32(info.hw_stage) << 16) | ((info.hw_stage == HwStage::Vertex && runtime_info.hw.vs.motion_vectors) ||
-                                    (info.hw_stage == HwStage::Fragment && runtime_info.hw.fs.motion_vectors)
-                                ? 0x80000000u
-                                : 0u)};
+vk::ShaderModule PipelineCache::CompileModule(
+    Shader::Info& info, Shader::RuntimeInfo& runtime_info, const std::span<const u32>& code,
+    size_t perm_idx, Shader::Backend::Bindings& binding, Shader::Pools& translate_pools,
+    std::optional<Shader::StageSpecialization>* out_spec,
+    const Shader::Backend::Bindings* spec_start_binding) {
+    const auto compile_start = std::chrono::steady_clock::now();
+    g_last_compile_ms.store(NowMs(), std::memory_order_relaxed);
+    const bool need_dump = EmulatorSettings.IsDumpShaders();
+    const bool need_collect = EmulatorSettings.IsShaderCollect();
+    std::vector<u32> code_snapshot;
+    if (need_dump || need_collect) {
+        code_snapshot.assign(code.begin(), code.end());
+    }
 
+    // TranslateProgram, EmitSPIRV, and StageSpecialization read speculative guest memory on
+    // draw-preparation workers (caller arms ScopedFaultRecovery). Everything after this block
+    // executes under SuspendFaultRecovery so Vulkan driver calls, file I/O, and host mutexes
+    // NEVER run with runtime_fault_recover != nullptr.
     const auto ir_program =
         Shader::TranslateProgram(code, translate_pools, info, runtime_info, profile);
     auto spv = Shader::Backend::SPIRV::EmitSPIRV(profile, runtime_info, ir_program, binding);
+    if (out_spec && spec_start_binding) {
+        out_spec->emplace(info, runtime_info, profile, *spec_start_binding);
+    }
+
+    SuspendFaultRecovery no_recovery;
+    LOG_INFO(Render_Vulkan, "Compiling {} shader {:#x} {}", info.hw_stage, info.pgm_hash,
+             perm_idx != 0 ? "(permutation)" : "");
+    if (need_dump) {
+        DumpShader(code_snapshot, info.pgm_hash, info.hw_stage, perm_idx, "bin");
+    }
+    CompileTimer timer{
+        &translate_pools == &pools ? "shader" : "shader-w", info.pgm_hash,
+        u32(perm_idx) | (u32(info.hw_stage) << 16) |
+            ((info.hw_stage == HwStage::Vertex && runtime_info.hw.vs.motion_vectors) ||
+                     (info.hw_stage == HwStage::Fragment && runtime_info.hw.fs.motion_vectors)
+                 ? 0x80000000u
+                 : 0u),
+        compile_start};
     DumpShader(spv, info.pgm_hash, info.hw_stage, perm_idx, "spv");
 
     vk::ShaderModule module;
@@ -1318,51 +1382,23 @@ vk::ShaderModule PipelineCache::CompileModule(Shader::Info& info, Shader::Runtim
 
     const auto name = GetShaderName(info.hw_stage, info.pgm_hash, perm_idx);
     Vulkan::SetObjectName(instance.GetDevice(), module, name);
-    if (EmulatorSettings.IsShaderCollect()) {
-        DebugState.CollectShader(name, info.sw_stage, module, spv, code,
+    if (need_collect) {
+        DebugState.CollectShader(name, info.sw_stage, module, spv, code_snapshot,
                                  patch ? *patch : std::span<const u32>{}, is_patched);
     }
     return module;
 }
 
 void PipelineCache::AcquireClaim(u64 id) {
-    std::unique_lock lock{claim_mutex};
-    if (claims.contains(id)) {
-        // Somebody else is building it: the time spent waiting is a stall of the caller.
-        const auto start = std::chrono::steady_clock::now();
-        while (!claim_cv.wait_for(lock, std::chrono::seconds(1),
-                                  [&] { return !claims.contains(id); })) {
-            std::printf("Claim wait: %016llx held for over %lld ms (%s thread)\n",
-                        static_cast<unsigned long long>(id),
-                        static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                   std::chrono::steady_clock::now() - start)
-                                                   .count()),
-                        BbThreads::IsBackground() ? "worker" : "GPU");
-        }
-        const auto ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                std::chrono::steady_clock::now() - start)
-                                .count());
-        if (!BbThreads::IsBackground()) {
-            g_bb_compile_ns += ns;
-        }
-        static const bool log = std::getenv("BB_COMPILE_LOG") != nullptr;
-        if (log && ns > 200000) {
-            std::printf("Compile: wait%s %016llx 0 %.2f ms\n", BbThreads::IsBackground() ? "-w" : "",
-                        static_cast<unsigned long long>(id), double(ns) / 1e6);
-        }
-    }
-    claims.insert(id);
+    claim_tracker.Acquire(id);
 }
 
 void PipelineCache::ReleaseClaim(u64 id) {
-    {
-        std::scoped_lock lock{claim_mutex};
-        claims.erase(id);
-    }
-    claim_cv.notify_all();
+    claim_tracker.Release(id);
 }
 
 Program* PipelineCache::FindProgram(u64 hash) {
+    SuspendFaultRecovery no_recovery;
     std::shared_lock lock{programs_mutex};
     const auto it = program_cache.find(hash);
     return it != program_cache.end() ? it.value().get() : nullptr;
@@ -1376,10 +1412,13 @@ PipelineCache::NewProgram PipelineCache::CreateProgram(HwStage hw_stage, SwStage
                                                        Shader::Backend::Bindings& binding,
                                                        Shader::Pools& translate_pools) {
     auto new_program = std::make_unique<Program>(hw_stage, sw_stage, params);
-    auto start = binding;
+    const auto start = binding;
+    std::optional<Shader::StageSpecialization> spec_opt;
     const auto module = CompileModule(new_program->info, runtime_info, params.code, 0, binding,
-                                      translate_pools);
-    auto spec = Shader::StageSpecialization(new_program->info, runtime_info, profile, start);
+                                      translate_pools, &spec_opt, &start);
+
+    SuspendFaultRecovery no_recovery;
+    auto& spec = *spec_opt;
     const auto perm_hash = HashCombine(params.hash, 0);
 
     RegisterShaderMeta(new_program->info, spec.fetch_shader_data, spec, perm_hash, 0);
@@ -1398,6 +1437,9 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
                                                 Shader::Backend::Bindings& binding) {
     auto runtime_info = BuildRuntimeInfo(sel, hw_stage, sw_stage);
     if (sel.worker) {
+        if (sel.worker->failed) {
+            return {};
+        }
         // bbport: draw-preparation worker, with the worker's own Info copy. A program or
         // permutation that does not exist yet is translated here (the GPU thread then finds
         // it ready) when the worker may compile; otherwise the draw is left to the GPU thread.
@@ -1427,15 +1469,21 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
             // pointers in the registers; ahead of the GPU thread that memory may already be
             // reused. A fault returns here (runtime_fault_recover) and the draw is left to the
             // GPU thread. A jump out of the specialization leaks its partial allocations (rare).
-            sigjmp_buf recover;
-            if (sigsetjmp(recover, 0)) {
-                worker.failed = true;
-                return {};
+            std::optional<Shader::StageSpecialization> spec_opt;
+            {
+                sigjmp_buf recover;
+                ScopedFaultRecovery fault_guard;
+                if (sigsetjmp(recover, 0)) {
+                    fault_guard.Disarm();
+                    worker.failed = true;
+                    return {};
+                }
+                fault_guard.Arm(&recover);
+                info.RefreshFlatBuf();
+                spec_opt.emplace(info, runtime_info, profile, binding);
+                fault_guard.Disarm();
             }
-            runtime_fault_recover = &recover;
-            info.RefreshFlatBuf();
-            auto spec = Shader::StageSpecialization(info, runtime_info, profile, binding);
-            runtime_fault_recover = nullptr;
+            auto& spec = *spec_opt;
             size_t perm_idx = 0;
             vk::ShaderModule module{};
             std::optional<Shader::Gcn::FetchShaderData> fetch_shader;
@@ -1445,7 +1493,7 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
                 const auto it = std::ranges::find(program->modules, spec, &Program::Module::spec);
                 if (it != program->modules.end()) {
                     found = true;
-                    perm_idx = std::distance(program->modules.begin(), it);
+                    perm_idx = static_cast<size_t>(std::distance(program->modules.begin(), it));
                     module = it->module;
                     fetch_shader = it->spec.fetch_shader_data;
                 }
@@ -1470,22 +1518,26 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
 
     Program* program = FindProgram(params.hash);
     if (!program) {
-        AcquireClaim(params.hash);
+        auto claim = Claim(params.hash);
         program = FindProgram(params.hash);
         if (!program) {
             const auto created = CreateProgram(hw_stage, sw_stage, params, runtime_info, binding,
                                                pools);
-            ReleaseClaim(params.hash);
             return std::make_tuple(&created.program->info, created.module, created.fetch_shader,
                                    created.perm_hash);
         }
-        ReleaseClaim(params.hash);
     }
 
-    if (!program->info_template) {
-        // Programs loaded by the pipeline cache warm-up get their template on first use.
-        std::unique_lock lk{programs_mutex};
-        program->info_template = std::make_unique<Shader::Info>(program->info);
+    {
+        std::shared_lock lk{programs_mutex};
+        if (!program->info_template) {
+            // Programs loaded by the pipeline cache warm-up get their template on first use.
+            lk.unlock();
+            std::unique_lock ulk{programs_mutex};
+            if (!program->info_template) {
+                program->info_template = std::make_unique<Shader::Info>(program->info);
+            }
+        }
     }
     auto& info = program->info;
     info.pgm_base = params.Base(); // Needs to be actualized for inline cbuffer address fixup
@@ -1500,33 +1552,35 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
     {
         std::shared_lock lk{programs_mutex};
         // bbport: consecutive draws of a program almost always use the same permutation.
-        auto it = program->last_used < program->modules.size() &&
-                          program->modules[program->last_used].spec == spec
-                      ? program->modules.begin() + program->last_used
+        const size_t hint = program->last_used.load(std::memory_order_relaxed);
+        auto it = hint < program->modules.size() && program->modules[hint].spec == spec
+                      ? program->modules.begin() + hint
                       : std::ranges::find(program->modules, spec, &Program::Module::spec);
         if (it != program->modules.end()) {
             found = true;
-            program->last_used = std::distance(program->modules.begin(), it);
-            perm_idx = program->last_used;
+            perm_idx = static_cast<size_t>(std::distance(program->modules.begin(), it));
+            program->last_used.store(perm_idx, std::memory_order_relaxed);
             module = it->module;
             fetch_shader = it->spec.fetch_shader_data;
         }
     }
     if (!found) {
-        AcquireClaim(params.hash);
+        auto claim = Claim(params.hash);
         {
             std::shared_lock lk{programs_mutex};
             const auto it = std::ranges::find(program->modules, spec, &Program::Module::spec);
             if (it != program->modules.end()) {
                 found = true;
-                perm_idx = std::distance(program->modules.begin(), it);
+                perm_idx = static_cast<size_t>(std::distance(program->modules.begin(), it));
                 module = it->module;
                 fetch_shader = it->spec.fetch_shader_data;
+            } else {
+                // Only the holder of the claim appends, so the size under programs_mutex is the
+                // new permutation's index.
+                perm_idx = program->modules.size();
             }
         }
         if (!found) {
-            // Only the holder of the claim appends, so the size is the new permutation's index.
-            perm_idx = program->modules.size();
             const u64 perm_hash = HashCombine(params.hash, perm_idx);
             auto new_info = Shader::Info(hw_stage, sw_stage, params);
             module = CompileModule(new_info, runtime_info, params.code, perm_idx, binding, pools);
@@ -1534,11 +1588,10 @@ PipelineCache::Result PipelineCache::GetProgram(PipelineSelection& sel, HwStage 
 
             RegisterShaderMeta(info, spec.fetch_shader_data, spec, perm_hash, perm_idx);
             std::unique_lock lk{programs_mutex};
+            ASSERT(perm_idx == program->modules.size());
             program->AddPermut(module, std::move(spec));
-            ReleaseClaim(params.hash);
             return std::make_tuple(&program->info, module, fetch_shader, perm_hash);
         }
-        ReleaseClaim(params.hash);
     }
     info.AddBindings(binding);
     return std::make_tuple(&program->info, module, fetch_shader, HashCombine(params.hash, perm_idx));
@@ -1555,40 +1608,59 @@ bool PipelineCache::WorkerTranslate(PrepWorker& worker, HwStage hw_stage, SwStag
         worker.pools = std::make_unique<Shader::Pools>();
     }
     BbThreads::ScopedNormalPriority boost; // the GPU thread may wait for this claim
-    sigjmp_buf recover;
-    AcquireClaim(params.hash);
-    if (sigsetjmp(recover, 0)) {
-        ReleaseClaim(params.hash);
-        return false;
-    }
-    runtime_fault_recover = &recover;
+    auto claim = Claim(params.hash);
     auto local_binding = binding; // the lookup that follows advances the real one
     Program* program = FindProgram(params.hash);
     if (!program) {
-        CreateProgram(hw_stage, sw_stage, params, runtime_info, local_binding, *worker.pools);
-    } else if (spec) {
-        bool exists = false;
-        {
-            std::shared_lock lk{programs_mutex};
-            exists = std::ranges::find(program->modules, *spec, &Program::Module::spec) !=
-                     program->modules.end();
+        sigjmp_buf recover;
+        ScopedFaultRecovery fault_guard;
+        if (sigsetjmp(recover, 0)) {
+            fault_guard.Disarm();
+            return false;
         }
-        if (!exists) {
-            const size_t perm_idx = program->modules.size();
-            const u64 perm_hash = HashCombine(params.hash, perm_idx);
-            auto new_info = Shader::Info(hw_stage, sw_stage, params);
-            const auto module = CompileModule(new_info, runtime_info, params.code, perm_idx,
-                                              local_binding, *worker.pools);
-            const auto& info = worker.infos.at(program);
-            RegisterShaderMeta(info, spec->fetch_shader_data, *spec, perm_hash, perm_idx);
-            std::unique_lock lk{programs_mutex};
+        fault_guard.Arm(&recover);
+        CreateProgram(hw_stage, sw_stage, params, runtime_info, local_binding, *worker.pools);
+        fault_guard.Disarm();
+        return true;
+    }
+    if (spec) {
+        size_t perm_idx = 0;
+        {
+            SuspendFaultRecovery no_recovery;
+            std::shared_lock lk{programs_mutex};
+            if (std::ranges::find(program->modules, *spec, &Program::Module::spec) !=
+                program->modules.end()) {
+                return true;
+            }
+            perm_idx = program->modules.size();
+        }
+        const u64 perm_hash = HashCombine(params.hash, perm_idx);
+        auto new_info = Shader::Info(hw_stage, sw_stage, params);
+        vk::ShaderModule module{};
+        {
+            sigjmp_buf recover;
+            ScopedFaultRecovery fault_guard;
+            if (sigsetjmp(recover, 0)) {
+                fault_guard.Disarm();
+                return false;
+            }
+            fault_guard.Arm(&recover);
+            module = CompileModule(new_info, runtime_info, params.code, perm_idx, local_binding,
+                                   *worker.pools);
+            fault_guard.Disarm();
+        }
+        SuspendFaultRecovery no_recovery;
+        const auto& info = worker.infos.at(program);
+        RegisterShaderMeta(info, spec->fetch_shader_data, *spec, perm_hash, perm_idx);
+        std::unique_lock lk{programs_mutex};
+        if (std::ranges::find(program->modules, *spec, &Program::Module::spec) ==
+            program->modules.end()) {
+            ASSERT(perm_idx == program->modules.size());
             Shader::StageSpecialization stored{*spec};
             stored.info = &program->info;
             program->AddPermut(module, std::move(stored));
         }
     }
-    runtime_fault_recover = nullptr;
-    ReleaseClaim(params.hash);
     return true;
 }
 
