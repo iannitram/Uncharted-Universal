@@ -170,8 +170,7 @@ s32 VdecDecoder::Decode(const OrbisVideodec2InputData& input_data,
         return ORBIS_VIDEODEC2_ERROR_API_FAIL;
     }
 
-    EmitFrame(frame, frame_buffer, output_info);
-    return ORBIS_OK;
+    return EmitFrame(frame, frame_buffer, output_info);
 }
 
 s32 VdecDecoder::Flush(OrbisVideodec2FrameBuffer& frame_buffer,
@@ -206,12 +205,11 @@ s32 VdecDecoder::Flush(OrbisVideodec2FrameBuffer& frame_buffer,
         return ORBIS_VIDEODEC2_ERROR_API_FAIL;
     }
 
-    EmitFrame(frame, frame_buffer, output_info);
-    return ORBIS_OK;
+    return EmitFrame(frame, frame_buffer, output_info);
 }
 
-void VdecDecoder::EmitFrame(AVFrame* frame, OrbisVideodec2FrameBuffer& frame_buffer,
-                            OrbisVideodec2OutputInfo& output_info) {
+s32 VdecDecoder::EmitFrame(AVFrame* frame, OrbisVideodec2FrameBuffer& frame_buffer,
+                           OrbisVideodec2OutputInfo& output_info) {
     if (frame->flags & AV_FRAME_FLAG_INTERLACED) {
         LOG_ERROR(Lib_Vdec2, "Interlaced video output is not suported.");
     }
@@ -240,17 +238,38 @@ void VdecDecoder::EmitFrame(AVFrame* frame, OrbisVideodec2FrameBuffer& frame_buf
         }
     }
 
-    Output(*frame, frame_buffer, output_info, height_align);
+    const s32 ret = Output(*frame, frame_buffer, output_info, height_align);
     av_frame_free(&frame);
+    return ret;
 }
 
-void VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
-                         OrbisVideodec2OutputInfo& output_info, u32 height_align) {
+s32 VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
+                        OrbisVideodec2OutputInfo& output_info, u32 height_align) {
     const bool is_avc = m_codec_context->codec_id == AV_CODEC_ID_H264;
     const u64 info_size =
         is_avc ? sizeof(OrbisVideodec2AvcPictureInfo) : sizeof(OrbisVideodec2HevcPictureInfo);
-    Videodec::CopyNV12Data((u8*)frame_buffer.frame_buffer,
-                           frame_buffer.frame_buffer_size - info_size, frame, height_align);
+    u64 payload_capacity = 0;
+    if (!ComputeFramePayloadCapacity(frame_buffer.frame_buffer_size, info_size,
+                                     payload_capacity)) {
+        LOG_ERROR(Lib_Vdec2, "Frame buffer size ({}) smaller than picture info size ({})",
+                  frame_buffer.frame_buffer_size, info_size);
+        return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
+    }
+    const u32 src_width = frame.width > 0 ? static_cast<u32>(frame.width) : 0u;
+    const u32 src_height = frame.height > 0 ? static_cast<u32>(frame.height) : 0u;
+    const auto decoded_pitch = Common::AlignUp<u32>(src_width, 64);
+    const auto decoded_height = Common::AlignUp<u32>(src_height, height_align);
+    const u64 luma_size = static_cast<u64>(decoded_pitch) * decoded_height;
+    const u64 chroma_size = static_cast<u64>(decoded_pitch) * (decoded_height / 2);
+    if (decoded_pitch < src_width || decoded_height < src_height ||
+        luma_size > payload_capacity || chroma_size > payload_capacity - luma_size) {
+        LOG_ERROR(Lib_Vdec2,
+                  "Frame buffer payload capacity ({}) smaller than decoded NV12 frame size",
+                  payload_capacity);
+        return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
+    }
+    const u64 decoded_frame_size = luma_size + chroma_size;
+    Videodec::CopyNV12Data((u8*)frame_buffer.frame_buffer, payload_capacity, frame, height_align);
     // Render resolution (bbport_movie.h): the decoded layout (chroma after the luma rows aligned
     // to 16), and with a copy scaled to the movie display size the frame is reported at that size:
     // the movie player's conversion shader spans the frame size it is given.
@@ -269,9 +288,6 @@ void VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer
     const auto pitch = Common::AlignUp<u32>(shown_width, 64);
     const auto height = Common::AlignUp<u32>(shown_height, shown_align);
     // The picture info follows the decoded frame (its own size, not the display size).
-    const auto decoded_pitch = Common::AlignUp<u32>(frame.width, 64);
-    const auto decoded_height = Common::AlignUp<u32>(frame.height, height_align);
-
     output_info.is_valid = true;
     output_info.is_error_frame = false;
     output_info.picture_count = 1; // TODO: 2 pictures for interlaced video
@@ -280,7 +296,7 @@ void VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer
     output_info.frame_pitch = pitch;
     output_info.frame_height = height;
     output_info.frame_buffer = frame_buffer.frame_buffer;
-    output_info.frame_buffer_size = (decoded_pitch * decoded_height * 3) / 2;
+    output_info.frame_buffer_size = decoded_frame_size;
 
     // Only set frameFormat and framePitchInBytes if the game uses the newer struct version.
     if (output_info.this_size == sizeof(OrbisVideodec2OutputInfo)) {
@@ -324,6 +340,7 @@ void VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer
         picture_info.frame_crop_right_offset = BbMovie::FrameCropOffset(width, shown_width);
         picture_info.frame_crop_bottom_offset = BbMovie::FrameCropOffset(height, shown_height);
     }
+    return ORBIS_OK;
 }
 
 // Render resolution (BB_MOVIE_SIZE, bbport_movie.h; after BilalReloaded's Uncharted PC port): the
