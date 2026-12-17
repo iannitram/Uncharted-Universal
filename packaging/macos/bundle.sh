@@ -34,14 +34,13 @@ for face in "${faces[@]}"; do cp "$faces_dir/$face$exe_suffix" "$app/Contents/Ma
 recomp_tools_dir=""
 for candidate in "$faces_dir"/build/uncharted_recomp-*/out/tools; do
     if [[ -f "$candidate/uu-scan" && -f "$candidate/uu-bbrecomp" ]]; then
-        recomp_tools_dir="$candidate"
+        if [[ -z "$recomp_tools_dir" || "$candidate/uu-scan" -nt "$recomp_tools_dir/uu-scan" ]]; then
+            recomp_tools_dir="$candidate"
+        fi
     fi
 done
-recomp_tools=()
-if [[ -n "$recomp_tools_dir" ]]; then
-    cp "$recomp_tools_dir/uu-scan" "$recomp_tools_dir/uu-bbrecomp" "$app/Contents/MacOS/"
-    recomp_tools=(uu-scan uu-bbrecomp)
-fi
+[[ -n "$recomp_tools_dir" ]] || { echo "Missing uu-scan / uu-bbrecomp under $faces_dir/build/" >&2; exit 1; }
+cp "$recomp_tools_dir/uu-scan" "$recomp_tools_dir/uu-bbrecomp" "$app/Contents/MacOS/"
 mkdir -p "$app/Contents/Resources/recomp/vendor/bbcpu"          "$app/Contents/Resources/recomp/vendor/zydis/dependencies/zycore"
 cp -R apple/vendor/bbcpu/src "$app/Contents/Resources/recomp/vendor/bbcpu/"
 cp -R apple/vendor/zydis/include "$app/Contents/Resources/recomp/vendor/zydis/"
@@ -56,7 +55,7 @@ done
 cp LICENSE "$app/Contents/Resources/licenses/"
 python3 packaging/macos/bundle_relay.py "$app/Contents/MacOS" "$app/Contents/Resources" "${RELAY_CACHE:-out/relay-cache}"
 # Everything in Contents/MacOS runs on Apple silicon only: refuse any other architecture.
-for exe in "${faces[@]}" "${recomp_tools[@]}" save-relay; do
+for exe in "${faces[@]}" uu-scan uu-bbrecomp save-relay; do
     [[ $(lipo -archs "$app/Contents/MacOS/$exe") == arm64 ]] || { echo "$exe is not arm64" >&2; exit 1; }
 done
 python3 packaging/rust_licences.py "$app/Contents/Resources/licenses/rust-crates.txt"
