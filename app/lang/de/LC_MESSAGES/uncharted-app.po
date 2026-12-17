@@ -292,3 +292,27 @@ msgstr "Trotzdem spielen"
 
 msgid "Trophies"
 msgstr "Trophäen"
+
+msgid "Choose"
+msgstr "Auswählen"
+
+msgid "Game"
+msgstr "Spiel"
+
+msgid "Left and Right move, Up and Down change a digit, {} pairs, {} goes back"
+msgstr "Links und rechts bewegen, hoch und runter ändern eine Ziffer, {} koppelt, {} geht zurück"
+
+msgid "Left/Right  Change"
+msgstr "Links/Rechts  Ändern"
+
+msgid "Please wait"
+msgstr "Bitte warten"
+
+msgid "Tune this device"
+msgstr "Dieses Gerät abstimmen"
+
+msgid "Tuning..."
+msgstr "Abstimmen..."
+
+msgid "{} chooses, {} goes back"
+msgstr "{} wählt, {} geht zurück"

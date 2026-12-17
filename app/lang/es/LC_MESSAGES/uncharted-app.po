@@ -292,3 +292,27 @@ msgstr "Jugar de todos modos"
 
 msgid "Trophies"
 msgstr "Trofeos"
+
+msgid "Choose"
+msgstr "Elegir"
+
+msgid "Game"
+msgstr "Juego"
+
+msgid "Left and Right move, Up and Down change a digit, {} pairs, {} goes back"
+msgstr "Izquierda y derecha mueven, arriba y abajo cambian un dígito, {} empareja, {} vuelve"
+
+msgid "Left/Right  Change"
+msgstr "Izquierda/Derecha  Cambiar"
+
+msgid "Please wait"
+msgstr "Por favor, espera"
+
+msgid "Tune this device"
+msgstr "Ajustar este dispositivo"
+
+msgid "Tuning..."
+msgstr "Ajustando..."
+
+msgid "{} chooses, {} goes back"
+msgstr "{} elige, {} vuelve"

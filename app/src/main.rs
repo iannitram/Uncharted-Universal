@@ -630,14 +630,7 @@ fn apply_settings(window: &AppWindow, view: &SettingsView, lang: &Lang) {
         view.choices
             .iter()
             .map(|choice| ChoiceData {
-                label: match choice.choice {
-                    vm::settings::Choice::RawMouse
-                    | vm::settings::Choice::AimSensitivity
-                    | vm::settings::Choice::ButtonPrompts
-                    | vm::settings::Choice::Language => texts.tr(&choice.label),
-                    _ => choice.label.clone(),
-                }
-                .into(),
+                label: texts.tr(&choice.label).into(),
                 value: match choice.choice {
                     vm::settings::Choice::ButtonPrompts => texts.tr(&choice.value).into(),
                     vm::settings::Choice::Language if choice.value.is_empty() => {
