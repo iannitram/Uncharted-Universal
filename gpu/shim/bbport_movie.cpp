@@ -142,8 +142,18 @@ bool NeedsCpuScale(std::uint32_t display_w, std::uint32_t display_h, std::uint32
     if (frame_w == display_w && frame_h == display_h) {
         return false;
     }
+    // Match crates/core/src/aspect.rs (NATIVE_TOLERANCE_PERCENT = 1%): a 16:9 window whose
+    // render width was rounded to a 16-pixel tile (e.g. 1835x1032 -> 1840x1032, 0.29% off 16:9)
+    // is still native-aspect and samples the decoded frame directly on the GPU instead of
+    // triggering CPU letterboxing/pillarboxing and a 64-byte-padded ScratchFrame (#675).
+    const std::uint64_t lhs = std::uint64_t(frame_w) * display_h;
+    const std::uint64_t rhs = std::uint64_t(frame_h) * display_w;
+    const std::uint64_t diff = lhs > rhs ? lhs - rhs : rhs - lhs;
+    if (diff * 100 <= std::min(lhs, rhs)) {
+        return false;
+    }
     std::uint32_t fit_w = display_w, fit_h = display_h;
-    if (std::uint64_t(frame_w) * display_h > std::uint64_t(frame_h) * display_w) {
+    if (lhs > rhs) {
         fit_h = std::min(
             display_h, static_cast<std::uint32_t>(std::uint64_t(display_w) * frame_h / frame_w) & ~1u);
     } else {
