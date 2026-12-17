@@ -58,7 +58,7 @@ python3 packaging/macos/bundle_relay.py "$app/Contents/MacOS" "$app/Contents/Res
 for exe in "${faces[@]}" uu-scan uu-bbrecomp save-relay; do
     [[ $(lipo -archs "$app/Contents/MacOS/$exe") == arm64 ]] || { echo "$exe is not arm64" >&2; exit 1; }
 done
-python3 packaging/rust_licences.py "$app/Contents/Resources/licenses/rust-crates.txt"
+python3 packaging/rust_licences.py --target aarch64-apple-darwin "$app/Contents/Resources/licenses/rust-crates.txt"
 # The icon, from the launcher's PNG, with Apple's own tools (only on a Mac).
 if command -v sips >/dev/null && command -v iconutil >/dev/null; then
     iconset=out/stage/uncharted.iconset

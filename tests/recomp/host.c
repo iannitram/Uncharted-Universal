@@ -30,7 +30,16 @@ void *runtime_low_map(size_t size, int prot) {
 }
 
 /* What an import slot points at: the guest calls it as a host function (SysV arguments). */
-static uint64_t host_import(uint64_t a, uint64_t b) { return a * 1000 + b + 7; }
+static uint8_t *g_image;
+static uint64_t g_reenter_offset;
+static int g_use_reenter;
+static uint64_t host_import(uint64_t a, uint64_t b) {
+    if (g_use_reenter && g_image) {
+        uint64_t args[3] = {a, b, 10};
+        return bbcpu_call((uintptr_t)g_image + g_reenter_offset, 3, args);
+    }
+    return a * 1000 + b + 7;
+}
 
 typedef struct { unsigned char e_ident[16]; uint16_t e_type, e_machine; uint32_t e_version;
     uint64_t e_entry, e_phoff, e_shoff; uint32_t e_flags; uint16_t e_ehsize, e_phentsize, e_phnum,
@@ -69,13 +78,20 @@ static uint8_t *map_image(const char *path) {
 int main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: %s ELF [--patch OFF:BYTE] [--import OFF] -- CALL...\n", argv[0]); return 2; }
     uint8_t *image = map_image(argv[1]);
+    g_image = image;
     bb_image_base = (uint64_t)(uintptr_t)image;
+    static uint64_t g_tcb[4];
+    g_tcb[0] = (uint64_t)(uintptr_t)&g_tcb[0];
+    bbcpu_set_thread_pointer((uintptr_t)&g_tcb[0]);
     int i = 2;
     for (; i < argc && strcmp(argv[i], "--"); ++i) {
         if (!strcmp(argv[i], "--patch") && i + 1 < argc) {
             char *colon;
             const uint64_t offset = strtoull(argv[++i], &colon, 0);
             image[offset] = (uint8_t)strtoul(colon + 1, NULL, 0);
+        } else if (!strcmp(argv[i], "--reenter") && i + 1 < argc) {
+            g_reenter_offset = strtoull(argv[++i], NULL, 0);
+            g_use_reenter = 1;
         } else if (!strcmp(argv[i], "--import") && i + 1 < argc) {
             const uint64_t pointer = (uint64_t)(uintptr_t)&host_import;
             memcpy(image + strtoull(argv[++i], NULL, 0), &pointer, 8);
