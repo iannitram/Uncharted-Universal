@@ -40,7 +40,10 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
 
     if (uses_push_descriptors) {
         if (!scheduler.IsRecordingDeferred()) {
-            scheduler.Record([&](vk::CommandBuffer cmdbuf) {
+            // Record directly rather than via Record([&]) to avoid a TOCTOU race if
+            // ThreadedRecording toggles on between IsRecordingDeferred() and Record(), while
+            // preserving any open chain and bind_state cache.
+            scheduler.RecordDirect([&](vk::CommandBuffer cmdbuf) {
                 cmdbuf.pushDescriptorSetKHR(bind_point, layout, 0, set_writes);
             });
             return;
