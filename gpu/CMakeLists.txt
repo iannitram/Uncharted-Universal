@@ -448,7 +448,6 @@ target_compile_options(scene-resolution-test PRIVATE -UNDEBUG -fPIC)
 set_source_files_properties(../tests/test_scene_resolution.cpp PROPERTIES
     COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
 target_link_libraries(scene-resolution-test PRIVATE bbgpu)
-
 add_executable(taa-shader-test EXCLUDE_FROM_ALL ../tests/test_taa_shader.cpp ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(taa-shader-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}" ${SHADER_INCLUDE} third_party/gcn/include)
 target_compile_options(taa-shader-test PRIVATE -UNDEBUG -fPIC)
@@ -599,7 +598,7 @@ target_compile_options(slot-vector-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(slot-vector-test PRIVATE fmt::fmt)
 
 add_executable(pm4-wait-reg-mem-test EXCLUDE_FROM_ALL
-    ../tests/test_pm4_wait_reg-mem.cpp
+    ../tests/test_pm4_wait_reg_mem.cpp
     ../tests/test_gpu_runtime_stubs.cpp
     shim/common/slot_vector_pages.cpp
     shim/common/assert.cpp
