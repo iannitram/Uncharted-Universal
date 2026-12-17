@@ -2016,3 +2016,86 @@ fn hub_install_pulled_preserving_saves_backs_up_verifies_and_prunes_saves() {
         "u1 had no save root so no backup directory should be created"
     );
 }
+
+// ---- report ----
+
+#[test]
+fn report_supports_output_flag_redacts_home_and_prints_health_summary() {
+    let dir = TempDir::new("cli-report-output");
+    let ctx = home(dir.path());
+    let v = vars(&ctx).unwrap();
+    let dirs = AppDirs::new(&v);
+    fs::create_dir_all(dirs.logs()).unwrap();
+    let home_str = v.home.display().to_string();
+    fs::write(
+        dirs.logs().join("launcher.log"),
+        format!("started from {home_str}/Games\nCLOSED\n"),
+    )
+    .unwrap();
+    fs::write(
+        dirs.logs().join("last_run.log"),
+        format!("Crash: segfault loading {home_str}/secret.bin\n"),
+    )
+    .unwrap();
+    let out_dir = v.home.join("my-reports");
+    let out = exec(
+        &["report", "--output", &out_dir.display().to_string()],
+        &ctx,
+    );
+    assert_eq!(out.code, OK, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .contains("report: ~/my-reports/uncharted-report-"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        !out.stdout.contains(&home_str),
+        "home path leaked in stdout: {}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("health:"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("The last game run stopped with: segfault loading ~/secret.bin"),
+        "{}",
+        out.stdout
+    );
+
+    // Verify the report folder on disk was created and redacted.
+    let created: Vec<_> = fs::read_dir(&out_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(created.len(), 1);
+    let health_txt = fs::read_to_string(created[0].join("health.txt")).unwrap();
+    assert!(!health_txt.contains(&home_str), "{health_txt}");
+    assert!(!health_txt.contains("Only 0.0 GB free"), "{health_txt}");
+    assert!(
+        health_txt.contains("segfault loading ~/secret.bin"),
+        "{health_txt}"
+    );
+}
+
+#[test]
+fn report_clean_logs_prints_no_problems_and_rejects_bad_args() {
+    let dir = TempDir::new("cli-report-clean");
+    let ctx = home(dir.path());
+    let out = exec(&["report"], &ctx);
+    assert_eq!(out.code, OK, "{}", out.stderr);
+    assert!(out.stdout.contains("uncharted-report-"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("health: No problems found in the recent logs."),
+        "{}",
+        out.stdout
+    );
+
+    let both = exec(&["report", "/tmp/a", "--output", "/tmp/b"], &ctx);
+    assert_eq!(both.code, USAGE);
+    assert!(both.stderr.contains("not both"), "{}", both.stderr);
+
+    let bad_flag = exec(&["report", "--bogus"], &ctx);
+    assert_eq!(bad_flag.code, USAGE);
+}
