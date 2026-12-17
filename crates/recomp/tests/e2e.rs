@@ -23,10 +23,16 @@ use uncharted_recomp::pipeline::{run, Request, Summary};
 fn inputs(fixture: &Fixture) -> RecompInputs {
     RecompInputs {
         has_dynamic: true,
-        import_slots: vec![ImportSlot {
-            slot: fixture.import_slot,
-            nid: nid("setjmp"),
-        }],
+        import_slots: vec![
+            ImportSlot {
+                slot: fixture.import_slot,
+                nid: nid("setjmp"),
+            },
+            ImportSlot {
+                slot: fixture.callback_slot,
+                nid: nid("sceKernelGettimeofday"),
+            },
+        ],
         code_pointers: Vec::new(),
     }
 }
@@ -111,14 +117,14 @@ fn the_generated_library_matches_the_interpreter_and_the_expected_results() {
     assert_eq!(s.import_stubs, 2);
     assert_eq!(s.setjmp_callers_left, 1);
     assert_eq!(s.import_stubs_left, 2);
-    assert_eq!(s.functions_generated, 8);
+    assert_eq!(s.functions_generated, 9);
     assert!(
         s.instructions_in_c > 0 && s.instructions_in_c < s.instructions,
         "{s:?}"
     );
     assert!(s.library_bytes > 0 && s.generated_c_bytes > 0);
     let summary_json = std::fs::read_to_string(built.elf.with_file_name("summary.json")).unwrap();
-    assert!(summary_json.contains("\"functions_generated\": 8"));
+    assert!(summary_json.contains("\"functions_generated\": 9"));
 
     let (calls, expected) = calls(f);
     let args = host_args(f, &[]);
@@ -129,7 +135,7 @@ fn the_generated_library_matches_the_interpreter_and_the_expected_results() {
     assert_eq!(interpreter.recompiled(), 0);
     assert_eq!(
         library.recompiled(),
-        8,
+        9,
         "every generated function matches its code"
     );
     assert_eq!(interpreter.rax(), expected);
@@ -161,7 +167,7 @@ fn a_patched_byte_makes_the_hash_check_fall_back() {
     let library = run_host(&built.elf, Some(&built.library), &args, &calls);
     assert_eq!(library.code(), Some(0), "{}", library.stderr());
     // One fewer function is replaced: the patched one is left to the interpreter.
-    assert_eq!(library.recompiled(), 7);
+    assert_eq!(library.recompiled(), 8);
     assert!(
         library.stdout().contains("1 changed by patches"),
         "{}",
@@ -330,12 +336,12 @@ fn the_driver_builds_a_library_from_a_game_folder_and_refuses_unsafe_outputs() {
 }
 
 fn minimal_u1_sfo() -> Vec<u8> {
-    let keys = b"APP_VER TITLE_ID ";
-    let vals = b"01.00   CUSA02320    ";
+    let keys = b"APP_VER\0TITLE_ID\0";
+    let vals = b"01.00\0\0\0CUSA02320\0\0\0";
     let key_table_off = 20u32 + 2 * 16;
     let data_table_off = key_table_off + keys.len() as u32;
     let mut sfo = Vec::new();
-    sfo.extend_from_slice(b" PSF");
+    sfo.extend_from_slice(b"\0PSF");
     sfo.extend_from_slice(&0x0101u32.to_le_bytes());
     sfo.extend_from_slice(&key_table_off.to_le_bytes());
     sfo.extend_from_slice(&data_table_off.to_le_bytes());
