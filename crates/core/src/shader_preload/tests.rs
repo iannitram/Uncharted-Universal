@@ -302,3 +302,75 @@ fn warm_manifest_invalidates_incompatible_key_and_handles_corrupt_entries() {
     assert_eq!(res.failed, 1);
     assert_eq!(res.warmed, 1);
 }
+
+#[test]
+fn portable_cache_key_matches_across_gpus_and_rejects_mismatched_game_or_flags() {
+    let hub_key = CacheKey::portable(Game::U2, "01.00", MANIFEST_VERSION, 0);
+    assert!(hub_key.is_portable());
+
+    let mut client_key = sample_key();
+    client_key.game = Game::U2;
+    client_key.game_revision = "01.00".into();
+    client_key.shader_version = MANIFEST_VERSION;
+    client_key.feature_flags = 0;
+    client_key.gpu_vendor_id = 0x1002;
+    client_key.gpu_device_id = 0x163F;
+    assert!(!client_key.is_portable());
+    assert!(hub_key.check_compatible_or_portable(&client_key).is_ok());
+
+    let mut wrong_game = client_key.clone();
+    wrong_game.game = Game::U3;
+    assert!(matches!(
+        hub_key.check_compatible_or_portable(&wrong_game),
+        Err(MismatchReason::GameMismatch { .. })
+    ));
+
+    let mut wrong_flags = client_key.clone();
+    wrong_flags.feature_flags = feature_flags::SAFE_SHADERS;
+    assert!(matches!(
+        hub_key.check_compatible_or_portable(&wrong_flags),
+        Err(MismatchReason::FeatureFlagsMismatch { .. })
+    ));
+}
+
+#[test]
+fn load_for_launch_reads_portable_manifest_and_respects_warm_mode_off() {
+    let base = std::env::temp_dir().join(format!(
+        "uu-shader-preload-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let shaders_dir = base.join(crate::bundle::SHADER_DIR);
+    fs::create_dir_all(&shaders_dir).unwrap();
+
+    let hub_key = CacheKey::portable(Game::U1, "01.00", MANIFEST_VERSION, 0);
+    let mut manifest = PreloadManifest::new(hub_key);
+    manifest.record_entry(sample_entry(0x1234_5678, 0, ShaderStage::Fragment));
+    write_manifest(&shaders_dir.join(SHADER_PRELOAD_FILENAME), &manifest).unwrap();
+
+    let mut client_key = sample_key();
+    client_key.game = Game::U1;
+    client_key.game_revision = "01.00".into();
+    client_key.shader_version = MANIFEST_VERSION;
+    client_key.feature_flags = 0;
+
+    // Warm mode disabled -> None.
+    assert!(load_for_launch(&base, &client_key, Some("0"))
+        .unwrap()
+        .is_none());
+
+    // Warm mode enabled -> loads portable manifest across different GPU/driver.
+    let loaded = load_for_launch(&base, &client_key, None)
+        .unwrap()
+        .expect("portable manifest should load");
+    assert_eq!(loaded.entries.len(), 1);
+
+    // Mismatched game revision -> safely returns None.
+    let mut other_rev = client_key;
+    other_rev.game_revision = "01.02".into();
+    assert!(load_for_launch(&base, &other_rev, None).unwrap().is_none());
+    let _ = fs::remove_dir_all(&base);
+}

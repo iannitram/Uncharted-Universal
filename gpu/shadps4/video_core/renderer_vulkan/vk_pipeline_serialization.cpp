@@ -371,6 +371,34 @@ void PipelineCache::WarmUpThread() {
         }
     }
     if (!compatible) {
+        // M12 (#905): import GPU-independent hub shader blobs from BB_SHADER_PRELOAD_DIR when
+        // starting a fresh local cache (or after GPU/driver mismatch) so they warm into this GPU.
+        const auto preload_dir = BbShaderPreload::PreloadDirFromEnv();
+        if (!preload_dir.empty()) {
+            std::string preload_reason;
+            const size_t imported = BbShaderPreload::ImportPortableBlobs(
+                preload_dir, current_identity,
+                [&](std::string_view ext, const std::string& stem, std::vector<u8>&& data) {
+                    if (ext == ".meta") {
+                        db.Save(Storage::BlobType::ShaderMeta, stem, std::move(data));
+                    } else if (ext == ".spv") {
+                        db.Save(Storage::BlobType::ShaderBinary, stem, std::move(data));
+                    } else if (ext == ".key") {
+                        db.Save(Storage::BlobType::PipelineKey, stem, std::move(data));
+                    }
+                },
+                &preload_reason);
+            if (imported > 0) {
+                db.Flush(5000);
+                LOG_INFO(Render, "Imported {} portable shader blobs from {}", imported,
+                         preload_dir.string());
+                compatible = true;
+            } else if (!preload_reason.empty()) {
+                LOG_WARNING(Render, "Skipped portable shader preload dir ({})", preload_reason);
+            }
+        }
+    }
+    if (!compatible) {
         warm_progress.Reset(0);
         warm_progress.done.store(true, std::memory_order_release);
         warm_done.store(true, std::memory_order_release);

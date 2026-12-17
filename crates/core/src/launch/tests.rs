@@ -1128,3 +1128,34 @@ fn play_loops_on_restart_exit_102_recomputing_env_before_single_save_relay_push(
         "restarted run must recompute Session::env (picking up newly written where.json)"
     );
 }
+
+#[test]
+fn session_env_sets_bb_prompt_atlas_dir_when_prepared_prompts_exist() {
+    let mut fx = Fixture::new(&[]);
+    let prompts_dir = fx
+        .paths
+        .game_out_dir(Game::U2)
+        .join(crate::artwork::PROMPT_ATLAS_DIR);
+    // Absent before prepare -> BB_PROMPT_ATLAS_DIR is not set.
+    let before = fx.session(Os::Linux).env(Game::U2).unwrap();
+    assert!(!before.iter().any(|(k, _)| k == "BB_PROMPT_ATLAS_DIR"));
+
+    // Present after prepare -> BB_PROMPT_ATLAS_DIR points to the prepared prompts/ folder.
+    fs::create_dir_all(&prompts_dir).unwrap();
+    let after = fx.session(Os::Linux).env(Game::U2).unwrap();
+    let got = after
+        .iter()
+        .find(|(k, _)| k == "BB_PROMPT_ATLAS_DIR")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(got, Some(prompts_dir.to_string_lossy().as_ref()));
+
+    // Player override wins.
+    fx.player
+        .insert("BB_PROMPT_ATLAS_DIR".into(), "/custom/prompts".into());
+    let overridden = fx.session(Os::Linux).env(Game::U2).unwrap();
+    let got_override = overridden
+        .iter()
+        .find(|(k, _)| k == "BB_PROMPT_ATLAS_DIR")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(got_override, Some("/custom/prompts"));
+}
