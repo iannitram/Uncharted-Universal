@@ -309,3 +309,9 @@ Read-only inspection of upstreams, shadPS4, Uncharted forks, sibling repos, and 
 | [maxjivi05/PS3Native](https://github.com/maxjivi05/PS3Native) | [`4e46dc0b7c7b`](https://github.com/maxjivi05/PS3Native/commit/4e46dc0b7c7b) | [root `LICENSE`](https://github.com/maxjivi05/PS3Native/blob/android-refresh/LICENSE), GPL-2.0 | Upstream-aligned RPCS3 Android port (`build-ffmpeg-android.sh`, `build-llvm-android.sh`, Gradle NDK setup). |
 | [thecrixux/DukePS3](https://github.com/thecrixux/DukePS3) | [`81c109e900ed`](https://github.com/thecrixux/DukePS3/commit/81c109e900ed) | [root `LICENSE`](https://github.com/thecrixux/DukePS3/blob/android-refresh/LICENSE), GPL-2.0 | Android PS3 port derived from `PS3Native` with mobile frame-pacing and scaling experiments. |
 | [aenu1/aps3e](https://github.com/aenu1/aps3e) | [`b5ae1af50d5e`](https://github.com/aenu1/aps3e/commit/b5ae1af50d5e) | No root `LICENSE` found | Experimental Android PS3 emulator based on RPCS3 with native Android UI and Mali Valhall Vulkan workarounds. Learn only; do not copy code until license terms are established. |
+
+## Upstream 0.3.16 view-chunk sync (2026-12-17)
+
+| Source | License | What was ported |
+|---|---|---|
+| [`Supermedo/uncharted_pc` `2f369209`](https://github.com/Supermedo/uncharted_pc/commit/2f36920976c0cf7b928ef572ba08e5f0468bc97b) (originally BilalReloaded's Uncharted port, #52) | GPL-2.0 | Ported Windows 2 MiB view-chunk splitting (`VIEW_CHUNK`, `BB_VIEW_CHUNKS=0` toggle) into `crates/runtime/src/memory/windows.rs` and `Runtime: memory map time` diagnostics into `crates/runtime/src/memory/abi.rs` to avoid cutscene unmap stalls on Windows. |

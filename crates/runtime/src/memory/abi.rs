@@ -9,6 +9,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::OnceLock;
+use std::time::Instant;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use super::linux::{self as os, MemfdHost as HostImpl};
@@ -18,6 +19,79 @@ use super::windows::{self as os, WinHost as HostImpl};
 static DMEM_OVERRIDE_MB: AtomicU64 = AtomicU64::new(0);
 static MEMORY: OnceLock<Memory<HostImpl>> = OnceLock::new();
 static WATCHER: AtomicBool = AtomicBool::new(false);
+
+// Map/unmap/release timing diagnostics ported from `Supermedo/uncharted_pc@2f369209`
+// (originally from BilalReloaded's Uncharted port, GPL-2.0): prints a summary line when
+// guest memory maps, unmaps and releases took 20 ms or more since the last report (at
+// most once every 250 ms).
+static MT_EPOCH: OnceLock<Instant> = OnceLock::new();
+static MT_MAPS: AtomicU64 = AtomicU64::new(0);
+static MT_MAP_NS: AtomicU64 = AtomicU64::new(0);
+static MT_UNMAPS: AtomicU64 = AtomicU64::new(0);
+static MT_UNMAP_NS: AtomicU64 = AtomicU64::new(0);
+static MT_RELEASES: AtomicU64 = AtomicU64::new(0);
+static MT_RELEASE_NS: AtomicU64 = AtomicU64::new(0);
+static MT_CARVES: AtomicU64 = AtomicU64::new(0);
+static MT_CARVE_NS: AtomicU64 = AtomicU64::new(0);
+static MT_CARVE_SPAN: AtomicU64 = AtomicU64::new(0);
+static MT_LAST_REPORT_NS: AtomicU64 = AtomicU64::new(0);
+
+fn mono_ns() -> u64 {
+    MT_EPOCH
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_nanos()
+        .min(u64::MAX as u128) as u64
+}
+
+#[cfg(windows)]
+pub(super) fn record_host_carve(elapsed_ns: u64) {
+    MT_CARVES.fetch_add(1, Ordering::Relaxed);
+    MT_CARVE_NS.fetch_add(elapsed_ns, Ordering::Relaxed);
+}
+
+#[cfg(windows)]
+pub(super) fn record_host_carve_span(span: u64) {
+    MT_CARVE_SPAN.fetch_max(span, Ordering::Relaxed);
+}
+
+fn map_time_report() {
+    let now = mono_ns();
+    let last = MT_LAST_REPORT_NS.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < 250_000_000 {
+        return;
+    }
+    let total = MT_MAP_NS
+        .load(Ordering::Relaxed)
+        .saturating_add(MT_UNMAP_NS.load(Ordering::Relaxed))
+        .saturating_add(MT_RELEASE_NS.load(Ordering::Relaxed));
+    if total < 20_000_000 {
+        return;
+    }
+    if MT_LAST_REPORT_NS
+        .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+        .is_err()
+    {
+        return;
+    }
+    let maps = MT_MAPS.swap(0, Ordering::Relaxed);
+    let map_ns = MT_MAP_NS.swap(0, Ordering::Relaxed);
+    let unmaps = MT_UNMAPS.swap(0, Ordering::Relaxed);
+    let unmap_ns = MT_UNMAP_NS.swap(0, Ordering::Relaxed);
+    let releases = MT_RELEASES.swap(0, Ordering::Relaxed);
+    let release_ns = MT_RELEASE_NS.swap(0, Ordering::Relaxed);
+    let carves = MT_CARVES.swap(0, Ordering::Relaxed);
+    let carve_ns = MT_CARVE_NS.swap(0, Ordering::Relaxed);
+    let span = MT_CARVE_SPAN.swap(0, Ordering::Relaxed);
+    say(&format!(
+        "Runtime: memory map time: {maps} maps {:.1} ms, {unmaps} unmaps {:.1} ms,          {releases} releases {:.1} ms; host carves {carves} ({:.1} ms, largest span {:.1} MiB)",
+        map_ns as f64 / 1e6,
+        unmap_ns as f64 / 1e6,
+        release_ns as f64 / 1e6,
+        carve_ns as f64 / 1e6,
+        span as f64 / 1_048_576.0,
+    ));
+}
 
 fn env(name: &str) -> Option<String> {
     std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
@@ -170,6 +244,7 @@ guest! {
     ) -> i32 {
         // SAFETY: the guest's in-out address, or null.
         let requested = unsafe { get(out) };
+        let start_ns = mono_ns();
         let result = if out.is_null() {
             Err(INVALID)
         } else {
@@ -180,6 +255,9 @@ guest! {
             unsafe { put(out, address) };
         }
         memory().flush_hooks();
+        MT_MAPS.fetch_add(1, Ordering::Relaxed);
+        MT_MAP_NS.fetch_add(mono_ns().saturating_sub(start_ns), Ordering::Relaxed);
+        map_time_report();
         // SAFETY: as above.
         let mapped = unsafe { get(out) };
         if trace() {
@@ -220,6 +298,7 @@ guest! {
 
 guest! {
     fn direct_unmap(address: u64, size: u64) -> i32 {
+        let start_ns = mono_ns();
         // The GPU forgets the range before it disappears (as shadPS4's early GPU unmap).
         if let Some(hook) = memory().read(Space::unmap_hook) {
             if address.is_multiple_of(PAGE) && size != 0 {
@@ -232,6 +311,9 @@ guest! {
             s.forget_hooks_after(before); // already notified above
             result
         });
+        MT_UNMAPS.fetch_add(1, Ordering::Relaxed);
+        MT_UNMAP_NS.fetch_add(mono_ns().saturating_sub(start_ns), Ordering::Relaxed);
+        map_time_report();
         if trace() {
             say(&format!(
                 "Memory: unmap {} size=0x{size:x} result=0x{:x}",
@@ -245,11 +327,15 @@ guest! {
 
 guest! {
     fn direct_release(start: u64, size: u64) -> i32 {
+        let start_ns = mono_ns();
         let result = memory().write(|s| s.release_direct(start, size));
         if result != 0 || size == 0 {
             return result;
         }
         memory().flush_hooks();
+        MT_RELEASES.fetch_add(1, Ordering::Relaxed);
+        MT_RELEASE_NS.fetch_add(mono_ns().saturating_sub(start_ns), Ordering::Relaxed);
+        map_time_report();
         if trace() {
             say(&format!(
                 "Memory: release direct phys=0x{start:x} size=0x{size:x}"
