@@ -280,7 +280,6 @@ pub fn with_fault_recovery<F: FnOnce() -> T, T>(f: F) -> Option<T> {
 pub mod linux {
     use super::*;
     use crate::cpu_patch::{cpu_patch_breakpoint, cpu_patch_illegal};
-    use std::ffi::CStr;
 
     /// Installs the Linux `SIGSEGV`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGUSR2`, and `SIGALRM`
     /// handlers for guest execution.

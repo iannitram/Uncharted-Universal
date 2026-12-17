@@ -307,7 +307,6 @@ pub fn movbe_decode(code: &[u8], regs: &[u64; 16], rip: u64) -> Option<MovbeAcce
     })
 }
 
-/// Formats a single-line Linux fault summary matching `src/probe.c`.
 /// Formats a Linux fault line into `out` without allocating (async-signal-safe).
 pub fn format_linux_fault_into(
     out: &mut [u8],

@@ -2456,6 +2456,28 @@ mod tests {
                     0
                 );
                 assert_eq!(mask, 5);
+
+                // With /app0 mounted, playgo_init reads playgo-chunk.dat without uncharted_loader.
+                let dir =
+                    std::env::temp_dir().join(format!("uncharted-playgo-{}", std::process::id()));
+                let sce_sys = dir.join("sce_sys");
+                std::fs::create_dir_all(&sce_sys).unwrap();
+                let mut dat = [0u8; 12];
+                dat[10] = 5;
+                std::fs::write(sce_sys.join("playgo-chunk.dat"), dat).unwrap();
+                let dir_c = std::ffi::CString::new(dir.to_string_lossy().as_ref()).unwrap();
+                assert_eq!(
+                    crate::file::ffi::runtime_file_mount(c"/app0".as_ptr(), dir_c.as_ptr()),
+                    0
+                );
+                assert_eq!(guest::playgo_init(std::ptr::null()), 0);
+                assert_eq!(
+                    guest::PLAYGO_CHUNKS.load(std::sync::atomic::Ordering::Acquire),
+                    5
+                );
+                crate::file::ffi::runtime_file_unmount(c"/app0".as_ptr());
+                let _ = std::fs::remove_dir_all(&dir);
+                assert_eq!(guest::playgo_init(std::ptr::null()), 0);
             }
         }
 
@@ -2517,27 +2539,5 @@ mod tests {
                 Some(OsStr::new("0"))
             ));
         }
-    }
-
-    #[test]
-    fn playgo_init_reads_mounted_playgo_chunk_dat_without_loader() {
-        let dir = std::env::temp_dir().join(format!("uncharted-playgo-{}", std::process::id()));
-        let sce_sys = dir.join("sce_sys");
-        std::fs::create_dir_all(&sce_sys).unwrap();
-        let mut dat = [0u8; 12];
-        dat[10] = 5;
-        dat[11] = 0;
-        std::fs::write(sce_sys.join("playgo-chunk.dat"), dat).unwrap();
-        let dir_c = std::ffi::CString::new(dir.to_string_lossy().as_ref()).unwrap();
-        assert!(
-            unsafe { crate::file::ffi::runtime_file_mount(c"/app0".as_ptr(), dir_c.as_ptr()) } == 0
-        );
-        assert_eq!(guest::playgo_init(std::ptr::null()), 0);
-        assert_eq!(
-            guest::PLAYGO_CHUNKS.load(std::sync::atomic::Ordering::Acquire),
-            5
-        );
-        unsafe { crate::file::ffi::runtime_file_unmount(c"/app0".as_ptr()) };
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
