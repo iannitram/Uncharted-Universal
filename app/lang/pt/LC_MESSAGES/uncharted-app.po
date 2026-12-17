@@ -292,3 +292,51 @@ msgstr "Jogar mesmo assim"
 
 msgid "Trophies"
 msgstr "Troféus"
+
+msgid "Choose"
+msgstr "Escolher"
+
+msgid "Game"
+msgstr "Jogo"
+
+msgid "Left and Right move, Up and Down change a digit, {} pairs, {} goes back"
+msgstr "Esquerda e direita movem, cima e baixo alteram um dígito, {} emparelha, {} volta"
+
+msgid "Left/Right  Change"
+msgstr "Esquerda/Direita  Alterar"
+
+msgid "Please wait"
+msgstr "Por favor, aguarde"
+
+msgid "Tune this device"
+msgstr "Ajustar este dispositivo"
+
+msgid "Tuning..."
+msgstr "Ajustando..."
+
+msgid "{} chooses, {} goes back"
+msgstr "{} escolhe, {} volta"
+
+msgid "Device profile"
+msgstr "Perfil do dispositivo"
+
+msgid "Frame rate"
+msgstr "Taxa de quadros"
+
+msgid "Resolution"
+msgstr "Resolução"
+
+msgid "Upscaler"
+msgstr "Upscaler"
+
+msgid "Quality"
+msgstr "Qualidade"
+
+msgid "Frame generation"
+msgstr "Geração de quadros"
+
+msgid "3D stereo (Uncharted 3)"
+msgstr "Estéreo 3D (Uncharted 3)"
+
+msgid "Serve as Build Hub"
+msgstr "Servir como hub de compilação"

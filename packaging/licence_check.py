@@ -12,8 +12,8 @@ licence files into the package, and exit 1 naming each library that breaks the r
                                                      /clang64/share/licenses/ (the folder is not always named
                                                      after the package); if none, packaging/windows/licenses/<short name>-LICENSE.txt
   licence_check.py linux <licenses dir> <library>... Debian: dpkg -S, /usr/share/doc/<package>/copyright
-  licence_check.py ffmpeg <dll>...                   each FFmpeg DLL's embedded configure line and licence string:
-                                                     exit 1 unless LGPL-2.1 (no --enable-gpl/version3/nonfree)
+  licence_check.py ffmpeg <lib>...                   each FFmpeg library (.dll or .so) embedded configure line
+                                                     and licence string: exit 1 unless LGPL-2.1 (no --enable-gpl/version3/nonfree)
   licence_check.py apple [<apple dir>]             the tree vendored for the Apple build (ADR 0006, #396): no GPL-3.0
                                                      family or bbnet20 path or text, no Apache-2.0, and every
                                                      apple/vendor/<component> has a VENDOR.txt and a LICENSE
@@ -77,6 +77,20 @@ def check_ffmpeg_build(name, data):
     if FFMPEG_LGPL21 not in data:
         return [f'{name}: no "LGPL version 2.1 or later" licence string (not an LGPL-2.1 FFmpeg build)']
     return []
+
+
+def check_ffmpeg_files(paths):
+    """Problems across one or more FFmpeg library files (.dll or .so); empty means all LGPL-2.1."""
+    if not paths:
+        return ['ffmpeg: no FFmpeg libraries provided to check']
+    problems = []
+    for item in paths:
+        path = Path(item)
+        if not path.is_file():
+            problems.append(f'{path.name}: file not found')
+            continue
+        problems.extend(check_ffmpeg_build(path.name, path.read_bytes()))
+    return problems
 
 
 def check_licences(entries):
@@ -214,7 +228,7 @@ def run(mode, licenses, libraries):
                 copies.append((source, licenses / package / target))
             else:
                 copies.append((source, licenses / f'{package}-copyright.txt'))
-    problems = check_licences(entries)
+    problems = check_licences(entries) + check_ffmpeg_compatibility(entries)
     for source, target in copies:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
@@ -229,8 +243,8 @@ if __name__ == '__main__':
         for problem in found:
             print(f'licence check: {problem}', file=sys.stderr)
         sys.exit(1 if found else 0)
-    if sys.argv[1:2] == ['ffmpeg'] and len(sys.argv) > 2:
-        found = [problem for dll in sys.argv[2:] for problem in check_ffmpeg_build(Path(dll).name, Path(dll).read_bytes())]
+    if sys.argv[1:2] == ['ffmpeg']:
+        found = check_ffmpeg_files(sys.argv[2:])
         for problem in found:
             print(f'licence check: {problem}', file=sys.stderr)
         sys.exit(1 if found else 0)

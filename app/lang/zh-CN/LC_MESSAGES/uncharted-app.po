@@ -292,3 +292,51 @@ msgstr "仍然游玩"
 
 msgid "Trophies"
 msgstr "奖杯"
+
+msgid "Choose"
+msgstr "选择"
+
+msgid "Game"
+msgstr "游戏"
+
+msgid "Left and Right move, Up and Down change a digit, {} pairs, {} goes back"
+msgstr "左右移动，上下更改数字，{} 配对，{} 返回"
+
+msgid "Left/Right  Change"
+msgstr "左右  更改"
+
+msgid "Please wait"
+msgstr "请稍候"
+
+msgid "Tune this device"
+msgstr "调优此设备"
+
+msgid "Tuning..."
+msgstr "正在调优..."
+
+msgid "{} chooses, {} goes back"
+msgstr "{} 选择，{} 返回"
+
+msgid "Device profile"
+msgstr "设备配置文件"
+
+msgid "Frame rate"
+msgstr "帧率"
+
+msgid "Resolution"
+msgstr "分辨率"
+
+msgid "Upscaler"
+msgstr "超分辨率"
+
+msgid "Quality"
+msgstr "画质"
+
+msgid "Frame generation"
+msgstr "帧生成"
+
+msgid "3D stereo (Uncharted 3)"
+msgstr "3D 立体 (Uncharted 3)"
+
+msgid "Serve as Build Hub"
+msgstr "作为构建中心提供服务"
