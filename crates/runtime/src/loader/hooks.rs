@@ -452,7 +452,11 @@ pub fn patch_eop_tick_wait_in_slice(image: &mut [u8]) -> usize {
             }
             let j = dec.decode();
             if j.is_invalid()
-                || !matches!(j.mnemonic(), Mnemonic::Jne | Mnemonic::Je)
+                || !matches!(
+                    j.code(),
+                    Code::Jne_rel8_64 | Code::Je_rel8_64 | Code::Jne_rel32_64 | Code::Je_rel32_64
+                )
+                || !matches!(j.len(), 2 | 6)
                 || j.op0_kind() != OpKind::NearBranch64
             {
                 c -= 1;
