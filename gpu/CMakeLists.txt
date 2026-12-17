@@ -806,6 +806,11 @@ target_include_directories(shader-specialization-test SYSTEM PRIVATE "${BB_SHADP
 target_compile_options(shader-specialization-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_link_libraries(shader-specialization-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt magic_enum::magic_enum tsl::robin_map)
 
+add_executable(wave9-core-hardening-test EXCLUDE_FROM_ALL
+    ../tests/test_wave9_core_hardening.cpp)
+target_compile_options(wave9-core-hardening-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(wave9-core-hardening-test PRIVATE Threads::Threads)
+
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(fsr4-bench EXCLUDE_FROM_ALL tools/fsr4_bench.cpp
     ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)
