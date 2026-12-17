@@ -4,17 +4,24 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <mutex>
+#include <optional>
+#include <shared_mutex>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
-#include <shared_mutex>
+#include <utility>
 #include <variant>
 #include <boost/container/static_vector.hpp>
 #include <tsl/robin_map.h>
 #include "bbport_shader_preload.h"
+#include "bbport_threads.h"
+#include "bbport_toggles.h"
 #include "common/shared_first_mutex.h"
 #include "shader_recompiler/profile.h"
 #include "shader_recompiler/recompiler.h"
@@ -50,6 +57,159 @@ class Instance;
 class Scheduler;
 class ShaderCache;
 
+/// RAII guard that arms `runtime_fault_recover` strictly around speculative guest-memory reads
+/// and restores the previous recovery buffer on scope exit, exception unwind, or explicit Disarm().
+/// `prev_` is captured before `sigsetjmp` and never mutated so `siglongjmp` cannot clobber it.
+class ScopedFaultRecovery {
+public:
+    ScopedFaultRecovery() noexcept : prev_{runtime_fault_recover} {}
+    explicit ScopedFaultRecovery(sigjmp_buf* buf) noexcept : prev_{runtime_fault_recover} {
+        runtime_fault_recover = buf;
+    }
+    ~ScopedFaultRecovery() {
+        runtime_fault_recover = prev_;
+    }
+
+    ScopedFaultRecovery(const ScopedFaultRecovery&) = delete;
+    ScopedFaultRecovery& operator=(const ScopedFaultRecovery&) = delete;
+
+    void Arm(sigjmp_buf* buf) noexcept {
+        runtime_fault_recover = buf;
+    }
+
+    void Disarm() noexcept {
+        runtime_fault_recover = prev_;
+    }
+
+private:
+    sigjmp_buf* const prev_;
+};
+
+/// Temporarily clears `runtime_fault_recover` around host mutex locks, database writes, and
+/// Vulkan driver calls (`CompileSPV`, `GraphicsPipeline`, `ComputePipeline`) so speculative
+/// `ASSERT_MSG` longjmps or Windows VEH faults never bypass host/driver lock releases.
+class SuspendFaultRecovery {
+public:
+    SuspendFaultRecovery() noexcept : saved_{runtime_fault_recover} {
+        runtime_fault_recover = nullptr;
+    }
+    ~SuspendFaultRecovery() {
+        runtime_fault_recover = saved_;
+    }
+
+    SuspendFaultRecovery(const SuspendFaultRecovery&) = delete;
+    SuspendFaultRecovery& operator=(const SuspendFaultRecovery&) = delete;
+
+private:
+    sigjmp_buf* const saved_;
+};
+
+/// Tracks in-flight shader/pipeline compilation claims so concurrent threads wait for the active
+/// builder instead of duplicating work, without risking leaked claims on faults or exceptions.
+class ClaimTracker {
+public:
+    explicit ClaimTracker(std::atomic<u64>* gpu_wait_ns = nullptr) noexcept
+        : gpu_wait_ns_{gpu_wait_ns} {}
+
+    void Acquire(u64 id) {
+        SuspendFaultRecovery no_recovery;
+        std::unique_lock lock{mutex_};
+        if (claims_.contains(id)) {
+            // Somebody else is building it: the time spent waiting is a stall of the caller.
+            const auto start = std::chrono::steady_clock::now();
+            while (!cv_.wait_for(lock, std::chrono::seconds(1),
+                                 [&] { return !claims_.contains(id); })) {
+                std::printf("Claim wait: %016llx held for over %lld ms (%s thread)\n",
+                            static_cast<unsigned long long>(id),
+                            static_cast<long long>(
+                                std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - start)
+                                    .count()),
+                            BbThreads::IsBackground() ? "worker" : "GPU");
+            }
+            const auto ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                    std::chrono::steady_clock::now() - start)
+                                    .count());
+            if (!BbThreads::IsBackground() && gpu_wait_ns_) {
+                gpu_wait_ns_->fetch_add(ns, std::memory_order_relaxed);
+            }
+            static const bool log = std::getenv("BB_COMPILE_LOG") != nullptr;
+            if (log && ns > 200000) {
+                std::printf("Compile: wait%s %016llx 0 %.2f ms\n",
+                            BbThreads::IsBackground() ? "-w" : "",
+                            static_cast<unsigned long long>(id), double(ns) / 1e6);
+            }
+        }
+        claims_.insert(id);
+    }
+
+    void Release(u64 id) noexcept {
+        SuspendFaultRecovery no_recovery;
+        {
+            std::scoped_lock lock{mutex_};
+            claims_.erase(id);
+        }
+        cv_.notify_all();
+    }
+
+    [[nodiscard]] bool IsClaimed(u64 id) const {
+        SuspendFaultRecovery no_recovery;
+        std::scoped_lock lock{mutex_};
+        return claims_.contains(id);
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::condition_variable cv_;
+    std::unordered_set<u64> claims_;
+    std::atomic<u64>* gpu_wait_ns_{nullptr};
+};
+
+/// Movable RAII claim handle that guarantees `ClaimTracker::Release` on scope exit or unwind.
+class [[nodiscard]] ScopedClaim {
+public:
+    ScopedClaim() noexcept = default;
+    ScopedClaim(ClaimTracker& tracker, u64 id) : tracker_{&tracker}, id_{id} {
+        tracker_->Acquire(id_);
+        held_ = true;
+    }
+
+    ScopedClaim(ScopedClaim&& other) noexcept
+        : tracker_{std::exchange(other.tracker_, nullptr)},
+          id_{other.id_},
+          held_{std::exchange(other.held_, false)} {}
+
+    ScopedClaim& operator=(ScopedClaim&& other) noexcept {
+        if (this != &other) {
+            Release();
+            tracker_ = std::exchange(other.tracker_, nullptr);
+            id_ = other.id_;
+            held_ = std::exchange(other.held_, false);
+        }
+        return *this;
+    }
+
+    ScopedClaim(const ScopedClaim&) = delete;
+    ScopedClaim& operator=(const ScopedClaim&) = delete;
+
+    ~ScopedClaim() {
+        Release();
+    }
+
+    void Release() noexcept {
+        if (held_ && tracker_) {
+            held_ = false;
+            ClaimTracker* tracker = std::exchange(tracker_, nullptr);
+            tracker->Release(id_);
+        }
+    }
+
+private:
+    ClaimTracker* tracker_{nullptr};
+    u64 id_{0};
+    bool held_{false};
+};
+
 struct Program {
     struct Module {
         vk::ShaderModule module;
@@ -60,7 +220,7 @@ struct Program {
 
     Shader::Info info;
     ModuleList modules{};
-    size_t last_used = 0; ///< bbport: permutation of the previous lookup, compared first
+    std::atomic<size_t> last_used{0}; ///< bbport: permutation of the previous lookup, compared first
     /// bbport: `info` as translated, for draw-preparation workers (they must not read `info`,
     /// whose user data the GPU thread rewrites every draw). Guarded by programs_mutex.
     std::unique_ptr<Shader::Info> info_template;
@@ -227,7 +387,9 @@ private:
     vk::ShaderModule CompileModule(Shader::Info& info, Shader::RuntimeInfo& runtime_info,
                                    const std::span<const u32>& code, size_t perm_idx,
                                    Shader::Backend::Bindings& binding,
-                                   Shader::Pools& translate_pools);
+                                   Shader::Pools& translate_pools,
+                                   std::optional<Shader::StageSpecialization>* out_spec = nullptr,
+                                   const Shader::Backend::Bindings* spec_start_binding = nullptr);
     struct NewProgram {
         Program* program;
         vk::ShaderModule module;
@@ -244,6 +406,9 @@ private:
     Program* FindProgram(u64 hash);
     /// Serializes the creation of one program/permutation or pipeline: who finds the id taken
     /// waits for the creator and then finds the result.
+    [[nodiscard]] ScopedClaim Claim(u64 id) {
+        return ScopedClaim{claim_tracker, id};
+    }
     void AcquireClaim(u64 id);
     void ReleaseClaim(u64 id);
     const Shader::RuntimeInfo& BuildRuntimeInfo(PipelineSelection& sel, Shader::HwStage stage,
@@ -270,9 +435,7 @@ private:
     /// bbport: guards graphics_pipelines (draw-preparation workers insert into it).
     Common::SharedFirstMutex pipelines_mutex;
     static constexpr u64 PipelineClaimTag = 0x9E3779B97F4A7C15ull;
-    std::mutex claim_mutex;
-    std::condition_variable claim_cv;
-    std::unordered_set<u64> claims;
+    ClaimTracker claim_tracker;
     bool worker_compile = true; ///< BB_PREP_COMPILE=0 keeps all compiles on the GPU thread
     tsl::robin_map<ComputePipelineKey, std::unique_ptr<ComputePipeline>> compute_pipelines;
     tsl::robin_map<GraphicsPipelineKey, std::unique_ptr<GraphicsPipeline>> graphics_pipelines;

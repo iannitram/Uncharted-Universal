@@ -174,6 +174,9 @@ add_subdirectory(third_party/sirit EXCLUDE_FROM_ALL)
 set(FFX_VK_PORTABLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FFX_VK_PORTABLE_BUILD_PROBE OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/fsr-vulkan EXCLUDE_FROM_ALL)
+if (TARGET ffx_vulkan_fsr3_vk_backend_1_1_4)
+    target_compile_options(ffx_vulkan_fsr3_vk_backend_1_1_4 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include mutex>)
+endif()
 
 # Host shaders -> headers (same scheme as shadPS4's host_shaders/CMakeLists.txt).
 set(SHADER_SRC ${BB_SHADPS4_CORE_DIR}/video_core/host_shaders)
@@ -543,6 +546,73 @@ add_executable(u2-stall-guards-test EXCLUDE_FROM_ALL
 target_include_directories(u2-stall-guards-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(u2-stall-guards-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-variable)
 target_link_libraries(u2-stall-guards-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt)
+
+add_executable(pipeline-cache-claims-test EXCLUDE_FROM_ALL
+    ../tests/test_pipeline_cache_claims.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(pipeline-cache-claims-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" shim ${SHADER_INCLUDE} third_party/gcn/include)
+target_include_directories(pipeline-cache-claims-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(pipeline-cache-claims-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+set_source_files_properties(../tests/test_pipeline_cache_claims.cpp PROPERTIES
+    COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
+target_link_libraries(pipeline-cache-claims-test PRIVATE bbgpu Threads::Threads)
+add_dependencies(pipeline-cache-claims-test host_shaders)
+
+add_executable(slot-vector-test EXCLUDE_FROM_ALL
+    ../tests/test_slot_vector.cpp
+    ../tests/test_gpu_runtime_stubs.cpp
+    shim/common/slot_vector_pages.cpp
+    shim/common/assert.cpp
+    shim/common/logging/log.cpp)
+target_include_directories(slot-vector-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(slot-vector-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(slot-vector-test PRIVATE fmt::fmt)
+
+add_executable(pm4-wait-reg-mem-test EXCLUDE_FROM_ALL
+    ../tests/test_pm4_wait_reg_mem.cpp
+    ../tests/test_gpu_runtime_stubs.cpp
+    shim/common/slot_vector_pages.cpp
+    shim/common/assert.cpp
+    shim/common/logging/log.cpp)
+target_include_directories(pm4-wait-reg-mem-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" shim third_party/gcn/include third_party/half/include third_party/magic_enum/include)
+target_include_directories(pm4-wait-reg-mem-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(pm4-wait-reg-mem-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+target_link_libraries(pm4-wait-reg-mem-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt Threads::Threads)
+if (WIN32)
+    target_compile_definitions(pm4-wait-reg-mem-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(pm4-wait-reg-mem-test PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/bb_win_compat.h>)
+    target_link_libraries(pm4-wait-reg-mem-test PRIVATE ws2_32)
+endif()
+
+add_executable(op-nclamp-test EXCLUDE_FROM_ALL
+    ../tests/test_op_nclamp.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(op-nclamp-test PRIVATE shim ${SHADER_INCLUDE} third_party/gcn/include)
+target_include_directories(op-nclamp-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(op-nclamp-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+set_source_files_properties(../tests/test_op_nclamp.cpp PROPERTIES
+    COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
+target_link_libraries(op-nclamp-test PRIVATE bbgpu Vulkan::Vulkan)
+add_dependencies(op-nclamp-test host_shaders)
+
+add_executable(sampler-test EXCLUDE_FROM_ALL
+    ../tests/test_sampler.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(sampler-test PRIVATE shim ${SHADER_INCLUDE} third_party/gcn/include)
+target_include_directories(sampler-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(sampler-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+target_link_libraries(sampler-test PRIVATE bbgpu Vulkan::Vulkan)
+add_dependencies(sampler-test host_shaders)
+
+add_executable(overlay-layout-test EXCLUDE_FROM_ALL ../tests/test_overlay_layout.cpp)
+target_include_directories(overlay-layout-test PRIVATE .. shim)
+target_compile_options(overlay-layout-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
+add_executable(m21-simulated-windows-test EXCLUDE_FROM_ALL ../tests/test_m21_simulated_windows.cpp)
+target_include_directories(m21-simulated-windows-test PRIVATE .. shim)
+target_compile_options(m21-simulated-windows-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(m21-simulated-windows-test PRIVATE Vulkan::Vulkan)
 
 add_executable(wait-backoff-test EXCLUDE_FROM_ALL
     ../tests/test_wait_backoff.cpp)

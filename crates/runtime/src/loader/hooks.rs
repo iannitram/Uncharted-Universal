@@ -304,6 +304,9 @@ pub unsafe fn install_game_callbacks(image_base: u64, image_size: u64, segments:
         if name.contains("(raw mouse)") {
             crate::pad::hooks::runtime_raw_mouse_hooks.store(1, Ordering::Relaxed);
         }
+        if name.contains("follow camera") {
+            crate::benchmark_run::uncharted_benchmark_require_gameplay();
+        }
         println!("Callbacks: {name} at {offset:#x}");
     }
 }

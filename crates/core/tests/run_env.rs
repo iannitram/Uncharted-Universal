@@ -375,3 +375,34 @@ fn stereo_mode_setting_is_restricted_to_u3() {
         assert!(!built.contains_key("BB_STEREO_MODE"));
     }
 }
+
+#[test]
+fn benchmark_enables_offline_npid_by_default_unless_explicitly_set() {
+    assert!(!env(&[]).contains_key("BB_OFFLINE_NPID"));
+
+    let built = env(&[("BB_BENCHMARK", "30")]);
+    assert_eq!(built.get("BB_BENCHMARK").map(String::as_str), Some("30"));
+    assert_eq!(built.get("BB_OFFLINE_NPID").map(String::as_str), Some("1"));
+
+    let player_off = env(&[("BB_BENCHMARK", "30"), ("BB_OFFLINE_NPID", "0")]);
+    assert_eq!(
+        player_off.get("BB_OFFLINE_NPID").map(String::as_str),
+        Some("0")
+    );
+
+    let mut settings = Settings::default();
+    settings.extra.insert("BB_OFFLINE_NPID".into(), "0".into());
+    let from_settings: BTreeMap<_, _> = build_env(
+        Game::U2,
+        &settings,
+        &PROFILE,
+        &map(&[("BB_BENCHMARK", "30")]),
+    )
+    .unwrap()
+    .into_iter()
+    .collect();
+    assert_eq!(
+        from_settings.get("BB_OFFLINE_NPID").map(String::as_str),
+        Some("0")
+    );
+}

@@ -175,3 +175,37 @@ fn a_damaged_probe_fails_before_the_bench() {
     let err = cards_from("{}", Some("{not json"), None, None).unwrap_err();
     assert!(err.to_string().contains("hardware probe report is damaged"));
 }
+
+#[test]
+fn no_gameplay_report_parses_with_zero_frames_and_is_not_benchmarked() {
+    let mut no_gp = report(0.0, "no_gameplay");
+    no_gp["frame_ms"] = json!({"p50": 0.0, "p95": 0.0, "p99": 0.0});
+    no_gp["frames"] = json!(0);
+    no_gp["reached_gameplay"] = json!(false);
+
+    let parsed = parse_bench(&text(&no_gp)).unwrap();
+    assert!(!parsed.finished);
+    assert_eq!(parsed.avg_fps, 0.0);
+    assert_eq!(
+        bench_from(Some(&text(&no_gp)), None, None).unwrap(),
+        Bench::default()
+    );
+
+    // An "ok" report that still records reached_gameplay: false is not counted as finished.
+    let mut ok_no_gp = report(60.0, "ok");
+    ok_no_gp["reached_gameplay"] = json!(false);
+    assert!(!parse_bench(&text(&ok_no_gp)).unwrap().finished);
+    assert_eq!(
+        bench_from(Some(&text(&ok_no_gp)), None, None).unwrap(),
+        Bench::default()
+    );
+
+    // Non-boolean reached_gameplay or zero avg_fps with ended: "ok" remains damaged.
+    let mut bad_flag = report(60.0, "ok");
+    bad_flag["reached_gameplay"] = json!("yes");
+    assert_eq!(parse_bench(&text(&bad_flag)).unwrap_err().code(), "launch");
+
+    let mut bad_zero = report(0.0, "ok");
+    bad_zero["frames"] = json!(0);
+    assert_eq!(parse_bench(&text(&bad_zero)).unwrap_err().code(), "launch");
+}
