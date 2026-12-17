@@ -7,7 +7,7 @@
 
 use super::{convoy_sink_enabled, find_pattern, Segment, CONVOY_SINK_PATCH, CONVOY_SINK_PATTERN};
 use crate::patch_util::{host, write_code};
-use iced_x86::{Decoder, DecoderOptions};
+use iced_x86::{Code, Decoder, DecoderOptions, MemorySize, Mnemonic, OpKind, Register};
 use std::ffi::CStr;
 use std::sync::atomic::Ordering;
 
@@ -355,6 +355,176 @@ pub unsafe fn patch_u2_convoy_sink_segments(image_base: u64, segments: &[Segment
     Some(patch_offset)
 }
 
+const EOP_MESSAGE: &[u8] = b"GetRenderFrameParams(frameToFreeInstancesFor)->m_gfxEopTick\0";
+
+/// Finds Naughty Dog's `FrameBegin` EOP tick assertion via its message and rewrites the
+/// assertion branch to spin (`pause; jmp back`) while waiting for the GPU EOP tick.
+/// Returns the number of patched sites.
+pub fn patch_eop_tick_wait_in_slice(image: &mut [u8]) -> usize {
+    let Some(text_offset) = image
+        .windows(EOP_MESSAGE.len())
+        .position(|w| w == EOP_MESSAGE)
+    else {
+        return 0;
+    };
+
+    const BASE: u64 = 0x1_0000_0000;
+    let text_ip = BASE + text_offset as u64;
+    let mut patched = 0usize;
+    let mut at = 0usize;
+
+    while at + 7 <= image.len() {
+        // Quick byte filter for `lea reg, [rip+rel32]` (REX.W / REX.WR + 0x8d + mod=00 rm=101).
+        if (image[at] & 0xfb) != 0x48 || image[at + 1] != 0x8d || (image[at + 2] & 0xc7) != 0x05 {
+            at += 1;
+            continue;
+        }
+        let lea_ip = BASE + at as u64;
+        let mut lea_dec = Decoder::with_ip(64, &image[at..at + 7], lea_ip, DecoderOptions::NONE);
+        let lea = lea_dec.decode();
+        if lea.is_invalid()
+            || lea.len() != 7
+            || lea.mnemonic() != Mnemonic::Lea
+            || lea.op_count() != 2
+            || lea.op0_kind() != OpKind::Register
+            || !lea.op0_register().is_gpr64()
+            || !lea.is_ip_rel_memory_operand()
+            || lea.ip_rel_memory_address() != text_ip
+        {
+            at += 1;
+            continue;
+        }
+
+        // The assertion path ends in `int 0x41` (`cd 41`) shortly after the message load.
+        let trap_limit = (at + 0x80).min(image.len().saturating_sub(1));
+        let mut trap = None;
+        let mut q = at + 7;
+        while q < trap_limit {
+            if image[q] == 0xcd && image[q + 1] == 0x41 {
+                let mut trap_dec =
+                    Decoder::with_ip(64, &image[q..q + 2], BASE + q as u64, DecoderOptions::NONE);
+                let instr = trap_dec.decode();
+                if !instr.is_invalid()
+                    && instr.mnemonic() == Mnemonic::Int
+                    && instr.len() == 2
+                    && instr.immediate8() == 0x41
+                {
+                    trap = Some(q);
+                    break;
+                }
+            }
+            q += 1;
+        }
+        let Some(trap_off) = trap else {
+            at += 1;
+            continue;
+        };
+
+        // Up to 0x100 bytes before the trap: `cmp qword [base(+index*scale)+disp8/32], 0`
+        // followed by a short or near `jne` past the trap or `je` to the assertion.
+        let min_c = trap_off.saturating_sub(0x100).max(1);
+        let mut c = trap_off.saturating_sub(2);
+        while c >= min_c {
+            if (image[c] & 0xf8) != 0x48 || image[c + 1] != 0x83 {
+                c -= 1;
+                continue;
+            }
+            let c_ip = BASE + c as u64;
+            let mut dec = Decoder::with_ip(64, &image[c..], c_ip, DecoderOptions::NONE);
+            let cmp = dec.decode();
+            if cmp.is_invalid()
+                || cmp.code() != Code::Cmp_rm64_imm8
+                || cmp.op0_kind() != OpKind::Memory
+                || cmp.memory_size() != MemorySize::UInt64
+                || cmp.memory_base() == Register::None
+                || cmp.is_ip_rel_memory_operand()
+                || !matches!(cmp.memory_displ_size(), 1 | 4 | 8)
+                || cmp.op1_kind() != OpKind::Immediate8to64
+                || cmp.immediate8to64() != 0
+            {
+                c -= 1;
+                continue;
+            }
+
+            if !dec.can_decode() {
+                c -= 1;
+                continue;
+            }
+            let j = dec.decode();
+            if j.is_invalid()
+                || !matches!(
+                    j.code(),
+                    Code::Jne_rel8_64 | Code::Je_rel8_64 | Code::Jne_rel32_64 | Code::Je_rel32_64
+                )
+                || !matches!(j.len(), 2 | 6)
+                || j.op0_kind() != OpKind::NearBranch64
+            {
+                c -= 1;
+                continue;
+            }
+
+            let is_jne = j.mnemonic() == Mnemonic::Jne;
+            let target = j.near_branch64();
+            let after = j.next_ip();
+            let path = if is_jne { after } else { target };
+            let trap_ip = BASE + trap_off as u64;
+            if is_jne {
+                if target <= trap_ip {
+                    c -= 1;
+                    continue;
+                }
+            } else if target <= c_ip {
+                c -= 1;
+                continue;
+            }
+            if path < c_ip || path + 7 > trap_ip + 2 {
+                c -= 1;
+                continue;
+            }
+
+            let path_off = (path - BASE) as usize;
+            let back = (c as i64 - (path_off as i64 + 7)) as i32;
+            image[path_off..path_off + 3].copy_from_slice(&[0xf3, 0x90, 0xe9]);
+            image[path_off + 3..path_off + 7].copy_from_slice(&back.to_le_bytes());
+            println!("Frame pacing: the EOP tick check at {c:#x} waits for the GPU");
+            patched += 1;
+            break;
+        }
+        at += 1;
+    }
+
+    if patched == 0 {
+        println!("Frame pacing: EOP tick check not found");
+    }
+    patched
+}
+
+/// Applies [`patch_eop_tick_wait_in_slice`] to a mapped guest image `[image_base, image_base + image_size)`.
+///
+/// # Safety
+/// `image_base` must be valid and writable for `image_size` bytes (or `image_size == 0`).
+pub unsafe fn patch_eop_tick_wait(image_base: u64, image_size: u64) -> usize {
+    if image_base == 0 || image_size == 0 {
+        return 0;
+    }
+    let Ok(len) = usize::try_from(image_size) else {
+        return 0;
+    };
+    // SAFETY: caller guarantees `[image_base, image_base + len)` is mapped and writable.
+    let bytes = unsafe { std::slice::from_raw_parts_mut(image_base as *mut u8, len) };
+    patch_eop_tick_wait_in_slice(bytes)
+}
+
+/// C-ABI entry point for tests: applies [`patch_eop_tick_wait_in_slice`] to `[image, image + image_size)`.
+///
+/// # Safety
+/// `image` must be null or point to `image_size` mapped, writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn runtime_patch_eop_tick_wait(image: *mut u8, image_size: u64) {
+    // SAFETY: caller guarantees `[image, image + image_size)` is mapped and writable.
+    let _ = unsafe { patch_eop_tick_wait(image as u64, image_size) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,5 +695,247 @@ mod tests {
         assert_eq!(&exec[1..], &CONVOY_SINK_PATCH);
         assert_eq!(data[1..], data[1..]);
         assert_ne!(&data[1..], &CONVOY_SINK_PATCH);
+    }
+
+    const EOP_BUF_SIZE: usize = 0x800;
+    const EOP_MESSAGE_AT: usize = 0x600;
+
+    fn eop_reset() -> Vec<u8> {
+        let mut buf = vec![0x90u8; EOP_BUF_SIZE];
+        buf[EOP_MESSAGE_AT..EOP_MESSAGE_AT + EOP_MESSAGE.len()].copy_from_slice(EOP_MESSAGE);
+        buf
+    }
+
+    fn eop_site(buf: &mut [u8], at: usize, cmp: &[u8], lea_reg: u8, trap: bool) -> usize {
+        buf[at..at + cmp.len()].copy_from_slice(cmp);
+        let jne = at + cmp.len();
+        buf[jne + 2..jne + 2 + 8 + 7 + 2].fill(0xcc);
+        let lea = jne + 2 + 8;
+        buf[lea] = 0x48;
+        buf[lea + 1] = 0x8d;
+        buf[lea + 2] = 0x05 | (lea_reg << 3);
+        let rel = (EOP_MESSAGE_AT as i64 - (lea as i64 + 7)) as i32;
+        buf[lea + 3..lea + 7].copy_from_slice(&rel.to_le_bytes());
+        if trap {
+            buf[lea + 7] = 0xcd;
+            buf[lea + 8] = 0x41;
+        }
+        buf[jne] = 0x75;
+        buf[jne + 1] = (8 + 7 + 2) as u8;
+        jne
+    }
+
+    fn assert_eop_patched(buf: &[u8], orig: &[u8], cmp_at: usize, jne: usize) {
+        let path = jne + 2;
+        assert_eq!(&buf[path..path + 3], &[0xf3, 0x90, 0xe9]);
+        let rel = i32::from_le_bytes(buf[path + 3..path + 7].try_into().unwrap());
+        assert_eq!(rel, (cmp_at as i64 - (path as i64 + 7)) as i32);
+        assert_eq!(&buf[..path], &orig[..path]);
+        assert_eq!(&buf[path + 7..], &orig[path + 7..]);
+    }
+
+    #[test]
+    fn eop_tick_wait_patches_accepted_shapes_and_registers() {
+        let disp32 = [0x48u8, 0x83, 0xb8, 0x08, 0x0a, 0, 0, 0x00];
+        let disp32_sib = [0x48u8, 0x83, 0xbc, 0x08, 0x08, 0x0a, 0, 0, 0x00];
+        let disp8 = [0x48u8, 0x83, 0x78, 0x10, 0x00];
+        let disp8_sib = [0x48u8, 0x83, 0x7c, 0x08, 0x10, 0x00];
+        let rex_b = [0x49u8, 0x83, 0xbf, 0x08, 0x0a, 0, 0, 0x00];
+        let shapes: [&[u8]; 5] = [&disp32, &disp32_sib, &disp8, &disp8_sib, &rex_b];
+
+        // Every accepted cmp shape with lea rdi.
+        for cmp in shapes {
+            let mut buf = eop_reset();
+            let jne = eop_site(&mut buf, 0x100, cmp, 7, true);
+            let orig = buf.clone();
+            assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 1);
+            assert_eop_patched(&buf, &orig, 0x100, jne);
+        }
+
+        // Any register in lea (REX.W 48 8d /r and REX.WR 4c 8d /r).
+        for rex in [0x48u8, 0x4c] {
+            for r in 0..8u8 {
+                let mut buf = eop_reset();
+                let jne = eop_site(&mut buf, 0x100, &disp32, r, true);
+                buf[jne + 2 + 8] = rex;
+                let orig = buf.clone();
+                assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 1);
+                assert_eop_patched(&buf, &orig, 0x100, jne);
+            }
+        }
+
+        // Multiple sites in one image are all patched.
+        let mut buf = eop_reset();
+        let mut jnes = [0usize; 5];
+        for (s, cmp) in shapes.iter().enumerate() {
+            jnes[s] = eop_site(&mut buf, 0x80 * (s + 1), cmp, 7, true);
+        }
+        assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 5);
+        for (s, jne) in jnes.iter().enumerate() {
+            let path = jne + 2;
+            assert_eq!(&buf[path..path + 3], &[0xf3, 0x90, 0xe9]);
+            let rel = i32::from_le_bytes(buf[path + 3..path + 7].try_into().unwrap());
+            assert_eq!(rel, ((0x80 * (s + 1)) as i64 - (path as i64 + 7)) as i32);
+        }
+    }
+
+    #[test]
+    fn eop_tick_wait_patches_near_jne_and_je_forms() {
+        let disp32 = [0x48u8, 0x83, 0xb8, 0x08, 0x0a, 0, 0, 0x00];
+
+        // Near jne (0f 85 rel32).
+        let mut buf = eop_reset();
+        let at = 0x100usize;
+        let jne = at + disp32.len();
+        let path = jne + 6;
+        buf[at..at + disp32.len()].copy_from_slice(&disp32);
+        buf[jne..jne + 2].copy_from_slice(&[0x0f, 0x85]);
+        buf[jne + 2..jne + 6].copy_from_slice(&(8i32 + 7 + 2).to_le_bytes());
+        buf[path..path + 8 + 7 + 2].fill(0xcc);
+        let lea = path + 8;
+        buf[lea..lea + 3].copy_from_slice(&[0x48, 0x8d, 0x3d]);
+        let rel = (EOP_MESSAGE_AT as i64 - (lea as i64 + 7)) as i32;
+        buf[lea + 3..lea + 7].copy_from_slice(&rel.to_le_bytes());
+        buf[lea + 7..lea + 9].copy_from_slice(&[0xcd, 0x41]);
+        let orig = buf.clone();
+        assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 1);
+        assert_eq!(&buf[path..path + 3], &[0xf3, 0x90, 0xe9]);
+        let back = i32::from_le_bytes(buf[path + 3..path + 7].try_into().unwrap());
+        assert_eq!(back, (at as i64 - (path as i64 + 7)) as i32);
+        assert_eq!(&buf[..path], &orig[..path]);
+        assert_eq!(&buf[path + 7..], &orig[path + 7..]);
+
+        // je to assertion path (short 74 rel8 and near 0f 84 rel32).
+        for near_j in [false, true] {
+            let mut buf = eop_reset();
+            let at = 0x100usize;
+            let j = at + disp32.len();
+            let after = j + if near_j { 6 } else { 2 };
+            let path = after + 4;
+            let lea = path + 8;
+            buf[at..at + disp32.len()].copy_from_slice(&disp32);
+            if near_j {
+                buf[j..j + 2].copy_from_slice(&[0x0f, 0x84]);
+                buf[j + 2..j + 6].copy_from_slice(&4i32.to_le_bytes());
+            } else {
+                buf[j] = 0x74;
+                buf[j + 1] = 4;
+            }
+            buf[path..path + 8].fill(0xcc);
+            buf[lea..lea + 3].copy_from_slice(&[0x48, 0x8d, 0x3d]);
+            let rr = (EOP_MESSAGE_AT as i64 - (lea as i64 + 7)) as i32;
+            buf[lea + 3..lea + 7].copy_from_slice(&rr.to_le_bytes());
+            buf[lea + 7..lea + 9].copy_from_slice(&[0xcd, 0x41]);
+            let orig = buf.clone();
+            assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 1);
+            assert_eq!(&buf[path..path + 3], &[0xf3, 0x90, 0xe9]);
+            let back = i32::from_le_bytes(buf[path + 3..path + 7].try_into().unwrap());
+            assert_eq!(back, (at as i64 - (path as i64 + 7)) as i32);
+            assert_eq!(&buf[..path], &orig[..path]);
+            assert_eq!(&buf[path + 7..], &orig[path + 7..]);
+        }
+    }
+
+    #[test]
+    fn eop_tick_wait_rejects_negatives_and_enforces_boundaries() {
+        let disp32 = [0x48u8, 0x83, 0xb8, 0x08, 0x0a, 0, 0, 0x00];
+
+        // No int 0x41 trap.
+        let mut buf = eop_reset();
+        eop_site(&mut buf, 0x100, &disp32, 7, false);
+        let orig = buf.clone();
+        assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 0);
+        assert_eq!(buf, orig);
+
+        // Trap too far (lea + 0x80).
+        let mut buf = eop_reset();
+        eop_site(&mut buf, 0x100, &disp32, 7, false);
+        let far = 0x100 + disp32.len() + 2 + 8 + 0x80;
+        buf[far..far + 2].copy_from_slice(&[0xcd, 0x41]);
+        let orig = buf.clone();
+        assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 0);
+        assert_eq!(buf, orig);
+
+        // Trap search boundary: d=0x7f patched, d=0x80 not patched.
+        for (k, d) in [(false, 0x7fusize), (true, 0x80usize)] {
+            let mut buf = eop_reset();
+            let at = 0x100usize;
+            let j = at + disp32.len();
+            let path = j + 6;
+            let lea = path + 8;
+            let trap = lea + d;
+            buf[at..at + disp32.len()].copy_from_slice(&disp32);
+            buf[j..j + 2].copy_from_slice(&[0x0f, 0x85]);
+            let dd = ((trap + 2) as i64 - (j + 6) as i64) as i32;
+            buf[j + 2..j + 6].copy_from_slice(&dd.to_le_bytes());
+            buf[lea..lea + 3].copy_from_slice(&[0x48, 0x8d, 0x3d]);
+            let rr = (EOP_MESSAGE_AT as i64 - (lea + 7) as i64) as i32;
+            buf[lea + 3..lea + 7].copy_from_slice(&rr.to_le_bytes());
+            buf[trap..trap + 2].copy_from_slice(&[0xcd, 0x41]);
+            let orig = buf.clone();
+            let patched = patch_eop_tick_wait_in_slice(&mut buf);
+            if k {
+                assert_eq!(patched, 0);
+                assert_eq!(buf, orig);
+            } else {
+                assert_eq!(patched, 1);
+                assert_eq!(&buf[path..path + 3], &[0xf3, 0x90, 0xe9]);
+            }
+        }
+
+        // No message in image.
+        let mut buf = eop_reset();
+        eop_site(&mut buf, 0x100, &disp32, 7, true);
+        buf[EOP_MESSAGE_AT..EOP_MESSAGE_AT + EOP_MESSAGE.len()].fill(b'x');
+        let orig = buf.clone();
+        assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 0);
+        assert_eq!(buf, orig);
+
+        // jne target before trap (loop).
+        let mut buf = eop_reset();
+        let jne = eop_site(&mut buf, 0x100, &disp32, 7, true);
+        buf[jne + 1] = 0xf0;
+        let orig = buf.clone();
+        assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 0);
+        assert_eq!(buf, orig);
+
+        // Non-zero imm8 and add (/0 instead of /7).
+        for bad_cmp in [
+            [0x48u8, 0x83, 0x78, 0x10, 0x01].as_slice(),
+            [0x48u8, 0x83, 0x80, 0x08, 0x0a, 0, 0, 0x00].as_slice(),
+        ] {
+            let mut buf = eop_reset();
+            eop_site(&mut buf, 0x100, bad_cmp, 7, true);
+            let orig = buf.clone();
+            assert_eq!(patch_eop_tick_wait_in_slice(&mut buf), 0);
+            assert_eq!(buf, orig);
+        }
+
+        // Room boundary: 7 patched bytes may end at trap+2, not trap+3.
+        for too_tight in [false, true] {
+            let mut buf = eop_reset();
+            let lea = 0x100usize;
+            let c = lea + 7;
+            let j = c + disp32.len();
+            let path = j + 2;
+            let trap = path + if too_tight { 4 } else { 5 };
+            buf[lea..lea + 3].copy_from_slice(&[0x48, 0x8d, 0x3d]);
+            let rr = (EOP_MESSAGE_AT as i64 - (lea + 7) as i64) as i32;
+            buf[lea + 3..lea + 7].copy_from_slice(&rr.to_le_bytes());
+            buf[c..c + disp32.len()].copy_from_slice(&disp32);
+            buf[j] = 0x75;
+            buf[j + 1] = (trap + 2 - path) as u8;
+            buf[path..trap].fill(0xcc);
+            buf[trap..trap + 2].copy_from_slice(&[0xcd, 0x41]);
+            let orig = buf.clone();
+            let patched = patch_eop_tick_wait_in_slice(&mut buf);
+            if too_tight {
+                assert_eq!(patched, 0);
+                assert_eq!(buf, orig);
+            } else {
+                assert_eq!(patched, 1);
+                assert_eop_patched(&buf, &orig, c, j);
+            }
+        }
     }
 }
