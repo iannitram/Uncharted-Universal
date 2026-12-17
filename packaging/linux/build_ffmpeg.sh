@@ -20,12 +20,17 @@ sha256=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
 url=https://ffmpeg.org/releases/ffmpeg-$version.tar.xz
 cc=${CC:-$(command -v cc || command -v gcc || command -v clang || true)}
 cxx=${CXX:-$(command -v c++ || command -v g++ || command -v clang++ || true)}
+python=${PYTHON:-python3}
 # Only what the avplayer and videodec code in libbbgpu.so uses (gpu/CMakeLists.txt
 # pkg_check_modules FFMPEG). --disable-autodetect keeps every external library (libva, x264,
 # x265, ...) and its licence out.
 config=(--target-os=linux --arch=x86_64 --cc="$cc" --cxx="$cxx"
     --enable-shared --disable-static --disable-programs --disable-doc --disable-debug
     --disable-avdevice --disable-avfilter --disable-network --disable-autodetect --enable-pthreads)
+if ! command -v nasm >/dev/null && ! command -v yasm >/dev/null; then
+    echo 'Note: neither nasm nor yasm found; building FFmpeg with --disable-x86asm.' >&2
+    config+=(--disable-x86asm)
+fi
 prefix=$PWD/out/ffmpeg-lgpl
 stamp="$version ${config[*]}"
 if [[ -f $prefix/SOURCE.txt && $(sed -n 's/^Build: //p' "$prefix/SOURCE.txt") == "$stamp" ]]; then
@@ -33,9 +38,6 @@ if [[ -f $prefix/SOURCE.txt && $(sed -n 's/^Build: //p' "$prefix/SOURCE.txt") ==
 fi
 [[ -n $cc ]] || { echo 'Need a C compiler (cc, gcc, or clang).' >&2; exit 1; }
 command -v make >/dev/null || { echo 'Need make to build LGPL-2.1 FFmpeg.' >&2; exit 1; }
-if ! command -v nasm >/dev/null && ! command -v yasm >/dev/null; then
-    echo 'Need nasm (or yasm) to build LGPL-2.1 FFmpeg.' >&2; exit 1
-fi
 work=out/ffmpeg-lgpl-build
 rm -rf -- "$work" "$prefix"
 mkdir -p "$work" out/component-cache
@@ -45,14 +47,18 @@ if [[ ! -f $tarball ]] || ! echo "$sha256  $tarball" | sha256sum -c --status -; 
     echo "$sha256  $tarball.part" | sha256sum -c -
     mv "$tarball.part" "$tarball"
 fi
-tar -xJf "$tarball" -C "$work"
+if command -v xz >/dev/null; then
+    tar -xJf "$tarball" -C "$work"
+else
+    "$python" -I -c "import sys, tarfile; tarfile.open(sys.argv[1], 'r:xz').extractall(sys.argv[2])" "$tarball" "$work"
+fi
 src=$work/ffmpeg-$version
 jobs=${BB_JOBS:-$(nproc 2>/dev/null || echo 4)}
 (cd "$src" && ./configure --prefix="$prefix" "${config[@]}" && make -j"$jobs" && make install)
 # Fail here, not only in package.sh, when the build is not LGPL-2.1.
 mapfile -t built_libs < <(find "$prefix/lib" -maxdepth 1 -type f -name 'lib*.so*' | sort)
 [[ ${#built_libs[@]} -gt 0 ]] || { echo "No FFmpeg shared libraries produced in $prefix/lib" >&2; exit 1; }
-"${PYTHON:-python3}" -I packaging/licence_check.py ffmpeg "${built_libs[@]}"
+"$python" -I packaging/licence_check.py ffmpeg "${built_libs[@]}"
 cp "$src/COPYING.LGPLv2.1" "$prefix/COPYING.LGPLv2.1"
 cat > "$prefix/SOURCE.txt" <<EOF
 FFmpeg $version, built for Uncharted Universal from the unmodified official release source.

@@ -194,6 +194,14 @@ class FfmpegBuildTest(unittest.TestCase):
         self.assertIn('licenses/ffmpeg/COPYING.LGPLv2.1', lin_pkg)
         self.assertIn('licenses/ffmpeg/FFmpeg-NOTICE.txt', lin_pkg)
         self.assertIn('packaging/linux/build_ffmpeg.sh', lin_pkg)
+        self.assertIn('--disable-x86asm', lin_build)
+        self.assertIn("tarfile.open(sys.argv[1], 'r:xz')", lin_build)
+        build_sh = (ROOT / 'build.sh').read_text(encoding='utf-8')
+        self.assertIn('packaging/linux/build_ffmpeg.sh', build_sh)
+        self.assertIn('BB_SYSTEM_FFMPEG', build_sh)
+        gpu_cmake = (ROOT / 'gpu' / 'CMakeLists.txt').read_text(encoding='utf-8')
+        self.assertIn('-Wl,-rpath,\\$ORIGIN/../lib', gpu_cmake)
+        self.assertNotIn('-Wl,-rpath,${BB_FFMPEG_LGPL_LIB}', gpu_cmake)
 
 
 class AppleTreeTest(unittest.TestCase):

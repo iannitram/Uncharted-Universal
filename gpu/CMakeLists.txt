@@ -331,7 +331,7 @@ target_compile_options(bbgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-f
 if (NOT WIN32)
     target_link_options(bbgpu PRIVATE -Wl,--allow-shlib-undefined)
     if (DEFINED BB_FFMPEG_LGPL_LIB)
-        target_link_options(bbgpu PRIVATE "-Wl,-rpath,\$ORIGIN/../lib" "-Wl,-rpath,${BB_FFMPEG_LGPL_LIB}")
+        target_link_options(bbgpu PRIVATE "-Wl,-rpath,\$ORIGIN/../lib")
     endif()
 endif()
 target_link_libraries(bbgpu PRIVATE ffx-vulkan::portable ffx-vulkan::fsr4-v07-vulkan
