@@ -34,6 +34,19 @@ class Scheduler;
 /// (Rasterizer::ScaleMotionBlur).
 inline std::atomic<u32> g_frame_gen_shown{0};
 
+/// Clamp the requested DLSS frame-generation count (multiplier - 1) safely.
+/// Returns 0 when DLSS FG is unavailable (dlss_max_count < 1) or no output slots exist,
+/// avoiding std::clamp(v, 1, 0) UB (#155).
+constexpr u32 ClampDlssFrameGenCount(int requested_multiplier, int dlss_max_count,
+                                     u32 max_outputs) noexcept {
+    if (dlss_max_count < 1 || max_outputs == 0) {
+        return 0;
+    }
+    const int hi = dlss_max_count < int(max_outputs) ? dlss_max_count : int(max_outputs);
+    const int wanted = requested_multiplier - 1;
+    return static_cast<u32>(wanted < 1 ? 1 : (wanted > hi ? hi : wanted));
+}
+
 class FrameGenerator {
 public:
     /// Frames generated per game frame at most (DLSS 4x).

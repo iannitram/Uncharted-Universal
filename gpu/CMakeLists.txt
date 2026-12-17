@@ -725,6 +725,14 @@ target_include_directories(stereo-test PRIVATE .. shim "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(stereo-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_link_libraries(stereo-test PRIVATE fmt::fmt)
 
+add_executable(r133-gpu-fixes-test EXCLUDE_FROM_ALL
+    ../tests/test_r133_gpu_fixes.cpp
+    ../tests/test_gpu_runtime_stubs.cpp)
+target_include_directories(r133-gpu-fixes-test PRIVATE shim)
+target_include_directories(r133-gpu-fixes-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}" third_party/fsr-vulkan/include)
+target_compile_options(r133-gpu-fixes-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+target_link_libraries(r133-gpu-fixes-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt)
+
 add_executable(shadps4-peer-sync-test EXCLUDE_FROM_ALL
     ../tests/test_shadps4_peer_sync.cpp
     ../tests/test_gpu_runtime_stubs.cpp

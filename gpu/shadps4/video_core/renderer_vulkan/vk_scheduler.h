@@ -635,14 +635,13 @@ struct BindState {
         compute_pipeline = vk::Pipeline{};
     }
 
-    bool ShouldBindPipeline(vk::PipelineBindPoint bind_point, vk::Pipeline pipeline) {
+    bool ShouldBindPipeline(vk::PipelineBindPoint bind_point, vk::Pipeline pipeline,
+                            bool dedup = true) {
         vk::Pipeline& cached =
             bind_point == vk::PipelineBindPoint::eGraphics ? graphics_pipeline : compute_pipeline;
-        if (cached == pipeline) {
-            return false;
-        }
+        const bool changed = cached != pipeline;
         cached = pipeline;
-        return true;
+        return !dedup || changed;
     }
 
     bool ShouldSetVertexInput(
