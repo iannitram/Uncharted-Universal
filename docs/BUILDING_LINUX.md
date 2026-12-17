@@ -53,8 +53,7 @@ On Arch Linux (tested) the system packages are: `clang cmake ninja pkgconf pytho
 ## 3. Steps
 
 ```bash
-git clone https://github.com/iannitram/uncharted_pc.git && cd uncharted_pc
-git checkout linux
+git clone https://github.com/iannitram/Uncharted-Universal.git && cd Uncharted-Universal
 git submodule update --init --recursive
 bash ./build.sh          # writes out/bb-probe and out/gpu/libbbgpu.so
 ```
@@ -64,7 +63,8 @@ bash ./build.sh          # writes out/bb-probe and out/gpu/libbbgpu.so
 Run with your own decrypted dump of the collection (CUSA02320; the folder holding `eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`, `sce_sys` and `u1data` / `u2data` / `u3data`). No game files are included or needed for the build.
 
 ```bash
-cargo run -p uncharted_cli -- play u3 --dump <your dump folder>
+cargo run -p uncharted_cli -- prepare u3 --dump <your dump folder>
+cargo run -p uncharted_cli -- play u3
 ```
 
 `BB_EXE` is `u1`, `u2` or `u3`. `BB_FRAME_STATS=1` prints frame statistics every 5 seconds.

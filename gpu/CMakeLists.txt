@@ -390,8 +390,6 @@ if (WIN32)
         "${bb_rust_lib}" kernel32 ntdll userenv ws2_32 dbghelp unwind)
     add_dependencies(uncharted-run uncharted_runtime_rust)
     target_link_options(uncharted-run PRIVATE -Wl,--disable-high-entropy-va "SHELL:-Xlinker --stack -Xlinker 16777216,16777216")
-    add_executable(bb-gpu-capabilities ../tools/gpu_capabilities.c ../packaging/windows/bb-gpu-capabilities.rc)
-    target_link_libraries(bb-gpu-capabilities PRIVATE Vulkan::Vulkan)
 endif()
 
 # Explicit test targets; neither launches the game nor needs a Vulkan device.

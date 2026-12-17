@@ -103,6 +103,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "validate a playtest route or render a build report",
     ),
     (
+        "report",
+        "[<output folder>]",
+        "write a redacted bug-report bundle for GitHub",
+    ),
+    (
         "update",
         "<u1|u2|u3> [--dump <folder>]",
         "back up saves, rebuild the prepared install, and verify saves",
@@ -430,5 +435,39 @@ pub(crate) mod tests {
         let err =
             args_from_os([OsString::from("check"), OsString::from_vec(vec![0xff])]).unwrap_err();
         assert!(err.contains("not valid UTF-8"), "{err}");
+    }
+
+    #[test]
+    fn report_command_writes_redacted_bundle() {
+        let dir = std::env::temp_dir().join(format!("uncharted-cli-report-{}", std::process::id()));
+        let out_dir = dir.join("out");
+        let mut c = ctx();
+        let home = dir.to_string_lossy().into_owned();
+        c.env.insert("HOME".into(), home.clone());
+        c.env.insert("USERPROFILE".into(), home.clone());
+        c.env.insert(
+            "XDG_DATA_HOME".into(),
+            dir.join("data").to_string_lossy().into_owned(),
+        );
+        c.env.insert(
+            "XDG_CONFIG_HOME".into(),
+            dir.join("config").to_string_lossy().into_owned(),
+        );
+        c.env.insert(
+            "LOCALAPPDATA".into(),
+            dir.join("data").to_string_lossy().into_owned(),
+        );
+        c.env.insert(
+            "APPDATA".into(),
+            dir.join("config").to_string_lossy().into_owned(),
+        );
+        let v = uncharted_core::platform::Vars::from_lookup(c.os, |k| c.var(k)).unwrap();
+        let dirs = uncharted_core::platform::AppDirs::new(&v);
+        std::fs::create_dir_all(dirs.logs()).unwrap();
+        std::fs::write(dirs.logs().join("launcher.log"), "hello from launcher\n").unwrap();
+        let res = commands::dispatch("report", &[out_dir.to_string_lossy().into_owned()], &c);
+        assert_eq!(res.code, OK, "{}", res.stderr);
+        assert!(res.stdout.contains("uncharted-report-"), "{}", res.stdout);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

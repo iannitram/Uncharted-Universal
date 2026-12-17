@@ -71,11 +71,11 @@ MINGW*|MSYS*)
         -DBB_PGO_DIR="$pgo_dir" -DBB_LTO="${BB_LTO:-OFF}" -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
         -DCMAKE_C_FLAGS_RELWITHDEBINFO="$opt" -DCMAKE_CXX_FLAGS_RELWITHDEBINFO="$opt" >/dev/null
     echo "GPU library and loader: LTO ${BB_LTO:-OFF}, PGO $pgo, -O${BB_OPT:-2}"
-    if ! ninja -C out/gpu bb-probe uncharted-run bb-gpu-capabilities > out/gpu-build.log 2>&1; then
+    if ! ninja -C out/gpu bb-probe uncharted-run > out/gpu-build.log 2>&1; then
         awk 'substr($0, 1, 1) != "[" && $0 !~ /-Wbackend-plugin/' out/gpu-build.log | tail -60 >&2 || true
         echo 'Build failed (full log: out/gpu-build.log)' >&2; exit 1
     fi
-    cp out/gpu/bb-probe.exe out/gpu/uncharted-run.exe out/gpu/bb-gpu-capabilities.exe out/
+    cp out/gpu/bb-probe.exe out/gpu/uncharted-run.exe out/
     if [[ $pgo == use ]]; then
         # How far the code has moved from the profile: clang's per-file counts of functions
         # changed since it was recorded (out of date) or added (no data). Only the files
@@ -207,8 +207,6 @@ fi
 # the benchmark glue (BB_BENCHMARK=<seconds>, #173/#242) come from crates/runtime.
 "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -no-pie "${includes[@]}" -I. -Isrc src/probe.c "${rust[@]}" out/libatrac9.a -lm -lZydis "${gpu[@]}" "${libraries[@]}" -o out/bb-probe
 echo "Built $PWD/out/bb-probe"
-# GPU check (live_resolution=auto): links only the Vulkan loader.
-"$CC" -std=c11 -O2 -Wall -Wextra -Werror tools/gpu_capabilities.c "${libraries[@]}" -o out/bb-gpu-capabilities
 if [[ ${1:-} == --test ]]; then
     tests=(motion-history-test motion-shader-test wbinvl1-test shader-scalar-64-test image-sample-dref-grad-test shared-memory-bounds-test nan-guard-test stage-specialization-start-test button-prompts-test ui-composition-test upscaler-support-test dlss-policy-test expand-image-test tiny-readback-test small-readback-batch-test macro-mip-tiling-test vram-fallback-test vram-probation-test clear-state-and-submit-waits-test bind-state-cache-test nv-perf-diag-test signal-flip-gate-test flip-handback-test u2-stall-guards-test resolve-overlap-test upscaler-latch-test video-pacing-test runtime-resize-test videodec-recovery-test movie-scaling-test scene-resolution-test taa-shader-test camera-motion-test vulkan-smoke-test settings-roundtrip-test gfx-menu-profiles-test stereo-test lru-cache-test serdes-test)
     ninja_jobs=()
