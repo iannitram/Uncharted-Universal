@@ -1189,3 +1189,103 @@ fn session_env_sets_bb_recomp_lib_on_mac_when_dylib_exists() {
         .map(|(_, v)| v.as_str());
     assert_eq!(got_override, Some("/custom/librecomp-u2.dylib"));
 }
+
+#[test]
+fn child_runner_cleans_stale_cheats_bin_when_bb_cheats_clears_title() {
+    let fx = Fixture::new(&[]);
+    let dump = fx._temp.0.join("dump-u1");
+    let install = fx._temp.0.join("install-u1");
+    fs::create_dir_all(&dump).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"boot").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+    let cheats_bin = install.join("cheats.bin");
+    fs::write(&cheats_bin, b"BBPATCH2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0").unwrap();
+
+    let runner = ChildRunner {
+        program: PathBuf::from("uncharted-run"),
+        game_dirs: BTreeMap::from([(Game::U1, dump)]),
+        prepared_dirs: BTreeMap::from([(Game::U1, install.clone())]),
+        paths: fx.paths.clone(),
+        timeout: "0".into(),
+        extra_args: Vec::new(),
+    };
+    let env = vec![("BB_CHEATS".to_owned(), String::new())];
+    let args = runner.args_with_env(Game::U1, &env, None).unwrap();
+    assert!(
+        !cheats_bin.exists(),
+        "stale cheats.bin should be deleted when BB_CHEATS is empty"
+    );
+    assert!(
+        !args
+            .windows(2)
+            .any(|w| w[0] == "--patches" && w[1] == cheats_bin.as_os_str()),
+        "stale cheats.bin must not be passed in --patches: {args:?}"
+    );
+}
+
+#[test]
+fn child_runner_bb_mods_0_disables_overlay_and_enrich_env_wires_bb_mod_overlay() {
+    let fx = Fixture::new(&[]);
+    let dump = fx._temp.0.join("dump-u1");
+    let install = fx._temp.0.join("install-u1");
+    fs::create_dir_all(dump.join("dvdroot_ps4/u1data")).unwrap();
+    fs::write(dump.join("dvdroot_ps4/u1data/base.txt"), b"base").unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"boot").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+    let mod_dir = install.join("mods/pack-a/u1data");
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(mod_dir.join("custom.txt"), b"modded").unwrap();
+
+    let runner = ChildRunner {
+        program: PathBuf::from("uncharted-run"),
+        game_dirs: BTreeMap::from([(Game::U1, dump)]),
+        prepared_dirs: BTreeMap::from([(Game::U1, install.clone())]),
+        paths: fx.paths.clone(),
+        timeout: "0".into(),
+        extra_args: Vec::new(),
+    };
+
+    // With mods enabled, args include --mods <overlay.json> and enrich_env sets BB_MOD_OVERLAY.
+    let enabled_args = runner.args_with_env(Game::U1, &[], None).unwrap();
+    let overlay_path = install.join("overlay.json");
+    assert!(enabled_args
+        .windows(2)
+        .any(|w| w[0] == "--mods" && w[1] == overlay_path.as_os_str()));
+    let enriched: BTreeMap<_, _> =
+        ChildRunner::enrich_env(&runner.program, &enabled_args, &[], Os::Linux)
+            .into_iter()
+            .collect();
+    assert_eq!(
+        enriched.get("BB_MOD_OVERLAY").map(String::as_str),
+        Some(overlay_path.to_string_lossy().as_ref())
+    );
+
+    // Explicit BB_MOD_OVERLAY in caller env is preserved.
+    let custom_env = vec![(
+        "BB_MOD_OVERLAY".to_owned(),
+        "/custom/overlay.json".to_owned(),
+    )];
+    let preserved: BTreeMap<_, _> =
+        ChildRunner::enrich_env(&runner.program, &enabled_args, &custom_env, Os::Linux)
+            .into_iter()
+            .collect();
+    assert_eq!(
+        preserved.get("BB_MOD_OVERLAY").map(String::as_str),
+        Some("/custom/overlay.json")
+    );
+
+    // With BB_MODS=0, --mods is omitted and BB_MOD_OVERLAY is not added.
+    let disabled_env = vec![("BB_MODS".to_owned(), "0".to_owned())];
+    let disabled_args = runner.args_with_env(Game::U1, &disabled_env, None).unwrap();
+    assert!(
+        !disabled_args.iter().any(|arg| arg == "--mods"),
+        "BB_MODS=0 must suppress --mods: {disabled_args:?}"
+    );
+    let disabled_enriched: BTreeMap<_, _> =
+        ChildRunner::enrich_env(&runner.program, &disabled_args, &disabled_env, Os::Linux)
+            .into_iter()
+            .collect();
+    assert!(!disabled_enriched.contains_key("BB_MOD_OVERLAY"));
+}

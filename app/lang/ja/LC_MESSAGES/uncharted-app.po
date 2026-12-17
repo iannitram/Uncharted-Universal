@@ -335,6 +335,9 @@ msgstr "品質"
 msgid "Frame generation"
 msgstr "フレーム生成"
 
+msgid "Frame generation multiplier"
+msgstr "フレーム生成倍率"
+
 msgid "3D stereo (Uncharted 3)"
 msgstr "3Dステレオ (Uncharted 3)"
 

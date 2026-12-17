@@ -304,15 +304,25 @@ fn raw_mouse_settings_survive_display_changes_and_obey_the_limits() {
     vm.click(0, 1); // A display card must keep the input values.
     vm.click(2, 1); // So must a device profile change.
     assert_eq!(vm.stored().mouse, stored.mouse);
-    vm.click(9, 0);
+    let row_of = |vm: &SettingsVm, target: Choice| {
+        FIRST_CHOICE
+            + vm.view()
+                .choices
+                .iter()
+                .position(|c| c.choice == target)
+                .unwrap()
+    };
+    let raw_mouse_row = row_of(&vm, Choice::RawMouse);
+    let sensitivity_row = row_of(&vm, Choice::AimSensitivity);
+    vm.click(raw_mouse_row, 0);
     assert!(!vm.stored().mouse.raw);
     vm.handle(Input::Activate);
     assert!(vm.stored().mouse.raw);
     for _ in 0..300 {
-        vm.click(10, 0);
+        vm.click(sensitivity_row, 0);
     }
     assert_eq!(vm.stored().mouse.sensitivity(), "0.10");
-    assert_eq!(vm.click(10, 0), SettingsCommand::None);
+    assert_eq!(vm.click(sensitivity_row, 0), SettingsCommand::None);
     for _ in 0..300 {
         vm.handle(Input::Move(Nav::Right));
     }
@@ -681,4 +691,130 @@ fn tuned_emits_save_when_clamping_unsupported_settings() {
     assert_eq!(clamped.render_resolution, "1920x1080");
     assert_eq!(clamped.anti_aliasing, "off");
     assert_eq!(clamped.frame_generation, "off");
+}
+
+#[test]
+fn frame_gen_multiplier_is_gated_by_dlss_multipliers_and_profile() {
+    let rtx50 = probe("nvidia", "rtx50", "Synthetic RTX 50", 24_576, 144);
+    let rtx40 = probe("nvidia", "rtx40", "Synthetic RTX 40", 16_384, 144);
+
+    // RTX 50 on desktop offers 2x, 3x, 4x and defaults to 2x.
+    let mut vm50 = SettingsVm::new_with_packaged(
+        Stored {
+            frame_generation: "dlss".into(),
+            ..Stored::default()
+        },
+        desktop(),
+        Some((rtx50.clone(), Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert_eq!(
+        vm50.options(Choice::FrameGenMultiplier),
+        vec![
+            ("2".into(), "2x".into()),
+            ("3".into(), "3x".into()),
+            ("4".into(), "4x".into()),
+        ]
+    );
+    assert_eq!(vm50.stored().frame_gen_multiplier, Some(2));
+    let mult_row = FIRST_CHOICE
+        + vm50
+            .view()
+            .choices
+            .iter()
+            .position(|c| c.choice == Choice::FrameGenMultiplier)
+            .unwrap();
+    vm50.focus = Grid::at(mult_row, 0);
+    let SettingsCommand::Save(saved) = vm50.handle(Input::Move(Nav::Right)) else {
+        panic!("expected Save when stepping frame generation multiplier");
+    };
+    assert_eq!(saved.frame_gen_multiplier, Some(3));
+    assert_eq!(
+        env_of(&saved, desktop())
+            .get("BB_FRAME_GEN_MULTIPLIER")
+            .map(String::as_str),
+        Some("3")
+    );
+
+    // RTX 40 clamps 4x down to 2x.
+    let vm40 = SettingsVm::new_with_packaged(
+        Stored {
+            frame_generation: "dlss".into(),
+            frame_gen_multiplier: Some(4),
+            ..Stored::default()
+        },
+        desktop(),
+        Some((rtx40, Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert_eq!(
+        vm40.options(Choice::FrameGenMultiplier),
+        vec![("2".into(), "2x".into())]
+    );
+    assert_eq!(vm40.stored().frame_gen_multiplier, Some(2));
+
+    // RTX 30 has no DLSS frame generation multipliers: clears multiplier.
+    let vm30 = SettingsVm::new_with_packaged(
+        Stored {
+            frame_gen_multiplier: Some(3),
+            ..Stored::default()
+        },
+        desktop(),
+        Some((rtx30(), Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert!(vm30.options(Choice::FrameGenMultiplier).is_empty());
+    assert_eq!(vm30.stored().frame_gen_multiplier, None);
+
+    // Handheld profile blocks DLSS FG even on an RTX 50.
+    let vm_handheld = SettingsVm::new_with_packaged(
+        Stored {
+            frame_gen_multiplier: Some(4),
+            ..Stored::default()
+        },
+        handheld(),
+        Some((rtx50, Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert!(vm_handheld.options(Choice::FrameGenMultiplier).is_empty());
+    assert_eq!(vm_handheld.stored().frame_gen_multiplier, None);
+    assert!(!env_of(vm_handheld.stored(), handheld()).contains_key("BB_FRAME_GEN_MULTIPLIER"));
+}
+
+#[test]
+fn packaged_upscalers_offer_fsr411_and_xess_before_dlss_when_profile_allows() {
+    let both = PackagedUpscalers {
+        fsr411: true,
+        xess: true,
+    };
+    let vm_desktop = SettingsVm::new_with_packaged(
+        Stored::default(),
+        desktop(),
+        Some((rtx30(), Bench::default())),
+        both,
+    );
+    let values: Vec<String> = vm_desktop
+        .options(Choice::Upscaler)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    assert_eq!(
+        values,
+        ["off", "taa", "fsr1", "fsr3", "fsr411", "xess", "dlss"]
+    );
+
+    // On handheld, fsr411 is disallowed by profile_allows while xess stays available.
+    let small = probe("amd", "rdna2", "Synthetic RDNA 2", 4_096, 60);
+    let vm_handheld = SettingsVm::new_with_packaged(
+        Stored::default(),
+        handheld(),
+        Some((small, Bench::default())),
+        both,
+    );
+    let handheld_values: Vec<String> = vm_handheld
+        .options(Choice::Upscaler)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    assert_eq!(handheld_values, ["off", "taa", "fsr1", "fsr3", "xess"]);
 }
