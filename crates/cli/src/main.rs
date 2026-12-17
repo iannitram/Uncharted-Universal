@@ -24,6 +24,7 @@
 //! uncharted-universal fleet        record --device <name> --build <id> [--os <os>] [--patch-level <n>] [--sync-unix <n>] [--free-bytes <n>] [--file <path>]
 //! uncharted-universal generate-art [<output folder>]
 //! uncharted-universal setup        [status|hub|client|steam|relay]
+//! uncharted-universal report       [<output folder> | --output <path>]
 //! ```
 //!
 //! Every command is a thin layer over `uncharted_core`; a core function that is still a stub
@@ -104,7 +105,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "report",
-        "[<output folder>]",
+        "[<output folder> | --output <path>]",
         "write a redacted bug-report bundle for GitHub",
     ),
     (
