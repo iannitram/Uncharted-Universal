@@ -92,12 +92,16 @@ const KNOWN_ISSUES: &str = include_str!("../../crates/core/data/known_issues.jso
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
     play: Option<Game>,
+    report: bool,
+    report_out: Option<PathBuf>,
     run_args: Vec<String>,
 }
 
-/// `--play <game>`, then everything after `--` for the runtime. Anything else is an error.
+/// `--play <game>`, then everything after `--` for the runtime; or
+/// `--report [<output folder> | --output <path>]`. Anything else is an error.
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args::default();
+    let mut saw_dash_dash = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -106,13 +110,74 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
                 parsed.play =
                     Some(Game::from_key(key).ok_or_else(|| format!("unknown game: {key}"))?);
             }
+            "--report" => {
+                parsed.report = true;
+            }
+            "--output" => {
+                let value = rest
+                    .next()
+                    .filter(|v| !v.starts_with("--") && !v.is_empty())
+                    .ok_or("--output needs a path")?;
+                if parsed.report_out.replace(PathBuf::from(value)).is_some() {
+                    return Err("output folder is given twice".into());
+                }
+            }
+            other if other.starts_with("--output=") => {
+                let value = &other["--output=".len()..];
+                if value.is_empty() {
+                    return Err("--output needs a path".into());
+                }
+                if parsed.report_out.replace(PathBuf::from(value)).is_some() {
+                    return Err("output folder is given twice".into());
+                }
+            }
             "--" => {
+                saw_dash_dash = true;
                 parsed.run_args = rest.by_ref().cloned().collect();
+            }
+            other if parsed.report && !other.starts_with('-') && !other.is_empty() => {
+                if parsed.report_out.replace(PathBuf::from(other)).is_some() {
+                    return Err("output folder is given twice".into());
+                }
             }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
+    if parsed.report_out.is_some() && !parsed.report {
+        return Err("--output can only be used with --report".into());
+    }
+    if parsed.report && (parsed.play.is_some() || saw_dash_dash) {
+        return Err("--report cannot be combined with --play or runtime arguments".into());
+    }
     Ok(parsed)
+}
+
+/// Write a redacted bug-report bundle without opening a GUI window (`--report`),
+/// returning the printable summary (redacted path and recent-log health lines).
+fn run_report(vars: &Vars, out_override: Option<&Path>) -> Result<String, String> {
+    let folders = Folders {
+        dirs: AppDirs::new(vars),
+        vars: vars.clone(),
+    };
+    let context = folders.context();
+    let out_dir = out_override
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| folders.dirs.data.join("reports"));
+    let path = logs::create_report(&context.logs, &out_dir, &context.details, &context.redact)
+        .map_err(|err| err.to_string())?;
+    let findings =
+        logs::health(&context.logs, context.details.free_bytes).map_err(|err| err.to_string())?;
+    let shown_path = logs::redact(&path.display().to_string(), &context.redact);
+    let mut text = format!("report: {shown_path}\n");
+    if findings.is_empty() {
+        text.push_str("health: No problems found in the recent logs.\n");
+    } else {
+        text.push_str("health:\n");
+        for line in findings {
+            text.push_str(&format!("  - {}\n", logs::redact(&line, &context.redact)));
+        }
+    }
+    Ok(text)
 }
 
 /// The game `--play` starts at once: none when the pickup of an unfinished run put the
@@ -1595,14 +1660,33 @@ fn main() -> Result<(), slint::PlatformError> {
         Ok(args) => args,
         Err(problem) => {
             eprintln!(
-                "{problem}\nusage: uncharted-app [--play <u1|u2|u3> [-- <runtime arguments>]]"
+                "{problem}\nusage: uncharted-app [--play <u1|u2|u3> [-- <runtime arguments>]] | [--report [<output folder> | --output <path>]]"
             );
             std::process::exit(2);
         }
     };
-    let window = AppWindow::new()?;
     let os = Os::current();
     let vars = Vars::from_lookup(os, |k| std::env::var(k).ok());
+    if args.report {
+        let vars = match vars {
+            Ok(vars) => vars,
+            Err(err) => {
+                eprintln!("uncharted-app --report: {err}");
+                std::process::exit(1);
+            }
+        };
+        match run_report(&vars, args.report_out.as_deref()) {
+            Ok(summary) => {
+                print!("{summary}");
+                return Ok(());
+            }
+            Err(err) => {
+                eprintln!("uncharted-app --report: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+    let window = AppWindow::new()?;
     let (places, status, dirs) = match &vars {
         Ok(vars) => (
             places(os, vars),
@@ -2871,12 +2955,95 @@ mod tests {
             parse_args(&args(&["--play", "U2", "--", "--force-fault", "x"])),
             Ok(Args {
                 play: Some(Game::U2),
+                report: false,
+                report_out: None,
                 run_args: args(&["--force-fault", "x"]),
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["--report"])),
+            Ok(Args {
+                play: None,
+                report: true,
+                report_out: None,
+                run_args: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["--report", "--output", "/tmp/out"])),
+            Ok(Args {
+                play: None,
+                report: true,
+                report_out: Some(PathBuf::from("/tmp/out")),
+                run_args: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse_args(&args(&["--report", "/tmp/out"])),
+            Ok(Args {
+                play: None,
+                report: true,
+                report_out: Some(PathBuf::from("/tmp/out")),
+                run_args: Vec::new(),
             })
         );
         assert!(parse_args(&args(&["--play"])).is_err());
         assert!(parse_args(&args(&["--play", "u9"])).is_err());
         assert!(parse_args(&args(&["--fast"])).is_err());
+        assert_eq!(
+            parse_args(&args(&["--report", "--output=/tmp/out"])),
+            Ok(Args {
+                play: None,
+                report: true,
+                report_out: Some(PathBuf::from("/tmp/out")),
+                run_args: Vec::new(),
+            })
+        );
+        assert!(parse_args(&args(&["--output", "/tmp/out"])).is_err());
+        assert!(parse_args(&args(&["--report", "--output"])).is_err());
+        assert!(parse_args(&args(&["--report", "--output="])).is_err());
+        assert!(parse_args(&args(&["--report", "--play", "u1"])).is_err());
+        assert!(parse_args(&args(&["--report", "--"])).is_err());
+        assert!(parse_args(&args(&["--report", "--", "--foo"])).is_err());
+        assert!(parse_args(&args(&["--report", "/tmp/a", "--output", "/tmp/b"])).is_err());
+        assert!(parse_args(&args(&["--report", ""])).is_err());
+    }
+
+    #[test]
+    fn run_report_writes_redacted_bundle_without_gui() {
+        let dir = std::env::temp_dir().join(format!("uncharted-app-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vars = Vars {
+            home: dir.join("home"),
+            data: dir.join("data"),
+            config: dir.join("config"),
+        };
+        let dirs = AppDirs::new(&vars);
+        std::fs::create_dir_all(dirs.logs()).unwrap();
+        let home_str = vars.home.display().to_string();
+        std::fs::write(
+            dirs.logs().join("last_run.log"),
+            format!("Crash: failed in {home_str}/save.bin\n"),
+        )
+        .unwrap();
+        let out_dir = vars.home.join("reports-out");
+        let summary = run_report(&vars, Some(&out_dir)).unwrap();
+        assert!(
+            summary.contains("report: ~/reports-out/uncharted-report-"),
+            "{summary}"
+        );
+        assert!(!summary.contains(&home_str), "home path leaked: {summary}");
+        assert!(summary.contains("failed in ~/save.bin"), "{summary}");
+        let entries: Vec<_> = std::fs::read_dir(&out_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .collect();
+        assert_eq!(entries.len(), 1);
+        let health_txt = std::fs::read_to_string(entries[0].join("health.txt")).unwrap();
+        assert!(!health_txt.contains(&home_str), "{health_txt}");
+        assert!(!health_txt.contains("Only 0.0 GB free"), "{health_txt}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
