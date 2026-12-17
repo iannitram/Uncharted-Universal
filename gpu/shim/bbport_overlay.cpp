@@ -88,8 +88,9 @@ bool initialized = false;
 std::atomic<bool> menu_open{false};
 bool l3_down = false, r3_down = false;
 bool dirty = false; // settings changed while open: saved once no widget is being dragged, and on close
-// The game's text dialog (SetTextEntry), guarded by imgui_mutex.
-bool text_entry_active = false;
+// The game's text dialog (SetTextEntry): prompt/text guarded by imgui_mutex;
+// active flag is atomic because Visible()/CapturesInput() read it lock-free (#793).
+std::atomic<bool> text_entry_active{false};
 std::string text_entry_prompt, text_entry_text;
 float base_scale = 1.0f;
 
@@ -1281,7 +1282,8 @@ bool HandleEvent(const SDL_Event& event) {
 
 bool Visible() {
     return initialized &&
-           (menu_open || text_entry_active || BbSettings::Get().show_fps || toast_busy ||
+           (menu_open || text_entry_active.load(std::memory_order_acquire) ||
+            BbSettings::Get().show_fps || toast_busy ||
             resize_banner_active.load(std::memory_order_relaxed));
 }
 
@@ -1339,14 +1341,14 @@ u64 DeviceLocalMemoryMiB() {
 }
 
 bool CapturesInput() {
-    return menu_open || text_entry_active;
+    return menu_open || text_entry_active.load(std::memory_order_acquire);
 }
 
 void SetTextEntry(bool active, const std::string& prompt, const std::string& text) {
     std::scoped_lock lock{imgui_mutex};
-    text_entry_active = active;
     text_entry_prompt = prompt;
     text_entry_text = text;
+    text_entry_active.store(active, std::memory_order_release);
 }
 
 // BB_STEREO_PARITY=<offset> (z13 diagnostic): at each present, read the guest byte at image base
@@ -1433,7 +1435,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     if (BbSettings::Get().show_fps && !menu_open) {
         FpsCounter();
     }
-    if (text_entry_active) {
+    if (text_entry_active.load(std::memory_order_acquire)) {
         TextEntryBox();
     }
     if (!menu_open) {
@@ -1452,14 +1454,6 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
         .renderArea = {{0, 0}, extent},
         .layerCount = 1,
         .colorAttachmentCount = 1,
-        .pColorAttachments = &attachment,
+        .pColorAttachmentFormats = nullptr,
     });
-    {
-        // Font atlas uploads submit to the graphics queue themselves.
-        std::scoped_lock submit_lock{Vulkan::Scheduler::submit_mutex};
-        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmdbuf);
-    }
-    cmdbuf.endRendering();
 }
-
-} // namespace BbOverlay
