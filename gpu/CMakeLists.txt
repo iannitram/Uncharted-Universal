@@ -175,7 +175,7 @@ set(FFX_VK_PORTABLE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FFX_VK_PORTABLE_BUILD_PROBE OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/fsr-vulkan EXCLUDE_FROM_ALL)
 if (TARGET ffx_vulkan_fsr3_vk_backend_1_1_4)
-    target_compile_options(ffx_vulkan_fsr3_vk_backend_1_1_4 PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include mutex>)
+    target_compile_options(ffx_vulkan_fsr3_vk_backend_1_1_4 PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include mutex>")
 endif()
 
 # Host shaders -> headers (same scheme as shadPS4's host_shaders/CMakeLists.txt).
