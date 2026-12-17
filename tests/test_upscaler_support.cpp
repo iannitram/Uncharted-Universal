@@ -4,6 +4,7 @@
 // What to read next: docs/code-map.md and build.sh.
 // Saved FSR 4 choices must be safe before the first rendered frame on older GPUs.
 #include <cassert>
+#include <cstdint>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -88,10 +89,113 @@ int main() {
     // FSR 4 assets missing on an otherwise capable GPU hides FSR 4 and falls back to FSR 3.1.
     s.upscaler = UpscalerFsr4;
     s.fsr4_problem = nullptr;
-    ConfigureUpscalerSupport(true, false, false);
-    assert(!s.fsr4_supported && s.upscaler == UpscalerFsr3);
+    ConfigureUpscalerSupport(true, false, false, true);
+    assert(!s.fsr4_supported && s.fsr4_assets_missing && !s.fsr411_assets_missing);
+    assert(s.upscaler == UpscalerFsr3);
     assert(s.fsr4_problem && std::string_view{s.fsr4_problem.load()}.find("assets not installed") !=
                                  std::string_view::npos);
+
+    // FSR 4.1.1 assets missing on a capable GPU hides FSR 4.1.1 and falls back to FSR 3.1.
+    s.upscaler = UpscalerFsr411;
+    s.fsr4_problem = nullptr;
+    ConfigureUpscalerSupport(true, true, true, false);
+    assert(s.fsr4_supported && !s.fsr411_supported && !s.fsr4_assets_missing &&
+           s.fsr411_assets_missing);
+    assert(s.upscaler == UpscalerFsr3);
+    assert(s.fsr4_problem && std::string_view{s.fsr4_problem.load()}.find("assets not installed") !=
+                                 std::string_view::npos);
+
+    // FSR 4.1.1 active without v07 assets must NOT set a spurious fsr4_problem banner.
+    s.upscaler = UpscalerFsr411;
+    s.fsr4_problem = nullptr;
+    ConfigureUpscalerSupport(true, true, false, true);
+    assert(!s.fsr4_supported && s.fsr411_supported && s.fsr4_assets_missing &&
+           !s.fsr411_assets_missing);
+    assert(s.upscaler == UpscalerFsr411);
+    assert(!s.fsr4_problem.load());
+
+    // Pure-filesystem FSR 4.1.1 asset presence checks (#900).
+    {
+        const auto fsr411_root = std::filesystem::path(path + "-fsr411");
+        std::error_code ec;
+        std::filesystem::remove_all(fsr411_root, ec);
+        assert(!Fsr411AssetsPresent(fsr411_root.string()));
+        static constexpr const char* kPasses[] = {
+            "spd",         "prepass",     "pass0_post",  "pass1",       "pass1_post",  "pass2",
+            "pass2_post",  "pass3",       "pass3_post",  "pass4",       "pass4_post",  "pass5",
+            "pass5_post",  "pass6",       "pass6_post",  "pass7",       "pass7_post",  "pass8",
+            "pass8_post",  "pass9",       "pass9_post",  "pass10",      "pass10_post", "pass11",
+            "pass11_post", "pass12",      "pass12_post", "postpass",    "rcas",
+        };
+        const auto write_bytes = [](const std::filesystem::path& p, const void* data, size_t len) {
+            FILE* f = std::fopen(p.string().c_str(), "wb");
+            assert(f);
+            assert(std::fwrite(data, 1, len, f) == len);
+            assert(std::fclose(f) == 0);
+        };
+        const std::uint8_t valid_spv[20] = {
+            0x03, 0x02, 0x23, 0x07, // little-endian SPIR-V magic 0x07230203
+            0x00, 0x03, 0x01, 0x00, // version
+            0x00, 0x00, 0x00, 0x00, // generator
+            0x01, 0x00, 0x00, 0x00, // bound
+            0x00, 0x00, 0x00, 0x00, // schema
+        };
+        const std::string valid_init(131072, '\0');
+        const auto populate_tier = [&](const std::filesystem::path& tier_dir) {
+            std::filesystem::create_directories(tier_dir, ec);
+            assert(!ec);
+            write_bytes(tier_dir / "initializer.bin", valid_init.data(), valid_init.size());
+            for (const char* pass : kPasses) {
+                write_bytes(tier_dir / (std::string{pass} + ".spv"), valid_spv, sizeof(valid_spv));
+            }
+        };
+
+        const auto tier0 = fsr411_root / "t1080_m0";
+        populate_tier(tier0);
+        assert(Fsr411AssetsPresent(fsr411_root.string()));
+        SetEnv("BB_FSR411_DIR", fsr411_root.string().c_str());
+        assert(Fsr411AssetsPresent());
+
+        // Corrupt SPIR-V magic.
+        std::uint8_t bad_magic[20];
+        for (size_t i = 0; i < sizeof(valid_spv); ++i) bad_magic[i] = valid_spv[i];
+        bad_magic[0] = 0x00;
+        write_bytes(tier0 / "spd.spv", bad_magic, sizeof(bad_magic));
+        assert(!Fsr411AssetsPresent(fsr411_root.string()));
+
+        // Truncated (<20 bytes) .spv.
+        write_bytes(tier0 / "spd.spv", valid_spv, 16);
+        assert(!Fsr411AssetsPresent(fsr411_root.string()));
+
+        // Non-4-byte-aligned .spv.
+        std::uint8_t unaligned_spv[22]{};
+        for (size_t i = 0; i < sizeof(valid_spv); ++i) unaligned_spv[i] = valid_spv[i];
+        write_bytes(tier0 / "spd.spv", unaligned_spv, sizeof(unaligned_spv));
+        assert(!Fsr411AssetsPresent(fsr411_root.string()));
+        write_bytes(tier0 / "spd.spv", valid_spv, sizeof(valid_spv));
+        assert(Fsr411AssetsPresent(fsr411_root.string()));
+
+        // Wrong-size initializer.bin.
+        write_bytes(tier0 / "initializer.bin", valid_init.data(), valid_init.size() - 1);
+        assert(!Fsr411AssetsPresent(fsr411_root.string()));
+
+        // Missing initializer.bin.
+        std::filesystem::remove(tier0 / "initializer.bin", ec);
+        assert(!Fsr411AssetsPresent(fsr411_root.string()));
+        write_bytes(tier0 / "initializer.bin", valid_init.data(), valid_init.size());
+        assert(Fsr411AssetsPresent(fsr411_root.string()));
+
+        // Missing one pass.
+        std::filesystem::remove(tier0 / "rcas.spv", ec);
+        assert(!Fsr411AssetsPresent(fsr411_root.string()));
+
+        // Another valid tier satisfies Fsr411AssetsPresent.
+        populate_tier(fsr411_root / "t2160_m1");
+        assert(Fsr411AssetsPresent(fsr411_root.string()));
+
+        UnsetEnv("BB_FSR411_DIR");
+        std::filesystem::remove_all(fsr411_root, ec);
+    }
 
     // RADV driver allow-list & default guard (issue #114): only devices measured clean after the
     // protected-memory fix keep FSR 3.1 on by default; other GPUs (including PHOENIX2, NAVI31,

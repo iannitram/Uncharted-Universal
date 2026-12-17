@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -318,23 +319,128 @@ void Load() {
     v.startup_stereo_mode = v.stereo_mode;
 }
 
-void ConfigureUpscalerSupport(bool fsr4, bool fsr411, bool fsr4_assets) {
+bool Fsr411AssetsPresent(const std::string& dir) {
+    if (dir.empty()) {
+        return false;
+    }
+    static constexpr const char* kTiers[] = {
+        "t1080_m0", "t1080_m1", "t2160_m0", "t2160_m1",
+    };
+    static constexpr const char* kPasses[] = {
+        "spd",         "prepass",     "pass0_post",  "pass1",       "pass1_post",  "pass2",
+        "pass2_post",  "pass3",       "pass3_post",  "pass4",       "pass4_post",  "pass5",
+        "pass5_post",  "pass6",       "pass6_post",  "pass7",       "pass7_post",  "pass8",
+        "pass8_post",  "pass9",       "pass9_post",  "pass10",      "pass10_post", "pass11",
+        "pass11_post", "pass12",      "pass12_post", "postpass",    "rcas",
+    };
+    static constexpr std::uintmax_t kInitializerBytes = 131072u;
+    static constexpr std::uint32_t kSpirvMagic = 0x07230203u;
+    const std::filesystem::path root{dir};
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root, ec) || ec) {
+        return false;
+    }
+    for (const char* tier : kTiers) {
+        const std::filesystem::path tier_dir = root / tier;
+        if (!std::filesystem::is_directory(tier_dir, ec) || ec) {
+            continue;
+        }
+        const std::filesystem::path init_path = tier_dir / "initializer.bin";
+        if (!std::filesystem::is_regular_file(init_path, ec) || ec) {
+            continue;
+        }
+        if (std::filesystem::file_size(init_path, ec) != kInitializerBytes || ec) {
+            continue;
+        }
+        bool all_passes_ok = true;
+        for (const char* pass : kPasses) {
+            const std::filesystem::path spv_path = tier_dir / (std::string{pass} + ".spv");
+            if (!std::filesystem::is_regular_file(spv_path, ec) || ec) {
+                all_passes_ok = false;
+                break;
+            }
+            const auto size = std::filesystem::file_size(spv_path, ec);
+            if (ec || size < 20u || (size % 4u) != 0u) {
+                all_passes_ok = false;
+                break;
+            }
+            std::uint8_t header[4]{};
+            FILE* f = OpenFile(spv_path, "rb");
+            if (!f) {
+                all_passes_ok = false;
+                break;
+            }
+            const std::size_t n = std::fread(header, 1, sizeof(header), f);
+            std::fclose(f);
+            if (n != sizeof(header)) {
+                all_passes_ok = false;
+                break;
+            }
+            const std::uint32_t magic = std::uint32_t(header[0]) |
+                                        (std::uint32_t(header[1]) << 8) |
+                                        (std::uint32_t(header[2]) << 16) |
+                                        (std::uint32_t(header[3]) << 24);
+            if (magic != kSpirvMagic) {
+                all_passes_ok = false;
+                break;
+            }
+        }
+        if (all_passes_ok) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Fsr411AssetsPresent() {
+    if (const char* dir = std::getenv("BB_FSR411_DIR"); dir && dir[0]) {
+        return Fsr411AssetsPresent(std::string{dir});
+    }
+    std::error_code ec;
+    if (std::filesystem::is_directory("fsr4_411", ec) && !ec) {
+        return Fsr411AssetsPresent(std::string{"fsr4_411"});
+    }
+#ifndef _WIN32
+    const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec) {
+        const auto exe_dir = exe.parent_path();
+        for (const auto& candidate : {exe_dir / "fsr4_411", exe_dir.parent_path() / "fsr4_411"}) {
+            if (std::filesystem::is_directory(candidate, ec) && !ec) {
+                return Fsr411AssetsPresent(candidate.string());
+            }
+        }
+    }
+#endif
+    return false;
+}
+
+void ConfigureUpscalerSupport(bool fsr4, bool fsr411, bool fsr4_assets, bool fsr411_assets) {
     auto& v = Get();
-    // FSR 4.1.1 has its own assets (fsr4_411/) and keeps its own check.
     v.fsr4_supported = fsr4 && fsr4_assets;
-    v.fsr411_supported = fsr4 && fsr411;
-    if (fsr4 && !fsr4_assets) {
-        v.fsr4_problem = "assets not installed (fsr4_shaders, tools/fetch_fsr4_assets.sh)";
+    v.fsr411_supported = fsr4 && fsr411 && fsr411_assets;
+    v.fsr4_assets_missing = fsr4 && !fsr4_assets;
+    v.fsr411_assets_missing = fsr4 && fsr411 && !fsr411_assets;
+    if (v.fsr4_assets_missing) {
         std::printf("Upscaler: FSR 4 assets not installed (fsr4_shaders or BB_FSR4_DIR); FSR 4 is "
                     "not offered\n");
+    }
+    if (v.fsr411_assets_missing) {
+        std::printf("Upscaler: FSR 4.1.1 assets not installed (fsr4_411 or BB_FSR411_DIR); FSR "
+                    "4.1.1 is not offered\n");
     }
     const int requested = v.upscaler;
     if ((requested == UpscalerFsr4 && !v.fsr4_supported) ||
         (requested == UpscalerFsr411 && !v.fsr411_supported)) {
-        const bool assets_only = requested == UpscalerFsr4 && fsr4 && !fsr4_assets;
-        if (!assets_only) {
+        const bool fsr4_assets_only = requested == UpscalerFsr4 && v.fsr4_assets_missing;
+        const bool fsr411_assets_only = requested == UpscalerFsr411 && v.fsr411_assets_missing;
+        if (fsr4_assets_only) {
+            v.fsr4_problem = "assets not installed (fsr4_shaders, tools/fetch_fsr4_assets.sh)";
+        } else if (fsr411_assets_only) {
+            v.fsr4_problem = "assets not installed (fsr4_411, tools/fsr4cap/build_assets.sh)";
+        } else {
             v.fsr4_problem = "GPU does not support the selected FSR 4 shaders; using FSR 3.1";
         }
+        const bool assets_only = fsr4_assets_only || fsr411_assets_only;
         std::printf("Upscaler: %s %s; falling back to FSR 3.1 before the first frame\n",
                     UpscalerName(requested),
                     assets_only ? "assets not installed" : "unsupported on this GPU");

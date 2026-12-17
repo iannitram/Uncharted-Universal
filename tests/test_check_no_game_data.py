@@ -112,6 +112,28 @@ class CheckNoGameDataTests(unittest.TestCase):
         self.assertExit(res_size, 1, "MAX_FILE_BYTES inside .tar.gz")
         self.assertIn("limit 1024", res_size.stderr)
 
+    def test_appdir_is_scanned(self):
+        clean_appdir = self.root / "Uncharted.AppDir"
+        (clean_appdir / "bin").mkdir(parents=True)
+        (clean_appdir / "AppRun").write_bytes(b"#!/bin/sh\n")
+        (clean_appdir / "uncharted-linux.desktop").write_bytes(b"[Desktop Entry]\n")
+        (clean_appdir / "bin" / "bb-probe").write_bytes(b"\x7fELF\x02\x01\x01\x00")
+        self.assertExit(check(clean_appdir), 0, "clean .AppDir")
+
+        bad_name = self.root / "BadName.AppDir"
+        bad_name.mkdir()
+        (bad_name / "eboot.bin").write_bytes(b"text")
+        res_name = check(bad_name)
+        self.assertExit(res_name, 1, "eboot.bin inside .AppDir")
+        self.assertIn("has a game-package file name", res_name.stderr)
+
+        bad_magic = self.root / "BadMagic.AppDir"
+        bad_magic.mkdir()
+        (bad_magic / "payload.bin").write_bytes(bytes.fromhex("4f153d1d") + b"\0" * 8)
+        res_magic = check(bad_magic)
+        self.assertExit(res_magic, 1, "SELF magic inside .AppDir")
+        self.assertIn("starts with the PS4 SELF magic", res_magic.stderr)
+
     def test_missing_target_and_no_argument_fail(self):
         self.assertNotEqual(check(self.root / "absent").returncode, 0)
         self.assertExit(check(), 2)

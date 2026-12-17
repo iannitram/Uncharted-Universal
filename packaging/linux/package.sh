@@ -123,6 +123,7 @@ fi
 bash "$ROOT/tools/check_no_game_data.sh" "$dest"
 mkdir -p dist
 tar -C out/stage -czf dist/uncharted-linux.tar.gz uncharted-linux
+bash "$ROOT/tools/check_no_game_data.sh" dist/uncharted-linux.tar.gz
 
 # The AppImage: the same files in one executable. Saves, settings and generated files go to
 # ~/.local/share/uncharted-linux, since the AppImage itself is read-only. AppRun opens
