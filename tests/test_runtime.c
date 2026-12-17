@@ -2,18 +2,23 @@
  * How it fits: Called by build.sh; coordinates with runtime.h, stdlib.h.
  * What to read next: docs/code-map.md and build.sh. */
 #define _GNU_SOURCE
-#include "runtime.h"
+#include "../crates/runtime/include/uncharted_runtime.h"
+#define ABI __attribute__((sysv_abi))
+#include <assert.h>
+#include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#define unsetenv(name) _putenv_s((name), "")
+#endif
 
 /* The settings menu of the GPU library restarts through probe.c, which tests do not link. */
+void runtime_restart(void);
 void runtime_restart(void) { abort(); }
-#include <assert.h>
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
-#include <pthread.h>
 /* Every exit and STOP of the runtime ends through runtime_quit, which is in probe.c
  * (upstream 0.3.14). Tests end at once, with the output flushed. */
+__attribute__((noreturn)) void runtime_quit(int code);
 void runtime_quit(int code) { fflush(NULL); _Exit(code); }
 #include <time.h>
 

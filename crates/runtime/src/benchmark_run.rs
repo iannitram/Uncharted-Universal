@@ -34,12 +34,17 @@ const MICROS_PER_SECOND: u64 = 1_000_000;
 /// The camera path advances at 60 Hz, as [`BenchmarkPath`] defines it.
 const TICKS_PER_SECOND: u64 = 60;
 const ENTRY_US: u64 = EntryScript::DONE_MS * MICROS_PER_MS;
+/// Maximum wait for active follow-camera gameplay (240 s covers U2's 98 s load and U1's 207 s
+/// opening cutscene while catching hung menus and offline modals).
+pub(crate) const DEFAULT_GAMEPLAY_TIMEOUT_US: u64 = 240 * MICROS_PER_SECOND;
 
 /// Where a run is, by time since the first pad read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     /// Confirming the title menu and waiting for the level.
     Entering,
+    /// Waiting past [`EntryScript::DONE_MS`] for loading or an intro cutscene to yield gameplay.
+    WaitingForGameplay,
     /// Turning the camera and sampling frames.
     Measuring,
     /// The requested seconds are over; the next frame writes the report.
@@ -52,6 +57,9 @@ pub enum Progress {
     Running,
     /// The report is written; the process should exit now.
     Finished,
+    /// Gameplay was never reached before the timeout; `benchmark.json` was written with
+    /// `ended: "no_gameplay"` and the process should exit non-zero.
+    NoGameplay,
 }
 
 /// One benchmark run. All times are microseconds on one monotonic clock chosen by the caller.
@@ -63,11 +71,19 @@ pub struct Session {
     samples: Samples,
     origin_us: Option<u64>,
     last_frame_us: Option<u64>,
-    finished: bool,
+    require_gameplay: bool,
+    gameplay_at_us: Option<u64>,
+    gameplay_timeout_us: u64,
+    finished: Option<Progress>,
 }
 
 impl Session {
     pub fn new(config: Config, game: Game, saves_folder: PathBuf) -> Self {
+        let gameplay_timeout_us = config
+            .gameplay_timeout_seconds
+            .map_or(DEFAULT_GAMEPLAY_TIMEOUT_US, |seconds| {
+                u64::from(seconds) * MICROS_PER_SECOND
+            });
         Self {
             config,
             game,
@@ -75,7 +91,30 @@ impl Session {
             samples: Samples::default(),
             origin_us: None,
             last_frame_us: None,
-            finished: false,
+            require_gameplay: false,
+            gameplay_at_us: None,
+            gameplay_timeout_us,
+            finished: None,
+        }
+    }
+
+    pub fn set_require_gameplay(&mut self, required: bool) {
+        self.require_gameplay = required;
+    }
+
+    pub fn with_gameplay_timeout_us(mut self, timeout_us: u64) -> Self {
+        self.gameplay_timeout_us = timeout_us;
+        self
+    }
+
+    /// Record the first active gameplay (follow-camera) tick at `now_us`.
+    pub fn note_gameplay(&mut self, now_us: u64) {
+        if self.finished.is_some() {
+            return;
+        }
+        self.origin_us.get_or_insert(now_us);
+        if self.gameplay_at_us.is_none() {
+            self.gameplay_at_us = Some(now_us);
         }
     }
 
@@ -83,11 +122,26 @@ impl Session {
         u64::from(self.config.seconds) * MICROS_PER_SECOND
     }
 
+    fn measure_start_us(&self) -> Option<u64> {
+        if !self.require_gameplay {
+            return Some(ENTRY_US);
+        }
+        let gp_us = self.gameplay_at_us?;
+        let origin = self.origin_us.unwrap_or(gp_us);
+        Some(ENTRY_US.max(gp_us.saturating_sub(origin)))
+    }
+
     /// The phase `elapsed_us` after the first pad read.
     pub fn phase(&self, elapsed_us: u64) -> Phase {
         if elapsed_us < ENTRY_US {
-            Phase::Entering
-        } else if elapsed_us - ENTRY_US < self.measure_us() {
+            return Phase::Entering;
+        }
+        let Some(start_us) = self.measure_start_us() else {
+            return Phase::WaitingForGameplay;
+        };
+        if elapsed_us < start_us {
+            Phase::WaitingForGameplay
+        } else if elapsed_us - start_us < self.measure_us() {
             Phase::Measuring
         } else {
             Phase::Expired
@@ -98,16 +152,17 @@ impl Session {
     pub fn pad(&mut self, now_us: u64) -> Sample {
         let origin = *self.origin_us.get_or_insert(now_us);
         let elapsed = now_us.saturating_sub(origin);
-        if self.finished {
+        if self.finished.is_some() {
             return Sample::NEUTRAL;
         }
         match self.phase(elapsed) {
             Phase::Entering => EntryScript.sample_at_ms(elapsed / MICROS_PER_MS),
+            Phase::WaitingForGameplay | Phase::Expired => Sample::NEUTRAL,
             Phase::Measuring => {
-                let tick = (elapsed - ENTRY_US) * TICKS_PER_SECOND / MICROS_PER_SECOND;
+                let start_us = self.measure_start_us().unwrap_or(ENTRY_US);
+                let tick = elapsed.saturating_sub(start_us) * TICKS_PER_SECOND / MICROS_PER_SECOND;
                 BenchmarkPath.sample_at_tick(tick)
             }
-            Phase::Expired => Sample::NEUTRAL,
         }
     }
 
@@ -118,20 +173,32 @@ impl Session {
     /// fails (no frame was sampled, the folder is not writable) the error is returned once and
     /// the run is over all the same, so the process still exits.
     pub fn frame(&mut self, now_us: u64, vram_mib: u64) -> io::Result<Progress> {
-        if self.finished {
-            return Ok(Progress::Finished);
+        if let Some(done) = self.finished {
+            return Ok(done);
         }
         let previous = self.last_frame_us.replace(now_us);
         let Some(origin) = self.origin_us else {
             return Ok(Progress::Running);
         };
-        match self.phase(now_us.saturating_sub(origin)) {
+        let elapsed = now_us.saturating_sub(origin);
+        match self.phase(elapsed) {
             Phase::Entering => Ok(Progress::Running),
-            Phase::Expired => self.finish(Ended::Ok).map(|_| Progress::Finished),
+            Phase::WaitingForGameplay => {
+                if elapsed >= self.gameplay_timeout_us.max(ENTRY_US) {
+                    self.finish_with(Ended::NoGameplay, false, Progress::NoGameplay)
+                        .map(|_| Progress::NoGameplay)
+                } else {
+                    Ok(Progress::Running)
+                }
+            }
+            Phase::Expired => self
+                .finish_with(Ended::Ok, true, Progress::Finished)
+                .map(|_| Progress::Finished),
             Phase::Measuring => {
+                let start_us = self.measure_start_us().unwrap_or(ENTRY_US);
                 // Only intervals that lie wholly inside the measured window count.
                 if let Some(previous) = previous {
-                    if previous.saturating_sub(origin) >= ENTRY_US && now_us > previous {
+                    if previous.saturating_sub(origin) >= start_us && now_us > previous {
                         let frame_ms = (now_us - previous) as f64 / MICROS_PER_MS as f64;
                         self.samples.record_frame(frame_ms, vram_mib)?;
                     }
@@ -143,26 +210,34 @@ impl Session {
 
     /// The process is dying: write what was sampled with `ended: "crash"`, if anything was.
     pub fn crash(&mut self) -> io::Result<()> {
-        if self.finished || self.samples.is_empty() {
+        if self.finished.is_some() || self.samples.is_empty() {
             return Ok(());
         }
-        self.finish(Ended::Crash).map(|_| ())
+        let reached_gameplay = !self.require_gameplay || self.gameplay_at_us.is_some();
+        self.finish_with(Ended::Crash, reached_gameplay, Progress::Finished)
+            .map(|_| ())
     }
 
-    fn finish(&mut self, ended: Ended) -> io::Result<PathBuf> {
-        self.finished = true;
-        let report = self.samples.finish(
+    fn finish_with(
+        &mut self,
+        ended: Ended,
+        reached_gameplay: bool,
+        progress: Progress,
+    ) -> io::Result<PathBuf> {
+        self.finished = Some(progress);
+        let report = self.samples.finish_with_gameplay(
             self.game,
             self.config.seconds,
             self.config.settings.clone(),
             ended,
+            reached_gameplay,
         )?;
         report.write_to(&self.saves_folder)?;
         Ok(self.saves_folder.join("benchmark.json"))
     }
 
     pub fn is_finished(&self) -> bool {
-        self.finished
+        self.finished.is_some()
     }
 }
 
@@ -191,6 +266,7 @@ pub fn session_from(
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static GAMEPLAY_NOTED: AtomicBool = AtomicBool::new(false);
 static CLOCK: OnceLock<Instant> = OnceLock::new();
 /// Tests set the clock; `u64::MAX` means the real one.
 #[cfg(test)]
@@ -250,6 +326,7 @@ impl From<Sample> for BenchmarkPad {
 #[no_mangle]
 pub unsafe extern "C" fn uncharted_benchmark_start(saves_dir: *const c_char) -> i32 {
     ACTIVE.store(false, Ordering::Release);
+    GAMEPLAY_NOTED.store(false, Ordering::Release);
     *session() = None;
     let Some(benchmark) = std::env::var_os("BB_BENCHMARK") else {
         return 0;
@@ -273,6 +350,13 @@ pub unsafe extern "C" fn uncharted_benchmark_start(saves_dir: *const c_char) -> 
         let saves = unsafe { CStr::from_ptr(saves_dir) }
             .to_str()
             .map_err(|_| io::Error::other("the saves folder is not valid UTF-8"))?;
+        if let Some(raw_timeout) = std::env::var_os("BB_BENCHMARK_GAMEPLAY_TIMEOUT") {
+            if raw_timeout.to_str().is_none() {
+                return Err(io::Error::other(
+                    "BB_BENCHMARK_GAMEPLAY_TIMEOUT is not valid UTF-8",
+                ));
+            }
+        }
         let environment = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)));
         session_from(Some(benchmark), executable, Path::new(saves), environment)
@@ -298,6 +382,39 @@ pub unsafe extern "C" fn uncharted_benchmark_start(saves_dir: *const c_char) -> 
 #[no_mangle]
 pub extern "C" fn uncharted_benchmark_active() -> i32 {
     i32::from(ACTIVE.load(Ordering::Acquire))
+}
+
+/// Arms gameplay gating on the active benchmark session when the loader installs a guest
+/// follow-camera hook, so menus and opening cutscenes cannot finish with `ended: "ok"`.
+#[no_mangle]
+pub extern "C" fn uncharted_benchmark_require_gameplay() {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return;
+    }
+    let mut guard = session();
+    if let Some(run) = guard.as_mut() {
+        run.set_require_gameplay(true);
+    }
+}
+
+/// C loader (`src/probe.c`) alias for [`uncharted_benchmark_require_gameplay`].
+#[no_mangle]
+pub extern "C" fn runtime_benchmark_require_gameplay() {
+    uncharted_benchmark_require_gameplay();
+}
+
+/// Marks that active gameplay (the player follow camera) has been reached. Returns after one
+/// atomic load when no benchmark is running or once gameplay has already been noted.
+#[no_mangle]
+pub extern "C" fn uncharted_benchmark_note_gameplay() {
+    if !ACTIVE.load(Ordering::Acquire) || GAMEPLAY_NOTED.load(Ordering::Acquire) {
+        return;
+    }
+    let mut guard = session();
+    if let Some(run) = guard.as_mut() {
+        run.note_gameplay(now_us());
+        GAMEPLAY_NOTED.store(true, Ordering::Release);
+    }
 }
 
 /// Fills `out` and returns 1 when the benchmark owns this pad read; 0 (and `out` untouched)
@@ -340,6 +457,15 @@ pub extern "C" fn uncharted_benchmark_frame(vram_mib: u64) -> i32 {
                 let _ = io::stdout().flush();
             }
             FINISHED
+        }
+        Ok(Progress::NoGameplay) => {
+            if !was_finished {
+                eprintln!(
+                    "ERROR: benchmark: gameplay was not reached before timeout (report written to benchmark.json)"
+                );
+                let _ = io::stderr().flush();
+            }
+            FAILED
         }
         Err(error) => {
             eprintln!("ERROR: benchmark: no report written: {error}");
@@ -611,6 +737,10 @@ mod tests {
         assert_eq!(uncharted_benchmark_frame(1), 0);
         uncharted_benchmark_crash();
         assert!(!dir.0.join("benchmark.json").exists());
+        // Keep BB_OFFLINE_NPID explicitly 0 while mutating process-wide BB_BENCHMARK so parallel
+        // services tests in this binary never observe an implicit benchmark offline-NPID default.
+        let saved_offline_npid = std::env::var_os("BB_OFFLINE_NPID");
+        std::env::set_var("BB_OFFLINE_NPID", "0");
         // A bad value must stop the launch, not start a normal session.
         std::env::set_var("BB_BENCHMARK", "soon");
         assert_eq!(unsafe { uncharted_benchmark_start(saves.as_ptr()) }, -1);
@@ -639,9 +769,171 @@ mod tests {
             serde_json::from_slice(&fs::read(dir.0.join("benchmark.json")).unwrap()).unwrap();
         assert_eq!(report["game"], "u2");
         assert_eq!(report["ended"], "ok");
+        assert_eq!(report["reached_gameplay"], true);
         assert_eq!(report["vram_peak_mib"], 3_060);
+
+        // With gameplay required and no follow-camera callback, frame returns FAILED (2) on timeout
+        // and writes ended: "no_gameplay", reached_gameplay: false.
+        let timeout_dir = TempDir::new();
+        let timeout_saves = std::ffi::CString::new(timeout_dir.0.to_str().unwrap()).unwrap();
+        let timeout_secs = (ENTRY_US / MICROS_PER_SECOND) + 10;
+        std::env::set_var("BB_BENCHMARK", "2");
+        std::env::set_var("BB_BENCHMARK_GAMEPLAY_TIMEOUT", timeout_secs.to_string());
+        std::env::set_var("BB_EXE", "u1");
+        assert_eq!(
+            unsafe { uncharted_benchmark_start(timeout_saves.as_ptr()) },
+            1
+        );
+        runtime_benchmark_require_gameplay();
+        TEST_CLOCK_US.store(2_000_000, Ordering::Relaxed);
+        assert_eq!(unsafe { uncharted_benchmark_pad(&mut pad) }, 1);
+        TEST_CLOCK_US.store(2_000_000 + ENTRY_US + 1_000_000, Ordering::Relaxed);
+        assert_eq!(unsafe { uncharted_benchmark_pad(&mut pad) }, 1);
+        assert_eq!(pad, BenchmarkPad::from(Sample::NEUTRAL));
+        assert_eq!(uncharted_benchmark_frame(4_000), 0);
+        TEST_CLOCK_US.store(
+            2_000_000 + timeout_secs * MICROS_PER_SECOND,
+            Ordering::Relaxed,
+        );
+        assert_eq!(uncharted_benchmark_frame(4_000), 2);
+        assert_eq!(uncharted_benchmark_frame(4_000), 2);
+        let timeout_report: serde_json::Value =
+            serde_json::from_slice(&fs::read(timeout_dir.0.join("benchmark.json")).unwrap())
+                .unwrap();
+        assert_eq!(timeout_report["ended"], "no_gameplay");
+        assert_eq!(timeout_report["reached_gameplay"], false);
+        assert_eq!(timeout_report["avg_fps"], 0.0);
+
+        // With gameplay required and uncharted_benchmark_note_gameplay() firing after cutscene:
+        let gp_dir = TempDir::new();
+        let gp_saves = std::ffi::CString::new(gp_dir.0.to_str().unwrap()).unwrap();
+        std::env::remove_var("BB_BENCHMARK_GAMEPLAY_TIMEOUT");
+        std::env::set_var("BB_BENCHMARK", "1");
+        std::env::set_var("BB_EXE", "u1");
+        assert_eq!(unsafe { uncharted_benchmark_start(gp_saves.as_ptr()) }, 1);
+        uncharted_benchmark_require_gameplay();
+        TEST_CLOCK_US.store(3_000_000, Ordering::Relaxed);
+        assert_eq!(unsafe { uncharted_benchmark_pad(&mut pad) }, 1);
+        let gp_start = 3_000_000 + ENTRY_US + 30_000_000;
+        TEST_CLOCK_US.store(gp_start, Ordering::Relaxed);
+        uncharted_benchmark_note_gameplay();
+        assert_eq!(unsafe { uncharted_benchmark_pad(&mut pad) }, 1);
+        assert_eq!(pad.right_x, 60);
+        assert_eq!(uncharted_benchmark_frame(2_500), 0);
+        for n in 1..=30 {
+            TEST_CLOCK_US.store(gp_start + n * 16_000, Ordering::Relaxed);
+            assert_eq!(uncharted_benchmark_frame(2_500), 0);
+        }
+        TEST_CLOCK_US.store(gp_start + 1_000_000, Ordering::Relaxed);
+        assert_eq!(uncharted_benchmark_frame(2_500), 1);
+        let gp_report: serde_json::Value =
+            serde_json::from_slice(&fs::read(gp_dir.0.join("benchmark.json")).unwrap()).unwrap();
+        assert_eq!(gp_report["ended"], "ok");
+        assert_eq!(gp_report["reached_gameplay"], true);
+
         TEST_CLOCK_US.store(u64::MAX, Ordering::Relaxed);
         std::env::remove_var("BB_BENCHMARK");
+        std::env::remove_var("BB_BENCHMARK_GAMEPLAY_TIMEOUT");
         std::env::remove_var("BB_EXE");
+        match saved_offline_npid {
+            Some(value) => std::env::set_var("BB_OFFLINE_NPID", value),
+            None => std::env::remove_var("BB_OFFLINE_NPID"),
+        }
+    }
+
+    #[test]
+    fn require_gameplay_times_out_with_no_gameplay_when_stuck_on_menu() {
+        let dir = TempDir::new();
+        let timeout_offset_us = ENTRY_US + 15 * MICROS_PER_SECOND;
+        let mut run = session_in(&dir, 15).with_gameplay_timeout_us(timeout_offset_us);
+        run.set_require_gameplay(true);
+
+        // Title menu lead-in still runs EntryScript during [0, ENTRY_US).
+        assert_eq!(run.pad(ORIGIN), Sample::NEUTRAL);
+        assert_eq!(
+            run.pad(ORIGIN + EntryScript::TITLE_WAIT_MS * MICROS_PER_MS)
+                .buttons,
+            crate::pad::button::CROSS
+        );
+
+        // Past ENTRY_US without note_gameplay, pad stays neutral and menu frames are not sampled.
+        for step in 0..15u64 {
+            let now = ORIGIN + ENTRY_US + step * MICROS_PER_SECOND;
+            assert_eq!(run.pad(now), Sample::NEUTRAL);
+            assert_eq!(run.frame(now, 4_096).unwrap(), Progress::Running);
+        }
+        assert!(!dir.0.join("benchmark.json").exists());
+
+        // At the gameplay timeout, benchmark.json is written with ended: "no_gameplay".
+        let timeout_at = ORIGIN + timeout_offset_us;
+        assert_eq!(run.frame(timeout_at, 4_096).unwrap(), Progress::NoGameplay);
+        assert!(run.is_finished());
+        assert_eq!(
+            run.frame(timeout_at + 16_000, 4_096).unwrap(),
+            Progress::NoGameplay
+        );
+
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.0.join("benchmark.json")).unwrap()).unwrap();
+        assert_eq!(report["ended"], "no_gameplay");
+        assert_eq!(report["reached_gameplay"], false);
+        assert_eq!(report["avg_fps"], 0.0);
+        assert_eq!(
+            report["frame_ms"],
+            serde_json::json!({"p50": 0.0, "p95": 0.0, "p99": 0.0})
+        );
+        assert_eq!(report["stalls_over_40ms"], 0);
+    }
+
+    #[test]
+    fn require_gameplay_waits_past_long_cutscene_before_measuring_full_window() {
+        let dir = TempDir::new();
+        let mut run = session_in(&dir, 15);
+        run.set_require_gameplay(true);
+
+        run.pad(ORIGIN);
+        // Simulate U1's 207s intro cutscene (210s < DEFAULT_GAMEPLAY_TIMEOUT_US = 240s) with
+        // 60ms cutscene/load frames and 9000 MiB VRAM spikes that must not enter gameplay samples.
+        let mut t = ORIGIN + ENTRY_US;
+        while t < ORIGIN + 210 * MICROS_PER_SECOND {
+            assert_eq!(run.pad(t), Sample::NEUTRAL);
+            assert_eq!(run.frame(t, 9_000).unwrap(), Progress::Running);
+            t += 60_000;
+        }
+        assert!(!dir.0.join("benchmark.json").exists());
+
+        // Last cutscene frame right before follow camera activates.
+        let pre_gp = ORIGIN + 210 * MICROS_PER_SECOND - 50_000;
+        assert_eq!(run.frame(pre_gp, 9_000).unwrap(), Progress::Running);
+
+        // Follow camera activates at 210s: camera path starts at tick 0 and full 15s window runs.
+        let gp = ORIGIN + 210 * MICROS_PER_SECOND;
+        run.note_gameplay(gp);
+        // Repeat calls on later follow-camera ticks do not shift the start of the window.
+        run.note_gameplay(gp + 500_000);
+
+        assert_eq!(run.pad(gp), BenchmarkPath.sample_at_tick(0));
+        assert_eq!(run.pad(gp + 8 * MICROS_PER_SECOND).right_x, 195);
+
+        // First frame at gp+5ms straddles pre_gp (< gp), so that 55ms load interval is excluded.
+        assert_eq!(run.frame(gp + 5_000, 3_200).unwrap(), Progress::Running);
+        let mut frame_t = gp + 5_000;
+        while frame_t + 16_000 < gp + 15 * MICROS_PER_SECOND {
+            frame_t += 16_000;
+            assert_eq!(run.frame(frame_t, 3_200).unwrap(), Progress::Running);
+        }
+        assert!(!dir.0.join("benchmark.json").exists());
+
+        assert_eq!(
+            run.frame(gp + 15 * MICROS_PER_SECOND, 3_200).unwrap(),
+            Progress::Finished
+        );
+        let report: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.0.join("benchmark.json")).unwrap()).unwrap();
+        assert_eq!(report["ended"], "ok");
+        assert_eq!(report["reached_gameplay"], true);
+        assert_eq!(report["vram_peak_mib"], 3_200);
+        assert_eq!(report["stalls_over_40ms"], 0);
+        assert_eq!(report["frame_ms"]["p50"], 16.0);
     }
 }

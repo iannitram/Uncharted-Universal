@@ -310,6 +310,25 @@ Read-only inspection of upstreams, shadPS4, Uncharted forks, sibling repos, and 
 | [thecrixux/DukePS3](https://github.com/thecrixux/DukePS3) | [`81c109e900ed`](https://github.com/thecrixux/DukePS3/commit/81c109e900ed) | [root `LICENSE`](https://github.com/thecrixux/DukePS3/blob/android-refresh/LICENSE), GPL-2.0 | Android PS3 port derived from `PS3Native` with mobile frame-pacing and scaling experiments. |
 | [aenu1/aps3e](https://github.com/aenu1/aps3e) | [`b5ae1af50d5e`](https://github.com/aenu1/aps3e/commit/b5ae1af50d5e) | No root `LICENSE` found | Experimental Android PS3 emulator based on RPCS3 with native Android UI and Mali Valhall Vulkan workarounds. Learn only; do not copy code until license terms are established. |
 
+## Upstream 0.3.16 view-chunk sync (2026-12-17)
+
+| Source | License | What was ported |
+|---|---|---|
+| [`Supermedo/uncharted_pc` `2f369209`](https://github.com/Supermedo/uncharted_pc/commit/2f36920976c0cf7b928ef572ba08e5f0468bc97b) (originally BilalReloaded's Uncharted port, #52) | GPL-2.0 | Ported Windows 2 MiB view-chunk splitting (`VIEW_CHUNK`, `BB_VIEW_CHUNKS=0` toggle) into `crates/runtime/src/memory/windows.rs` and `Runtime: memory map time` diagnostics into `crates/runtime/src/memory/abi.rs` to avoid cutscene unmap stalls on Windows. |
+
+## shadPS4 peer sync (2026-12-17)
+
+Back-ported four surgical, zero-conflict `video_core` / `shader_recompiler` fixes from [`shadps4-emu/shadPS4`](https://github.com/shadps4-emu/shadPS4) (`GPL-2.0-or-later`):
+
+| Source | License | What was ported |
+|---|---|---|
+| [`shadps4-emu/shadPS4` #5796 (`676ea577`)](https://github.com/shadps4-emu/shadPS4/commit/676ea577a6) | GPL-2.0-or-later | `Rasterizer::ForEachMappedRangeInRange` in `gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h`: walk matching intervals via `mapped_ranges.equal_range(range)` instead of copying the entire interval set. |
+| [`shadps4-emu/shadPS4` #5742 (`3ab91d2b`)](https://github.com/shadps4-emu/shadPS4/commit/3ab91d2b1c) | GPL-2.0-or-later | `InterruptSelect::DataAfterWriteConfirm` and `PM4CmdReleaseMem::SignalFence` in `gpu/shadps4/video_core/amdgpu/pm4_cmds.h`: handle `DataSelect::None`, `IrqOnly`, and `DataAfterWriteConfirm` cleanly. |
+| [`shadps4-emu/shadPS4` #5769 (`340f0780`)](https://github.com/shadps4-emu/shadPS4/commit/340f078015) | GPL-2.0-or-later | `SharpFetchPostOp::BitwiseAndDw1WithImm` in `resource.h`, `resource_discover_pass.cpp`, `resource_patching_pass.cpp` (and bumped `ShaderMetaVersion` `9u -> 10u` in `vk_pipeline_serialization.cpp`): handle `s_and_b32` masking on T# dword 1. |
+| [`shadps4-emu/shadPS4` #5771 (`05799981`)](https://github.com/shadps4-emu/shadPS4/commit/0579998122) | GPL-2.0-or-later | Translate `Opcode::IMAGE_SAMPLE_D_CL` in `gpu/shadps4/shader_recompiler/frontend/translate/vector_memory.cpp`. |
+
+Tested in `tests/test_shadps4_peer_sync.cpp` (`shadps4-peer-sync-test`). Skipped `#5778` (`MetaType::CMask` not present in our `buffer_cache.cpp`) and deferred `#5820` (`9c7b7382`) until Wave 3 Car 1 merges `texture_cache.cpp`.
+
 ## Peer & upstream sync scan (2026-12-17)
 
 Read-only inspection of upstreams, shadPS4, Uncharted forks, sibling repos, and Metal peers (`bloodborne-native/*` untouched per GPL-3.0 quarantine after `2026-12-15T11:08Z`; iOS-only changes skipped per 2026-12-16 ruling).
