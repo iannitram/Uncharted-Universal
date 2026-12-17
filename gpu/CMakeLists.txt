@@ -647,7 +647,9 @@ add_executable(upstream-0316-sync-test EXCLUDE_FROM_ALL
 target_include_directories(upstream-0316-sync-test PRIVATE shim)
 target_include_directories(upstream-0316-sync-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}" ${SHADER_INCLUDE} third_party/magic_enum/include)
 target_compile_options(upstream-0316-sync-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
-target_link_libraries(upstream-0316-sync-test PRIVATE Boost::headers Threads::Threads)
+set_source_files_properties(../tests/test_upstream_0316_sync.cpp PROPERTIES
+    COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
+target_link_libraries(upstream-0316-sync-test PRIVATE bbgpu Boost::headers Threads::Threads Vulkan::Vulkan)
 if (WIN32)
     target_link_libraries(upstream-0316-sync-test PRIVATE synchronization)
 endif()
