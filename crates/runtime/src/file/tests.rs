@@ -1217,3 +1217,99 @@ fn mod_overlay_synthesizes_virtual_directories_for_open_stat_fstat_getdents_and_
     let _ = fs::remove_dir_all(&root);
     drop(guard);
 }
+
+#[test]
+fn mod_overlay_falls_back_to_base_app0_and_rejects_traversal() {
+    let guard = lock(&LOCK);
+    let root = std::env::temp_dir().join(format!(
+        "uu-file-{}-overlay-fallback-traversal",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let game_dir = root.join("game");
+    let user_dir = root.join("user");
+    let mod_dir = root.join("mod-src");
+    fs::create_dir_all(game_dir.join("u1data")).unwrap();
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(game_dir.join("u1data/overridden.bin"), b"base-overridden").unwrap();
+    fs::write(game_dir.join("u1data/untouched.bin"), b"base-untouched").unwrap();
+    fs::write(root.join("secret.txt"), b"outside-app0").unwrap();
+    let mod_file = mod_dir.join("overridden.bin");
+    fs::write(&mod_file, b"mod-overridden").unwrap();
+
+    let traversal_source = mod_dir.join("../secret.txt");
+    let overlay_path = root.join("overlay.json");
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
+    let overlay_json = format!(
+        "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"u1data/overridden.bin\", \"source\": \"{}\" }},\n    {{ \"path\": \"../secret.txt\", \"source\": \"{}\" }},\n    {{ \"path\": \"u1data/bad_source.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
+        json_path(&game_dir),
+        json_path(&mod_file),
+        json_path(&mod_file),
+        json_path(&traversal_source),
+    );
+    fs::write(&overlay_path, overlay_json).unwrap();
+    std::env::set_var("BB_MOD_OVERLAY", &overlay_path);
+    configure(bytes(&game_dir), bytes(&user_dir));
+    std::env::remove_var("BB_MOD_OVERLAY");
+
+    // Overridden file reads from mod source; non-overridden file falls back to base /app0.
+    assert_eq!(read_all(b"/app0/u1data/overridden.bin"), b"mod-overridden");
+    assert_eq!(read_all(b"/app0/u1data/untouched.bin"), b"base-untouched");
+
+    // Guest path traversal is rejected with EACCES even with overlay loaded.
+    assert_eq!(open(b"/app0/../secret.txt", 0, 0), Err(Errno::EACCES));
+    assert_eq!(
+        open(b"/app0/u1data/../../secret.txt", 0, 0),
+        Err(Errno::EACCES)
+    );
+    assert_eq!(stat(b"/app0/../secret.txt"), Err(Errno::EACCES));
+
+    // Malicious overlay entry whose source contains `..` is ignored.
+    assert_eq!(
+        open(b"/app0/u1data/bad_source.bin", 0, 0),
+        Err(Errno::ENOENT)
+    );
+
+    let _ = fs::remove_dir_all(&root);
+    drop(guard);
+}
+
+#[test]
+fn configure_loads_overlay_json_from_app0_when_env_unset_and_respects_bb_mods_0() {
+    let guard = lock(&LOCK);
+    let root = std::env::temp_dir().join(format!(
+        "uu-file-{}-overlay-app0-fallback",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let game_dir = root.join("game");
+    let user_dir = root.join("user");
+    let mod_dir = root.join("mod-src");
+    fs::create_dir_all(game_dir.join("u1data")).unwrap();
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(game_dir.join("u1data/level.bin"), b"base-level").unwrap();
+    let mod_level = mod_dir.join("level.bin");
+    fs::write(&mod_level, b"mod-level").unwrap();
+
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
+    let overlay_json = format!(
+        "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"u1data/level.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
+        json_path(&game_dir),
+        json_path(&mod_level),
+    );
+    fs::write(game_dir.join("overlay.json"), overlay_json).unwrap();
+
+    std::env::remove_var("BB_MOD_OVERLAY");
+    std::env::remove_var("BB_MODS");
+    configure(bytes(&game_dir), bytes(&user_dir));
+    assert_eq!(read_all(b"/app0/u1data/level.bin"), b"mod-level");
+
+    // BB_MODS=0 disables overlay loading even when <app0>/overlay.json exists.
+    std::env::set_var("BB_MODS", "0");
+    configure(bytes(&game_dir), bytes(&user_dir));
+    std::env::remove_var("BB_MODS");
+    assert_eq!(read_all(b"/app0/u1data/level.bin"), b"base-level");
+
+    let _ = fs::remove_dir_all(&root);
+    drop(guard);
+}
