@@ -58,6 +58,7 @@ enum class SharpFetchPostOp : u8 {
     OffsetByProgramBase,
     // For images,
     ConvertCubeTo2DArray,
+    BitwiseAndDw1WithImm, // shadps4-emu/shadPS4 #5769 (340f078015, GPL-2.0-or-later)
     // For samplers
     DisableAnisoIfSingleLod,
     ForceRepeatXyzClamp,
@@ -125,6 +126,7 @@ struct ImageResource {
     u8 constant_mip_index{};
     MipStorageFallbackMode mip_fallback_mode{};
     SharpFetchPostOp post_op{};
+    u32 post_op_dw1_mask{};
 
     constexpr AmdGpu::Image GetSharp(const auto& info) const noexcept {
         AmdGpu::Image image{};
@@ -134,6 +136,8 @@ struct ImageResource {
         if (post_op == SharpFetchPostOp::ConvertCubeTo2DArray) {
             image.type = u64(AmdGpu::ImageType::Color2DArray);
             image.depth = (image.depth + 1) * 6 - 1;
+        } else if (post_op == SharpFetchPostOp::BitwiseAndDw1WithImm) {
+            reinterpret_cast<u32*>(&image)[1] &= post_op_dw1_mask;
         }
         if (!image.Valid()) {
             image = AmdGpu::Image::Null(is_depth);
