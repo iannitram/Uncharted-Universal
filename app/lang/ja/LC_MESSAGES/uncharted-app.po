@@ -316,3 +316,27 @@ msgstr "調整中..."
 
 msgid "{} chooses, {} goes back"
 msgstr "{} で選択、{} で戻る"
+
+msgid "Device profile"
+msgstr "デバイスプロファイル"
+
+msgid "Frame rate"
+msgstr "フレームレート"
+
+msgid "Resolution"
+msgstr "解像度"
+
+msgid "Upscaler"
+msgstr "アップスケーラー"
+
+msgid "Quality"
+msgstr "品質"
+
+msgid "Frame generation"
+msgstr "フレーム生成"
+
+msgid "3D stereo (Uncharted 3)"
+msgstr "3Dステレオ (Uncharted 3)"
+
+msgid "Serve as Build Hub"
+msgstr "ビルドハブとして配信"

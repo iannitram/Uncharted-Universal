@@ -316,3 +316,27 @@ msgstr "正在调优..."
 
 msgid "{} chooses, {} goes back"
 msgstr "{} 选择，{} 返回"
+
+msgid "Device profile"
+msgstr "设备配置文件"
+
+msgid "Frame rate"
+msgstr "帧率"
+
+msgid "Resolution"
+msgstr "分辨率"
+
+msgid "Upscaler"
+msgstr "超分辨率"
+
+msgid "Quality"
+msgstr "画质"
+
+msgid "Frame generation"
+msgstr "帧生成"
+
+msgid "3D stereo (Uncharted 3)"
+msgstr "3D 立体 (Uncharted 3)"
+
+msgid "Serve as Build Hub"
+msgstr "作为构建中心提供服务"

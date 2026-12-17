@@ -316,3 +316,27 @@ msgstr "Ottimizzazione..."
 
 msgid "{} chooses, {} goes back"
 msgstr "{} sceglie, {} torna indietro"
+
+msgid "Device profile"
+msgstr "Profilo dispositivo"
+
+msgid "Frame rate"
+msgstr "Frequenza fotogrammi"
+
+msgid "Resolution"
+msgstr "Risoluzione"
+
+msgid "Upscaler"
+msgstr "Upscaler"
+
+msgid "Quality"
+msgstr "Qualità"
+
+msgid "Frame generation"
+msgstr "Generazione fotogrammi"
+
+msgid "3D stereo (Uncharted 3)"
+msgstr "Stereo 3D (Uncharted 3)"
+
+msgid "Serve as Build Hub"
+msgstr "Fornisci come hub di build"

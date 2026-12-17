@@ -316,3 +316,27 @@ msgstr "Abstimmen..."
 
 msgid "{} chooses, {} goes back"
 msgstr "{} wählt, {} geht zurück"
+
+msgid "Device profile"
+msgstr "Geräteprofil"
+
+msgid "Frame rate"
+msgstr "Bildrate"
+
+msgid "Resolution"
+msgstr "Auflösung"
+
+msgid "Upscaler"
+msgstr "Upscaler"
+
+msgid "Quality"
+msgstr "Qualität"
+
+msgid "Frame generation"
+msgstr "Bildgenerierung"
+
+msgid "3D stereo (Uncharted 3)"
+msgstr "3D-Stereo (Uncharted 3)"
+
+msgid "Serve as Build Hub"
+msgstr "Als Build-Hub bereitstellen"

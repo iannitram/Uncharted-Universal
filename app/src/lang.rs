@@ -194,16 +194,7 @@ mod tests {
                 .chain(learned.iter())
                 .map(|item| item.role.to_owned()),
         );
-        use crate::vm::settings::Choice;
-        texts.extend(
-            [
-                Choice::RawMouse,
-                Choice::AimSensitivity,
-                Choice::ButtonPrompts,
-                Choice::Language,
-            ]
-            .map(|choice| choice.label().to_owned()),
-        );
+        texts.extend(crate::vm::settings::Choice::ALL.map(|choice| choice.label().to_owned()));
         texts.extend(crate::prompts::Choice::ALL.map(|choice| choice.label().to_owned()));
         texts.extend(crate::screen::Page::ALL.map(|page| page.label().to_owned()));
         texts
