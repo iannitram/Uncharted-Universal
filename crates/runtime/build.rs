@@ -33,7 +33,11 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     nid_table(&manifest, &out);
     println!("cargo::rustc-check-cfg=cfg(uncharted_loader)");
+    println!("cargo::rustc-check-cfg=cfg(uncharted_atrac9)");
+    println!("cargo::rustc-check-cfg=cfg(uncharted_sdl3)");
     windows_bin_link_args();
+    atrac9(&root, &out);
+    sdl3();
     gpu(&root);
 }
 
@@ -171,12 +175,8 @@ fn gpu(root: &Path) {
     run(&mut ninja, "GPU library build", Some(&log));
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-        build_atrac9(root, &out);
         println!("cargo::rustc-link-search=native={}", dir.display());
-        println!("cargo::rustc-link-search=native={}", out.display());
         println!("cargo::rustc-link-lib=dylib=bbgpu");
-        println!("cargo::rustc-link-lib=static=atrac9");
         println!("cargo::rustc-link-lib=dylib=SDL3");
         println!("cargo::rustc-link-arg-bin=uncharted-run=-rdynamic");
         println!("cargo::rustc-link-arg-bin=uncharted-run=-Wl,-rpath,$ORIGIN/gpu");
@@ -214,38 +214,144 @@ fn gpu(root: &Path) {
     }
 }
 
-fn build_atrac9(root: &Path, out: &Path) {
+/// Decouples `LibAtrac9` from `UNCHARTED_GPU_BUILD` (`#876`): compiles `third_party/LibAtrac9`
+/// for any target platform (Linux, macOS, Android, Windows) when the submodule sources and a C
+/// compiler are present, emitting `cfg(uncharted_atrac9)`. On Windows with `UNCHARTED_GPU_BUILD`,
+/// `gpu/CMakeLists.txt` already compiles and links `atrac9`, so we only emit the cfg.
+fn atrac9(root: &Path, out: &Path) {
+    println!("cargo::rerun-if-env-changed=UNCHARTED_ATRAC9");
+    if env::var("UNCHARTED_ATRAC9").as_deref() == Ok("0") {
+        return;
+    }
+    let has_gpu = env::var_os("UNCHARTED_GPU_BUILD").is_some_and(|v| !v.is_empty());
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "windows" && has_gpu {
+        println!("cargo::rustc-cfg=uncharted_atrac9");
+        return;
+    }
+    if try_build_atrac9(root, out) {
+        println!("cargo::rustc-link-search=native={}", out.display());
+        println!("cargo::rustc-link-lib=static=atrac9");
+        println!("cargo::rustc-cfg=uncharted_atrac9");
+    }
+}
+
+/// Decouples SDL3 audio/gamepad backends from desktop Vulkan `gpu/` (`#876`): enabled whenever
+/// `UNCHARTED_GPU_BUILD` is set (desktop loader links SDL3 via `gpu/` or `build.rs`) or
+/// `UNCHARTED_SDL3=1` is set (non-Vulkan platforms linking SDL3 directly).
+fn sdl3() {
+    println!("cargo::rerun-if-env-changed=UNCHARTED_SDL3");
+    let has_gpu = env::var_os("UNCHARTED_GPU_BUILD").is_some_and(|v| !v.is_empty());
+    let explicit = env::var("UNCHARTED_SDL3").as_deref() == Ok("1");
+    if has_gpu || explicit {
+        println!("cargo::rustc-cfg=uncharted_sdl3");
+        if explicit && !has_gpu {
+            println!("cargo::rustc-link-lib=dylib=SDL3");
+        }
+    }
+}
+
+fn try_build_atrac9(root: &Path, out: &Path) -> bool {
     let src_dir = root.join("third_party/LibAtrac9/C/src");
-    let lib = out.join("libatrac9.a");
+    if !src_dir.join("libatrac9.c").is_file() {
+        return false;
+    }
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let mut sources = Vec::new();
+    let Ok(entries) = fs::read_dir(&src_dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("c") {
+            println!("cargo::rerun-if-changed={}", path.display());
+            sources.push(path);
+        }
+    }
+    if sources.is_empty() {
+        return false;
+    }
     let obj_dir = out.join("atrac9");
-    fs::create_dir_all(&obj_dir).expect("create atrac9 object dir");
+    if fs::create_dir_all(&obj_dir).is_err() {
+        return false;
+    }
+
+    if target_env == "msvc" {
+        // Prefer `cl` + `lib` when on PATH (standard MSVC dev shell), else `clang --target=...`
+        // + `llvm-lib` if installed. If neither is available, fall back cleanly to `NoAt9`.
+        let has_cl = Command::new("cl")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok();
+        let has_lib = Command::new("lib")
+            .arg("/?")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok();
+        if has_cl && has_lib {
+            let mut objs = Vec::new();
+            for path in &sources {
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("src");
+                let obj = obj_dir.join(format!("{stem}.obj"));
+                let ok = Command::new("cl")
+                    .args(["/nologo", "/c", "/O2", "/W0"])
+                    .arg(format!("/Fo{}", obj.display()))
+                    .arg(path)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if !ok {
+                    return false;
+                }
+                objs.push(obj);
+            }
+            let lib = out.join("atrac9.lib");
+            let ok = Command::new("lib")
+                .args(["/nologo", &format!("/OUT:{}", lib.display())])
+                .args(&objs)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            return ok;
+        }
+        return false;
+    }
+
     let cc = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
     let ar = env::var("AR").unwrap_or_else(|_| "ar".to_owned());
     let mut objs = Vec::new();
-    let entries = fs::read_dir(&src_dir).unwrap_or_else(|e| panic!("{}: {e}", src_dir.display()));
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("c") {
-            continue;
-        }
-        println!("cargo::rerun-if-changed={}", path.display());
-        let obj = obj_dir.join(format!(
-            "{}.o",
-            path.file_stem().expect("c stem").to_string_lossy()
-        ));
+    for path in &sources {
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("src");
+        let obj = obj_dir.join(format!("{stem}.o"));
         let mut cmd = Command::new(&cc);
-        cmd.args(["-std=c99", "-O2", "-g", "-w", "-c"])
-            .arg(&path)
+        let ok = cmd
+            .args(["-std=c99", "-O2", "-g", "-w", "-c"])
+            .arg(path)
             .arg("-o")
-            .arg(&obj);
-        run(&mut cmd, "atrac9 compile", None);
+            .arg(&obj)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return false;
+        }
         objs.push(obj);
     }
-    objs.sort();
+    let lib = out.join("libatrac9.a");
     let _ = fs::remove_file(&lib);
-    let mut cmd = Command::new(&ar);
-    cmd.arg("rcs").arg(&lib).args(&objs);
-    run(&mut cmd, "atrac9 archive", None);
+    Command::new(&ar)
+        .arg("rcs")
+        .arg(&lib)
+        .args(&objs)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 fn run(command: &mut Command, what: &str, log: Option<&Path>) {

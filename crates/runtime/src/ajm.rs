@@ -392,10 +392,10 @@ pub trait At9Decoder: Send {
 }
 
 /// No decoder: every ATRAC9 stream reports "not initialized". Builds without LibAtrac9.
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_atrac9))]
 struct NoAt9;
 
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_atrac9))]
 impl At9Decoder for NoAt9 {
     fn init(&mut self, _config: [u8; 4]) -> Option<CodecInfo> {
         None
@@ -405,7 +405,7 @@ impl At9Decoder for NoAt9 {
     }
 }
 
-#[cfg(uncharted_loader)]
+#[cfg(uncharted_atrac9)]
 mod libatrac9 {
     use super::{At9Decoder, CodecInfo};
     use std::ffi::{c_int, c_void};
@@ -502,11 +502,11 @@ mod libatrac9 {
 }
 
 fn default_at9() -> Box<dyn At9Decoder> {
-    #[cfg(uncharted_loader)]
+    #[cfg(uncharted_atrac9)]
     {
         Box::new(libatrac9::Handle::new())
     }
-    #[cfg(not(uncharted_loader))]
+    #[cfg(not(uncharted_atrac9))]
     {
         Box::new(NoAt9)
     }
@@ -2138,3 +2138,24 @@ pub extern "C" fn runtime_ajm_report() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, uncharted_atrac9))]
+mod libatrac9_tests {
+    use super::*;
+
+    #[test]
+    fn libatrac9_initializes_valid_config_and_rejects_invalid() {
+        let mut dec = default_at9();
+        // All-0xFF config is invalid and must return None cleanly.
+        assert!(dec.init([0xff, 0xff, 0xff, 0xff]).is_none());
+        // Standard 48 kHz stereo ATRAC9 config (sync=0xFE, ver=0, sample_rate_idx=7 (48kHz),
+        // channel_cfg=1 (stereo), frame_bytes=0x0100, superframe_idx=0).
+        let valid_cfg = [0xfe, 0x04, 0x28, 0x00];
+        let info = dec.init(valid_cfg).expect("valid ATRAC9 config");
+        {
+            assert!(info.channels > 0);
+            assert!(info.frame_samples > 0);
+            assert!(info.superframe_size > 0);
+        }
+    }
+}
