@@ -180,6 +180,7 @@ fn gpu(root: &Path) {
         println!("cargo::rustc-link-lib=dylib=SDL3");
         println!("cargo::rustc-link-arg-bin=uncharted-run=-rdynamic");
         println!("cargo::rustc-link-arg-bin=uncharted-run=-Wl,-rpath,$ORIGIN/gpu");
+        println!("cargo::rustc-link-arg-bin=uncharted-run=-Wl,-rpath,$ORIGIN/lib");
         println!("cargo::rustc-link-arg-bin=uncharted-run=-Wl,-rpath,$ORIGIN");
         println!(
             "cargo::rustc-link-arg-bin=uncharted-run=-Wl,-rpath,{}",

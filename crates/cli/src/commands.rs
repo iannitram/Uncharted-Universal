@@ -495,21 +495,22 @@ fn device_strings(ctx: &Ctx) -> (String, String) {
     (cpu, release)
 }
 
-/// While `uncharted-run.exe` is still a probe until 3.17 (#443), Windows Play prefers the
-/// packaged native loader (`bin/bb-probe.exe` or `bb-probe.exe` beside `exe`) when present.
-// Why: During the Stage 3.17 strangler cutover from C `bb-probe` to pure-Rust `uncharted-run`,
-// Windows packages still stage `bin/bb-probe.exe` carrying the 7 remaining inline patches (#911);
-// checking sibling binaries in deterministic order keeps dev and packaged layouts working.
+/// Resolves the pure-Rust `uncharted-run` loader (#911).
+///
+/// Packaged desktop layouts stage the GPU-linked `uncharted-run` binary inside `bin/` next to its
+/// bundled shared libraries (`bin/uncharted-run.exe` on Windows, `bin/uncharted-run` on Linux);
+/// prefer that copy when present and fall back to `uncharted-run` beside `exe`.
 fn resolve_runtime(exe: &Path, os: Os) -> PathBuf {
-    if os == Os::Windows {
+    if matches!(os, Os::Windows | Os::Linux) {
         if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
-            for candidate in [
-                dir.join("bin").join("bb-probe.exe"),
-                dir.join("bb-probe.exe"),
-            ] {
-                if candidate.is_file() {
-                    return candidate;
-                }
+            let bin_name = if os == Os::Windows {
+                "uncharted-run.exe"
+            } else {
+                "uncharted-run"
+            };
+            let candidate = dir.join("bin").join(bin_name);
+            if candidate.is_file() {
+                return candidate;
             }
         }
     }
@@ -1435,4 +1436,39 @@ fn report(args: &[String], ctx: &Ctx) -> Done {
 }
 
 #[cfg(test)]
-mod tests;
+mod resolve_runtime_tests {
+    use super::*;
+
+    #[test]
+    fn resolve_runtime_prefers_packaged_bin_uncharted_run_and_never_bb_probe() {
+        let dir = std::env::temp_dir().join(format!("uncharted-resolve-rt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let bin = dir.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let exe = dir.join("uncharted-universal.exe");
+        // Even if legacy bb-probe.exe is present in bin/, Play resolves uncharted-run.
+        fs::write(bin.join("bb-probe.exe"), b"").unwrap();
+        assert_eq!(
+            resolve_runtime(&exe, Os::Windows),
+            beside(&exe, "uncharted-run")
+        );
+        // Once bin/uncharted-run.exe exists (packaged GPU-linked loader), prefer it.
+        fs::write(bin.join("uncharted-run.exe"), b"").unwrap();
+        assert_eq!(
+            resolve_runtime(&exe, Os::Windows),
+            bin.join("uncharted-run.exe")
+        );
+        // Same on Linux: prefer bin/uncharted-run when present.
+        let linux_exe = dir.join("uncharted-universal");
+        assert_eq!(
+            resolve_runtime(&linux_exe, Os::Linux),
+            beside(&linux_exe, "uncharted-run")
+        );
+        fs::write(bin.join("uncharted-run"), b"").unwrap();
+        assert_eq!(
+            resolve_runtime(&linux_exe, Os::Linux),
+            bin.join("uncharted-run")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
