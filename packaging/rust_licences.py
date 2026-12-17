@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # The packages whose programs ship, by Cargo package name.
-SHIPPED = ("uncharted-app", "uncharted_cli", "uncharted_runtime")
+SHIPPED = ("uncharted-app", "uncharted_cli", "uncharted_runtime", "uncharted_recomp")
 
 # Files a crate ships its licence or notice in (matched on the name's start, any case).
 LICENCE_PREFIXES = ("licence", "license", "copying", "notice", "unlicense", "copyright")

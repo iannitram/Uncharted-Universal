@@ -57,7 +57,7 @@ fn an_unknown_hub_key_is_a_hub_error() {
     }
 }
 
-const EXECUTABLE: [&str; 10] = [
+const EXECUTABLE_DESKTOP: [&str; 11] = [
     "check dump",
     "check revision",
     "boot image",
@@ -67,22 +67,34 @@ const EXECUTABLE: [&str; 10] = [
     "content profile",
     "trophies",
     "patches",
+    "button prompts",
     "bundle",
 ];
 
 #[test]
-fn linux_windows_and_android_prepare_the_executable() {
-    for os in [Os::Linux, Os::Windows, Os::Android] {
+fn linux_and_windows_prepare_the_executable_and_bundle() {
+    for os in [Os::Linux, Os::Windows] {
         let r = recipe_for(os);
         assert_eq!(r.target, os);
         assert_eq!(r.hub, hub_for(os));
         assert!(!r.recompiled_library, "{os:?}");
-        assert_eq!(r.steps, EXECUTABLE, "{os:?}");
+        assert_eq!(r.steps, EXECUTABLE_DESKTOP, "{os:?}");
     }
 }
 
 #[test]
-fn the_mac_recompiles_and_bundles() {
+fn android_prepares_the_executable_and_stages_mobile_assets() {
+    let r = recipe_for(Os::Android);
+    assert_eq!(r.target, Os::Android);
+    assert_eq!(r.hub, Hub::StrixHalo);
+    assert!(!r.recompiled_library);
+    assert_eq!(r.steps.last().copied(), Some(step::STAGE_ANDROID_ASSETS));
+    assert!(r.steps.contains(&step::PROMPT_SHEETS));
+    assert!(!r.steps.contains(&step::BUNDLE));
+}
+
+#[test]
+fn the_mac_recompiles_generates_prompts_and_bundles() {
     let r = recipe_for(Os::Mac);
     assert_eq!(r.target, Os::Mac);
     assert_eq!(r.hub, Hub::Mac);
@@ -100,27 +112,24 @@ fn the_mac_recompiles_and_bundles() {
             "recompile",
             "content profile",
             "trophies",
+            "button prompts",
             "bundle",
         ]
     );
 }
 
 #[test]
-fn ios_recompiles_then_builds_the_app_and_installs_by_cable() {
+fn ios_is_retired_and_has_no_active_recipe() {
     let r = recipe_for(Os::Ios);
     assert_eq!(r.target, Os::Ios);
     assert_eq!(r.hub, Hub::Mac);
-    assert!(r.recompiled_library);
-    let mac = recipe_for(Os::Mac).steps;
-    let shared = mac.len() - 1;
-    assert_eq!(r.steps[..shared], mac[..shared]);
-    assert_eq!(r.steps[shared..], ["build ios app", "install by cable"]);
-    assert!(!r.steps.contains(&step::BUNDLE));
+    assert!(!r.recompiled_library);
+    assert!(r.steps.is_empty());
 }
 
 #[test]
 fn every_recipe_starts_with_the_dump_and_revision_checks() {
-    for os in Os::ALL {
+    for os in [Os::Linux, Os::Windows, Os::Android, Os::Mac] {
         let r = recipe_for(os);
         assert_eq!(r.steps[..2], [step::CHECK_DUMP, step::CHECK_REVISION]);
         assert_eq!(r.recompiled_library, r.steps.contains(&step::RECOMPILE));
@@ -133,7 +142,7 @@ fn every_recipe_starts_with_the_dump_and_revision_checks() {
 
 #[test]
 fn patches_and_render_size_come_before_the_recompile() {
-    for os in [Os::Mac, Os::Ios] {
+    for os in [Os::Mac] {
         let steps = recipe_for(os).steps;
         let at = |s: &str| steps.iter().position(|x| *x == s).unwrap();
         assert!(at(step::PATCHES) < at(step::RECOMPILE));

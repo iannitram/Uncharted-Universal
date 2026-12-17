@@ -12,11 +12,14 @@ faces=(uncharted-app uncharted-universal uncharted-run)
 # cannot produce a different bundle. Elsewhere the host triple, as before.
 cargo_target=()
 target_subdir=
+extra_packages=()
 if [[ $(uname -s) == Darwin ]]; then
     cargo_target=(--target aarch64-apple-darwin)
     target_subdir=/aarch64-apple-darwin
+    faces+=(uu-recomp)
+    extra_packages=(-p uncharted_recomp)
 fi
-cargo build --release --locked --bins ${cargo_target[@]+"${cargo_target[@]}"} -p uncharted-app -p uncharted_cli -p uncharted_runtime --features uncharted_cli/hub
+cargo build --release --locked --bins ${cargo_target[@]+"${cargo_target[@]}"} -p uncharted-app -p uncharted_cli -p uncharted_runtime ${extra_packages[@]+"${extra_packages[@]}"} --features uncharted_cli/hub
 faces_dir=${CARGO_TARGET_DIR:-$PWD/target}
 # Git Bash and MSYS2 may hold a Windows path (B:\...) in CARGO_TARGET_DIR.
 if command -v cygpath >/dev/null 2>&1; then faces_dir=$(cygpath -u "$faces_dir"); fi

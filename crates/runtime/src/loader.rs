@@ -21,6 +21,11 @@ pub mod fault;
     target_arch = "x86_64",
     any(target_os = "linux", target_os = "windows")
 ))]
+pub mod game_patches;
+#[cfg(all(
+    target_arch = "x86_64",
+    any(target_os = "linux", target_os = "windows")
+))]
 pub mod hooks;
 #[cfg(all(
     target_arch = "x86_64",
