@@ -457,10 +457,10 @@ void Menu() {
                 if (!profile_allowed) {
                     ImGui::TextDisabled("%s", T("— disabled by profile", "— отключено профилем"));
                 } else {
-                    // Linux fork: FSR 4 on a capable GPU without its assets (fsr4_shaders).
-                    const char* fsr4_problem = s.fsr4_problem.load();
-                    const bool no_assets = i == BbSettings::UpscalerFsr4 && fsr4_problem &&
-                                           std::strncmp(fsr4_problem, "assets", 6) == 0;
+                    // Capable GPU without the installed FSR 4 / FSR 4.1.1 assets.
+                    const bool no_assets =
+                        (i == BbSettings::UpscalerFsr4 && s.fsr4_assets_missing.load()) ||
+                        (i == BbSettings::UpscalerFsr411 && s.fsr411_assets_missing.load());
                     ImGui::TextDisabled("%s", no_assets ? T("— files not installed",
                                                             "— файлы не установлены")
                                                         : unsupported);
@@ -1452,6 +1452,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
         .renderArea = {{0, 0}, extent},
         .layerCount = 1,
         .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = nullptr,
         .pColorAttachments = &attachment,
     });
     {
