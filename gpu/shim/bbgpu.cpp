@@ -4,6 +4,7 @@
 #include "bbport_write_log.h"
 // bbport: glue between the C loader and the vendored shadPS4 video core.
 #include "bbport_overlay.h"
+#include "bbport_display_refresh.h"
 #include "bbport_resize.h"
 #include "bbport_overlay_layout.h"
 #include "bbport_settings.h"
@@ -204,6 +205,7 @@ BbRenderSize g_auto_render_size{};
 std::atomic<u32> g_live_extent_w{0};
 std::atomic<u32> g_live_extent_h{0};
 std::atomic<bool> g_extent_resized{false};
+BbDisplayRefresh::Cache g_display_refresh_cache;
 
 BbRenderSize ParseEnvExtent(const char* name) {
     if (const char* res = std::getenv(name)) {
@@ -316,12 +318,11 @@ extern "C" int bbgpu_notify_resize(uint32_t width, uint32_t height) {
 }
 
 u32 BbDisplayRefreshHz() {
-    static const u32 hz = [] {
-        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
-        const u32 rate = mode && mode->refresh_rate > 0 ? u32(mode->refresh_rate + 0.5f) : 60;
-        std::printf("GPU: vblank follows the display refresh rate, %u Hz\n", rate);
-        return std::max<u32>(rate, 60);
-    }();
+    const u32 hz = g_display_refresh_cache.Load();
+    static std::once_flag logged;
+    std::call_once(logged, [hz] {
+        std::printf("GPU: vblank follows the display refresh rate, %u Hz\n", hz);
+    });
     return hz;
 }
 
@@ -414,6 +415,9 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
         g_window_thread = std::thread([title, width, height, follow_display] {
             Common::SetCurrentThreadName("bb:window");
             auto* window = new Frontend::WindowSDL(width, height, title.c_str(), follow_display);
+            // Query and cache primary display refresh rate on the SDL video thread (#792).
+            const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+            g_display_refresh_cache.StoreRaw(mode ? mode->refresh_rate : 0.0f);
             {
                 std::scoped_lock lock{g_window_mutex};
                 g_window = window;
