@@ -42,17 +42,18 @@ void TestPortableSrtWalkerNestedAndNullSafe() {
 
     std::vector<Shader::SrtOp> ops{
         // Copy root_table[0] -> flat[16]
-        {.src_ptr_dw = 0, .src_off_dw = 0, .dst_off_dw = 16, .count_dw = 1},
-        // Copy nested pointer root_table[2..3] -> flat[18..19]
-        {.src_ptr_dw = 0, .src_off_dw = 2, .dst_off_dw = 18, .count_dw = 2},
-        // Dereference nested pointer at flat[18..19], copy 4 dwords -> flat[20..23]
-        {.src_ptr_dw = 18, .src_off_dw = 0, .dst_off_dw = 20, .count_dw = 4},
+        {.src_ptr_lo_dw = 0, .src_ptr_hi_dw = 1, .src_off_dw = 0, .dst_off_dw = 16, .count_dw = 1},
+        // Copy nested pointer lo -> flat[17], hi -> flat[19] (intentionally non-adjacent, #894)
+        {.src_ptr_lo_dw = 0, .src_ptr_hi_dw = 1, .src_off_dw = 2, .dst_off_dw = 17, .count_dw = 1},
+        {.src_ptr_lo_dw = 0, .src_ptr_hi_dw = 1, .src_off_dw = 3, .dst_off_dw = 19, .count_dw = 1},
+        // Dereference non-adjacent nested pointer (flat[17], flat[19]), copy 4-dword window -> flat[20..23]
+        {.src_ptr_lo_dw = 17, .src_ptr_hi_dw = 19, .src_off_dw = 0, .dst_off_dw = 20, .count_dw = 4},
         // Copy NULL pointer root_table[4..5] -> flat[24..25]
-        {.src_ptr_dw = 0, .src_off_dw = 4, .dst_off_dw = 24, .count_dw = 2},
-        // Dereference NULL pointer at flat[24..25] -> must zero flat[26..27] without faulting
-        {.src_ptr_dw = 24, .src_off_dw = 0, .dst_off_dw = 26, .count_dw = 2},
+        {.src_ptr_lo_dw = 0, .src_ptr_hi_dw = 1, .src_off_dw = 4, .dst_off_dw = 24, .count_dw = 2},
+        // Dereference NULL pointer at (flat[24], flat[25]) -> must zero flat[26..27] without faulting
+        {.src_ptr_lo_dw = 24, .src_ptr_hi_dw = 25, .src_off_dw = 0, .dst_off_dw = 26, .count_dw = 2},
         // Out-of-bounds destination -> must be safely ignored
-        {.src_ptr_dw = 0, .src_off_dw = 0, .dst_off_dw = 31, .count_dw = 4},
+        {.src_ptr_lo_dw = 0, .src_ptr_hi_dw = 1, .src_off_dw = 0, .dst_off_dw = 31, .count_dw = 4},
     };
 
     Shader::ExecutePortableSrtWalker(ops, ud.data(), flat.data(), static_cast<u32>(flat.size()));

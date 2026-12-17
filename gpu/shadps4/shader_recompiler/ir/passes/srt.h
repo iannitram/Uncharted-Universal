@@ -45,14 +45,16 @@ inline u32 ReadConstWindowDwords() {
 }
 
 /// Portable no-JIT SRT walker instruction (#894) for ARM64 (Apple Silicon / Android) and host
-/// testing. Copies `count_dw` dwords from `*(u64*)(flat_dst + src_ptr_dw) + src_off_dw * 4`
-/// into `flat_dst + dst_off_dw`. If the 64-bit pointer is null/low (`< 0x10000`), zeroes the
-/// destination dwords cleanly without faulting or requiring W^X JIT.
+/// testing. Reads a 64-bit guest pointer from `(flat_dst[src_ptr_lo_dw], flat_dst[src_ptr_hi_dw])`
+/// (allowing non-adjacent nested ReadConst lo/hi slots) and copies `count_dw` dwords from
+/// `ptr + src_off_dw * 4` into `flat_dst + dst_off_dw`. If the 64-bit pointer is null/low
+/// (`< 0x10000`), zeroes the destination dwords cleanly without faulting or requiring W^X JIT.
 struct SrtOp {
-    u32 src_ptr_dw{}; ///< flat_dst dword index holding the 64-bit pointer (lo, hi)
-    u32 src_off_dw{}; ///< dword offset from that pointer
-    u32 dst_off_dw{}; ///< destination dword index in flat_dst
-    u32 count_dw{};   ///< number of dwords to copy (1 for scalar, or window size)
+    u32 src_ptr_lo_dw{}; ///< flat_dst dword index holding pointer bits [31:0]
+    u32 src_ptr_hi_dw{}; ///< flat_dst dword index holding pointer bits [63:32]
+    u32 src_off_dw{};    ///< dword offset from that pointer
+    u32 dst_off_dw{};    ///< destination dword index in flat_dst
+    u32 count_dw{};      ///< number of dwords to copy (1 for scalar, or window size)
 };
 
 inline void ExecutePortableSrtWalker(const std::vector<SrtOp>& ops, const u32* user_data,
@@ -63,11 +65,12 @@ inline void ExecutePortableSrtWalker(const std::vector<SrtOp>& ops, const u32* u
             op.count_dw > flat_size_dw - op.dst_off_dw) {
             continue;
         }
-        if (op.src_ptr_dw + 1 >= flat_size_dw) {
+        if (op.src_ptr_lo_dw >= flat_size_dw || op.src_ptr_hi_dw >= flat_size_dw) {
             std::memset(flat_dst + op.dst_off_dw, 0, size_t(op.count_dw) * sizeof(u32));
             continue;
         }
-        const u64 ptr = u64(flat_dst[op.src_ptr_dw]) | (u64(flat_dst[op.src_ptr_dw + 1]) << 32);
+        const u64 ptr =
+            u64(flat_dst[op.src_ptr_lo_dw]) | (u64(flat_dst[op.src_ptr_hi_dw]) << 32);
         if (ptr < 0x10000ull) {
             std::memset(flat_dst + op.dst_off_dw, 0, size_t(op.count_dw) * sizeof(u32));
             continue;

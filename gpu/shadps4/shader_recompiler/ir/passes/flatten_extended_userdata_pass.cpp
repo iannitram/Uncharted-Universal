@@ -1021,9 +1021,9 @@ PFN_SrtWalker RegisterWalkerCode(const u8*, size_t) {
 namespace Optimization {
 
 void FlattenExtendedUserdataPass(IR::Program& program) {
-    // Portable no-JIT SRT flattener (#894): discovers immediate-offset ReadConst /
-    // sharp-source ReadConstBuffer chains from GetUserData roots and emits linear SrtOp
-    // entries executed by ExecutePortableSrtWalker() inside RefreshFlatBuf().
+    // Portable no-JIT SRT flattener (#894): discovers ReadConst (immediate and dynamic-offset
+    // window) and sharp-source ReadConstBuffer chains from GetUserData roots and emits linear
+    // SrtOp entries executed by ExecutePortableSrtWalker() inside RefreshFlatBuf().
     auto& srt = program.info.srt_info;
     srt.walker_func = nullptr;
     srt.walker_func_size = 0;
@@ -1031,6 +1031,21 @@ void FlattenExtendedUserdataPass(IR::Program& program) {
     u32 dst_off_dw = Info::NUM_USER_DATA_REGS;
 
     std::unordered_map<const IR::Inst*, u32> inst_flat_dw;
+    const auto resolve_flat_dw = [&](const IR::Inst* node, u32& out_dw) -> bool {
+        if (!node) {
+            return false;
+        }
+        if (node->GetOpcode() == IR::Opcode::GetUserData) {
+            out_dw = static_cast<u32>(node->Arg(0).ScalarReg());
+            return true;
+        }
+        if (const auto found = inst_flat_dw.find(node); found != inst_flat_dw.end()) {
+            out_dw = found->second;
+            return true;
+        }
+        return false;
+    };
+
     for (auto it = program.post_order_blocks.rbegin(); it != program.post_order_blocks.rend();
          ++it) {
         IR::Block* block{*it};
@@ -1039,33 +1054,45 @@ void FlattenExtendedUserdataPass(IR::Program& program) {
             if (op != IR::Opcode::ReadConst && op != IR::Opcode::ReadConstBuffer) {
                 continue;
             }
-            if (op == IR::Opcode::ReadConstBuffer && !inst.Flags<IR::BufferInstInfo>().sharp_source) {
-                continue;
-            }
-            const auto offset = inst.Arg(1);
-            if (!offset.IsImmediate()) {
+            if (op == IR::Opcode::ReadConstBuffer &&
+                !inst.Flags<IR::BufferInstInfo>().sharp_source.Value()) {
                 continue;
             }
             auto* base = inst.Arg(0).TryInst();
             if (!base || base->NumArgs() < 2) {
                 continue;
             }
-            auto* ptr_lo = base->Arg(0).TryInst();
-            if (!ptr_lo) {
+            u32 src_ptr_lo_dw = 0;
+            u32 src_ptr_hi_dw = 0;
+            if (!resolve_flat_dw(base->Arg(0).TryInst(), src_ptr_lo_dw) ||
+                !resolve_flat_dw(base->Arg(1).TryInst(), src_ptr_hi_dw)) {
                 continue;
             }
-            u32 src_ptr_dw = 0;
-            if (ptr_lo->GetOpcode() == IR::Opcode::GetUserData) {
-                src_ptr_dw = static_cast<u32>(ptr_lo->Arg(0).ScalarReg());
-            } else if (const auto found = inst_flat_dw.find(ptr_lo); found != inst_flat_dw.end()) {
-                src_ptr_dw = found->second;
-            } else {
+            const auto offset = inst.Arg(1);
+            if (!offset.IsImmediate()) {
+                if (op != IR::Opcode::ReadConst) {
+                    continue;
+                }
+                // Dynamic-offset ReadConst window (#894, matching x86-64 ReadConstWindowFlag).
+                const u32 window_dw = ReadConstWindowDwords();
+                const u32 flat_dw = dst_off_dw;
+                dst_off_dw += window_dw;
+                inst_flat_dw[&inst] = flat_dw;
+                srt.portable_ops.push_back(SrtOp{
+                    .src_ptr_lo_dw = src_ptr_lo_dw,
+                    .src_ptr_hi_dw = src_ptr_hi_dw,
+                    .src_off_dw = 0,
+                    .dst_off_dw = flat_dw,
+                    .count_dw = window_dw,
+                });
+                inst.SetFlags(flat_dw | ReadConstWindowFlag);
                 continue;
             }
             const u32 flat_dw = dst_off_dw++;
             inst_flat_dw[&inst] = flat_dw;
             srt.portable_ops.push_back(SrtOp{
-                .src_ptr_dw = src_ptr_dw,
+                .src_ptr_lo_dw = src_ptr_lo_dw,
+                .src_ptr_hi_dw = src_ptr_hi_dw,
                 .src_off_dw = offset.U32(),
                 .dst_off_dw = flat_dw,
                 .count_dw = 1,
@@ -1074,7 +1101,7 @@ void FlattenExtendedUserdataPass(IR::Program& program) {
                 inst.SetFlags(flat_dw);
             } else {
                 auto buf_info = inst.Flags<IR::BufferInstInfo>();
-                buf_info.flatbuf_offset = flat_dw;
+                buf_info.flatbuf_off_dw.Assign(static_cast<u16>(flat_dw));
                 inst.SetFlags(buf_info);
             }
         }

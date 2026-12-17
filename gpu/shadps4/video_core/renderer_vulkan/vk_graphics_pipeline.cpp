@@ -235,7 +235,8 @@ GraphicsPipeline::GraphicsPipeline(
         if (!preloading) {
             const auto& vs = runtime_infos[static_cast<u32>(Shader::SwStage::Vertex)].hw.vs;
 
-            sdata.fragment = Shader::Backend::SPIRV::EmitDiscardFragmentShader(vs.outputs);
+            sdata.fragment = Shader::Backend::SPIRV::EmitDiscardFragmentShader(
+            vs.outputs, instance.IsDemoteToHelperInvocationSupported());
         }
         shader_stages.emplace_back(vk::PipelineShaderStageCreateInfo{
             .stage = vk::ShaderStageFlagBits::eFragment,

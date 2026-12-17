@@ -38,7 +38,7 @@ namespace Serialization {
 static u32 ShaderBinaryVersion() {
     return 17u | (u32(Shader::WaveLdsBarriers()) << 7) | (Shader::ReadConstWindowDwords() << 8);
 }
-static constexpr u32 ShaderMetaVersion = 10u; // bbport: ImageResource::needs_native; RuntimeInfo::Properties::dx10_clamp (Linux line, 8); InfoPersistent::cs_split_eligible (upstream, 8); both (9); ImageResource::post_op_dw1_mask (shadPS4 #5769, 10)
+static constexpr u32 ShaderMetaVersion = 11u; // bbport: ImageResource::needs_native; RuntimeInfo::Properties::dx10_clamp (Linux line, 8); InfoPersistent::cs_split_eligible (upstream, 8); both (9); ImageResource::post_op_dw1_mask (shadPS4 #5769, 10); PersistentSrtInfo portable_ops (#894, 11)
 static constexpr u32 PipelineKeyVersion = 6u; // bbport: Info layout (cs_split_eligible)
 /// bbport (BilalReloaded): the cache name of a shader's SPIR-V. Shaders that gained multi-wave
 /// LDS barriers get a new name, so their binaries cached before the fix are not found and only
