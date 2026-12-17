@@ -271,6 +271,7 @@ fn try_build_atrac9(root: &Path, out: &Path) -> bool {
     if sources.is_empty() {
         return false;
     }
+    sources.sort();
     let obj_dir = out.join("atrac9");
     if fs::create_dir_all(&obj_dir).is_err() {
         return false;
@@ -321,13 +322,65 @@ fn try_build_atrac9(root: &Path, out: &Path) -> bool {
         return false;
     }
 
-    let cc = env::var("CC").unwrap_or_else(|_| "cc".to_owned());
-    let ar = env::var("AR").unwrap_or_else(|_| "ar".to_owned());
+    let host = env::var("HOST").unwrap_or_default();
+    let target = env::var("TARGET").unwrap_or_default();
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_under = target.replace('-', "_");
+    let target_cc = env::var(format!("CC_{target_under}"))
+        .ok()
+        .or_else(|| env::var(format!("CC_{target}")).ok());
+    let target_ar = env::var(format!("AR_{target_under}"))
+        .ok()
+        .or_else(|| env::var(format!("AR_{target}")).ok());
+
+    let mut extra_cc_args: Vec<String> = Vec::new();
+    let cc = if let Some(c) = target_cc {
+        c
+    } else if !host.is_empty() && !target.is_empty() && host != target {
+        if target_os == "macos" || target_os == "ios" {
+            let sdk = if target_os == "macos" {
+                "macosx"
+            } else if target.ends_with("-sim") {
+                "iphonesimulator"
+            } else {
+                "iphoneos"
+            };
+            let Ok(out_sdk) = Command::new("xcrun")
+                .args(["--sdk", sdk, "--show-sdk-path"])
+                .output()
+            else {
+                return false;
+            };
+            if !out_sdk.status.success() {
+                return false;
+            }
+            let sdk_path = String::from_utf8_lossy(&out_sdk.stdout).trim().to_owned();
+            if sdk_path.is_empty() {
+                return false;
+            }
+            extra_cc_args.push("-target".to_owned());
+            extra_cc_args.push(target.clone());
+            extra_cc_args.push("-isysroot".to_owned());
+            extra_cc_args.push(sdk_path);
+            "clang".to_owned()
+        } else if target == "x86_64-pc-windows-gnullvm" && host.starts_with("x86_64-pc-windows-") {
+            env::var("CC").unwrap_or_else(|_| "clang".to_owned())
+        } else {
+            // Cross-compiling without a target-specific CC_<target>: do not link host objects.
+            return false;
+        }
+    } else {
+        env::var("CC").unwrap_or_else(|_| "cc".to_owned())
+    };
+    let ar = target_ar
+        .or_else(|| env::var("AR").ok())
+        .unwrap_or_else(|| "ar".to_owned());
     let mut objs = Vec::new();
     for path in &sources {
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("src");
         let obj = obj_dir.join(format!("{stem}.o"));
         let mut cmd = Command::new(&cc);
+        cmd.args(&extra_cc_args);
         let ok = cmd
             .args(["-std=c99", "-O2", "-g", "-w", "-c"])
             .arg(path)
