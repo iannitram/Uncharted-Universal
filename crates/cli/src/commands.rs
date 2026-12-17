@@ -245,7 +245,7 @@ fn prepare(args: &[String], ctx: &Ctx) -> Done {
 
 // ---- update ----
 
-fn update_stamp(backups: &Path) -> String {
+pub(crate) fn update_stamp(backups: &Path) -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -265,28 +265,28 @@ fn update_stamp(backups: &Path) -> String {
 
 fn update(args: &[String], ctx: &Ctx) -> Done {
     let p = parsed("update", args, &["dump"], 1)?;
-    let game = game_arg("update", &p)?;
+    let requested = match p.positional.first() {
+        Some(key) => Some(args::game(key).map_err(|problem| Outcome::usage("update", &problem))?),
+        None => None,
+    };
     let v = core("update", vars(ctx))?;
     let dirs = AppDirs::new(&v);
-    let install = dirs.install(game.key());
-    let dump = match p.flag("dump") {
-        Some(folder) => PathBuf::from(folder),
-        None => match uncharted_core::setup::dump_folder(game, |name| ctx.var(name), Some(&dirs)) {
-            Some(found) => found,
-            None => core("update", prepare::locate(game, |name| ctx.var(name)))?.0,
-        },
+    let games = match requested {
+        Some(game) => vec![game],
+        None => {
+            let installed = uncharted_core::setup::installed_games(&dirs);
+            if installed.is_empty() {
+                return Err(Outcome::error(
+                    "update",
+                    &Error::Prepare(
+                        "no prepared installs found; run `uncharted-universal prepare <u1|u2|u3>` first"
+                            .into(),
+                    ),
+                ));
+            }
+            installed
+        }
     };
-    let default_user = core("update", saves::user_dir(ctx.os, &v, &install))?;
-    let user_dir = ctx
-        .var("BB_USER_DIR")
-        .map(PathBuf::from)
-        .unwrap_or(default_user);
-    let save_root = saves::relay_saves_dir(&user_dir, game);
-    if !save_root.exists() {
-        core("update", fs::create_dir_all(&save_root).map_err(Into::into))?;
-    }
-    let backups = dirs.data.join("backups").join(game.key());
-    let stamp = update_stamp(&backups);
 
     let bundle_dir = ctx
         .exe
@@ -296,44 +296,69 @@ fn update(args: &[String], ctx: &Ctx) -> Done {
     let meta = uncharted_core::update::BuildMetadata::discover(bundle_dir, |name| ctx.var(name));
 
     let mut out = Outcome::default();
-    let mut manifest_out: Option<prepare::InstallManifest> = None;
-    let mut early_err: Option<Outcome> = None;
-    let updated = core(
-        "update",
-        uncharted_core::update::update(game, &save_root, &backups, &stamp, &mut || {
-            match prepare_game_into_install("update", game, &dump, &dirs, ctx, &mut out) {
-                Ok(m) => {
-                    manifest_out = Some(m);
-                    Ok(())
-                }
-                Err(outcome) => {
-                    let msg = outcome.stderr.trim().to_owned();
-                    early_err = Some(outcome);
-                    Err(Error::Prepare(msg))
-                }
-            }
-        }),
-    );
-    let updated = match updated {
-        Ok(u) => u,
-        Err(err_outcome) => return Err(early_err.unwrap_or(err_outcome)),
-    };
     if let Some(build) = &meta.linux_build {
         out.line(format!("build: {build}"));
     }
     if meta.update_check_disabled {
         out.line("update check: disabled (NO_UPDATE_CHECK)");
     }
-    let files_count = manifest_out.as_ref().map_or(0, |m| m.files.len());
-    out.line(format!(
-        "updated {} into {} ({} files; backup: {}; synced save files: {} -> {})",
-        game.name(),
-        install.display(),
-        files_count,
-        updated.backup.display(),
-        updated.files_before,
-        updated.files_after
-    ));
+
+    for game in games {
+        let install = dirs.install(game.key());
+        let dump = match p.flag("dump") {
+            Some(folder) => PathBuf::from(folder),
+            None => {
+                match uncharted_core::setup::dump_folder(game, |name| ctx.var(name), Some(&dirs)) {
+                    Some(found) => found,
+                    None => core("update", prepare::locate(game, |name| ctx.var(name)))?.0,
+                }
+            }
+        };
+        let default_user = core("update", saves::user_dir(ctx.os, &v, &install))?;
+        let user_dir = ctx
+            .var("BB_USER_DIR")
+            .map(PathBuf::from)
+            .unwrap_or(default_user);
+        let save_root = saves::relay_saves_dir(&user_dir, game);
+        if !save_root.exists() {
+            core("update", fs::create_dir_all(&save_root).map_err(Into::into))?;
+        }
+        let backups = dirs.data.join("backups").join(game.key());
+        let stamp = update_stamp(&backups);
+
+        let mut manifest_out: Option<prepare::InstallManifest> = None;
+        let mut early_err: Option<Outcome> = None;
+        let updated = core(
+            "update",
+            uncharted_core::update::update(game, &save_root, &backups, &stamp, &mut || {
+                match prepare_game_into_install("update", game, &dump, &dirs, ctx, &mut out) {
+                    Ok(m) => {
+                        manifest_out = Some(m);
+                        Ok(())
+                    }
+                    Err(outcome) => {
+                        let msg = outcome.stderr.trim().to_owned();
+                        early_err = Some(outcome);
+                        Err(Error::Prepare(msg))
+                    }
+                }
+            }),
+        );
+        let updated = match updated {
+            Ok(u) => u,
+            Err(err_outcome) => return Err(early_err.unwrap_or(err_outcome)),
+        };
+        let files_count = manifest_out.as_ref().map_or(0, |m| m.files.len());
+        out.line(format!(
+            "updated {} into {} ({} files; backup: {}; synced save files: {} -> {})",
+            game.name(),
+            install.display(),
+            files_count,
+            updated.backup.display(),
+            updated.files_before,
+            updated.files_after
+        ));
+    }
     Ok(out)
 }
 
