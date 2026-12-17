@@ -25,7 +25,7 @@ mod apple {
     use std::process::ExitCode;
     use uncharted_core::games::Game;
     use uncharted_core::link::recomp_inputs;
-    use uncharted_core::prepare::load_image;
+    use uncharted_core::prepare::prepare_recomp_input;
     use uncharted_recomp::guard::{check_output_dir, expand_home};
     use uncharted_recomp::pipeline::{run, Request};
 
@@ -112,12 +112,11 @@ mod apple {
         // The folder is checked before anything is read, let alone written.
         let out = check_output_dir(&out, &game_dir).map_err(|e| e.to_string())?;
 
-        let executable = game_dir.join(args.game.executable());
-        let bytes =
-            std::fs::read(&executable).map_err(|e| format!("{}: {e}", executable.display()))?;
-        let image = load_image(&bytes).map_err(|e| format!("{}: {e}", args.game.executable()))?;
+        let prepared = prepare_recomp_input(&game_dir, args.game)
+            .map_err(|e| format!("{}: {e}", game_dir.display()))?;
+        let image = prepared.image;
         let inputs =
-            recomp_inputs(&bytes).map_err(|e| format!("{}: {e}", args.game.executable()))?;
+            recomp_inputs(&prepared.bytes).map_err(|e| format!("{}: {e}", prepared.executable))?;
         if !inputs.has_dynamic {
             if !args.allow_no_dynamic {
                 return Err(format!(

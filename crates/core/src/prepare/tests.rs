@@ -951,7 +951,7 @@ fn locate_uses_the_eboot_of_a_game_dumped_on_its_own() {
     fs::remove_dir(collection.join("u1data")).unwrap();
     write(
         &collection.join("sce_sys/param.sfo"),
-        &param_sfo(&[("TITLE_ID", Value::Text("CUSA02344"))]),
+        &param_sfo(&[("TITLE_ID", Value::Text("CUSA99999"))]),
     );
     assert_eq!(locate(Game::U2, &env).unwrap().1, "big2-ps4_Shipping.elf");
     // The shared folder never swaps in eboot.bin: there it is Uncharted 1.
@@ -1124,4 +1124,23 @@ fn analysis_json_counts_uncharted_game_folders_at_dump_root_instead_of_dvdroot_p
         })
     );
     assert_eq!(analysis["resource_bytes"], 21);
+}
+
+#[test]
+fn prepare_recomp_input_enforces_revision_gate_and_resolves_standalone_eboot() {
+    // 01.02 must be refused before reading any executable (SPEC.md M11, #873).
+    let bad_rev = Temp::new("recomp-bad-rev");
+    make_dump_at(&bad_rev.dump(), Game::U2.executable(), "CUSA02320", "01.02");
+    let err = prepare_recomp_input(&bad_rev.dump(), Game::U2).unwrap_err();
+    assert!(matches!(err, Error::WrongRevision { .. }), "{err:?}");
+
+    // 01.00 standalone U2 dump with only eboot.bin resolves eboot.bin and loads cleanly.
+    let standalone = Temp::new("recomp-standalone-u2");
+    make_dump_at(&standalone.dump(), "eboot.bin", "CUSA99999", "01.00");
+    let _ = fs::remove_dir_all(standalone.dump().join("u1data"));
+    let inp = prepare_recomp_input(&standalone.dump(), Game::U2).unwrap();
+    assert_eq!(inp.executable, "eboot.bin");
+    assert_eq!(inp.title_id, "CUSA99999");
+    assert_eq!(inp.app_ver, "01.00");
+    assert!(!inp.image.elf.is_empty());
 }

@@ -99,12 +99,12 @@ pub mod step {
     pub const CONTENT_PROFILE: &str = "content profile";
     /// The game's trophy set for the runtime (`trophies`).
     pub const TROPHIES: &str = "trophies";
+    /// Setup-generated button prompt atlases from the dump icon sheets (`artwork`, SPEC.md M16).
+    pub const PROMPT_SHEETS: &str = "button prompts";
     /// The sealed bundle other devices pull from the hub (`bundle`, SPEC.md M12).
     pub const BUNDLE: &str = "bundle";
-    /// The iPhone/iPad app, built on the Mac with Xcode signing (ADR 0006, SPEC.md M15).
-    pub const BUILD_IOS_APP: &str = "build ios app";
-    /// The iPhone/iPad app installed over a cable (ADR 0006, SPEC.md M15).
-    pub const INSTALL_BY_CABLE: &str = "install by cable";
+    /// Per-game prepared asset staging for thin Android APKs via save-relay (SPEC.md M17).
+    pub const STAGE_ANDROID_ASSETS: &str = "stage android assets";
 }
 
 /// What preparing for one target takes.
@@ -145,6 +145,7 @@ pub fn recipe_for(target: Target) -> Recipe {
         CONTENT_PROFILE,
         TROPHIES,
         PATCHES,
+        PROMPT_SHEETS,
     ];
     const RECOMPILED: &[&str] = &[
         CHECK_DUMP,
@@ -157,11 +158,14 @@ pub fn recipe_for(target: Target) -> Recipe {
         RECOMPILE,
         CONTENT_PROFILE,
         TROPHIES,
+        PROMPT_SHEETS,
     ];
     let (prepare, finish, recompiled_library): (&[&str], &[&str], bool) = match target {
-        Os::Linux | Os::Windows | Os::Android => (EXECUTABLE, &[BUNDLE], false),
+        Os::Linux | Os::Windows => (EXECUTABLE, &[BUNDLE], false),
+        Os::Android => (EXECUTABLE, &[STAGE_ANDROID_ASSETS], false),
         Os::Mac => (RECOMPILED, &[BUNDLE], true),
-        Os::Ios => (RECOMPILED, &[BUILD_IOS_APP, INSTALL_BY_CABLE], true),
+        // iOS/iPadOS retired by owner ruling 2026-12-16: no active prepare recipe.
+        Os::Ios => (&[], &[], false),
     };
     Recipe {
         target,
