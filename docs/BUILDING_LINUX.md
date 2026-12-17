@@ -11,7 +11,8 @@ How the port (`bb-probe` and `gpu/libbbgpu.so`) was built from source and run on
 | Tool | Floor (read) | Tested (measured) | Notes |
 |---|---|---|---|
 | clang / clang++ | C++23 support (`CMAKE_CXX_STANDARD 23`, required) | 20.1.8 | `build.sh` passes `CMAKE_C_COMPILER=clang`, `CMAKE_CXX_COMPILER=clang++` for the GPU library. |
-| C compiler (`cc`) | C11 | gcc 15.1.1 | `build.sh` compiles `src/probe.c` and the runtime with `cc` (`-std=c11 -Werror`). |
+| C compiler (`cc`) | C11 | gcc 15.1.1 | `build.sh` compiles `src/probe.c` with `cc` (`-std=c11 -Werror`). |
+| Rust (`rustc` / `cargo`) | Rust 2021 (`1.92.0`) | 1.92.0 | `build.sh` builds `crates/runtime` and `cargo run -p uncharted_cli` builds the CLI. |
 | CMake | 3.24 (`cmake_minimum_required`) | 4.0.3 | |
 | Ninja | not stated | 1.12.1 | |
 | pkg-config | not stated | pkgconf 2.5.1 | |
@@ -48,7 +49,7 @@ How the port (`bb-probe` and `gpu/libbbgpu.so`) was built from source and run on
 | FidelityFX (`fsr-vulkan`), sirit, half, httplib, wepoll, LibAtrac9 | not stated | the submodule commits | **bundled** |
 | SPIRV-Cross | not used by the CMake files (listed in `shell.nix` only) | not installed | |
 
-On Arch Linux (tested) the system packages are: `clang cmake ninja pkgconf python sdl3 ffmpeg glslang spirv-tools vulkan-headers vulkan-icd-loader boost fmt robin-map zydis nlohmann-json protobuf openssl zlib miniupnpc xxhash libx11`.
+On Arch Linux (tested) the system packages are: `rust clang cmake ninja pkgconf python sdl3 ffmpeg glslang spirv-tools vulkan-headers vulkan-icd-loader boost fmt robin-map zydis nlohmann-json protobuf openssl zlib miniupnpc xxhash libx11`.
 
 ## 3. Steps
 
@@ -64,7 +65,7 @@ Run with your own decrypted dump of the collection (CUSA02320; the folder holdin
 
 ```bash
 cargo run -p uncharted_cli -- prepare u3 --dump <your dump folder>
-cargo run -p uncharted_cli -- play u3
+BB_RUNTIME="$PWD/out/bb-probe" cargo run -p uncharted_cli -- play u3
 ```
 
 `BB_EXE` is `u1`, `u2` or `u3`. `BB_FRAME_STATS=1` prints frame statistics every 5 seconds.
