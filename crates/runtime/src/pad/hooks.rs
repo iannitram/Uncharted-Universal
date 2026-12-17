@@ -228,7 +228,8 @@ unsafe fn raw_aim(
     // SAFETY: the thunk's frame, with the return address after the registers.
     let (ret, dir) = unsafe {
         (
-            regs.add(1)
+            (regs as *const u8)
+                .add(std::mem::size_of::<GuestRegs>() + 128)
                 .cast::<u64>()
                 .read_unaligned()
                 .wrapping_sub(image),

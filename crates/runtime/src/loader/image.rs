@@ -319,6 +319,10 @@ fn allocate_rw(size: usize) -> Result<*mut u8, String> {
     use windows_sys::Win32::System::Memory::{
         VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE,
     };
+    let low = crate::memory::abi::runtime_image_map(size, 3);
+    if !low.is_null() {
+        return Ok(low as *mut u8);
+    }
     // SAFETY: anonymous VirtualAlloc request.
     let p = unsafe {
         VirtualAlloc(
