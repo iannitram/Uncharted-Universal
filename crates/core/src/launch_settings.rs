@@ -223,6 +223,24 @@ pub fn load_for_launch(settings_file: &Path, detected: &'static DeviceProfile) -
     } else {
         run_env::Settings::default()
     };
+    let mut has_cheat_key = false;
+    let mut enabled_cheats = Vec::new();
+    for game in crate::games::Game::ALL {
+        for cheat in crate::cheats::Cheat::ALL {
+            let key = format!("{}_infinite_{}", game.key(), cheat.key());
+            if let Some(flag) = json.get(&key).and_then(Value::as_bool) {
+                has_cheat_key = true;
+                if flag {
+                    enabled_cheats.push((game, cheat));
+                }
+            }
+        }
+    }
+    if has_cheat_key {
+        settings
+            .extra
+            .insert("BB_CHEATS".into(), crate::cheats::setting(&enabled_cheats));
+    }
     if let Some(extra) = json.get("extra").and_then(Value::as_object) {
         settings.extra.extend(extra.iter().filter_map(|(k, v)| {
             if k.starts_with("BB_") {
@@ -478,6 +496,46 @@ mod tests {
                 fsr411: true,
                 xess: true,
             }
+        );
+    }
+
+    #[test]
+    fn load_for_launch_wires_persisted_cheat_booleans_into_bb_cheats() {
+        let desktop = profile::by_id("amd-handheld").unwrap();
+        let file = File::new();
+        std::fs::write(
+            &file.0,
+            r#"{"u1_infinite_health": true, "u2_infinite_ammo": true, "u3_infinite_health": false}"#,
+        )
+        .unwrap();
+        let resolved = load_for_launch(&file.0, desktop);
+        assert_eq!(
+            resolved.settings.extra.get("BB_CHEATS").map(String::as_str),
+            Some("u1:health,u2:ammo")
+        );
+
+        // All cheat booleans disabled still emits empty BB_CHEATS so stale cheats.bin is cleared.
+        std::fs::write(&file.0, r#"{"u1_infinite_health": false}"#).unwrap();
+        let cleared = load_for_launch(&file.0, desktop);
+        assert_eq!(
+            cleared.settings.extra.get("BB_CHEATS").map(String::as_str),
+            Some("")
+        );
+
+        // Explicit extra.BB_CHEATS wins over top-level booleans.
+        std::fs::write(
+            &file.0,
+            r#"{"u1_infinite_health": true, "extra": {"BB_CHEATS": "u3:ammo"}}"#,
+        )
+        .unwrap();
+        let overridden = load_for_launch(&file.0, desktop);
+        assert_eq!(
+            overridden
+                .settings
+                .extra
+                .get("BB_CHEATS")
+                .map(String::as_str),
+            Some("u3:ammo")
         );
     }
 }

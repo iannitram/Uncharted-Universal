@@ -524,7 +524,18 @@ impl Lang {
 
     fn reload(&mut self, dirs: Option<&AppDirs>) {
         if let Some(d) = dirs {
-            let p = std::env::var_os("BB_PATCHES_DIR").map_or(d.data.join("patches"), Into::into);
+            let bundled = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(Path::to_path_buf));
+            let p = uncharted_core::setup::resolve_patch_source(
+                d,
+                |k| std::env::var(k).ok(),
+                bundled.as_deref(),
+            )
+            .ok()
+            .flatten()
+            .map(|src| src.dir)
+            .unwrap_or_else(|| d.data.join("patches"));
             self.load_prepared_patches(&d.data.join("installs"), &p);
         }
     }

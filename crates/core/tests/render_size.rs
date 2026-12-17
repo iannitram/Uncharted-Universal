@@ -408,6 +408,13 @@ fn select_boot_image_and_to_deck_720p_bin_wire_prepared_images_and_patch_format(
     assert_eq!(
         uncharted_core::render_size::select_boot_image(
             &dir,
+            &[("BB_RESOLUTION".into(), "2560x1440".into())]
+        ),
+        dir.join("boot-res-2560x1440.bin")
+    );
+    assert_eq!(
+        uncharted_core::render_size::select_boot_image(
+            &dir,
             &[("BB_GAME_RES".into(), "1920x1080".into())]
         ),
         dir.join("boot-linked.bin")

@@ -896,10 +896,10 @@ pub fn game_res_env(player_env: &BTreeMap<String, String>) -> BTreeMap<String, S
 /// File name of the compiled Deck 720p runtime patch binary (`BB_RENDER_720P=1`).
 pub const DECK_720P_FILE: &str = "render-720p.bin";
 
-/// Select the prepared boot image in `prepared_dir` for `env`: when `BB_GAME_RES` or
-/// `BB_RENDER_RES` parses to a fixed non-1080p `(W, H)` and `boot-res-<W>x<H>.bin` was
-/// pre-baked by `prepare::prepare` (for example, AOT or static render-size builds), select
-/// that image; otherwise return `boot-linked.bin`.
+/// Select the prepared boot image in `prepared_dir` for `env`: when `BB_GAME_RES`,
+/// `BB_RENDER_RES`, or `BB_RESOLUTION` parses to a fixed non-1080p `(W, H)` and
+/// `boot-res-<W>x<H>.bin` was pre-baked by `prepare::prepare` (for example, AOT or static
+/// render-size builds), select that image; otherwise return `boot-linked.bin`.
 pub fn select_boot_image(
     prepared_dir: &std::path::Path,
     env: &[(String, String)],
@@ -910,7 +910,10 @@ pub fn select_boot_image(
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.trim().is_empty())
     };
-    if let Some(raw) = lookup("BB_GAME_RES").or_else(|| lookup("BB_RENDER_RES")) {
+    if let Some(raw) = lookup("BB_GAME_RES")
+        .or_else(|| lookup("BB_RENDER_RES"))
+        .or_else(|| lookup("BB_RESOLUTION"))
+    {
         if let Ok((w, h)) = parse_size(raw) {
             if (w, h) != OUTPUT_SIZE {
                 let candidate = prepared_dir.join(format!("boot-res-{w}x{h}.bin"));
