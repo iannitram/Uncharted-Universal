@@ -122,6 +122,7 @@ fn follow(
     raw: Option<f32>,
     raw_max: f32,
 ) {
+    crate::benchmark_run::uncharted_benchmark_note_gameplay();
     let now = now_us();
     let mut c = locked();
     let raw = raw.is_some() && raw_wanted(&c);
