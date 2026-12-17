@@ -5,6 +5,7 @@
 // bbport: glue between the C loader and the vendored shadPS4 video core.
 #include "bbport_overlay.h"
 #include "bbport_resize.h"
+#include "bbport_overlay_layout.h"
 #include "bbport_settings.h"
 #include "bbport_copy.h"
 #include "equeue_request_gate.h"
@@ -200,6 +201,21 @@ std::condition_variable g_window_cv;
 bool g_window_ready;
 BbRenderSize g_startup_window_size{};
 BbRenderSize g_auto_render_size{};
+std::atomic<u32> g_live_extent_w{0};
+std::atomic<u32> g_live_extent_h{0};
+std::atomic<bool> g_extent_resized{false};
+
+BbRenderSize ParseEnvExtent(const char* name) {
+    if (const char* res = std::getenv(name)) {
+        u32 w = 0, h = 0;
+        if (std::sscanf(res, "%ux%u", &w, &h) == 2 && w > 0 && h > 0 && w <= 16384 &&
+            h <= 16384) {
+            return {w, h};
+        }
+    }
+    return {};
+}
+
 BbRenderSize ActiveRenderSize() {
     if (g_auto_render_size.width && g_auto_render_size.height) {
         return g_auto_render_size;
@@ -213,6 +229,32 @@ BbRenderSize ActiveRenderSize() {
     }
     return g_startup_window_size;
 }
+
+BbRenderSize ActiveFovSize() {
+    if (g_extent_resized.load(std::memory_order_relaxed)) {
+        const u32 lw = g_live_extent_w.load(std::memory_order_relaxed);
+        const u32 lh = g_live_extent_h.load(std::memory_order_relaxed);
+        if (lw && lh) {
+            return {lw, lh};
+        }
+    }
+    const BbRenderSize render = ActiveRenderSize();
+    if (render.width && render.height) {
+        return render;
+    }
+    for (const char* var : {"BB_OUTPUT_RES", "BB_SCENE_SIZE", "BB_WINDOW_SIZE"}) {
+        const BbRenderSize env_size = ParseEnvExtent(var);
+        if (env_size.width && env_size.height) {
+            return env_size;
+        }
+    }
+    const u32 lw = g_live_extent_w.load(std::memory_order_relaxed);
+    const u32 lh = g_live_extent_h.load(std::memory_order_relaxed);
+    if (lw && lh) {
+        return {lw, lh};
+    }
+    return g_startup_window_size;
+}
 } // namespace
 
 extern "C" BbRenderSize bbgpu_auto_render_size() {
@@ -220,22 +262,8 @@ extern "C" BbRenderSize bbgpu_auto_render_size() {
 }
 
 extern "C" BbFovScale bbgpu_fov_scale() {
-    const BbRenderSize size = ActiveRenderSize();
-    const u32 w = size.width;
-    const u32 h = size.height;
-    if (!w || !h) {
-        return {0, 1.0f, 1.0f};
-    }
-    const u64 wide = u64(w) * 9;
-    const u64 tall = u64(h) * 16;
-    const u64 diff = wide > tall ? wide - tall : tall - wide;
-    if (diff * 100 <= tall) {
-        return {0, 1.0f, 1.0f};
-    }
-    if (wide > tall) {
-        return {1, float(double(wide) / double(tall)), 1.0f};
-    }
-    return {2, 1.0f, float(double(tall) / double(wide))};
+    const BbRenderSize size = ActiveFovSize();
+    return bbgpu_fov_scale_for(size.width, size.height);
 }
 
 extern "C" BbMovieRect bbgpu_movie_fit_rect(uint32_t screen_w, uint32_t screen_h,
@@ -267,6 +295,14 @@ extern "C" int bbgpu_notify_resize(uint32_t width, uint32_t height) {
         // Baseline is the startup swapchain extent, not ActiveRenderSize(): a render size that
         // differs from the window is presenter-scaled and is not a resize (#640).
         state = tracker.ObserveExtent(width, height, now_ms);
+        if (width > 0 && height > 0) {
+            g_live_extent_w.store(width, std::memory_order_relaxed);
+            g_live_extent_h.store(height, std::memory_order_relaxed);
+            const bool diverged =
+                tracker.StartWidth() > 0 && tracker.StartHeight() > 0 &&
+                (width != tracker.StartWidth() || height != tracker.StartHeight());
+            g_extent_resized.store(diverged, std::memory_order_relaxed);
+        }
         notify_overlay = state.just_settled || (prev_restart && !state.needs_restart);
     }
     if (state.just_settled) {

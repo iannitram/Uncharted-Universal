@@ -148,6 +148,17 @@ uintptr_t runtime_audio_resolve(const char *name);
 // The audio counters on stdout (`runtime_report`).
 void runtime_audio_report(void);
 
+// Arms gameplay gating on the active benchmark session when the loader installs a guest
+// follow-camera hook, so menus and opening cutscenes cannot finish with `ended: "ok"`.
+void uncharted_benchmark_require_gameplay(void);
+
+// C loader (`src/probe.c`) alias for [`uncharted_benchmark_require_gameplay`].
+void runtime_benchmark_require_gameplay(void);
+
+// Marks that active gameplay (the player follow camera) has been reached. Returns after one
+// atomic load when no benchmark is running or once gameplay has already been noted.
+void uncharted_benchmark_note_gameplay(void);
+
 #if defined(__x86_64__)
 // Sets the content profile (`--content-profile`: five integer app parameters, the first 1
 // or 3) before the game loads AppContent. Null, another first value, or a call after the
