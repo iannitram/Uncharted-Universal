@@ -85,6 +85,8 @@ fn calls(f: &Fixture) -> (Vec<String>, Vec<u64>) {
     expected.push(12);
     calls.push(call(f, "call_import", &["3", "4"]));
     expected.push(3 * 1000 + 4 + 7); // the host's import
+    calls.push(call(f, "tcb_load", &[]));
+    expected.push(0);
     (calls, expected)
 }
 
@@ -100,20 +102,20 @@ fn the_generated_library_matches_the_interpreter_and_the_expected_results() {
     let f = &built.fixture;
     let s = &built.summary;
     // Nine functions: eight have unwind entries, add3 is a leaf the scan reaches through the call.
-    assert_eq!(s.functions_found, 9);
-    assert_eq!(s.functions_unwound, 8);
+    assert_eq!(s.functions_found, 11);
+    assert_eq!(s.functions_unwound, 10);
     // The stub is named setjmp from its slot: it and its caller stay with the translator.
     assert_eq!(s.import_stubs, 1);
-    assert_eq!(s.setjmp_callers_left, 1);
+    assert_eq!(s.setjmp_callers_left, 2);
     assert_eq!(s.import_stubs_left, 1);
-    assert_eq!(s.functions_generated, 7);
+    assert_eq!(s.functions_generated, 8);
     assert!(
         s.instructions_in_c > 0 && s.instructions_in_c < s.instructions,
         "{s:?}"
     );
     assert!(s.library_bytes > 0 && s.generated_c_bytes > 0);
     let summary_json = std::fs::read_to_string(built.elf.with_file_name("summary.json")).unwrap();
-    assert!(summary_json.contains("\"functions_generated\": 7"));
+    assert!(summary_json.contains("\"functions_generated\": 8"));
 
     let (calls, expected) = calls(f);
     let args = host_args(f, &[]);
@@ -320,4 +322,17 @@ fn the_driver_builds_a_library_from_a_game_folder_and_refuses_unsafe_outputs() {
     // Bad arguments.
     assert_eq!(run(&["--title", "u9"]).status.code(), Some(2));
     assert_eq!(run(&[]).status.code(), Some(2));
+}
+
+#[test]
+fn nested_guest_host_guest_callback_matches_interpreter() {
+    let built = build("reenter");
+    let f = &built.fixture;
+    let extra = vec!["--reenter".to_string(), format!("{:#x}", f.offset("add3"))];
+    let args = host_args(f, &extra);
+    let calls = vec![call(f, "call_reenter", &["4", "5"])];
+    let interpreter = run_host(&built.elf, None, &args, &calls);
+    let compiled = run_host(&built.elf, Some(&built.library), &args, &calls);
+    assert_eq!(compiled.results, vec![4 + 5 + 10]);
+    assert_eq!(compiled.results, interpreter.results);
 }

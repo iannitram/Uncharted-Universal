@@ -239,7 +239,13 @@ def run(mode, licenses, libraries):
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['apple'] and len(sys.argv) <= 3:
-        found = check_apple_tree(sys.argv[2] if len(sys.argv) == 3 else Path(__file__).resolve().parent.parent / 'apple')
+        root = Path(__file__).resolve().parent.parent
+        targets = [Path(sys.argv[2])] if len(sys.argv) == 3 else [
+            root / 'apple',
+            root / 'crates' / 'recomp',
+            root / 'tests' / 'recomp',
+        ]
+        found = [problem for target in targets for problem in check_apple_tree(target)]
         for problem in found:
             print(f'licence check: {problem}', file=sys.stderr)
         sys.exit(1 if found else 0)

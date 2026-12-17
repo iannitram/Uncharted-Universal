@@ -170,6 +170,24 @@ fn bodies() -> Vec<Body> {
         &[0xc4, 0xe2, 0xc3, 0xf5, 0xc6, 0xc3],
     ));
 
+    // tcb_load(): mov rax, fs:[0]; ret (PS4 TCB load)
+    all.push(body(
+        "tcb_load",
+        true,
+        &[0x64, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0xc3],
+    ));
+
+    // call_reenter(a, b): invokes import_stub(a, b) for nested guest->host->guest callback tests.
+    let mut reenter = body(
+        "call_reenter",
+        true,
+        &[
+            0x48, 0x83, 0xec, 0x08, 0xe8, 0, 0, 0, 0, 0x48, 0x83, 0xc4, 0x08, 0xc3,
+        ],
+    );
+    reenter.calls.push((5, "import_stub"));
+    all.push(reenter);
+
     all
 }
 
