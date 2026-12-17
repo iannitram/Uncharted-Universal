@@ -194,7 +194,9 @@ gpu_cmake=(-DCMAKE_BUILD_TYPE=RelWithDebInfo -DBB_PGO="$pgo" -DBB_LTO="${BB_LTO:
 echo "GPU library: PGO $pgo, LTO ${BB_LTO:-ON}"
 UNCHARTED_GPU_BUILD=$PWD/out/gpu UNCHARTED_GPU_CMAKE_ARGS=$(IFS=$'\x1f'; printf '%s' "${gpu_cmake[*]}") \
     UNCHARTED_GPU_LOG=$PWD/out/gpu-build.log \
-    cargo build -q -p uncharted_runtime --lib --release --target-dir out/rust
+    cargo build -q -p uncharted_runtime --lib --bin uncharted-run --release --target-dir out/rust
+cp out/rust/release/uncharted-run out/uncharted-run
+echo "Built $PWD/out/uncharted-run"
 # $ORIGIN/gpu: packaged copies keep the library next to the binary without patching it.
 gpu=(-Lout/gpu -lbbgpu -Wl,-rpath,'$ORIGIN/gpu' -Wl,-rpath,"$PWD/out/gpu" -rdynamic)
 # Right after the C sources that call it and ahead of the GPU library it calls (bbgpu_resolve),

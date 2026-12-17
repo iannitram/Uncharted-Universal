@@ -14,7 +14,7 @@ cd -- "$(dirname -- "$0")/../.."
 ROOT=$PWD
 # shellcheck source=packaging/rust_faces.sh
 source packaging/rust_faces.sh
-[[ -f out/bb-probe && -f out/gpu/libbbgpu.so ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
+[[ -f out/uncharted-run && -f out/bb-probe && -f out/gpu/libbbgpu.so ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
 
 python=${PYTHON:-python3}
 
@@ -22,6 +22,7 @@ dest=out/stage/uncharted-linux
 rm -rf -- out/stage
 mkdir -p "$dest/bin/gpu" "$dest/bin/lib" "$dest/licenses" "$dest/share/icons/hicolor/256x256/apps"
 for face in "${faces[@]}"; do strip --strip-debug -o "$dest/$face" "$faces_dir/$face"; done
+strip --strip-debug -o "$dest/bin/uncharted-run" out/uncharted-run
 strip --strip-debug -o "$dest/bin/bb-probe" out/bb-probe
 strip --strip-debug -o "$dest/bin/gpu/libbbgpu.so" out/gpu/libbbgpu.so
 # Linux fork: NVIDIA DLSS (DLAA) when packaging/linux/build_dlss.sh has put the bridge and the
@@ -68,7 +69,7 @@ while read -r name path; do
     else
         non_ffmpeg_bundled+=("$path")
     fi
-done < <(LD_LIBRARY_PATH="$ffmpeg_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u)
+done < <(LD_LIBRARY_PATH="$ffmpeg_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd out/uncharted-run out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u)
 [[ ${#ffmpeg_libs[@]} -gt 0 ]] || { echo 'bb-probe / libbbgpu.so links no FFmpeg library: check ldd output' >&2; exit 1; }
 "$python" -I packaging/licence_check.py ffmpeg "${ffmpeg_libs[@]}" ||
     { echo 'Refusing to package: FFmpeg must be an LGPL-2.1 build (no GPL, version 3 or nonfree parts).' >&2; exit 1; }

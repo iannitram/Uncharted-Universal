@@ -497,25 +497,45 @@ fn play_plan_handles_missing_malformed_and_unknown_profile() {
 }
 
 #[test]
-fn play_plan_windows_prefers_packaged_bb_probe_over_uncharted_run() {
+fn play_plan_desktop_prefers_packaged_bin_uncharted_run_over_bb_probe() {
     let dir = TempDir::new("play-win-pkg-スペース");
     let pkg = dir.path().join("Uncharted Universal");
     fs::create_dir_all(pkg.join("bin")).unwrap();
     fs::write(pkg.join("uncharted-run.exe"), b"probe").unwrap();
-    fs::write(pkg.join("bin").join("bb-probe.exe"), b"native").unwrap();
+    fs::write(pkg.join("bin").join("bb-probe.exe"), b"legacy").unwrap();
 
     let mut ctx = home(dir.path());
     ctx.os = Os::Windows;
     ctx.exe = pkg.join("uncharted-universal.exe");
 
+    // Legacy bin/bb-probe.exe is no longer selected; falls back to beside(exe, "uncharted-run").
     let plan = play_plan(Game::U1, &ctx).unwrap();
-    assert_eq!(plan.program, pkg.join("bin").join("bb-probe.exe"));
+    assert_eq!(plan.program, beside(&ctx.exe, "uncharted-run"));
 
-    // BB_RUNTIME override still wins over packaged bb-probe.exe.
+    // Packaged GPU-linked bin/uncharted-run.exe is preferred over top-level uncharted-run.exe.
+    fs::write(pkg.join("bin").join("uncharted-run.exe"), b"gpu-loader").unwrap();
+    let plan_bin = play_plan(Game::U1, &ctx).unwrap();
+    assert_eq!(plan_bin.program, pkg.join("bin").join("uncharted-run.exe"));
+
+    // BB_RUNTIME override still wins over packaged bin/uncharted-run.exe.
     let custom = pkg.join("custom loader.exe");
     let ctx_override = set(ctx, "BB_RUNTIME", &custom);
     let override_plan = play_plan(Game::U1, &ctx_override).unwrap();
     assert_eq!(override_plan.program, custom);
+
+    // Same on Linux: packaged bin/uncharted-run is preferred over top-level uncharted-run.
+    let mut linux_ctx = home(dir.path());
+    linux_ctx.os = Os::Linux;
+    linux_ctx.exe = pkg.join("uncharted-universal");
+    fs::write(pkg.join("uncharted-run"), b"probe").unwrap();
+    let linux_fallback = play_plan(Game::U1, &linux_ctx).unwrap();
+    assert_eq!(
+        linux_fallback.program,
+        beside(&linux_ctx.exe, "uncharted-run")
+    );
+    fs::write(pkg.join("bin").join("uncharted-run"), b"gpu-loader").unwrap();
+    let linux_bin = play_plan(Game::U1, &linux_ctx).unwrap();
+    assert_eq!(linux_bin.program, pkg.join("bin").join("uncharted-run"));
 }
 
 #[test]
