@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Teaching guide — What it does: Verifies CMake GPU test targets keep -UNDEBUG so release-build assert() checks remain active (#634).
+# How it fits: Run by python -m unittest discover -s tests; coordinates with gpu/CMakeLists.txt.
+# What to read next: gpu/CMakeLists.txt and build.sh.
 """Regression check for CMake C++ unit-test compile flags (#634)."""
 
 from pathlib import Path

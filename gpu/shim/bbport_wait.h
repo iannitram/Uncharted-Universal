@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Sleeping atomic wait/notify helpers (WaitOnAddress on Windows, std::atomic::wait elsewhere) for draw-pipe and bind-helper threads (upstream 0.3.16 20f1650a).
+// How it fits: Included by gpu/shadps4/video_core/renderer_vulkan/vk_bind_helper.h and vk_draw_pipe.h.
+// What to read next: gpu/shadps4/video_core/renderer_vulkan/vk_draw_pipe.h and gpu/shim/bbport_toggles.h.
 // Ported from Supermedo/uncharted_pc commit 20f1650a81da77872e532589e3f6daa334495b4b (GPL-2.0).
 // bbport: waiting on an atomic that really sleeps. libc++'s std::atomic::wait on Windows (MinGW,
 // clang64) polls with yields (__libcpp_thread_poll_with_backoff): the draw recording thread,

@@ -1,6 +1,6 @@
 # Roadmap (Local-Model Execution Edition)
 
-Updated: 2026-12-16 (`SPEC.md` and `PIPELINE.md` approved `2026-12-16`; Audit, Wave 1 & Wave 2 merged into `main`, Wave 3 staged; iOS/iPadOS retired; `M15` Mac, `M16` Controller, `M18` Save Relay 1.0, and `M17` Android 1.x Dropbox/Google Drive `save-relay` downloads approved; audit: `docs/audits/2026-12-15-gemini-audit.md`; file map: `docs/code-map.md`)
+Updated: 2026-12-17 (`main` @ `8f19252a` — `SPEC.md` and `PIPELINE.md` approved `2026-12-16`; Waves 1–3, Upstream `0.3.16` + `spacepepperoni` + `shadPS4` peer sync, `R1.28`, `R1.30`, `R1.32`, `R1.34`, and `R3.01`–`R3.04` software foundation merged into `main` via PRs `#1061`–`#1079`; iOS/iPadOS retired; audit: `docs/audits/2026-12-15-gemini-audit.md`; file map: `docs/code-map.md`)
 
 ## How a Small Local Model (~30B Qwen) Uses This Roadmap
 
@@ -15,6 +15,15 @@ Updated: 2026-12-16 (`SPEC.md` and `PIPELINE.md` approved `2026-12-16`; Audit, W
 ---
 
 ## Remaining Steps to 1.0 (Ordered, Runnable, Self-Contained)
+
+### Current Build Status Snapshot (2026-12-17, `main` @ `8f19252a`)
+
+- **Merged on `main` (PRs `#1033`–`#1079`):**
+  - **Track 1 DONE:** `R1.01`–`R1.28` (`#1069`), `R1.30` (`#1067`, `#1078` closing `#714`, `#720`, `#876`), `R1.32` (`#1064`, `#1078`), `R1.34` (`#1073` closing `#896`), plus **Upstream `0.3.16`** (`#1062`, `#1063`, `#1068`), **`spacepepperoni`** (`#1068`), and **`shadPS4` peer sync** (`#1066`).
+  - **Track 1 PARTIAL (remaining items):** `R1.29` (`#729`, `#1023` closed; `#806`, `#882`, `#821`–`#850` remaining), `R1.31` (`#883`, `#912` closed; `#911` patches + desktop cutover landed in `#1074`, waiting on owner `.github/workflows/build.yml` `bb-probe` removal for `#619` `src/` deletion), `R1.33` (Wave 3 `#667`, `#668`, `#897`, `#899`, `#908` closed in `#1064`; `#155`/`#140` guards in `#1077`; remaining `M8` bugs `#108`, `#128`–`#160` await owner hardware verification).
+  - **Track 3 SOFTWARE FOUNDATION DONE:** `R3.01` (`#1070` closing `#863`), `R3.02` (`#1075` closing `#862`, `#875`), `R3.03` (`#1079` closing `#884`, `#886`, `#888`, `#893`, `#894`, `#901`, `#906`), `R3.04` (`#1076` `Refs #859, #860, #252`). Hardware acceptance on Mac (`8.05`, `8.06`, `8.12`, `9.02`) moves to Track 2 (`needs-owner-device`).
+  - **Owner-only `.github/workflows/` items:** `#913` (`ci_unittest.py`), `#872` (release `manifest.json`), `#909` (PGO), retiring `apple-ios.yml`, and removing `bb-probe` workflow refs to finish `#911`/`#619`.
+  - **Codebase Annotations:** 419/419 own-code source/test files annotated with Teaching guide headers and synced in `docs/code-map.md`.
 
 ### Track 1 — Approved Musts (`M1`–`M14`, `M19`–`M21`): Buildable & Verifiable Without Owner Hardware
 

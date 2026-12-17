@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Unit tests for tools/ci_unittest.py platform selection and CMake GPU test discovery (#913).
+# How it fits: Run by python -m unittest discover -s tests; coordinates with tools/ci_unittest.py.
+# What to read next: tools/ci_unittest.py and build.sh.
 """Tests for multi-platform tools/ci_unittest.py and Windows package game-data guard (#913)."""
 
 import json

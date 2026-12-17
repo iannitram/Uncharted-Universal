@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// Teaching guide — What it does: Unit tests for back-ported shadPS4 fixes (#5742 PM4CmdReleaseMem::SignalFence, #5796 equal_range, #5769 BitwiseAndDw1WithImm).
+// How it fits: Built as shadps4-peer-sync-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/video_core/amdgpu/pm4_cmds.h and gpu/shadps4/shader_recompiler/resource.h.
 // Regression tests for shadps4-emu/shadPS4 peer back-ports (GPL-2.0-or-later):
 // - #5742 (3ab91d2b1c): PM4CmdReleaseMem::SignalFence interrupt select handling
 // - #5796 (676ea577a6): equal_range interval_set walk without copying the set

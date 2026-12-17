@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Verifies tests/apple_nojit/run.sh uses vendored apple/vendor/bbcpu and zydis without live git clone (#1016).
+# How it fits: Run by python -m unittest discover -s tests; coordinates with tests/apple_nojit/run.sh and packaging/licence_check.py.
+# What to read next: tests/apple_nojit/run.sh and docs/code-map.md.
 """Regression tests for tests/apple_nojit/run.sh and vendored bbcpu x86_64 Apple guards (#1016)."""
 
 import os

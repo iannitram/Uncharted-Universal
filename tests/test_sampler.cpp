@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit tests for Sampler extra_lod_bias clamping, maxLod>=minLod, custom border-color fallback, and TextureCache::GetSampler key hashing (#904).
+// How it fits: Built as sampler-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/video_core/texture_cache/sampler.cpp and texture_cache.cpp.
 
 #include <array>
 #include <cmath>

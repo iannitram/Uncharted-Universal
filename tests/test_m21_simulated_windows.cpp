@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Simulated multi-aspect (16:9, 16:10, 3:2, 21:9, 6:5, 17.4:9 portrait) Vulkan presenter & overlay layout test (#908).
+// How it fits: Built as m21-simulated-windows-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shim/bbport_overlay_layout.h and gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp.
 // SPEC M21 offscreen Vulkan simulated-window regression across all 5 target aspect classes
 // (6:5, 3:2, 16:9, 16:10, 17.4:9) plus rotated portrait 9:17.4 (#908, #897, #899).
 // Uses runtime-assembled SPIR-V shaders and Mesa Lavapipe / Vulkan host readback — zero game data.

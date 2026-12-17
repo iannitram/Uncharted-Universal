@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: Verifies that cpu_patch_image runs before red_zone_patch during ELF loading (#1025).
+//! How it fits: Run by cargo test -p uncharted_runtime; coordinates with runtime::loader::entry and runtime::cpu_patch.
+//! What to read next: crates/runtime/src/loader/entry.rs and crates/runtime/src/cpu_patch.rs.
+//!
 //! Regression test for #1025: `cpu_patch_image` must run before `red_zone_patch` in the loader's
 //! guest code patch sequence (`crates/runtime/src/loader/entry.rs`).
 //!

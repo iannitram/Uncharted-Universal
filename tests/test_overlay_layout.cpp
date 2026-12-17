@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit tests for BbOverlay::ComputeOverlayBaseScale, ComputeMenuPlacement, ComputeBannerPlacement (#899), and bbgpu_fov_scale_for (#897).
+// How it fits: Built as overlay-layout-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shim/bbport_overlay_layout.h and gpu/shim/bbport_overlay.cpp.
 // Unit tests for M21 overlay base_scale, Menu() / ResizeBanner() narrow & portrait clamping (#899),
 // and pure M21c bbgpu_fov_scale_for Hor+ / Vert+ aspect factors (#897).
 

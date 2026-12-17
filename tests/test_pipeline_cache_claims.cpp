@@ -1,5 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Teaching guide — What it does: Unit tests for PipelineCache::ScopedClaim RAII release, concurrent claim handoff, and driver-DLL VEH fault filtering (#667).
+// How it fits: Built as pipeline-cache-claims-test via gpu/CMakeLists.txt and run by build.sh --test.
+// What to read next: gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp and gpu/shim/common/assert.cpp.
 
 #include "core/signals.h"
 #include "shader_recompiler/frontend/decode.h"

@@ -1,3 +1,7 @@
+//! Teaching guide — What it does: End-to-end tests for R1.28 hub bundle publishing, fleet updates, and portable shader preload (#856, #857, #905).
+//! How it fits: Run by cargo test -p uncharted_core --all-features; coordinates with core::setup, core::bundle, core::fleet, and core::shader_preload.
+//! What to read next: crates/core/src/setup.rs and crates/core/src/shader_preload.rs.
+//!
 //! Integration tests for R1.28 (#856, #857, #905):
 //! - `setup::publish_hub_bundles_for_hub` writes `bundle.txt` with `shaders/` as `Kind::ShaderTranslation`
 //! - `setup::record_local_fleet` writes `<config>/fleet.txt` readable by `fleet::read_records`
