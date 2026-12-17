@@ -1,5 +1,5 @@
 name: Bug report
-description: A crash, a glitch, poor performance or a launcher problem in the Linux port
+description: A crash, a glitch, poor performance or a launcher problem in Uncharted Universal
 labels: [bug]
 body:
   - type: markdown
@@ -7,9 +7,9 @@ body:
       value: |
         Thanks for reporting! Please check the open issues for the same problem first.
 
-        **Getting your log:** open the Uncharted launcher, go to **Advanced**, and click **Copy log for GitHub**
-        (on a Steam Deck, do this in Desktop Mode). Then paste it into the **Log** field below with Ctrl+V.
-        If the game crashed, play up to the crash once more before copying, so the log shows it.
+        **Getting your log:**
+        - **After a crash:** click **Copy details for GitHub** on the launcher's after-crash screen, then paste it into the **Log** field below with Ctrl+V (or Cmd+V on Mac).
+        - **Without a crash:** run `uncharted-universal report` (or `uncharted-app --report`, or on Linux AppImage right-click the Uncharted icon and choose **Create bug report**). Paste `health.txt` and `system.txt` from the created folder below.
   - type: dropdown
     id: game
     attributes:
@@ -26,9 +26,12 @@ body:
     attributes:
       label: Device
       options:
+        - Windows PC
+        - macOS
         - Steam Deck (Gaming Mode)
         - Steam Deck (Desktop Mode)
         - Linux PC
+        - Android
     validations:
       required: true
   - type: input
@@ -47,7 +50,7 @@ body:
     id: log
     attributes:
       label: Log
-      description: Paste what **Advanced → Copy log for GitHub** copied (Ctrl+V). It has no home folder or user name in it.
+      description: Paste what **Copy details for GitHub** copied on the after-crash screen, or `system.txt` / `health.txt` from `uncharted-universal report`. It has no home folder or user name in it.
       render: text
     validations:
       required: true
