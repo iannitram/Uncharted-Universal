@@ -244,6 +244,12 @@ int main() {
     assert(!BbMovie::NeedsCpuScale(3200, 1800, 1920, 1080));
     assert(!BbMovie::NeedsCpuScale(3840, 2160, 1920, 1080));
     assert(!BbMovie::NeedsCpuScale(1280, 720, 1920, 1080));
+    // #675: 16:9 windows rounded to 16px render tiles (1835x1032 -> 1840x1032, 1366x768 -> 1360x768)
+    // stay within the 1% native-aspect tolerance and use the direct GPU movie path.
+    assert(!BbMovie::NeedsCpuScale(1840, 1032, 1920, 1080));
+    assert(!BbMovie::NeedsCpuScale(1360, 768, 1920, 1080));
+    assert(!BbMovie::NeedsCpuScale(1920, 1082, 1920, 1080));
+    assert(BbMovie::NeedsCpuScale(1860, 1032, 1920, 1080));
     assert(BbMovie::NeedsCpuScale(3440, 1440, 1920, 1080));
     assert(BbMovie::NeedsCpuScale(2560, 1600, 1920, 1080));
     assert(BbMovie::NeedsCpuScale(2266, 1488, 1920, 1080));
