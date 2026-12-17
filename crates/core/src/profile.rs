@@ -112,7 +112,7 @@ static BUILTIN: [DeviceProfile; 6] = [
     DeviceProfile {
         id: "android",
         name: "Android",
-        hardware: "Android arm64 with an Adreno GPU",
+        hardware: "Android arm64 (Snapdragon Adreno/Turnip and Google Tensor ARM Mali)",
         os: Os::Android,
         env: MOBILE_ENV,
         frame_rates: &[30, 60],
@@ -236,6 +236,11 @@ mod tests {
         assert_eq!(id(Os::Mac, "Apple M3"), "mac");
         assert_eq!(id(Os::Ios, "Apple A17"), "ios");
         assert_eq!(id(Os::Android, "Snapdragon"), "android");
+        let android = by_id("android").unwrap();
+        assert_eq!(
+            android.hardware,
+            "Android arm64 (Snapdragon Adreno/Turnip and Google Tensor ARM Mali)"
+        );
     }
 
     #[test]
