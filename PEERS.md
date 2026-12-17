@@ -309,3 +309,16 @@ Read-only inspection of upstreams, shadPS4, Uncharted forks, sibling repos, and 
 | [maxjivi05/PS3Native](https://github.com/maxjivi05/PS3Native) | [`4e46dc0b7c7b`](https://github.com/maxjivi05/PS3Native/commit/4e46dc0b7c7b) | [root `LICENSE`](https://github.com/maxjivi05/PS3Native/blob/android-refresh/LICENSE), GPL-2.0 | Upstream-aligned RPCS3 Android port (`build-ffmpeg-android.sh`, `build-llvm-android.sh`, Gradle NDK setup). |
 | [thecrixux/DukePS3](https://github.com/thecrixux/DukePS3) | [`81c109e900ed`](https://github.com/thecrixux/DukePS3/commit/81c109e900ed) | [root `LICENSE`](https://github.com/thecrixux/DukePS3/blob/android-refresh/LICENSE), GPL-2.0 | Android PS3 port derived from `PS3Native` with mobile frame-pacing and scaling experiments. |
 | [aenu1/aps3e](https://github.com/aenu1/aps3e) | [`b5ae1af50d5e`](https://github.com/aenu1/aps3e/commit/b5ae1af50d5e) | No root `LICENSE` found | Experimental Android PS3 emulator based on RPCS3 with native Android UI and Mali Valhall Vulkan workarounds. Learn only; do not copy code until license terms are established. |
+
+## shadPS4 peer sync (2026-12-17)
+
+Back-ported four surgical, zero-conflict `video_core` / `shader_recompiler` fixes from [`shadps4-emu/shadPS4`](https://github.com/shadps4-emu/shadPS4) (`GPL-2.0-or-later`):
+
+| Source | License | What was ported |
+|---|---|---|
+| [`shadps4-emu/shadPS4` #5796 (`676ea577`)](https://github.com/shadps4-emu/shadPS4/commit/676ea577a6) | GPL-2.0-or-later | `Rasterizer::ForEachMappedRangeInRange` in `gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.h`: walk matching intervals via `mapped_ranges.equal_range(range)` instead of copying the entire interval set. |
+| [`shadps4-emu/shadPS4` #5742 (`3ab91d2b`)](https://github.com/shadps4-emu/shadPS4/commit/3ab91d2b1c) | GPL-2.0-or-later | `InterruptSelect::DataAfterWriteConfirm` and `PM4CmdReleaseMem::SignalFence` in `gpu/shadps4/video_core/amdgpu/pm4_cmds.h`: handle `DataSelect::None`, `IrqOnly`, and `DataAfterWriteConfirm` cleanly. |
+| [`shadps4-emu/shadPS4` #5769 (`340f0780`)](https://github.com/shadps4-emu/shadPS4/commit/340f078015) | GPL-2.0-or-later | `SharpFetchPostOp::BitwiseAndDw1WithImm` in `resource.h`, `resource_discover_pass.cpp`, `resource_patching_pass.cpp` (and bumped `ShaderMetaVersion` `9u -> 10u` in `vk_pipeline_serialization.cpp`): handle `s_and_b32` masking on T# dword 1. |
+| [`shadps4-emu/shadPS4` #5771 (`05799981`)](https://github.com/shadps4-emu/shadPS4/commit/0579998122) | GPL-2.0-or-later | Translate `Opcode::IMAGE_SAMPLE_D_CL` in `gpu/shadps4/shader_recompiler/frontend/translate/vector_memory.cpp`. |
+
+Tested in `tests/test_shadps4_peer_sync.cpp` (`shadps4-peer-sync-test`). Skipped `#5778` (`MetaType::CMask` not present in our `buffer_cache.cpp`) and deferred `#5820` (`9c7b7382`) until Wave 3 Car 1 merges `texture_cache.cpp`.

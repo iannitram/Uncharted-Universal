@@ -30,7 +30,7 @@
 namespace Serialization {
 /* You should increment versions below once corresponding serialization scheme is changed. */
 static constexpr u32 ShaderBinaryVersion = 16u; // bbport: motion shaders hold address stand-ins (10); scalar instructions split EXEC scopes (11); both lines merged, GCN NaN semantics (shadPS4 PR #5257) and WorkgroupSplit (12); both on merging upstream 0.3.11 (13); shared memory bounds pass + compute runtime_info shared_memory_size (14); NaN guard on float ImageWrite (15); page table watch bit (16)
-static constexpr u32 ShaderMetaVersion = 9u; // bbport: ImageResource::needs_native; RuntimeInfo::Properties::dx10_clamp (Linux line, 8); InfoPersistent::cs_split_eligible (upstream, 8); both (9)
+static constexpr u32 ShaderMetaVersion = 10u; // bbport: ImageResource::needs_native; RuntimeInfo::Properties::dx10_clamp (Linux line, 8); InfoPersistent::cs_split_eligible (upstream, 8); both (9); ImageResource::post_op_dw1_mask (shadPS4 #5769, 10)
 static constexpr u32 PipelineKeyVersion = 6u; // bbport: Info layout (cs_split_eligible)
 /// bbport (BilalReloaded): the cache name of a shader's SPIR-V. Shaders that gained multi-wave
 /// LDS barriers get a new name, so their binaries cached before the fix are not found and only
