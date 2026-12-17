@@ -1431,32 +1431,59 @@ fn playtest(args: &[String]) -> Done {
 }
 
 fn report(args: &[String], ctx: &Ctx) -> Done {
-    let p = parsed("report", args, &[], 1)?;
+    let p = parsed("report", args, &["output"], 1)?;
+    if p.positional.first().is_some() && p.flag("output").is_some() {
+        return Err(Outcome::usage(
+            "report",
+            "give either an output folder or --output, not both",
+        ));
+    }
     let v = core("report", vars(ctx))?;
     let dirs = AppDirs::new(&v);
     let out_dir = p
-        .positional
-        .first()
+        .flag("output")
+        .or_else(|| p.positional.first().map(String::as_str))
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs.data.join("reports"));
     let at_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let settings = fs::read_to_string(dirs.settings())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(serde_json::Value::Null);
     let details = uncharted_core::logs::ReportDetails {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         at_unix,
         system: Vec::new(),
-        settings: serde_json::Value::Null,
-        free_bytes: 0,
+        settings,
+        // Not measured here: no low-space line in the report.
+        free_bytes: u64::MAX,
     };
     let redact = uncharted_core::logs::Redact::for_home(&v.home, Vec::new());
     let path = core(
         "report",
         uncharted_core::logs::create_report(&dirs.logs(), &out_dir, &details, &redact),
     )?;
+    let findings = core(
+        "report",
+        uncharted_core::logs::health(&dirs.logs(), details.free_bytes),
+    )?;
     let mut out = Outcome::default();
-    out.line(path.display().to_string());
+    let shown_path = uncharted_core::logs::redact(&path.display().to_string(), &redact);
+    out.line(format!("report: {shown_path}"));
+    if findings.is_empty() {
+        out.line("health: No problems found in the recent logs.");
+    } else {
+        out.line("health:");
+        for line in findings {
+            out.line(format!(
+                "  - {}",
+                uncharted_core::logs::redact(&line, &redact)
+            ));
+        }
+    }
     Ok(out)
 }
 
