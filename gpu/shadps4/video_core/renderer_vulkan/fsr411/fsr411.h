@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <vulkan/vulkan.h>
 
@@ -44,6 +45,25 @@ struct Frame {
 bool AssetsPresent(const std::string& dir);
 /// Probes `BB_FSR411_DIR` or `fsr4_411` next to the working directory / executable.
 bool AssetsPresent();
+
+struct Binding {
+    uint32_t binding;
+    VkDescriptorType type;
+    std::string name;
+};
+
+struct Reflection {
+    std::string entry = "main";
+    uint32_t local_size[3] = {1, 1, 1};
+    std::vector<Binding> bindings;
+};
+
+/// Reads a regular file into `data`. Returns false (with `data` cleared) on error.
+bool ReadFile(const std::string& path, std::vector<uint8_t>& data);
+
+/// Parses SPIR-V words to extract compute entry point, local size, and descriptor bindings.
+/// Returns false with `error` set on truncated or malformed SPIR-V.
+bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& error);
 
 class Upscaler {
 public:
