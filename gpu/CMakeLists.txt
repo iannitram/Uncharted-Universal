@@ -638,6 +638,11 @@ add_executable(overlay-layout-test EXCLUDE_FROM_ALL ../tests/test_overlay_layout
 target_include_directories(overlay-layout-test PRIVATE .. shim)
 target_compile_options(overlay-layout-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(shim-thread-safety-test EXCLUDE_FROM_ALL ../tests/test_shim_thread_safety.cpp)
+target_include_directories(shim-thread-safety-test PRIVATE shim)
+target_compile_options(shim-thread-safety-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(shim-thread-safety-test PRIVATE Threads::Threads)
+
 add_executable(m21-simulated-windows-test EXCLUDE_FROM_ALL ../tests/test_m21_simulated_windows.cpp)
 target_include_directories(m21-simulated-windows-test PRIVATE .. shim)
 target_compile_options(m21-simulated-windows-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
