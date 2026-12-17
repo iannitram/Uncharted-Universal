@@ -16,7 +16,7 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="${CARGO_TARGET_X86_64_PC_W
 source packaging/rust_faces.sh
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
 source ./msys2-env.sh
-[[ -f out/bb-probe.exe ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
+[[ -f out/uncharted-run.exe && -f out/bb-probe.exe ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
 
 # The package is assembled in a fresh staging folder and zipped from there; dist/uncharted-windows
 # (a playable copy that may hold saves and settings) is only refreshed afterwards.
@@ -27,6 +27,7 @@ mkdir -p "$dest/bin" "$dest/licenses"
 # builds carry no debug information (the .pdb stays in the target folder).
 for face in "${faces[@]}"; do cp "$faces_dir/$face.exe" "$dest/"; done
 # The executables without debug information (out/ keeps the symbols for crash reports).
+llvm-strip --strip-debug -o "$dest/bin/uncharted-run.exe" "out/uncharted-run.exe"
 llvm-strip --strip-debug -o "$dest/bin/bb-probe.exe" "out/bb-probe.exe"
 # Every DLL the executables import, and the DLLs those import, read from their import tables
 # (packaging/windows/dll_imports.py): FFmpeg from the LGPL-2.1 build of build_ffmpeg.sh (owner
@@ -38,7 +39,7 @@ ffmpeg=out/ffmpeg-lgpl
     { echo 'Build the LGPL-2.1 FFmpeg DLLs first: bash packaging/windows/build_ffmpeg.sh' >&2; exit 1; }
 ffmpeg_bin=$(cygpath -am "$ffmpeg/bin")
 python3 -I packaging/windows/dll_imports.py closure "$ffmpeg_bin" "$(cygpath -am /clang64/bin)" -- \
-    "$dest/bin/bb-probe.exe" > out/bundled-dlls.txt ||
+    "$dest/bin/uncharted-run.exe" "$dest/bin/bb-probe.exe" > out/bundled-dlls.txt ||
     { echo 'An imported DLL was found in neither the FFmpeg build nor CLANG64 (see above).' >&2; exit 1; }
 mapfile -t ffmpeg_dlls < <(python3 -I -c "
 import sys; sys.path.insert(0, 'packaging')

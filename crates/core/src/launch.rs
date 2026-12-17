@@ -175,6 +175,15 @@ impl Session<'_> {
             env.entry("BB_PROMPT_ATLAS_DIR".to_owned())
                 .or_insert_with(|| text(prompts_dir));
         }
+        if self.os == Os::Mac {
+            let recomp_lib = paths
+                .game_out_dir(game)
+                .join(format!("librecomp-{}.dylib", game.key()));
+            if recomp_lib.is_file() {
+                env.entry("BB_RECOMP_LIB".to_owned())
+                    .or_insert_with(|| text(recomp_lib));
+            }
+        }
         env.insert("BB_LOADEXEC_FILE".to_owned(), text(paths.loadexec_file()));
         env.insert("BB_EXE".to_owned(), game.executable().to_owned());
         let shaders_dir = paths.game_out_dir(game).join(crate::bundle::SHADER_DIR);

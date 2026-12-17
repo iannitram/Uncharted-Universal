@@ -115,9 +115,9 @@ static bool MultiCopy(Rasterizer& rasterizer, const VideoCore::Buffer* src,
         runtime.FlushBarriers();
     }
     const u32 count = static_cast<u32>(copies.size());
-    const bool bind_pipe = BbToggle::Disabled2(BbToggle::BindStateCache) ||
-                           scheduler.GetBindState().ShouldBindPipeline(
-                               vk::PipelineBindPoint::eCompute, *pipe.pipeline);
+    const bool bind_pipe = scheduler.GetBindState().ShouldBindPipeline(
+        vk::PipelineBindPoint::eCompute, *pipe.pipeline,
+        !BbToggle::Disabled2(BbToggle::BindStateCache));
     scheduler.Record([src = src->Handle(), dst = dst->Handle(), table = stream.Handle(), src_min,
                       src_size, dst_min, dst_size, table_offset, table_size, count,
                       bind_pipe](vk::CommandBuffer cmdbuf) {

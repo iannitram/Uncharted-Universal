@@ -495,21 +495,22 @@ fn device_strings(ctx: &Ctx) -> (String, String) {
     (cpu, release)
 }
 
-/// While `uncharted-run.exe` is still a probe until 3.17 (#443), Windows Play prefers the
-/// packaged native loader (`bin/bb-probe.exe` or `bb-probe.exe` beside `exe`) when present.
-// Why: During the Stage 3.17 strangler cutover from C `bb-probe` to pure-Rust `uncharted-run`,
-// Windows packages still stage `bin/bb-probe.exe` carrying the 7 remaining inline patches (#911);
-// checking sibling binaries in deterministic order keeps dev and packaged layouts working.
+/// Resolves the pure-Rust `uncharted-run` loader (#911).
+///
+/// Packaged desktop layouts stage the GPU-linked `uncharted-run` binary inside `bin/` next to its
+/// bundled shared libraries (`bin/uncharted-run.exe` on Windows, `bin/uncharted-run` on Linux);
+/// prefer that copy when present and fall back to `uncharted-run` beside `exe`.
 fn resolve_runtime(exe: &Path, os: Os) -> PathBuf {
-    if os == Os::Windows {
+    if matches!(os, Os::Windows | Os::Linux) {
         if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
-            for candidate in [
-                dir.join("bin").join("bb-probe.exe"),
-                dir.join("bb-probe.exe"),
-            ] {
-                if candidate.is_file() {
-                    return candidate;
-                }
+            let bin_name = if os == Os::Windows {
+                "uncharted-run.exe"
+            } else {
+                "uncharted-run"
+            };
+            let candidate = dir.join("bin").join(bin_name);
+            if candidate.is_file() {
+                return candidate;
             }
         }
     }

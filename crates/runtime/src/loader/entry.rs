@@ -1069,6 +1069,7 @@ mod runtime_boot {
         unsafe {
             hooks::install_game_callbacks(image_base, image_end, &boot.segments);
             hooks::patch_eop_tick_wait(image_base, image_end);
+            crate::loader::game_patches::apply_all(image_base, image_end);
             hooks::patch_u2_convoy_sink_segments(image_base, &boot.segments);
             crate::display::ffi::runtime_display_patch(image_base as usize as *mut u8, image_end);
         }

@@ -14,7 +14,7 @@ path = "src/lib.rs"
 # build.rs: the NID table and, with UNCHARTED_GPU_BUILD, the loader cfg and the gpu/ build.
 crate-type = ["rlib", "staticlib"]
 
-# The desktop runner. Only `--probe` is built; the game loader joins it in piece 3.16.
+# The desktop runner (`--probe` standalone; full GPU-linked game loader with UNCHARTED_GPU_BUILD).
 [[bin]]
 name = "uncharted-run"
 path = "src/bin/uncharted-run.rs"
