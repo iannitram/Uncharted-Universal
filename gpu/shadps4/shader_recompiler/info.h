@@ -133,6 +133,7 @@ struct Info : InfoPersistent {
 
     VAddr pgm_base;
     bool has_storage_images{};
+    bool has_storage_image_reads{};
     bool has_discard{};
     bool has_image_gather{};
     bool has_image_query{};
@@ -264,6 +265,10 @@ struct Info : InfoPersistent {
         std::memcpy(flattened_ud_buf.data(), user_data.data(), user_data.size_bytes());
         if (srt_info.walker_func) {
             srt_info.walker_func(user_data.data(), flattened_ud_buf.data());
+        } else if (!srt_info.portable_ops.empty()) {
+            ExecutePortableSrtWalker(srt_info.portable_ops, user_data.data(),
+                                     flattened_ud_buf.data(),
+                                     static_cast<u32>(flattened_ud_buf.size()));
         }
     }
 

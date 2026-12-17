@@ -196,6 +196,12 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, bool follow_dis
         window_info.type = WindowSystemType::Wayland;
         window_info.display_connection = SDL_GetPointerProperty(wp, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
         window_info.render_surface = SDL_GetPointerProperty(wp, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+    } else if (driver && !std::strcmp(driver, "cocoa")) {
+        window_info.type = WindowSystemType::Metal;
+        window_info.render_surface = SDL_GetPointerProperty(wp, SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    } else if (driver && !std::strcmp(driver, "android")) {
+        window_info.type = WindowSystemType::Android;
+        window_info.render_surface = SDL_GetPointerProperty(wp, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
     } else {
         UNREACHABLE_MSG("Unsupported SDL video driver {}", driver ? driver : "(none)");
     }
@@ -206,8 +212,17 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, bool follow_dis
     LOG_INFO(Frontend, "Window {}x{} on {}", w, h, driver);
 }
 
+WindowSDL::WindowSDL(s32 width_, s32 height_, WindowSystemInfo external_info)
+    : width{width_ > 0 ? width_ : 1280}, height{height_ > 0 ? height_ : 720},
+      window{nullptr}, window_info{external_info} {
+    LOG_INFO(Frontend, "External host surface {}x{} (type={})", GetWidth(), GetHeight(),
+             static_cast<u32>(window_info.type));
+}
+
 WindowSDL::~WindowSDL() {
-    SDL_DestroyWindow(window);
+    if (window) {
+        SDL_DestroyWindow(window);
+    }
 }
 
 void WindowSDL::BeginTextInput(const std::string& initial, const std::string& prompt) {
@@ -227,11 +242,16 @@ int WindowSDL::PollTextInput(std::string& out) {
 void WindowSDL::UpdateTextTitle() {
     const std::string title = text_active ? base_title + " \u2014 " + text_prompt + ": " + text + "_  (Enter = OK, Esc = cancel)"
                                           : base_title;
-    SDL_SetWindowTitle(window, title.c_str());
+    if (window) {
+        SDL_SetWindowTitle(window, title.c_str());
+    }
     BbOverlay::SetTextEntry(text_active, text_prompt, text);
 }
 
 bool WindowSDL::PollEvents() {
+    if (!window) {
+        return is_open.load(std::memory_order_relaxed);
+    }
     {
         std::scoped_lock lock{text_mutex};
         if (text_requested) { // SDL text input must be toggled from the window thread

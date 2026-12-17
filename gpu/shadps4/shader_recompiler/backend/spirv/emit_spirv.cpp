@@ -276,7 +276,9 @@ void SetupCapabilities(const Info& info, const Profile& profile, const RuntimeIn
     }
     if (info.has_storage_images) {
         ctx.AddCapability(spv::Capability::StorageImageExtendedFormats);
-        ctx.AddCapability(spv::Capability::StorageImageReadWithoutFormat);
+        if (info.has_storage_image_reads && profile.supports_storage_image_read_without_format) {
+            ctx.AddCapability(spv::Capability::StorageImageReadWithoutFormat);
+        }
         ctx.AddCapability(spv::Capability::StorageImageWriteWithoutFormat);
         if (profile.supports_image_load_store_lod) {
             ctx.AddExtension("SPV_AMD_shader_image_load_store_lod");
@@ -294,11 +296,15 @@ void SetupCapabilities(const Info& info, const Profile& profile, const RuntimeIn
         ctx.AddExtension("SPV_EXT_shader_atomic_float_min_max");
         ctx.AddCapability(spv::Capability::AtomicFloat32MinMaxEXT);
     }
-    if (info.uses_lane_id) {
+    if (info.uses_lane_id || (info.uses_group_quad && !profile.supports_group_non_uniform_quad)) {
         ctx.AddCapability(spv::Capability::GroupNonUniform);
     }
     if (info.uses_group_quad) {
-        ctx.AddCapability(spv::Capability::GroupNonUniformQuad);
+        if (profile.supports_group_non_uniform_quad) {
+            ctx.AddCapability(spv::Capability::GroupNonUniformQuad);
+        } else {
+            ctx.AddCapability(spv::Capability::GroupNonUniformShuffle);
+        }
     }
     if (info.uses_group_shuffle) {
         ctx.AddCapability(spv::Capability::GroupNonUniformShuffle);
@@ -425,7 +431,7 @@ void DefineEntryPoint(const Info& info, EmitContext& ctx, Id main) {
         } else {
             ctx.AddExecutionMode(main, spv::ExecutionMode::OriginUpperLeft);
         }
-        if (info.has_discard) {
+        if (info.has_discard && ctx.profile.supports_demote_to_helper_invocation) {
             ctx.AddCapability(spv::Capability::DemoteToHelperInvocation);
         }
         if (info.stores.GetAny(IR::Attribute::Depth)) {

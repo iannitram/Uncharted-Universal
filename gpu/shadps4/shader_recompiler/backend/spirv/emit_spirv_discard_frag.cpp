@@ -54,8 +54,10 @@ struct DiscardShaderEmitter : public Sirit::Module {
         ASSERT_MSG(locations.size() <= 2, "more than 2 clip planes locations");
 
         AddCapability(spv::Capability::Shader);
-        AddExtension("SPV_EXT_demote_to_helper_invocation");
-        AddCapability(spv::Capability::DemoteToHelperInvocation);
+        if (use_demote) {
+            AddExtension("SPV_EXT_demote_to_helper_invocation");
+            AddCapability(spv::Capability::DemoteToHelperInvocation);
+        }
         SetMemoryModel(spv::AddressingModel::Logical, spv::MemoryModel::GLSL450);
         const Id void_function{TypeFunction(void_id)};
         main = OpFunction(void_id, spv::FunctionControlMask::MaskNone, void_function);
@@ -94,8 +96,12 @@ struct DiscardShaderEmitter : public Sirit::Module {
             OpSelectionMerge(merge_label, spv::SelectionControlMask::MaskNone);
             OpBranchConditional(clipped, kill_label, merge_label);
             AddLabel(kill_label);
-            OpDemoteToHelperInvocationEXT();
-            OpBranch(merge_label);
+            if (use_demote) {
+                OpDemoteToHelperInvocationEXT();
+                OpBranch(merge_label);
+            } else {
+                OpKill();
+            }
             AddLabel(merge_label);
         }
 
@@ -111,6 +117,7 @@ private:
     Id vec4_id;
     Id float_zero;
 
+    bool use_demote{true};
     std::vector<std::tuple<u8, u8>> clip_locations;
 };
 

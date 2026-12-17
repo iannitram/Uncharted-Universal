@@ -150,7 +150,13 @@ endif()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XXHASH REQUIRED IMPORTED_TARGET libxxhash)
 pkg_check_modules(SDL3 REQUIRED IMPORTED_TARGET sdl3)
-if (NOT WIN32)
+# Route A / ARM64 portability (#901): gate X11 behind UNIX AND NOT APPLE AND NOT ANDROID.
+if (UNIX AND NOT APPLE AND NOT ANDROID)
+    option(BB_ENABLE_X11 "Link X11 (Linux desktop)" ON)
+else()
+    option(BB_ENABLE_X11 "Link X11 (Linux desktop)" OFF)
+endif()
+if (BB_ENABLE_X11)
     pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 endif()
 find_package(miniz QUIET)
@@ -327,8 +333,10 @@ set_source_files_properties(shim/bbport_overlay.cpp PROPERTIES
 target_include_directories(bbgpu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" shim "${BB_SHADPS4_CORE_DIR}" ${SHADER_INCLUDE} third_party/gcn/include third_party/half/include)
 target_compile_definitions(bbgpu PRIVATE BOOST_ASIO_STANDALONE NDEBUG)
 target_compile_options(bbgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
-# Runtime symbols (runtime_memory_*, runtime_process_*) resolve against bb-probe.
-if (NOT WIN32)
+# Runtime symbols (runtime_memory_*, runtime_process_*) resolve against bb-probe / host app.
+if (APPLE)
+    target_link_options(bbgpu PRIVATE -Wl,-undefined,dynamic_lookup)
+elseif (NOT WIN32)
     target_link_options(bbgpu PRIVATE -Wl,--allow-shlib-undefined)
     if (DEFINED BB_FFMPEG_LGPL_LIB)
         target_link_options(bbgpu PRIVATE "-Wl,-rpath,\$ORIGIN/../lib")
@@ -346,9 +354,12 @@ if (WIN32)
     target_include_directories(bbgpu PRIVATE third_party/xbyak)
     target_link_libraries(bbgpu PUBLIC Vulkan::Vulkan ws2_32 bcrypt ntdll synchronization winmm onecore)
 else()
-    # the xbyak submodule, as on Windows (no system package needed).
-    target_include_directories(bbgpu PRIVATE third_party/xbyak)
-    target_link_libraries(bbgpu PUBLIC PkgConfig::X11)
+    if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+        target_include_directories(bbgpu PRIVATE third_party/xbyak)
+    endif()
+    if (BB_ENABLE_X11)
+        target_link_libraries(bbgpu PUBLIC PkgConfig::X11)
+    endif()
 endif()
 
 # bbport (Windows): bbgpu is a static library there, so the loader and the HLE runtime are
@@ -750,6 +761,12 @@ target_link_libraries(upstream-0316-sync-test PRIVATE bbgpu Boost::headers Threa
 if (WIN32)
     target_link_libraries(upstream-0316-sync-test PRIVATE synchronization)
 endif()
+
+add_executable(route-a-metal-test EXCLUDE_FROM_ALL ../tests/test_route_a_metal.cpp)
+target_include_directories(route-a-metal-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" shim)
+target_include_directories(route-a-metal-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(route-a-metal-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(route-a-metal-test PRIVATE Boost::headers)
 
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(fsr4-bench EXCLUDE_FROM_ALL tools/fsr4_bench.cpp

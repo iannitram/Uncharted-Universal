@@ -3,22 +3,16 @@
 
 #include <atomic>
 #include <cstring>
-#include "bbport_toggles.h"
 #include <mutex>
+#include <queue>
 #include <unordered_map>
 #include <boost/container/flat_map.hpp>
-#include <queue>
-#include <xbyak/xbyak.h>
-#include <xbyak/xbyak_util.h>
 #include "bbport_toggles.h"
 #include "common/arch.h"
-#include "common/decoder.h"
 #include "common/io_file.h"
 #include "common/logging/log.h"
 #include "common/path_util.h"
-#include "common/signal_context.h"
 #include "core/emulator_settings.h"
-#include "core/signals.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/ir/ir_emitter.h"
 #include "shader_recompiler/ir/opcodes.h"
@@ -29,6 +23,11 @@
 #include "shader_recompiler/ir/value.h"
 
 #ifdef ARCH_X86_64
+#include <xbyak/xbyak.h>
+#include <xbyak/xbyak_util.h>
+#include "common/decoder.h"
+#include "common/signal_context.h"
+#include "core/signals.h"
 
 using namespace Xbyak::util;
 
@@ -1011,18 +1010,78 @@ void FlattenExtendedUserdataPass(IR::Program& program) {
 
 } // namespace Shader::Optimization
 
-#else
+#else // !ARCH_X86_64: portable no-JIT SRT walker (#894)
 
 namespace Shader {
 
-PFN_SrtWalker RegisterWalkerCode(const u8* ptr, size_t size) {
-    UNREACHABLE_MSG("RegisterWalkerCode unimplemented for target architecture.");
+PFN_SrtWalker RegisterWalkerCode(const u8*, size_t) {
+    return nullptr;
 }
 
 namespace Optimization {
 
 void FlattenExtendedUserdataPass(IR::Program& program) {
-    UNREACHABLE_MSG("FlattenExtendedUserdataPass unimplemented for target architecture.");
+    // Portable no-JIT SRT flattener (#894): discovers immediate-offset ReadConst /
+    // sharp-source ReadConstBuffer chains from GetUserData roots and emits linear SrtOp
+    // entries executed by ExecutePortableSrtWalker() inside RefreshFlatBuf().
+    auto& srt = program.info.srt_info;
+    srt.walker_func = nullptr;
+    srt.walker_func_size = 0;
+    srt.portable_ops.clear();
+    u32 dst_off_dw = Info::NUM_USER_DATA_REGS;
+
+    std::unordered_map<const IR::Inst*, u32> inst_flat_dw;
+    for (auto it = program.post_order_blocks.rbegin(); it != program.post_order_blocks.rend();
+         ++it) {
+        IR::Block* block{*it};
+        for (IR::Inst& inst : *block) {
+            const auto op = inst.GetOpcode();
+            if (op != IR::Opcode::ReadConst && op != IR::Opcode::ReadConstBuffer) {
+                continue;
+            }
+            if (op == IR::Opcode::ReadConstBuffer && !inst.Flags<IR::BufferInstInfo>().sharp_source) {
+                continue;
+            }
+            const auto offset = inst.Arg(1);
+            if (!offset.IsImmediate()) {
+                continue;
+            }
+            auto* base = inst.Arg(0).TryInst();
+            if (!base || base->NumArgs() < 2) {
+                continue;
+            }
+            auto* ptr_lo = base->Arg(0).TryInst();
+            if (!ptr_lo) {
+                continue;
+            }
+            u32 src_ptr_dw = 0;
+            if (ptr_lo->GetOpcode() == IR::Opcode::GetUserData) {
+                src_ptr_dw = static_cast<u32>(ptr_lo->Arg(0).ScalarReg());
+            } else if (const auto found = inst_flat_dw.find(ptr_lo); found != inst_flat_dw.end()) {
+                src_ptr_dw = found->second;
+            } else {
+                continue;
+            }
+            const u32 flat_dw = dst_off_dw++;
+            inst_flat_dw[&inst] = flat_dw;
+            srt.portable_ops.push_back(SrtOp{
+                .src_ptr_dw = src_ptr_dw,
+                .src_off_dw = offset.U32(),
+                .dst_off_dw = flat_dw,
+                .count_dw = 1,
+            });
+            if (op == IR::Opcode::ReadConst) {
+                inst.SetFlags(flat_dw);
+            } else {
+                auto buf_info = inst.Flags<IR::BufferInstInfo>();
+                buf_info.flatbuf_offset = flat_dw;
+                inst.SetFlags(buf_info);
+            }
+        }
+    }
+
+    srt.flattened_bufsize_dw = dst_off_dw;
+    program.info.RefreshFlatBuf();
 }
 
 } // namespace Optimization

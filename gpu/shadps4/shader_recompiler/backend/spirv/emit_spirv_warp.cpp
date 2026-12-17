@@ -19,6 +19,13 @@ Id EmitLaneId(EmitContext& ctx) {
 }
 
 Id EmitQuadBroadcast(EmitContext& ctx, Id value, Id index) {
+    if (!ctx.profile.supports_group_non_uniform_quad) {
+        const Id lane = ctx.OpLoad(ctx.U32[1], ctx.subgroup_local_invocation_id);
+        const Id quad_base = ctx.OpBitwiseAnd(ctx.U32[1], lane, ctx.ConstU32(~3u));
+        const Id lane_in_quad = ctx.OpBitwiseAnd(ctx.U32[1], index, ctx.ConstU32(3u));
+        const Id target = ctx.OpBitwiseOr(ctx.U32[1], quad_base, lane_in_quad);
+        return ctx.OpGroupNonUniformShuffle(ctx.U32[1], SubgroupScope(ctx), value, target);
+    }
     return ctx.OpGroupNonUniformQuadBroadcast(ctx.U32[1], SubgroupScope(ctx), value, index);
 }
 

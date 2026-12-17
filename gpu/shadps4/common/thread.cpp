@@ -186,8 +186,6 @@ void SetThreadName(void* thread, const char* name) {
 
 #else // !_WIN32, so must be POSIX threads
 
-// MinGW with the POSIX threading model does not support pthread_setname_np
-#if !defined(_WIN32) || defined(_MSC_VER)
 void SetCurrentThreadName(const char* name) {
     // bbport: guest thread names are kept by the C runtime.
 #ifdef __APPLE__
@@ -210,20 +208,9 @@ void SetCurrentThreadName(const char* name) {
 }
 
 void SetThreadName(void* thread, const char* name) {
-    // TODO
+    (void)thread;
+    (void)name;
 }
-#endif
-
-#if defined(_WIN32)
-void SetCurrentThreadName(const char* name) {
-    // bbport: guest thread names are kept by the C runtime.
-    // Do Nothing on MinGW
-}
-
-void SetThreadName(void* thread, const char* name) {
-    // Do Nothing on MinGW
-}
-#endif
 
 #endif
 
@@ -254,7 +241,17 @@ void PreciseSleepUntil(std::chrono::steady_clock::time_point deadline) {
 #endif
     }
     while (steady_clock::now() < deadline) {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#ifdef _MSC_VER
+        _mm_pause();
+#else
         __builtin_ia32_pause();
+#endif
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        __asm__ __volatile__("yield" ::: "memory");
+#else
+        std::this_thread::yield();
+#endif
     }
 }
 

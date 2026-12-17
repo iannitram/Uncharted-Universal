@@ -386,30 +386,56 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
             follow_display = false;
         }
     }
-    g_window_thread = std::thread([title, width, height, follow_display] {
-        Common::SetCurrentThreadName("bb:window");
-        auto* window = new Frontend::WindowSDL(width, height, title.c_str(), follow_display);
-        {
-            std::scoped_lock lock{g_window_mutex};
-            g_window = window;
-            if (window->GetWidth() > 0 && window->GetHeight() > 0) {
-                g_startup_window_size = {u32(window->GetWidth()), u32(window->GetHeight())};
+    const bool external_surface =
+        config->native_surface_type != BB_SURFACE_NONE || config->external_lifecycle != 0;
+    if (external_surface) {
+        Frontend::WindowSystemInfo ext{};
+        ext.render_surface = config->native_surface;
+        ext.display_connection = config->native_display;
+        switch (config->native_surface_type) {
+        case BB_SURFACE_METAL:
+            ext.type = Frontend::WindowSystemType::Metal;
+            break;
+        case BB_SURFACE_ANDROID:
+            ext.type = Frontend::WindowSystemType::Android;
+            break;
+        default:
+            ext.type = Frontend::WindowSystemType::Headless;
+            break;
+        }
+        auto* window = new Frontend::WindowSDL(width, height, ext);
+        std::scoped_lock lock{g_window_mutex};
+        g_window = window;
+        if (window->GetWidth() > 0 && window->GetHeight() > 0) {
+            g_startup_window_size = {u32(window->GetWidth()), u32(window->GetHeight())};
+        }
+        g_window_ready = true;
+    } else {
+        g_window_thread = std::thread([title, width, height, follow_display] {
+            Common::SetCurrentThreadName("bb:window");
+            auto* window = new Frontend::WindowSDL(width, height, title.c_str(), follow_display);
+            {
+                std::scoped_lock lock{g_window_mutex};
+                g_window = window;
+                if (window->GetWidth() > 0 && window->GetHeight() > 0) {
+                    g_startup_window_size = {u32(window->GetWidth()), u32(window->GetHeight())};
+                }
+                g_window_ready = true;
             }
-            g_window_ready = true;
+            g_window_cv.notify_all();
+            while (window->PollEvents()) {
+                SDL_Delay(2);
+            }
+            std::printf("Window closed (close button, Alt+F4 or system quit request)\n");
+            std::fflush(stdout);
+            Vulkan::FlushPipelineCacheForExit();
+            std::_Exit(0);
+        });
+        g_window_thread.detach();
+        {
+            std::unique_lock lock{g_window_mutex};
+            g_window_cv.wait(lock, [] { return g_window_ready; });
         }
-        g_window_cv.notify_all();
-        while (window->PollEvents()) {
-            SDL_Delay(2);
-        }
-        std::printf("Window closed (close button, Alt+F4 or system quit request)\n");
-        std::fflush(stdout);
-        Vulkan::FlushPipelineCacheForExit();
-        std::_Exit(0);
-    });
-    g_window_thread.detach();
-    {
-        std::unique_lock lock{g_window_mutex};
-        g_window_cv.wait(lock, [] { return g_window_ready; });
     }
     if (config->prepare_render && g_startup_window_size.width) {
         g_auto_render_size = config->prepare_render(g_startup_window_size.width,
@@ -554,6 +580,29 @@ extern "C" void bbgpu_input_sample(void) {
 
 extern "C" void bbgpu_prepare_exit(void) {
     Vulkan::FlushPipelineCacheForExit();
+}
+
+extern "C" void bbgpu_resize(uint32_t width, uint32_t height) {
+    if (width == 0 || height == 0) {
+        return;
+    }
+    {
+        std::scoped_lock lock{g_window_mutex};
+        if (g_window) {
+            g_window->SetSize(static_cast<s32>(width), static_cast<s32>(height));
+        }
+    }
+    bbgpu_notify_resize(width, height);
+}
+
+extern "C" void bbgpu_shutdown(void) {
+    Vulkan::FlushPipelineCacheForExit();
+    std::scoped_lock lock{g_window_mutex};
+    if (g_window && !g_window->GetSDLWindow()) {
+        delete g_window;
+        g_window = nullptr;
+        g_window_ready = false;
+    }
 }
 
 extern "C" int bbgpu_text_input_begin(const char* initial, const char* prompt) {

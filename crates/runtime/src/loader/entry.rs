@@ -47,6 +47,10 @@ pub struct BbGpuConfig {
     pub height: i32,
     pub prepare_render: Option<unsafe extern "C" fn(u32, u32, *mut c_void) -> BbRenderSize>,
     pub render_context: *mut c_void,
+    pub native_surface: *mut c_void,
+    pub native_display: *mut c_void,
+    pub native_surface_type: u32,
+    pub external_lifecycle: u32,
 }
 
 /// Optional C/GPU entrypoints invoked by the loader when `libbbgpu` is linked.
@@ -1026,6 +1030,10 @@ mod runtime_boot {
                 } else {
                     std::ptr::null_mut()
                 },
+                native_surface: std::ptr::null_mut(),
+                native_display: std::ptr::null_mut(),
+                native_surface_type: 0,
+                external_lifecycle: 0,
             };
             bbgpu_init(&gpu).map_err(|e| (1, e))?;
             if let Some(err) = auto_ctx.error {
@@ -1407,6 +1415,10 @@ mod tests {
             height: 1080,
             prepare_render: None,
             render_context: std::ptr::null_mut(),
+            native_surface: std::ptr::null_mut(),
+            native_display: std::ptr::null_mut(),
+            native_surface_type: 0,
+            external_lifecycle: 0,
         };
         assert!(bbgpu_init(&cfg).is_err());
         assert!(!gpu_enabled());

@@ -116,6 +116,27 @@ inline void SpinPause() noexcept {
 #endif
 }
 
+/// Portable monotonic high-resolution tick counter (RDTSC on x86-64, CNTVCT_EL0 on ARM64,
+/// steady_clock nanoseconds elsewhere; #901).
+inline std::uint64_t ReadTickCounter() noexcept {
+#if defined(__x86_64__) || defined(_M_X64)
+#ifdef _MSC_VER
+    return __rdtsc();
+#else
+    unsigned int lo = 0, hi = 0;
+    __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+    return (static_cast<std::uint64_t>(hi) << 32) | lo;
+#endif
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    std::uint64_t val = 0;
+    __asm__ __volatile__("mrs %0, cntvct_el0" : "=r"(val));
+    return val;
+#else
+    return static_cast<std::uint64_t>(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+#endif
+}
+
 /// Returns the spin budget in microseconds for a worker/wait loop, overridden by `env_name`
 /// if set (clamped to >= 0). Defaults to `default_gte12_us` when >= 12 hardware threads are
 /// available, or `default_lt12_us` on smaller CPUs.
