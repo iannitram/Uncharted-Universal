@@ -1989,6 +1989,9 @@ void BufferCache::CheckStableBindings() {
 
 std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 size,
                                                         bool is_written, bool is_texel_buffer) {
+    if (size == 0) {
+        return {&stream_buffer, 0};
+    }
     const bool stats = BufferStatsEnabled();
     if (stats) {
         PrintBufferStats();
