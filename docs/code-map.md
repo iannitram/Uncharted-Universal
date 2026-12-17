@@ -1,11 +1,11 @@
 # Code map: Uncharted Universal (Local-Model Edition)
 
-Updated: 2026-12-15 (`main` @ `963ad6d6b4fc1b8b9658302cc1e691619a7ec9c4`; full audit in `docs/audits/2026-12-15-gemini-audit.md` and problem register in `docs/audits/2026-12-15-problems.md`)
+Updated: 2026-12-16 (`main` @ `a0b61b673fd51190bf0064703ddee6f1049b3c80` — Audit, Wave 1 & Wave 2 merged; Wave 3 Slices 1/2/3/5 + `gemini/spec-approve-2026-12-16` pushed on branches, Slice 4 partial & Car 2 `#912` pending; see `HANDOFF.md`; full audit in `docs/audits/2026-12-15-gemini-audit.md` and problem register in `docs/audits/2026-12-15-problems.md`)
 
 ## Quick Navigation for Short-Context Local Models (~30B Qwen)
 
 Read **only** the section for the file you are editing—every row below is self-contained and gives exact signatures, crate-scoped callers, callees, test names, and exact Windows (`--target x86_64-pc-windows-gnullvm` / MSYS2 CLANG64) + Linux commands:
-1. **Architecture & Hard Invariants** (below): crate boundaries, `SPEC.md` M15/M16/M18 freeze, no-game-data rule, and code-enforced tests.
+1. **Architecture & Hard Invariants** (below): crate boundaries, `2026-12-16` owner rulings (iOS retired, Mac/M16/M18 approved, `Track 3` freeze lifted), no-game-data rule, and code-enforced tests.
 2. **Section 1 — Production Source Files (`327` files, 1 row per file)**:
    - `1.1` Root scripts (`build.sh`, `install.sh`, `msys2-env.sh`)
    - `1.2` `crates/core` (`uncharted_core`: pure Rust, `#![forbid(unsafe_code)]`, no `serde` derive crate—uses `serde_json` directly)
@@ -15,7 +15,7 @@ Read **only** the section for the file you are editing—every row below is self
    - `1.6` `app/` (`uncharted-app` Slint UI + view models in `app/src/vm/`)
    - `1.7` `src/` (retiring C `bb-probe`, `6` files left until `#619`/`#910`/`#911`)
    - `1.8` `gpu/` (`bbgpu.h` C ABI, `gpu/shim/*`, `gpu/dlss_bridge/*`, `gpu/bbnet/*`, `gpu/tools/fsr4_bench.cpp`)
-   - `1.9` `apple/` (iOS thin-app UIScene Swift shell, `Runtime/module.modulemap` & `.ipa` scripts)
+   - `1.9` `apple/` (legacy iOS thin-app shell — **iOS/iPadOS retired `2026-12-16`**; macOS Apple silicon remains in `1.0`)
    - `1.10` `android/` (NDK FEX/Turnip/Save-Relay bridges, scripts & 3 thin APKs; `1.x` after 1.0)
    - `1.11` `packaging/` (Linux, Windows, macOS, iOS, Save Relay manifests & licence checks)
    - `1.12` `tools/` (CI runners, `check_no_game_data.sh`, FSR 4 Python/Perl tools & diagnostics)
@@ -25,7 +25,8 @@ Read **only** the section for the file you are editing—every row below is self
 
 ### Hard Rules & Code-Enforced Invariants (Never Break)
 - **No game data (`M9`)**: Never commit game files, dumps, `.self`/`.prx`/`.sprx`/`.elf`/`.pkg`/`.at9`, `eboot.bin`, `param.sfo`, `CUSA*` folders, keys, or offsets. Validate staged outputs with `bash tools/check_no_game_data.sh <dir-or-archive>`. (`tests/fixtures/saves/` holds 13 owner-ruled save-data-only fixtures per `AGENTS.fork.md` rule 8.)
-- **SPEC freeze**: `SPEC.md` Musts **M15, M16, and M18** were modified on `2026-11-18` / `2026-11-23` and are **NOT re-approved** by the owner. Do not edit `SPEC.md` and do not build M15/M16/M18 until re-approved.
+- **`2026-12-16` Spec Approval (`Track 3` Freeze Lifted)**: `SPEC.md` and `PIPELINE.md` are approved as of `2026-12-16` (staged on `gemini/spec-approve-2026-12-16`). Owner rulings: (1) **iOS/iPadOS retired** from `1.0` and `1.x` (`macOS` Apple silicon stays in `1.0`); (2) **Controller (`M16`) approved** across all 4 `1.0` devices; (3) **Save Relay (`M18`) approved for `1.0`** via upstream-trackable `iannitram/save-relay`; (4) **Android (`M17`, `1.x`)** thin APKs use `iannitram/save-relay` for resumable Dropbox & Google Drive game downloads (`#852`).
+- **Wave 3 Branch Split Note**: On `gemini/w3-c1-slice-1` (`8db108d`), `gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp` is split cleanly at `Rasterizer::DispatchIndirect` with tail included via `#include "video_core/renderer_vulkan/vk_rasterizer_tail.inc"` so both units stay under LLM output limits. Pushed Wave 3 slices: `1` (`8db108d`), `2` (`2d6db6a`), `3` (`8c98472`), `5` (`cec1ccb`); `4` (`0e4f701`, partial — `services.rs` only, 8 files pending) and Car 2 `#912` (7 files pending) are tracked in `HANDOFF.md`.
 - **Same-day `bloodborne-native/*` GPL-3.0 quarantine (`2026-12-15`)**: `bloodborne-native/{bloodborne-runtime,bloodborne-recomp,bloodborne-mac,bloodborne-ios}` relicensed to `GPL-3.0-or-later` on `2026-12-15T11:08Z`. Never pull commits after `2026-12-15T11:08Z` into this `GPL-2.0-only` repo (`apple/vendor/` pins pre-relicense `3f9b6c1` / `c60ccf8`; `#1016` removes live `git clone` in `tests/apple_nojit/run.sh`).
 - **`crates/runtime/include/uncharted_runtime.h` drift check**: `cargo test -p uncharted_runtime --test header` runs `cbindgen` and fails on any byte mismatch (`UNCHARTED_WRITE_HEADER=1 cargo test -p uncharted_runtime --test header` updates it).
 - **`app/src/vm/about.rs` vs `ROADMAP.md` licence table**: `cargo test -p uncharted-app about` parses `ROADMAP.md` `## Open-source pieces and where they fit` and fails if any `SHIPPED` or `LEARNED_FROM` row is missing or altered.
@@ -290,7 +291,7 @@ Read **only** the section for the file you are editing—every row below is self
 | `gpu/shim/vertex_input_deny.h` | Default workaround for Intel HD/UHD 6xx; the renderer owns the environment override. | `(vertex_input_deny.h)` | `gpu/shim/bbport_core_boundary.h` (+2) | `cstdint` | `tests/test_vertex_input_deny.cpp` | W: `bash msys2-env.sh -c 'bash build.sh && bash build.sh --test'` / L: `bash build.sh && bash build.sh --test` |
 | `gpu/shim/window.cpp` | bbport: SDL3 window for the Vulkan swapchain (X11 or Wayland). | `MouseBit`, `SetWindowIcon` (+2) | `(entry)` | `cstdlib` (+9) | `(covered by crate build/check)` | W: `bash msys2-env.sh -c 'bash build.sh && bash build.sh --test'` / L: `bash build.sh && bash build.sh --test` |
 | `gpu/tools/fsr4_bench.cpp` | bbport: FSR 4 benchmark outside the game. | `type Gpu`, `type Buffer` (+8) | `gpu/CMakeLists.txt` | `array` (+11) | `(covered by crate build/check)` | W: `bash msys2-env.sh -c 'bash build.sh && bash build.sh --test'` / L: `bash build.sh && bash build.sh --test` |
-### 1.9 `apple/` (iOS Thin-App UIScene Shell, Module Map & Packaging Scripts) (`12` files)
+### 1.9 `apple/` (Legacy iOS Thin-App Shell — **iOS/iPadOS Retired `2026-12-16`**; macOS Stays in `1.0`) (`12` files)
 
 | Path | One-line purpose | Key public functions/types (with signatures) | What calls it | What it calls | Tests (exact path + test names) | Build & test (Windows / Linux) |
 |---|---|---|---|---|---|---|
