@@ -13,7 +13,7 @@
 //! ```text
 //! uncharted-universal check        [<dump folder>]
 //! uncharted-universal prepare      <u1|u2|u3> [--dump <folder>]
-//! uncharted-universal update       <u1|u2|u3> [--dump <folder>]
+//! uncharted-universal update       [<u1|u2|u3>] [--dump <folder>]
 //! uncharted-universal play         <u1|u2|u3> [--keep server|local | --relay-prompt stdio] [-- <runtime arguments>]
 //! uncharted-universal steam-add    [<u1|u2|u3>] [--userdata <folder>] [--dump <folder>]
 //! uncharted-universal patches      [<dump folder>] [--patches-dir <folder>]
@@ -109,8 +109,8 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "update",
-        "<u1|u2|u3> [--dump <folder>]",
-        "back up saves, rebuild the prepared install, and verify saves",
+        "[<u1|u2|u3>] [--dump <folder>]",
+        "back up saves, rebuild prepared installs, and verify saves",
     ),
 ];
 

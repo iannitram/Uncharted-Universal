@@ -421,3 +421,83 @@ fn select_boot_image_and_to_deck_720p_bin_wire_prepared_images_and_patch_format(
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- AOT static ELF pre-patching (#870) ----
+
+#[test]
+fn aot_patch_elf_deck_720p_preserves_elf_header_and_matches_checked_writes() {
+    use uncharted_core::render_size::{patch_elf_for_aot, AotRenderPatch};
+
+    let (data, _) = elf(&[setup(0x47), setup(0x40), mode_switch(), decoder()]);
+    let patched = patch_elf_for_aot(&data, AotRenderPatch::Deck720p).unwrap();
+
+    assert_eq!(patched.render, (1280, 720));
+    assert_eq!(patched.extra_mib, 0);
+    assert!(!patched.writes.is_empty());
+    assert_eq!(patched.elf.len(), data.len());
+    assert_eq!(patched.elf[..BASE], data[..BASE]);
+    assert_eq!(
+        &patched.elf[BASE..],
+        apply_checked(&data[BASE..], &patched.writes)
+            .unwrap()
+            .as_slice()
+    );
+}
+
+#[test]
+fn aot_patch_elf_custom_resolution_patches_image_and_steps_down_for_u1() {
+    use uncharted_core::render_size::{patch_elf_for_aot, AotRenderPatch};
+
+    let (data, _) = elf(&[image(0x47)]);
+    let qhd = patch_elf_for_aot(
+        &data,
+        AotRenderPatch::Resolution {
+            game: Game::U2,
+            size: (2560, 1440),
+        },
+    )
+    .unwrap();
+    assert_eq!(qhd.render, (2560, 1440));
+    assert!(qhd.extra_mib > 0);
+    assert_eq!(qhd.elf.len(), data.len());
+    assert_eq!(qhd.elf[..BASE], data[..BASE]);
+    assert_eq!(
+        &qhd.elf[BASE..],
+        apply_checked(&data[BASE..], &qhd.writes)
+            .unwrap()
+            .as_slice()
+    );
+
+    let u1_4k = patch_elf_for_aot(
+        &data,
+        AotRenderPatch::Resolution {
+            game: Game::U1,
+            size: (3840, 2160),
+        },
+    )
+    .unwrap();
+    assert_eq!(u1_4k.render, (2880, 1620));
+    assert_eq!(u1_4k.elf[..BASE], data[..BASE]);
+}
+
+#[test]
+fn aot_patch_elf_refuses_invalid_elf_and_unmatched_image() {
+    use uncharted_core::render_size::{patch_elf_for_aot, AotRenderPatch};
+
+    let err = expect_render_size_error(patch_elf_for_aot(&[0u8; 16], AotRenderPatch::Deck720p));
+    assert!(err.contains("64-bit ELF"), "{err}");
+
+    let (bad_deck, _) = elf(&[decoder()]);
+    let err = expect_render_size_error(patch_elf_for_aot(&bad_deck, AotRenderPatch::Deck720p));
+    assert!(err.contains("video setting sites"), "{err}");
+
+    let (bad_res, _) = elf(&[vec![0x90; 0x400]]);
+    let err = expect_render_size_error(patch_elf_for_aot(
+        &bad_res,
+        AotRenderPatch::Resolution {
+            game: Game::U2,
+            size: (2560, 1440),
+        },
+    ));
+    assert!(err.contains("display settings code not found"), "{err}");
+}

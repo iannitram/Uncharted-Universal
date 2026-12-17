@@ -11,6 +11,17 @@
 //! Every patch is data ([`CheckedWrite`]: where, the bytes it expects to find, the bytes to
 //! write). [`apply_checked`] refuses a write that falls outside the image or whose expected
 //! bytes are not there, with a plain error, and then writes nothing.
+//!
+//! ## Desktop M21a runtime sizing vs. AOT static pre-patching
+//! - **Desktop (M21a runtime sizing):** Linux and Windows execute the linked boot image through
+//!   the JIT/interpreter runtime and adjust render resolution and heap budgets dynamically at
+//!   launch via `BB_GAME_RES` / `BB_RENDER_RES` ([`game_res_env`], [`automatic_size`],
+//!   [`select_boot_image`]) without recompiling.
+//! - **AOT (Apple / `uu-recomp`, ADR 0006):** Ahead-of-time builds translate guest x86-64
+//!   instructions to C before compilation (`recipe::step::RENDER_SIZE` precedes
+//!   `recipe::step::RECOMPILE`), so any instruction-level render-size patch must be baked
+//!   statically into the normalized ELF via [`patch_elf_for_aot`] before `uu-scan` and
+//!   `uu-bbrecomp` run.
 
 use crate::error::{Error, Result};
 use crate::games::Game;
@@ -916,4 +927,86 @@ pub fn select_boot_image(
 pub fn to_deck_720p_bin(elf: &[u8]) -> Result<Vec<u8>> {
     let writes = deck_720p_writes(elf)?;
     Ok(crate::cheats::to_cheats_bin(&writes))
+}
+
+/// Render-size patch mode to bake statically into a normalized ELF before AOT recompilation.
+///
+/// Desktop builds (M21a) size their render targets dynamically at runtime via `BB_GAME_RES` and
+/// [`game_res_env`] without recompiling. By contrast, AOT builds (`uu-recomp`, ADR 0006) lift
+/// guest x86-64 instructions to C ahead of time, so render-size byte patches must be baked into
+/// the normalized ELF before `uu-scan` and `uu-bbrecomp` run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AotRenderPatch {
+    /// Patch the ELF into its native 1280x720 mode ([`deck_720p_patches`]).
+    Deck720p,
+    /// Patch the ELF for a custom `(width, height)` render target and memory table layout
+    /// ([`patch_image_with_writes`]), stepping down when `game`'s memory layout requires it.
+    Resolution { game: Game, size: (u32, u32) },
+}
+
+/// Result of statically pre-patching a normalized ELF for AOT recompilation
+/// ([`patch_elf_for_aot`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AotPatchedElf {
+    /// The patched ELF bytes ready for `uu-scan` and `uu-bbrecomp`.
+    pub elf: Vec<u8>,
+    /// The effective `(width, height)` baked into the ELF (may step down from the requested size).
+    pub render: (u32, u32),
+    /// Extra direct memory in MiB required by the patched memory table (`0` for 720p or 1080p).
+    pub extra_mib: u32,
+    /// Checked writes applied, with offsets relative to the loaded memory image.
+    pub writes: Vec<CheckedWrite>,
+}
+
+/// Statically pre-patch a normalized 64-bit ELF for AOT recompilation (`uu-recomp`).
+///
+/// Unlike desktop M21a runtime sizing (`BB_GAME_RES` / [`game_res_env`]), AOT recompiles x86-64
+/// machine code into C ahead of time, so render-size patches must be applied to the ELF before
+/// scanning and code generation. Returns `Error::RenderSize(..)` without partial output when the
+/// ELF header, display settings sites, movie decoder, or memory table do not match.
+pub fn patch_elf_for_aot(elf: &[u8], mode: AotRenderPatch) -> Result<AotPatchedElf> {
+    let base = image_base(elf)?;
+    match mode {
+        AotRenderPatch::Deck720p => {
+            let writes = deck_720p_patches(elf)?;
+            let mut file_writes = Vec::with_capacity(writes.len());
+            for write in &writes {
+                let file_offset = i64::try_from(write.offset)
+                    .ok()
+                    .and_then(|off| off.checked_add(base))
+                    .and_then(|off| u64::try_from(off).ok())
+                    .ok_or_else(|| refuse("a patch site lies outside the ELF file".to_owned()))?;
+                file_writes.push(CheckedWrite {
+                    offset: file_offset,
+                    expect: write.expect.clone(),
+                    bytes: write.bytes.clone(),
+                });
+            }
+            let patched_elf = apply_checked(elf, &file_writes)?;
+            Ok(AotPatchedElf {
+                elf: patched_elf,
+                render: NEW_SIZE,
+                extra_mib: 0,
+                writes,
+            })
+        }
+        AotRenderPatch::Resolution { game, size } => {
+            let start = usize::try_from(base)
+                .ok()
+                .filter(|&s| s <= elf.len())
+                .ok_or_else(|| {
+                    refuse("expected a 64-bit ELF with a valid image base".to_owned())
+                })?;
+            let (patched, writes) = patch_image_with_writes(&elf[start..], game, size)?;
+            let mut patched_elf = Vec::with_capacity(elf.len());
+            patched_elf.extend_from_slice(&elf[..start]);
+            patched_elf.extend_from_slice(&patched.image);
+            Ok(AotPatchedElf {
+                elf: patched_elf,
+                render: patched.render,
+                extra_mib: patched.extra_mib,
+                writes,
+            })
+        }
+    }
 }

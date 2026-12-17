@@ -1903,3 +1903,116 @@ fn runtime_runner_sets_bb_restart_command_for_child_process() {
         "RuntimeRunner::command_for should export BB_RESTART_EXIT=102"
     );
 }
+
+#[test]
+fn update_without_game_updates_all_prepared_installs_and_preserves_saves() {
+    let dir = TempDir::new("update-all-prepared");
+    let dump = fixtures::preparable_dump("update-all-dump", "01.00");
+    let ctx = home(dir.path());
+    let dump_str = dump.path().display().to_string();
+
+    for key in ["u1", "u2"] {
+        let prep = exec(&["prepare", key, "--dump", &dump_str], &ctx);
+        assert_eq!(prep.code, OK, "{key}: {}", prep.stderr);
+    }
+
+    let v = vars(&ctx).unwrap();
+    let dirs = AppDirs::new(&v);
+    for (game, tag) in [(Game::U1, "SAVEDATA010"), (Game::U2, "SAVEDATA020")] {
+        let user_dir = saves::user_dir(ctx.os, &v, &dirs.install(game.key())).unwrap();
+        let slot1 = saves::slot_dir(&user_dir, game, 1);
+        fs::create_dir_all(slot1.join(tag)).unwrap();
+        fs::write(slot1.join(tag).join("USR-DATA"), b"saved-progress").unwrap();
+    }
+
+    let out = exec(&["update"], &ctx);
+    assert_eq!(out.code, OK, "{}", out.stderr);
+    assert!(out.stdout.contains("Uncharted 1"), "{}", out.stdout);
+    assert!(out.stdout.contains("Uncharted 2"), "{}", out.stdout);
+    assert!(!out.stdout.contains("Uncharted 3"), "{}", out.stdout);
+
+    for (game, tag) in [(Game::U1, "SAVEDATA010"), (Game::U2, "SAVEDATA020")] {
+        let user_dir = saves::user_dir(ctx.os, &v, &dirs.install(game.key())).unwrap();
+        let slot1 = saves::slot_dir(&user_dir, game, 1);
+        assert_eq!(
+            fs::read(slot1.join(tag).join("USR-DATA")).unwrap(),
+            b"saved-progress"
+        );
+        let backups = dirs.data.join("backups").join(game.key());
+        assert!(
+            backups.is_dir() && fs::read_dir(&backups).unwrap().count() >= 1,
+            "expected save backup for {}",
+            game.key()
+        );
+    }
+}
+
+#[test]
+fn update_without_game_errors_cleanly_when_nothing_is_prepared() {
+    let dir = TempDir::new("update-none-prepared");
+    let ctx = home(dir.path());
+
+    let out = exec(&["update"], &ctx);
+    assert_eq!(out.code, FAILED, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("no prepared installs") && out.stderr.contains("prepare"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn hub_install_pulled_preserving_saves_backs_up_verifies_and_prunes_saves() {
+    let dir = TempDir::new("hub-pull-preserve");
+    let ctx = home(dir.path());
+    let v = vars(&ctx).unwrap();
+    let dirs = AppDirs::new(&v);
+
+    // Existing u2 install + save + KEEP + 2 older backups so pruning is exercised.
+    let old_u2 = dirs.install("u2");
+    fs::create_dir_all(&old_u2).unwrap();
+    fs::write(old_u2.join(prepare::MANIFEST_FILE), r#"{"old":true}"#).unwrap();
+    fs::write(old_u2.join("boot-linked.bin"), b"old-boot").unwrap();
+
+    let user_dir = saves::user_dir(ctx.os, &v, &old_u2).unwrap();
+    let u2_slot = saves::slot_dir(&user_dir, Game::U2, 1);
+    fs::create_dir_all(u2_slot.join("SAVEDATA020")).unwrap();
+    fs::write(u2_slot.join("SAVEDATA020/USR-DATA"), b"u2-chapter-8").unwrap();
+
+    let u2_backups = dirs.data.join("backups").join("u2");
+    for n in 0..(uncharted_core::backup::KEEP + 2) {
+        let old = u2_backups.join(format!("2025{n:04}/SAVEDATA020"));
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("USR-DATA"), b"old-backup").unwrap();
+    }
+
+    // Staged pull containing u1 (no save root) and u2 (has save root).
+    let staged = dir.path().join("staged");
+    for (key, marker) in [("u1", b"new-u1" as &[u8]), ("u2", b"new-u2" as &[u8])] {
+        let g = staged.join(key);
+        fs::create_dir_all(&g).unwrap();
+        fs::write(g.join(prepare::MANIFEST_FILE), r#"{"new":true}"#).unwrap();
+        fs::write(g.join("boot-linked.bin"), marker).unwrap();
+    }
+
+    let installed = hub::install_pulled_preserving_saves(&staged, &dirs, &v, &ctx).unwrap();
+    assert_eq!(installed, vec![Game::U1, Game::U2]);
+    assert_eq!(
+        fs::read(dirs.install("u1").join("boot-linked.bin")).unwrap(),
+        b"new-u1"
+    );
+    assert_eq!(
+        fs::read(dirs.install("u2").join("boot-linked.bin")).unwrap(),
+        b"new-u2"
+    );
+    assert_eq!(
+        fs::read(u2_slot.join("SAVEDATA020/USR-DATA")).unwrap(),
+        b"u2-chapter-8"
+    );
+    let kept = uncharted_core::backup::list(&u2_backups).unwrap();
+    assert_eq!(kept.len(), uncharted_core::backup::KEEP);
+    assert!(
+        !dirs.data.join("backups").join("u1").exists(),
+        "u1 had no save root so no backup directory should be created"
+    );
+}

@@ -19,8 +19,9 @@
 use super::{core, parsed, Done};
 use crate::args::Parsed;
 use crate::{Ctx, Outcome};
-use std::path::PathBuf;
-use uncharted_core::platform::{AppDirs, Os};
+use std::path::{Path, PathBuf};
+use uncharted_core::games::Game;
+use uncharted_core::platform::{AppDirs, Os, Vars};
 use uncharted_core::recipe::{self, Hub};
 #[cfg(not(feature = "hub"))]
 use uncharted_core::Error;
@@ -591,6 +592,43 @@ fn pull(args: &[String], ctx: &Ctx) -> Done {
     Ok(out)
 }
 
+/// Install each pulled game under `staged` (`<staged>/<game>/install.json`) into `dirs`.
+/// When a game already has a save root on this device, wrap the install swap in
+/// `uncharted_core::update::update` so saves are backed up before overwriting, synced save
+/// counts are verified afterward, and old backups are pruned.
+pub(crate) fn install_pulled_preserving_saves(
+    staged: &Path,
+    dirs: &AppDirs,
+    v: &Vars,
+    ctx: &Ctx,
+) -> uncharted_core::Result<Vec<Game>> {
+    let mut games = Vec::new();
+    for game in Game::ALL {
+        let from = staged.join(game.key());
+        if !from.join(uncharted_core::prepare::MANIFEST_FILE).is_file() {
+            continue;
+        }
+        let install = dirs.install(game.key());
+        let save_root = match ctx.var("BB_USER_DIR").map(PathBuf::from) {
+            Some(user_dir) => Some(uncharted_core::saves::relay_saves_dir(&user_dir, game)),
+            None => uncharted_core::saves::user_dir(ctx.os, v, &install)
+                .ok()
+                .map(|user_dir| uncharted_core::saves::relay_saves_dir(&user_dir, game)),
+        };
+        if let Some(save_root) = save_root.filter(|root| root.is_dir()) {
+            let backups = dirs.data.join("backups").join(game.key());
+            let stamp = super::update_stamp(&backups);
+            uncharted_core::update::update(game, &save_root, &backups, &stamp, &mut || {
+                uncharted_core::setup::install_pulled(&from, &install)
+            })?;
+        } else {
+            uncharted_core::setup::install_pulled(&from, &install)?;
+        }
+        games.push(game);
+    }
+    Ok(games)
+}
+
 #[cfg(feature = "hub")]
 fn pull_game(args: &[String], ctx: &Ctx) -> Done {
     use uncharted_core::{hub, setup};
@@ -598,7 +636,8 @@ fn pull_game(args: &[String], ctx: &Ctx) -> Done {
     let p = parsed("hub", args, &["hub", "from", "target", "into", "name"], 0)?;
     let into_explicit = p.flag("into").is_some();
     let target = target(&p, ctx)?;
-    let dirs = AppDirs::new(&core("hub", super::vars(ctx))?);
+    let v = core("hub", super::vars(ctx))?;
+    let dirs = AppDirs::new(&v);
     let into = match p.flag("into") {
         Some(folder) => PathBuf::from(folder),
         None => setup::client::staging(&dirs),
@@ -625,7 +664,10 @@ fn pull_game(args: &[String], ctx: &Ctx) -> Done {
             plan.into.display()
         ));
     } else {
-        let games = core("hub", setup::install_all_pulled(&plan.into, &dirs))?;
+        let games = core(
+            "hub",
+            install_pulled_preserving_saves(&plan.into, &dirs, &v, ctx),
+        )?;
         if games.is_empty() {
             return Err(Outcome::error(
                 "hub",

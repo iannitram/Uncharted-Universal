@@ -91,6 +91,20 @@ pub const LINUX_BUILD_FILE: &str = "LINUX_BUILD";
 /// Marker file written by `packaging/linux/package.sh` when `NO_UPDATE_CHECK=1`.
 pub const NO_UPDATE_CHECK_FILE: &str = "NO_UPDATE_CHECK";
 
+/// Read the packaged build stamp from `LINUX_BUILD` inside `dir`, trimming surrounding
+/// whitespace. Returns `None` when the file is absent, unreadable, or blank.
+pub fn read_build_stamp(dir: &Path) -> Option<String> {
+    fs::read_to_string(dir.join(LINUX_BUILD_FILE))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+/// True when the `NO_UPDATE_CHECK` marker file exists inside `dir`.
+pub fn update_check_disabled(dir: &Path) -> bool {
+    dir.join(NO_UPDATE_CHECK_FILE).is_file()
+}
+
 /// Packaged build identity and update-check opt-out metadata (`packaging/linux/package.sh`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BuildMetadata {
@@ -104,21 +118,104 @@ impl BuildMetadata {
     /// Inspect `bundle_dir` (typically `exe.parent()`) and `env` for `LINUX_BUILD` and
     /// `NO_UPDATE_CHECK`.
     pub fn discover(bundle_dir: &Path, env: impl Fn(&str) -> Option<String>) -> Self {
-        let linux_build = fs::read_to_string(bundle_dir.join(LINUX_BUILD_FILE))
-            .ok()
-            .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                env(LINUX_BUILD_FILE)
-                    .map(|s| s.trim().to_owned())
-                    .filter(|s| !s.is_empty())
-            });
-        let update_check_disabled = bundle_dir.join(NO_UPDATE_CHECK_FILE).is_file()
+        let linux_build = read_build_stamp(bundle_dir).or_else(|| {
+            env(LINUX_BUILD_FILE)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+        });
+        let update_check_disabled = update_check_disabled(bundle_dir)
             || env(NO_UPDATE_CHECK_FILE)
                 .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"));
         Self {
             linux_build,
             update_check_disabled,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("uu-update-unit-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn read_build_stamp_trims_whitespace_and_ignores_blank_or_missing() {
+        let dir = TempDir::new("build-stamp");
+        assert_eq!(read_build_stamp(&dir.0), None);
+
+        fs::write(dir.0.join(LINUX_BUILD_FILE), " \t\n\t \n").unwrap();
+        assert_eq!(read_build_stamp(&dir.0), None);
+
+        fs::write(dir.0.join(LINUX_BUILD_FILE), "\t v0.3.15-linux.7 \t\n").unwrap();
+        assert_eq!(read_build_stamp(&dir.0).as_deref(), Some("v0.3.15-linux.7"));
+    }
+
+    #[test]
+    fn update_check_disabled_requires_marker_file() {
+        let dir = TempDir::new("no-update-check");
+        assert!(!update_check_disabled(&dir.0));
+
+        fs::create_dir(dir.0.join(NO_UPDATE_CHECK_FILE)).unwrap();
+        assert!(!update_check_disabled(&dir.0));
+        fs::remove_dir(dir.0.join(NO_UPDATE_CHECK_FILE)).unwrap();
+
+        fs::write(dir.0.join(NO_UPDATE_CHECK_FILE), "1\n").unwrap();
+        assert!(update_check_disabled(&dir.0));
+    }
+
+    #[test]
+    fn build_metadata_discover_delegates_to_files_and_falls_back_to_env() {
+        let dir = TempDir::new("discover-fallback");
+        let from_env = BuildMetadata::discover(&dir.0, |key| match key {
+            LINUX_BUILD_FILE => Some("\tv0.3.15-env\n".into()),
+            NO_UPDATE_CHECK_FILE => Some(" YES\t\n".into()),
+            _ => None,
+        });
+        assert_eq!(
+            from_env,
+            BuildMetadata {
+                linux_build: Some("v0.3.15-env".into()),
+                update_check_disabled: true,
+            }
+        );
+
+        let false_env = BuildMetadata::discover(&dir.0, |key| match key {
+            LINUX_BUILD_FILE => Some(" \t\n".into()),
+            NO_UPDATE_CHECK_FILE => Some("0\n".into()),
+            _ => None,
+        });
+        assert_eq!(false_env, BuildMetadata::default());
+
+        fs::write(dir.0.join(LINUX_BUILD_FILE), "v0.3.15-file\n").unwrap();
+        fs::write(dir.0.join(NO_UPDATE_CHECK_FILE), "").unwrap();
+        let file_wins = BuildMetadata::discover(&dir.0, |key| match key {
+            LINUX_BUILD_FILE => Some("v0.3.15-env\n".into()),
+            NO_UPDATE_CHECK_FILE => Some("0\n".into()),
+            _ => None,
+        });
+        assert_eq!(
+            file_wins,
+            BuildMetadata {
+                linux_build: Some("v0.3.15-file".into()),
+                update_check_disabled: true,
+            }
+        );
     }
 }
