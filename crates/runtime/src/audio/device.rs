@@ -7,7 +7,7 @@
 //!
 //! `sdl3-sys` is built with `no-link`: the loader already links SDL3 (`build.sh` through
 //! pkg-config, `gpu/CMakeLists.txt` through `bbgpu`), and `cargo test` and the mobile builds link
-//! no C (`build.rs`, `cfg(uncharted_loader)`). Without the loader every port runs on the timer
+//! no C (`build.rs`, `cfg(uncharted_sdl3)`). Without the loader every port runs on the timer
 //! sink, as the C module did with `BB_AUDIO=none` or without an audio device.
 
 use std::ffi::CStr;
@@ -20,16 +20,16 @@ pub(super) struct Spec {
     pub freq: i32,
 }
 
-#[cfg(uncharted_loader)]
+#[cfg(uncharted_sdl3)]
 pub(super) use sdl::*;
 
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_sdl3))]
 pub(super) use none::*;
 // The bindings are a dependency of every build (one manifest); only the loader build calls them.
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_sdl3))]
 use sdl3_sys as _;
 
-#[cfg(uncharted_loader)]
+#[cfg(uncharted_sdl3)]
 mod sdl {
     use super::Spec;
     use sdl3_sys::audio::{
@@ -192,7 +192,7 @@ mod sdl {
     }
 }
 
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_sdl3))]
 mod none {
     use super::Spec;
     use std::ffi::CStr;

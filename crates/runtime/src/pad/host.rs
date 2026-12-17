@@ -149,7 +149,7 @@ pub mod gpu {
         #[cfg(uncharted_loader)]
         // SAFETY: the GPU library's own call.
         unsafe {
-            super::sdl::bbgpu_input_sample()
+            super::bbgpu::bbgpu_input_sample()
         };
     }
 
@@ -158,7 +158,7 @@ pub mod gpu {
     pub fn camera_yaw() -> Option<(f32, f64)> {
         let (mut yaw, mut age) = (0.0f32, 0.0f64);
         // SAFETY: two writable outputs.
-        let known = unsafe { super::sdl::bbgpu_camera_yaw(&mut yaw, &mut age) } != 0;
+        let known = unsafe { super::bbgpu::bbgpu_camera_yaw(&mut yaw, &mut age) } != 0;
         known.then_some((yaw, age))
     }
 
@@ -169,24 +169,24 @@ pub mod gpu {
 }
 
 /// The host of this build.
-#[cfg(uncharted_loader)]
+#[cfg(uncharted_sdl3)]
 pub fn system() -> Box<dyn Host> {
     Box::new(sdl::Sdl::default())
 }
 
-/// No SDL, no GPU library: no pad, keyboard or mouse.
-#[cfg(not(uncharted_loader))]
+/// No SDL: no pad, keyboard or mouse.
+#[cfg(not(uncharted_sdl3))]
 pub fn system() -> Box<dyn Host> {
     Box::new(Nothing)
 }
 
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_sdl3))]
 use sdl3_sys as _;
 
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_sdl3))]
 struct Nothing;
 
-#[cfg(not(uncharted_loader))]
+#[cfg(not(uncharted_sdl3))]
 impl Host for Nothing {
     fn pads_ready(&self) -> bool {
         false
@@ -264,7 +264,49 @@ impl Host for Nothing {
     fn prompts_controller(&mut self, _: i32) {}
 }
 
-#[cfg(uncharted_loader)]
+#[cfg(any(uncharted_loader, uncharted_sdl3))]
+mod bbgpu {
+    use std::ffi::c_int;
+
+    #[cfg(uncharted_loader)]
+    extern "C" {
+        #[cfg_attr(not(uncharted_sdl3), allow(dead_code))]
+        pub fn bbgpu_overlay_captures_input() -> c_int;
+        pub fn bbgpu_input_sample();
+        #[cfg_attr(not(uncharted_sdl3), allow(dead_code))]
+        pub fn bbgpu_prompts_controller(device: c_int);
+        #[cfg_attr(not(uncharted_sdl3), allow(dead_code))]
+        pub fn bbgpu_mouse_configure(look: c_int);
+        pub fn bbgpu_camera_yaw(yaw_degrees: *mut f32, age_seconds: *mut f64) -> c_int;
+        #[cfg_attr(not(uncharted_sdl3), allow(dead_code))]
+        pub fn bbgpu_mouse_sample(
+            dx: *mut f32,
+            dy: *mut f32,
+            buttons: *mut u32,
+            wheel: *mut c_int,
+        ) -> c_int;
+    }
+
+    #[cfg(not(uncharted_loader))]
+    pub unsafe fn bbgpu_overlay_captures_input() -> c_int {
+        0
+    }
+    #[cfg(not(uncharted_loader))]
+    pub unsafe fn bbgpu_prompts_controller(_device: c_int) {}
+    #[cfg(not(uncharted_loader))]
+    pub unsafe fn bbgpu_mouse_configure(_look: c_int) {}
+    #[cfg(not(uncharted_loader))]
+    pub unsafe fn bbgpu_mouse_sample(
+        _dx: *mut f32,
+        _dy: *mut f32,
+        _buttons: *mut u32,
+        _wheel: *mut c_int,
+    ) -> c_int {
+        0
+    }
+}
+
+#[cfg(uncharted_sdl3)]
 mod sdl {
     use super::{Finger, Host, MouseSample, PadId, PROMPTS_XBOX};
     use sdl3_sys::error::SDL_GetError;
@@ -288,19 +330,10 @@ mod sdl {
     use std::ffi::{c_char, c_int, CStr, CString};
     use std::ptr::{null_mut, NonNull};
 
-    extern "C" {
-        pub fn bbgpu_overlay_captures_input() -> c_int;
-        pub fn bbgpu_input_sample();
-        pub fn bbgpu_prompts_controller(device: c_int);
-        pub fn bbgpu_mouse_configure(look: c_int);
-        pub fn bbgpu_camera_yaw(yaw_degrees: *mut f32, age_seconds: *mut f64) -> c_int;
-        pub fn bbgpu_mouse_sample(
-            dx: *mut f32,
-            dy: *mut f32,
-            buttons: *mut u32,
-            wheel: *mut c_int,
-        ) -> c_int;
-    }
+    use super::bbgpu::{
+        bbgpu_mouse_configure, bbgpu_mouse_sample, bbgpu_overlay_captures_input,
+        bbgpu_prompts_controller,
+    };
 
     fn text(pointer: *const c_char) -> String {
         if pointer.is_null() {
