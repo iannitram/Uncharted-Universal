@@ -190,6 +190,22 @@ pub fn run_probe() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Builds a `Command` that runs `uncharted-universal play <game>` with `BB_BENCHMARK=<seconds>`
+/// and `BB_OFFLINE_NPID=1` so Settings tuning can invoke on-device benchmarks (#857, #668).
+pub fn benchmark_command(game: uncharted_core::games::Game, seconds: u32) -> std::process::Command {
+    let cli_name = format!("uncharted-universal{}", std::env::consts::EXE_SUFFIX);
+    let cli = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(&cli_name)))
+        .unwrap_or_else(|| PathBuf::from(cli_name));
+    let mut cmd = std::process::Command::new(cli);
+    cmd.args(["play", game.key()])
+        .env("BB_BENCHMARK", seconds.to_string())
+        .env("BB_OFFLINE_NPID", "1")
+        .stdin(std::process::Stdio::null());
+    cmd
+}
+
 /// The benchmark reports (`benchmark.json`) in these save folders; a missing or damaged one is
 /// left out.
 pub fn read_reports(folders: &[PathBuf]) -> Vec<Value> {
@@ -436,5 +452,13 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0]["avg_fps"], 61.0);
         assert!(tune_from("not json", &reports).is_err());
+
+        let cmd = benchmark_command(uncharted_core::games::Game::U2, 90);
+        let envs: std::collections::BTreeMap<_, _> = cmd
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
+            .collect();
+        assert_eq!(envs.get("BB_BENCHMARK").map(String::as_str), Some("90"));
+        assert_eq!(envs.get("BB_OFFLINE_NPID").map(String::as_str), Some("1"));
     }
 }

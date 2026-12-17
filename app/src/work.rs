@@ -101,7 +101,25 @@ pub(crate) fn run_with_relay(
                 send(Event::Preparing { index, game })
             });
             setup::prepare_trophies_for_results(&plan, &done, &cx.dirs, cx.env);
+            // M12 (#857, #905): publish cross-target hub bundles and record this device in fleet.txt.
+            let role = uncharted_core::recipe::hub_for(cx.os);
+            let published = setup::publish_hub_bundles_for_hub(&cx.dirs, role, 0);
+            let build_id = published
+                .iter()
+                .find_map(|(t, r)| (*t == cx.os).then(|| r.as_ref().ok()).flatten())
+                .map(|b| b.build_id.as_str())
+                .unwrap_or("local");
+            let _ = setup::record_local_fleet(
+                &cx.dirs,
+                &setup::device_name(cx.env),
+                cx.os,
+                build_id,
+                0,
+            );
             send(Event::Prepared(done));
+        }
+        Job::ServeHub { stop_after } => {
+            serve_hub(cx, stop_after, &send);
         }
         Job::Discover => send(hubs(hub::discover(DISCOVER_MS), cx.os)),
         Job::PairPull { hub, code } => {
@@ -173,6 +191,129 @@ pub(crate) fn desktop_relay() -> uncharted_core::relay::DesktopRelay {
         .unwrap_or_else(|| std::path::Path::new("."))
         .join("save-relay-manifests");
     uncharted_core::relay::DesktopRelay { program, manifests }
+}
+
+/// Starts `HubService` + mDNS `announce` on this device, publishes cross-target bundles for
+/// `recipe::serves(hub_for(cx.os))`, emits `Event::HubServing` with the 6-digit pairing code,
+/// and serves client connections (#856, #857).
+fn serve_hub(cx: &Context, stop_after: Option<usize>, send: &dyn Fn(Event)) {
+    use std::net::{IpAddr, Ipv4Addr, TcpListener};
+    use uncharted_core::hub::{Announcement, HubService, MdnsDaemon, PairingServer, Served};
+
+    let role = uncharted_core::recipe::hub_for(cx.os);
+    let targets = uncharted_core::recipe::serves(role).to_vec();
+    let published = setup::publish_hub_bundles_for_hub(&cx.dirs, role, 0);
+    let local_build_id = published
+        .iter()
+        .find_map(|(t, r)| (*t == cx.os).then(|| r.as_ref().ok()).flatten())
+        .map(|b| b.build_id.clone())
+        .unwrap_or_else(|| "local".to_owned());
+    let name = setup::device_name(cx.env);
+    let _ = setup::record_local_fleet(&cx.dirs, &name, cx.os, &local_build_id, 0);
+
+    let peers = cx.dirs.config.join(setup::PEERS_FILE);
+    let builds = setup::builds_dir(&cx.dirs);
+    let game_data = cx.dirs.data.join("installs");
+
+    let bind_addr = if stop_after.is_some() {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+    };
+    let listener = match TcpListener::bind((bind_addr, hub::PORT))
+        .or_else(|_| TcpListener::bind((bind_addr, 0)))
+    {
+        Ok(l) => l,
+        Err(err) => {
+            send(Event::HubError(format!(
+                "could not open the hub port: {err}"
+            )));
+            return;
+        }
+    };
+    let local = match listener.local_addr() {
+        Ok(addr) => addr,
+        Err(err) => {
+            send(Event::HubError(format!(
+                "could not read the hub address: {err}"
+            )));
+            return;
+        }
+    };
+    let pairing = match PairingServer::new(&name, &peers) {
+        Ok(p) => p,
+        Err(err) => {
+            send(Event::HubError(message(&err)));
+            return;
+        }
+    };
+    let mut service = HubService::new(pairing, &peers, &builds, &targets);
+    if game_data.is_dir() {
+        service = service.with_game_data(&game_data);
+    }
+
+    let _mdns = if bind_addr.is_loopback() {
+        None
+    } else {
+        let announcement = Announcement {
+            hub: role,
+            targets: targets.clone(),
+            port: local.port(),
+            addrs: Vec::new(),
+        };
+        MdnsDaemon::new()
+            .and_then(|net| hub::announce(&net, &announcement).map(|()| net))
+            .ok()
+    };
+
+    send(Event::HubServing {
+        code: service.pairing_code(),
+        addr: local.to_string(),
+        targets: targets.clone(),
+    });
+
+    let mut handled = 0usize;
+    while stop_after.is_none_or(|limit| handled < limit) {
+        match service.accept(&listener) {
+            Ok(Served::Paired(peer)) => {
+                handled += 1;
+                let _ =
+                    setup::record_local_fleet(&cx.dirs, &peer.device, cx.os, &local_build_id, 0);
+                send(Event::HubServed(format!("Paired with {}.", peer.device)));
+            }
+            Ok(Served::Sent { device, bundle }) => {
+                handled += 1;
+                let _ = setup::record_local_fleet(
+                    &cx.dirs,
+                    &device,
+                    bundle.target,
+                    &bundle.build_id,
+                    bundle.patch_level,
+                );
+                send(Event::HubServed(format!(
+                    "Sent {} bundle ({}) to {device}.",
+                    bundle.target.key(),
+                    bundle.build_id.chars().take(12).collect::<String>()
+                )));
+            }
+            Ok(Served::SentGame {
+                device,
+                target,
+                bytes,
+            }) => {
+                handled += 1;
+                send(Event::HubServed(format!(
+                    "Sent {} prepared games ({}) to {device}.",
+                    target.key(),
+                    setup::bytes_text(bytes)
+                )));
+            }
+            Err(err) => {
+                send(Event::HubError(message(&err)));
+                break;
+            }
+        }
+    }
 }
 
 /// What a look for hubs (`hub::discover`, mDNS on the home network) came to: the hubs that
@@ -762,7 +903,53 @@ mod tests {
         assert!(matches!(got.last(), Some(Event::Prepared(done)) if done[0].result.is_ok()));
         let install = cx.dirs.install("u1");
         assert!(install.join("patches.bin").is_file());
+        assert!(install
+            .join(uncharted_core::prepare::SHADER_PRELOAD_FILE)
+            .is_file());
         let cached = uncharted_core::trophies::read_cache(&install.join("trophy")).unwrap();
         assert_eq!(cached.trophies[0].name, "Platino");
+        // M12 (#857): Prepare also publishes hub bundles and records this device in fleet.txt.
+        let fleet_records =
+            uncharted_core::fleet::read_records(&cx.dirs.config.join(setup::FLEET_FILE)).unwrap();
+        assert_eq!(fleet_records.len(), 1);
+    }
+
+    #[test]
+    fn serve_hub_job_publishes_bundles_and_emits_pairing_code_or_error() {
+        let temp = Temp::new();
+        let cx = context(&temp.0);
+        let u2 = cx.dirs.install("u2");
+        std::fs::create_dir_all(u2.join("shaders")).unwrap();
+        std::fs::write(u2.join("install.json"), r#"{"game":"u2","files":[]}"#).unwrap();
+        std::fs::write(
+            u2.join("shaders/preload.manifest"),
+            "uncharted-shader-preload 1\n",
+        )
+        .unwrap();
+
+        let got = events(
+            Job::ServeHub {
+                stop_after: Some(0),
+            },
+            &cx,
+        );
+        assert!(!got.is_empty());
+        match &got[0] {
+            Event::HubServing {
+                code,
+                addr,
+                targets,
+            } => {
+                assert_eq!(code.chars().filter(|c| c.is_ascii_digit()).count(), 6);
+                assert!(!addr.is_empty());
+                assert!(!targets.is_empty());
+            }
+            Event::HubError(msg) => {
+                // On platforms without protected peer storage, HubError is returned cleanly.
+                assert!(!msg.is_empty());
+            }
+            other => panic!("unexpected serve_hub event: {other:?}"),
+        }
+        assert!(cx.dirs.config.join(setup::FLEET_FILE).is_file());
     }
 }

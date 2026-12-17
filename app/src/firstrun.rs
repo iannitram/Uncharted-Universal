@@ -21,6 +21,7 @@ use crate::screen::Input;
 use std::path::PathBuf;
 use uncharted_core::dump::DumpReport;
 use uncharted_core::games::Game;
+use uncharted_core::platform::Os;
 use uncharted_core::relay::{CloudService, RelayAccountStatus, RelayChallenge};
 use uncharted_core::setup::client::{self, HubChoice, Pulled};
 use uncharted_core::setup::{self, bytes_text, Prepared};
@@ -64,6 +65,11 @@ pub enum Job {
     Check(PathBuf),
     /// `setup::prepare_all` of the plan.
     Prepare(Vec<(Game, PathBuf)>),
+    /// Start `HubService` + mDNS announce on this device and show a 6-digit pairing code (#856).
+    ServeHub {
+        /// Optional connection cap for deterministic tests; `None` serves until cancelled.
+        stop_after: Option<usize>,
+    },
     /// `hub::discover`, as `client::choices`.
     Discover,
     /// `client::pair_and_pull` with the hub, the code typed.
@@ -106,6 +112,16 @@ pub enum Event {
         game: Game,
     },
     Prepared(Vec<Prepared>),
+    /// Hub listener started and pairing code is ready to show on screen (#856).
+    HubServing {
+        code: String,
+        addr: String,
+        targets: Vec<Os>,
+    },
+    /// A client paired with or pulled from the running hub (#856).
+    HubServed(String),
+    /// Starting or running the hub listener failed (#856).
+    HubError(String),
     Hubs(Result<Vec<HubChoice>, String>),
     /// Bytes in the staging folder so far.
     PullBytes(u64),
@@ -146,6 +162,13 @@ enum Step {
         lines: Vec<String>,
         /// The games that failed, to try again.
         retry: Vec<(Game, PathBuf)>,
+    },
+    ServingHub {
+        code: Option<String>,
+        addr: String,
+        targets: Vec<Os>,
+        activity: Vec<String>,
+        after_lines: Vec<String>,
     },
     FindHub {
         hubs: Vec<HubChoice>,
@@ -266,6 +289,8 @@ const NC_ACCOUNT: &str = "Account";
 const NC_PASSWORD: &str = "App password";
 const SIGN_IN: &str = "Sign in";
 const CONTINUE: &str = "Continue";
+const SERVE_HUB: &str = "Serve to other devices";
+const DONE_SERVING: &str = "Done serving";
 
 impl FirstRun {
     /// The page at its first step. `only` is the game whose Set up button opened it; `steam`
@@ -335,6 +360,7 @@ impl FirstRun {
                 let mut items = Vec::new();
                 if !self.ready.is_empty() {
                     items.push(NEXT);
+                    items.push(SERVE_HUB);
                 }
                 if !retry.is_empty() {
                     items.push(TRY_AGAIN);
@@ -342,6 +368,7 @@ impl FirstRun {
                 items.push(CHOOSE_ANOTHER);
                 own(&items)
             }
+            Step::ServingHub { .. } => own(&[DONE_SERVING]),
             Step::FindHub { hubs, .. } => hubs
                 .iter()
                 .map(|h| h.label.clone())
@@ -602,7 +629,25 @@ impl FirstRun {
                 let plan = plan.clone();
                 self.start_prepare(plan)
             }
-            (Step::Prepared { lines, .. }, _) | (Step::Pulled { lines }, _) => {
+            (Step::Prepared { lines, .. }, SERVE_HUB) => {
+                let after_lines = lines.clone();
+                self.go(Step::ServingHub {
+                    code: None,
+                    addr: String::new(),
+                    targets: Vec::new(),
+                    activity: Vec::new(),
+                    after_lines,
+                });
+                Job::ServeHub { stop_after: None }
+            }
+            (Step::Prepared { lines, .. }, _)
+            | (Step::Pulled { lines }, _)
+            | (
+                Step::ServingHub {
+                    after_lines: lines, ..
+                },
+                _,
+            ) => {
                 let lines = lines.clone();
                 self.steam_or_done(lines)
             }
@@ -792,6 +837,10 @@ impl FirstRun {
                 Job::None
             }
             Step::Report { .. } | Step::Prepared { .. } => self.rescan(),
+            Step::ServingHub { after_lines, .. } => {
+                let lines = after_lines.clone();
+                self.steam_or_done(lines)
+            }
             Step::Code { .. } => {
                 self.go(Step::FindHub {
                     hubs: Vec::new(),
@@ -1000,6 +1049,30 @@ impl FirstRun {
                 }
                 self.go(Step::Done { lines });
             }
+            (
+                Event::HubServing {
+                    code,
+                    addr,
+                    targets,
+                },
+                Step::ServingHub {
+                    code: slot,
+                    addr: addr_slot,
+                    targets: targets_slot,
+                    ..
+                },
+            ) => {
+                *slot = Some(code);
+                *addr_slot = addr;
+                *targets_slot = targets;
+                self.error.clear();
+            }
+            (Event::HubServed(note), Step::ServingHub { activity, .. }) => {
+                activity.push(note);
+            }
+            (Event::HubError(err), Step::ServingHub { .. }) => {
+                self.error = sentence(&err);
+            }
             _ => {}
         }
         Job::None
@@ -1077,6 +1150,31 @@ impl FirstRun {
                 ],
             ),
             Step::Prepared { lines, .. } => (3, "Prepared".to_owned(), lines.clone()),
+            Step::ServingHub {
+                code,
+                addr,
+                targets,
+                activity,
+                ..
+            } => {
+                let mut lines = Vec::new();
+                if let Some(code) = code {
+                    lines.push(format!("Pairing code: {code}"));
+                    let target_list: Vec<&str> = targets.iter().map(|t| t.key()).collect();
+                    lines.push(format!(
+                        "Listening on {addr} (serving {}).",
+                        target_list.join(", ")
+                    ));
+                    lines.push(
+                        "On your other device, choose \"Get games from a hub\" and enter this code."
+                            .to_owned(),
+                    );
+                } else {
+                    lines.push("Starting the home build hub and publishing bundles...".to_owned());
+                }
+                lines.extend(activity.iter().cloned());
+                (3, "Serving as a hub".to_owned(), lines)
+            }
             Step::FindHub {
                 searching, note, ..
             } => (

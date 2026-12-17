@@ -78,6 +78,27 @@ struct CacheIdentity {
 
     bool operator==(const CacheIdentity& other) const = default;
 
+    /// Returns true if `other` matches all GPU-independent fields (shader/meta/key versions,
+    /// game serial/revision, and shader feature flags) so hub-prepared shader translations can
+    /// pre-warm across different GPUs/drivers (#905).
+    bool MatchesPortable(const CacheIdentity& other, std::string& reason) const {
+        if (meta_version != other.meta_version || binary_version != other.binary_version ||
+            pipeline_key_version != other.pipeline_key_version) {
+            reason = "translated shader/pipeline version changed";
+            return false;
+        }
+        if (game_serial != other.game_serial || app_ver != other.app_ver) {
+            reason = "game serial or revision changed";
+            return false;
+        }
+        if (feature_flags != other.feature_flags) {
+            reason = "shader feature flags changed";
+            return false;
+        }
+        reason.clear();
+        return true;
+    }
+
     /// Returns true if `other` is compatible with `this`, or sets `reason` on mismatch.
     bool Matches(const CacheIdentity& other, std::string& reason) const {
         if (meta_version != other.meta_version || binary_version != other.binary_version ||

@@ -1994,7 +1994,17 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             Cmd::Settings(SettingsCommand::Tune) => {
                 let probe = probe_tx.clone();
+                let first_game = places.borrow().first().map(|p| p.game);
                 std::thread::spawn(move || {
+                    if let (Some(game), Some(secs)) = (
+                        first_game,
+                        std::env::var("BB_TUNE_BENCHMARK")
+                            .ok()
+                            .and_then(|v| v.parse::<u32>().ok())
+                            .filter(|&s| s > 0),
+                    ) {
+                        let _ = pages_io::benchmark_command(game, secs).status();
+                    }
                     let _ = probe.send(pages_io::run_probe());
                 });
             }
