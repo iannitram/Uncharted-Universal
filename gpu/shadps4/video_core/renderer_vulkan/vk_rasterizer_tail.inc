@@ -1085,8 +1085,12 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
             }
             if (vsharp.base_address == 0 || vsharp.GetSize() == 0) {
                 buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
+            } else if (const u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
+                       size == 0) {
+                LOG_ERROR(Render, "Clamped size from {} to 0 for stage {:#x}",
+                          vsharp.GetSize(), stage.pgm_hash);
+                buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
             } else {
-                const u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
                 if (size != vsharp.GetSize()) {
                     LOG_ERROR(Render, "Clamped size from {} to {} for stage {:#x}",
                               vsharp.GetSize(), size, stage.pgm_hash);
@@ -1557,12 +1561,12 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                            ? vk::PipelineStageFlagBits2::eAllCommands |
                                                  vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                                  vk::PipelineStageFlagBits2::eLateFragmentTests
-                                           : vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands);
+                                           : vk::PipelineStageFlagBits2(vk::PipelineStageFlagBits2::eAllCommands);
                     const auto access = depth_target
                                             ? vk::AccessFlagBits2::eShaderRead |
                                                   vk::AccessFlagBits2::eDepthStencilAttachmentRead |
                                                   vk::AccessFlagBits2::eDepthStencilAttachmentWrite
-                                            : vk::AccessFlags2(vk::AccessFlagBits2::eShaderRead);
+                                            : vk::AccessFlagBits2(vk::AccessFlagBits2::eShaderRead);
                     barrier |= runtime.Transit(&image, new_layout, stage, access, desc.view_info.range);
                 }
             }
