@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
+from paths import ROOT, requires_symlinks, symlinks_available
 REQUIRED_LOCK_KEYS = {
     "version",
     "source_commit",
@@ -169,6 +169,7 @@ class SaveRelayBundleTests(unittest.TestCase):
                         (stage / "save-relay-manifests" / f"uncharted-{number}.json").is_file()
                     )
 
+    @requires_symlinks
     def test_macos_bundle_relay_stages_helper_beside_the_app_and_lock_in_resources(self):
         mod = load_module(ROOT / "packaging" / "macos" / "bundle_relay.py", "bundle_relay_macos")
         with tempfile.TemporaryDirectory() as tmp:
@@ -232,6 +233,8 @@ class SaveRelayBundleTests(unittest.TestCase):
             ("windows", "save-relay.exe"),
             ("macos", "save-relay"),
         ):
+            if platform == "macos" and not symlinks_available():
+                continue
             mod = load_module(
                 ROOT / "packaging" / platform / "bundle_relay.py",
                 f"bundle_relay_{platform}_from_source",

@@ -260,6 +260,42 @@ class AppleTreeTest(unittest.TestCase):
     def test_a_missing_folder_is_a_problem(self):
         self.assertEqual(len(licence_check.check_apple_tree('/nonexistent-apple-dir')), 1)
 
+    def test_apple_text_suffixes_cover_swift_cpp_metal_and_config_files(self):
+        extensions = (
+            '.swift', '.cpp', '.cxx', '.cc', '.hpp', '.hh', '.hxx',
+            '.metal', '.cmake', '.json', '.plist', '.modulemap', '.in', '.yaml', '.yml',
+        )
+        for ext in extensions:
+            rel = f'vendor/bbcpu/src/sample{ext}'
+            problems = licence_check.check_apple_tree(
+                self.tree({**self.GOOD, rel: 'SPDX-License-Identifier: Apache-2.0\n'})
+            )
+            self.assertEqual(len(problems), 1, (ext, problems))
+            self.assertIn(rel, problems[0])
+            self.assertNotIn('\\', problems[0])
+
+    def test_apple_tree_reports_posix_relative_paths(self):
+        problems = licence_check.check_apple_tree(
+            self.tree({
+                'vendor/zydis/src/a.c': 'int a;\n',
+                'vendor/bbcpu/VENDOR.txt': 'Vendored\n',
+                'vendor/bbcpu/LICENSE': 'GPL-2.0\n',
+                'vendor/bbcpu/bbnet20/x.c': 'int x;\n',
+            })
+        )
+        self.assertTrue(any(p.startswith('vendor/zydis: no VENDOR.txt') for p in problems), problems)
+        self.assertTrue(any(p.startswith('vendor/zydis: no LICENSE') for p in problems), problems)
+        self.assertTrue(any(p.startswith('vendor/bbcpu/bbnet20') for p in problems), problems)
+        for p_msg in problems:
+            self.assertNotIn('\\', p_msg)
+
+    def test_macos_bundle_script_pins_rust_licences_target(self):
+        bundle_sh = (ROOT / 'packaging' / 'macos' / 'bundle.sh').read_text(encoding='utf-8')
+        self.assertIn(
+            'python3 packaging/rust_licences.py --target aarch64-apple-darwin "$app/Contents/Resources/licenses/rust-crates.txt"',
+            bundle_sh,
+        )
+
     def test_main_exit_status(self):
         import subprocess, sys
         script = str(ROOT / 'packaging' / 'licence_check.py')

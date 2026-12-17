@@ -142,10 +142,15 @@ class LoaderTests(unittest.TestCase):
         # ud2 at 0 becomes two nops (first file); a ud2 written at 2 (second file) then stops it.
         image = package(b'\x0f\x0b')
         only_first = self.run_with_patch_files(image, (0x400000, [(0, b'\x90\x90')]))
-        ill_rc = 3 if os.name == 'nt' and 'uncharted-run' in EXE.name else 132
-        if ill_rc == 132:
+        ill_rc = 3 if os.name == 'nt' else 132
+        if os.name == 'nt':
+            self.assertEqual(only_first.returncode, 3, only_first.stderr)
+            fault_marker = 'kind=fault' if 'uncharted-run' in EXE.name else 'Fault:'
+            self.assertIn(fault_marker, only_first.stderr)
+            self.assertIn('at guest offset 0x2', only_first.stderr)
+        else:
             self.assertNotEqual(only_first.returncode, 132)  # the nops run into zeroes (a fault), not the ud2
-        self.assertIn('signal 11' if os.name != 'nt' else 'at guest offset 0x2', only_first.stderr)
+            self.assertIn('signal 11', only_first.stderr)
         both = self.run_with_patch_files(image, (0x400000, [(0, b'\x90\x90')]), (0, [(2, b'\x0f\x0b')]))
         self.assertEqual(both.returncode, ill_rc, both.stderr)
         self.assertIn('at guest offset 0x2', both.stderr)
@@ -162,7 +167,7 @@ class LoaderTests(unittest.TestCase):
 
     def test_illegal_instruction_reports_guest_offset(self):
         r = self.run_image(package(b'\x0f\x0b'))
-        self.assertEqual(r.returncode, 3 if os.name == 'nt' and 'uncharted-run' in EXE.name else 132)
+        self.assertEqual(r.returncode, 3 if os.name == 'nt' else 132)
         self.assertIn('at guest offset 0x0', r.stderr)
 
     def test_runtime_returns_from_verified_init_env(self):
