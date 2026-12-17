@@ -46,6 +46,7 @@ _POSIX_SHELL_SKIPS = (
     "test_apprun.AppRunEnvironmentTests.test_older_glibc_is_refused_with_plain_message",
     "test_apprun.AppRunEnvironmentTests.test_rust_faces_are_cleaned_too",
     "test_check_no_game_data.CheckNoGameDataTests.test_a_plain_bundle_passes",
+    "test_check_no_game_data.CheckNoGameDataTests.test_appdir_is_scanned",
     "test_check_no_game_data.CheckNoGameDataTests.test_executable_container_magic_fails",
     "test_check_no_game_data.CheckNoGameDataTests.test_missing_target_and_no_argument_fail",
     "test_check_no_game_data.CheckNoGameDataTests.test_names_that_only_dumps_carry_fail",

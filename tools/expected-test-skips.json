@@ -29,6 +29,7 @@
     "test_boot_smoke.BootSmokeTests.test_guest_boots_through_the_rust_runtime_and_exits_cleanly",
     "test_boot_smoke.BootSmokeTests.test_without_the_runtime_capability_the_first_import_stops",
     "test_check_no_game_data.CheckNoGameDataTests.test_a_plain_bundle_passes",
+    "test_check_no_game_data.CheckNoGameDataTests.test_appdir_is_scanned",
     "test_check_no_game_data.CheckNoGameDataTests.test_executable_container_magic_fails",
     "test_check_no_game_data.CheckNoGameDataTests.test_missing_target_and_no_argument_fail",
     "test_check_no_game_data.CheckNoGameDataTests.test_names_that_only_dumps_carry_fail",
