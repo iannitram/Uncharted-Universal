@@ -941,6 +941,33 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
             std::fflush(stdout);
         }
     }
+    // bbport: the bytes of a written buffer tracked for barriers. Interleaved outputs (U2's
+    // skinning shader: one V# per vertex attribute at +0/+12/+20, all with the same stride and
+    // record count) each claim stride * records bytes from their own base, so the later
+    // attributes reach up to a stride past the vertices, into the next mesh's output: each of
+    // ~1200 dispatches a frame got a full barrier against the one before. Such a view only
+    // writes its attribute inside each record, so its range ends where the records of the
+    // lowest view end. Toggle bit InterleavedWriteRanges: the full range as before.
+    const auto tracked_size = [&](u32 index, const auto& v, u64 size) -> u64 {
+        if (!stage.buffers[index].is_written || v.GetStride() == 0 ||
+            BbToggle::Disabled(BbToggle::InterleavedWriteRanges)) {
+            return size;
+        }
+        VAddr lowest = v.base_address;
+        for (u32 i = 0; i < stage.buffers.size(); ++i) {
+            const auto& other = stage.buffers[i];
+            if (i == index || other.IsSpecial() || !other.is_written) {
+                continue;
+            }
+            const auto o = prepared ? prepared->buffer_sharps[i] : other.GetSharp(stage);
+            if (o.GetStride() == v.GetStride() && o.num_records == v.num_records &&
+                o.base_address < lowest && v.base_address - o.base_address < v.GetStride()) {
+                lowest = o.base_address;
+            }
+        }
+        const u64 shift = v.base_address - lowest;
+        return shift < size ? size - shift : size;
+    };
     for (u32 buffer_index = 0; buffer_index < stage.buffers.size(); ++buffer_index) {
         const auto& desc = stage.buffers[buffer_index];
         const RingBinding* ring = num_ring_stages ? FindRingBinding(stage, buffer_index) : nullptr;
@@ -1099,8 +1126,9 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                 push_data.AddOffset(binding.buffer, adjust);
                 buffer_infos.emplace_back(buffer->Handle(), offset_aligned, size + adjust);
                 const bool host_stream_read = !desc.is_written && IsHostStreamRead(buffer);
+                const u64 tracked = tracked_size(buffer_index, vsharp, size);
                 if (!host_stream_read) {
-                    bound_buffers.emplace_back(buffer, offset, size, desc.is_written);
+                    bound_buffers.emplace_back(buffer, offset, tracked, desc.is_written);
                 }
                 if (g_gpu_checkpoints && num_checkpoint_buffers < std::size(checkpoint_buffers)) {
                     checkpoint_buffers[num_checkpoint_buffers++] = {
@@ -1111,7 +1139,8 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
                     texture_cache.InvalidateMemoryFromGPU(vsharp.base_address, size);
                 }
                 if (!host_stream_read) {
-                    needs_barrier |= runtime.IsBufferAccessed(buffer, offset, size, desc.is_written);
+                    needs_barrier |=
+                        runtime.IsBufferAccessed(buffer, offset, tracked, desc.is_written);
                 }
                 if (const VAddr watch = WatchedGpuWrite();
                     watch && desc.is_written && vsharp.base_address < watch + 0x1000 &&
@@ -1551,8 +1580,12 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             }
             image_infos.emplace_back(VK_NULL_HANDLE, view, layout);
             if (set_ok && binding_index < resolved.size()) {
+                const bool exact = image.info.guest_address == desc.info.guest_address &&
+                                   image.info.guest_size == desc.info.guest_size &&
+                                   image.info.size == desc.info.size &&
+                                   image.info.pixel_format == desc.info.pixel_format;
                 resolved[binding_index] = {image_id, *image_view.image_view, image.backing,
-                                           desc.view_info.range};
+                                           desc.view_info.range, false, exact, image.image_uid};
                 set_ok = !is_storage && !binding.force_general && !binding.is_target;
             }
         }
@@ -1656,8 +1689,28 @@ bool Rasterizer::BindTexturesFromSet(const Shader::Info& stage, const PreparedSt
     auto& set = texture_sets[key % texture_sets.size()];
     slot = &set;
     const u64 generation = texture_cache.RegistryGeneration();
+    // bbport: any image (un)registration changes the generation (U2: ~37 % of the lookups
+    // missed, nearly all for this). A set whose images are all exact matches of their T#s and
+    // still registered resolves the same way (FindImage keeps such matches too).
+    bool generation_ok = set.generation == generation;
+    if (!generation_ok && set.key == key && set.stage == &stage && set.count == count &&
+        set.generation != ~0ull && !BbToggle::Disabled2(BbToggle::TextureSetExact)) {
+        generation_ok = true;
+        for (u32 i = 0; i < count && generation_ok; ++i) {
+            const auto& entry = set.entries[i];
+            if (!entry.id) {
+                continue;
+            }
+            const auto* image = entry.exact ? texture_cache.TryGetImage(entry.id, entry.uid) : nullptr;
+            generation_ok = image && True(image->flags & VideoCore::ImageFlagBits::Registered);
+        }
+        if (generation_ok) {
+            set.generation = generation;
+            ++texture_set_revalidated;
+        }
+    }
     const bool match = set.key == key && set.stage == &stage && set.count == count &&
-                       set.generation == generation &&
+                       generation_ok &&
                        set.scene_generation == scene_targets->Generation() &&
                        std::equal(set.hashes.begin(), set.hashes.begin() + count,
                                   prepared->image_hashes);
@@ -1735,9 +1788,10 @@ RenderState Rasterizer::BeginRendering(const GraphicsPipeline* pipeline) {
                     static_cast<unsigned long long>(texture_set_hits),
                     static_cast<unsigned long long>(texture_set_misses));
         std::printf("  texture set misses: other key %llu, generation %llu, image check %llu, "
-                    "other %llu\n",
+                    "other %llu; reused after a generation change %llu\n",
                     (unsigned long long)texture_set_why[0], (unsigned long long)texture_set_why[1],
-                    (unsigned long long)texture_set_why[2], (unsigned long long)texture_set_why[3]);
+                    (unsigned long long)texture_set_why[2], (unsigned long long)texture_set_why[3],
+                    (unsigned long long)texture_set_revalidated);
         std::printf("  scene proxies sampled directly: %llu bindings\n",
                     static_cast<unsigned long long>(proxy_samples));
         proxy_samples = 0;

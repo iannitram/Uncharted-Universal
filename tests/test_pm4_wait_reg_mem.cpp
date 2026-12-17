@@ -102,6 +102,7 @@ struct DrawPipe {
     static constexpr u32 ReasonCommands = 1;
     static constexpr u32 ReasonConstRam = 2;
     static constexpr u32 ReasonSubmissionEnd = 3;
+    static constexpr u32 ReasonCompute = 4;
     static bool OnStageB() noexcept {
         return false;
     }
@@ -143,6 +144,10 @@ public:
     }
     void WaitDeferredSignals() {}
     void WaitHostCopies() {}
+    u64 HostCopiesIssued() const noexcept {
+        return 0;
+    }
+    void WaitHostCopiesUpTo(u64) {}
     void Flush() {}
     void Draw(bool, u32, const PreparedDraw* = nullptr) {}
     void DrawIndirect(bool, VAddr, u32, u32, u32 = 1, VAddr = 0, u32 = 0, u32 = 0) {}
@@ -221,6 +226,9 @@ namespace VideoCore {
 void StartCapture() {}
 void EndCapture() {}
 namespace LandingGate {
+u64 Registered() {
+    return 0;
+}
 u64 Pending() {
     return 0;
 }

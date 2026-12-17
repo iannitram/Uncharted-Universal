@@ -23,7 +23,7 @@ use super::camera::*;
 use super::{camera, now_us};
 use std::ffi::{c_char, CStr};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// Set by `probe.c` when one of the "(raw mouse)" hooks (US 1.02 only) is installed. The raw
 /// follow camera needs it too: U1's follow camera pattern matches 1.00 and 1.02 alike.
@@ -660,11 +660,105 @@ unsafe extern "win64" fn u3_menu_music_into_level(
     }
 }
 
+/// Uncharted 1 smoothed frame time (ported from `spacepepperoni/uncharted_Linux@dc00ff68`,
+/// GPL-2.0, PR #86).
+///
+/// The game measures its frame time with a raw rdtsc delta after waiting for work, so consecutive
+/// frames get uneven deltas even when presented evenly. Because the jeep and the camera weight
+/// recent frame times differently, uneven deltas show as the jeep hopping against the camera.
+/// Feeding the clock update (`dt` in `xmm0`) a slowly moving mean while paying back owed time
+/// keeps game time synced to real time without jitter. `BB_U1_DT_SMOOTH=0` disables smoothing.
+struct U1DtSmoother {
+    mean: f32,
+    owed: f32,
+}
+
+impl U1DtSmoother {
+    const fn new() -> Self {
+        Self {
+            mean: 0.0,
+            owed: 0.0,
+        }
+    }
+
+    fn next(&mut self, raw: f32) -> f32 {
+        // Loading, paused, or resumed: reset state and pass through.
+        if !raw.is_finite() || raw <= 0.0 || raw > 0.1 {
+            self.mean = 0.0;
+            self.owed = 0.0;
+            return raw;
+        }
+        if self.mean == 0.0 {
+            self.mean = raw;
+        }
+        self.mean += 0.15 * (raw - self.mean);
+        self.owed += raw;
+        let mut given = self.mean + 0.10 * (self.owed - self.mean);
+        // Above 200 FPS the mean is under 5 ms.
+        let least = if self.mean < 0.01 {
+            0.5 * self.mean
+        } else {
+            0.005
+        };
+        if given < least {
+            given = least;
+        }
+        if given > 0.1 {
+            given = 0.1;
+        }
+        self.owed -= given;
+        given
+    }
+}
+
+fn u1_dt_smooth_enabled_from(env: Option<&str>) -> bool {
+    !matches!(env, Some(v) if v.starts_with('0'))
+}
+
+unsafe extern "win64" fn u1_frame_time(_: u64, _: u64, _: u64, _: u64, regs: *const GuestRegs) {
+    static SMOOTH: OnceLock<bool> = OnceLock::new();
+    let smooth = *SMOOTH.get_or_init(|| {
+        let env = std::env::var("BB_U1_DT_SMOOTH").ok();
+        let on = u1_dt_smooth_enabled_from(env.as_deref());
+        super::note(&format!(
+            "U1 frame time: {}",
+            if on {
+                "smoothed"
+            } else {
+                "as measured (BB_U1_DT_SMOOTH=0)"
+            }
+        ));
+        on
+    });
+    if !smooth {
+        return;
+    }
+    static STATE: Mutex<U1DtSmoother> = Mutex::new(U1DtSmoother::new());
+    // SAFETY: The thunk's copy of `xmm0` (`probe.c` / `loader/hooks.rs`: `and rsp, -16;
+    // sub rsp, 0xb0; xmm0 at rsp+0x30`), which the thunk reloads after this callback.
+    let dt_ptr = (((regs as usize) & !15usize) - 0xb0 + 0x30) as *mut f32;
+    let raw = unsafe { dt_ptr.read_unaligned() };
+    let smoothed = STATE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .next(raw);
+    unsafe { dt_ptr.write_unaligned(smoothed) };
+}
+
 /// Entries with one name are variants for the builds. Joypad sticks entries: the first two
 /// tell the 1.00 and 1.02 builds of U1 apart by the displacement of a constant (unmasked), the
 /// last one is any other build (aimed like 1.02). Entries are tried in order, a site is hooked
 /// once.
-static GUEST_CALLBACKS: [GuestCallback; 44] = [
+static GUEST_CALLBACKS: [GuestCallback; 45] = [
+    // U1 clock update (dt in xmm0), build 100: push rbp; mov rbp, rsp; push r15
+    // (spacepepperoni/uncharted_Linux@dc00ff68, PR #86)
+    hook(
+        c"U1 frame time",
+        c"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 28 48 8b 05 ?? ?? ?? ?? 48 8b 00 48 89 45 d0 48 8d 05 ?? ?? ?? ?? 0f b6 00 0f b6 4f 02 39 c8",
+        0x0,
+        6,
+        u1_frame_time,
+    ),
     // U1 follow camera, build 100
     hook(c"U1 follow camera (mouse)",
         c"55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec 28 01 00 00 \
@@ -945,5 +1039,57 @@ impl GuestCallback {
             self.callback.is_some(),
             !self.patch.is_null(),
         )
+    }
+}
+
+#[cfg(test)]
+mod u1_dt_tests {
+    use super::*;
+
+    #[test]
+    fn env_default_on_and_zero_disables() {
+        assert!(u1_dt_smooth_enabled_from(None));
+        assert!(u1_dt_smooth_enabled_from(Some("")));
+        assert!(u1_dt_smooth_enabled_from(Some("1")));
+        assert!(!u1_dt_smooth_enabled_from(Some("0")));
+    }
+
+    #[test]
+    fn smoother_dampens_jitter_and_conserves_total_time() {
+        let mut s = U1DtSmoother::new();
+        let mut total_in = 0.0f32;
+        let mut total_out = 0.0f32;
+        let mut max_step = 0.0f32;
+        let mut prev: Option<f32> = None;
+        for i in 0..120 {
+            let raw = if i % 2 == 0 { 0.028 } else { 0.038 };
+            let out = s.next(raw);
+            total_in += raw;
+            total_out += out;
+            if let Some(p) = prev {
+                max_step = max_step.max((out - p).abs());
+            }
+            prev = Some(out);
+        }
+        assert!(max_step < 0.005, "expected dampened step, got {max_step}");
+        assert!(
+            (total_in - total_out).abs() < 0.02,
+            "owed time should keep up with real time: in={total_in}, out={total_out}"
+        );
+    }
+
+    #[test]
+    fn smoother_resets_on_pause_or_long_hitch_and_handles_high_fps() {
+        let mut s = U1DtSmoother::new();
+        let _ = s.next(0.033);
+        // Pause / loading spike > 0.1s passes through and resets state.
+        assert_eq!(s.next(0.25), 0.25);
+        assert_eq!(s.mean, 0.0);
+        assert_eq!(s.owed, 0.0);
+        assert_eq!(s.next(0.0), 0.0);
+        assert!(s.next(f32::NAN).is_nan());
+        // High FPS (>200 FPS, 4 ms frames) stays positive and below 5 ms.
+        let high = s.next(0.004);
+        assert!(high > 0.002 && high <= 0.005, "got {high}");
     }
 }
