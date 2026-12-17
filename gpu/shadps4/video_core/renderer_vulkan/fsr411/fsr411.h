@@ -40,6 +40,11 @@ struct Frame {
     bool auto_exposure = true;
 };
 
+/// Returns true when at least one complete FSR 4.1.1 asset set is present in `dir`.
+bool AssetsPresent(const std::string& dir);
+/// Probes `BB_FSR411_DIR` or `fsr4_411` next to the working directory / executable.
+bool AssetsPresent();
+
 class Upscaler {
 public:
     /// `dir`: the asset sets (t1080_m0 ... t2160_m1).

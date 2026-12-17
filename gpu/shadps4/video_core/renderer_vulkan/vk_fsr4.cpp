@@ -454,3 +454,15 @@ bool Fsr4Upscaler::Fatal() const noexcept {
 }
 
 } // namespace Vulkan
+
+namespace Fsr411 {
+
+bool AssetsPresent(const std::string& dir) {
+    return BbSettings::Fsr411AssetsPresent(dir);
+}
+
+bool AssetsPresent() {
+    return BbSettings::Fsr411AssetsPresent();
+}
+
+} // namespace Fsr411
