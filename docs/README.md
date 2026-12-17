@@ -15,6 +15,7 @@ are in [`ru/`](ru/), at the same paths.
 ## Building
 
 - [BUILDING_LINUX.md](BUILDING_LINUX.md): building and running on Linux from source, with every dependency's minimum and tested version.
+- [apple/mac-playtest-lessons.md](apple/mac-playtest-lessons.md): macOS build and play-test lessons and brief template.
 
 ## Plans
 

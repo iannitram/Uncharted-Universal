@@ -1027,7 +1027,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     Text {
-                        text: root.page == 1 ? "Saves" : "Settings";
+                        text: root.page == 1 ? @tr("Saves") : @tr("Settings");
                         color: Theme.text;
                         font-size: root.unit * 1.6;
                         font-weight: 700;
@@ -1267,7 +1267,7 @@ export component AppWindow inherits Window {
                         settings-tune := HorizontalLayout {
                             alignment: start;
                             FocusButton {
-                                label: root.tuning ? "Tuning..." : "Tune this device";
+                                label: root.tuning ? @tr("Tuning...") : @tr("Tune this device");
                                 hint: root.prompt-hints.confirm;
                                 unit: root.unit * 0.9;
                                 focused: root.page-row == 1;
@@ -1377,9 +1377,9 @@ export component AppWindow inherits Window {
                     }
                     Hint {
                         unit: root.unit;
-                        text: root.prompt-hints.confirm + "  Choose   " +
-                            (root.page == 1 ? root.prompt-hints.prev + "/" + root.prompt-hints.next + "  Game"
-                                            : "Left/Right  Change") + "   " +
+                        text: root.prompt-hints.confirm + "  " + @tr("Choose") + "   " +
+                            (root.page == 1 ? root.prompt-hints.prev + "/" + root.prompt-hints.next + "  " + @tr("Game")
+                                            : @tr("Left/Right  Change")) + "   " +
                             root.prompt-hints.back + "  " + @tr("Back");
                     }
                 }
@@ -1794,10 +1794,9 @@ export component AppWindow inherits Window {
                 }
                 Hint {
                     unit: root.unit;
-                    text: root.fr-busy ? "Please wait" : root.fr-code.length > 0 ?
-                        "Left and Right move, Up and Down change a digit, " + root.prompt-hints.confirm + " pairs, " +
-                            root.prompt-hints.back + " goes back" :
-                        root.prompt-hints.confirm + " chooses, " + root.prompt-hints.back + " goes back";
+                    text: root.fr-busy ? @tr("Please wait") : root.fr-code.length > 0 ?
+                        @tr("Left and Right move, Up and Down change a digit, {} pairs, {} goes back", root.prompt-hints.confirm, root.prompt-hints.back) :
+                        @tr("{} chooses, {} goes back", root.prompt-hints.confirm, root.prompt-hints.back);
                 }
             }
 

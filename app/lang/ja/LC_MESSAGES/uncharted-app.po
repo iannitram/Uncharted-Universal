@@ -292,3 +292,51 @@ msgstr "このままプレイ"
 
 msgid "Trophies"
 msgstr "トロフィー"
+
+msgid "Choose"
+msgstr "選択"
+
+msgid "Game"
+msgstr "ゲーム"
+
+msgid "Left and Right move, Up and Down change a digit, {} pairs, {} goes back"
+msgstr "左右で移動、上下で数字を変更、{} でペアリング、{} で戻る"
+
+msgid "Left/Right  Change"
+msgstr "左右  変更"
+
+msgid "Please wait"
+msgstr "お待ちください"
+
+msgid "Tune this device"
+msgstr "このデバイスを調整"
+
+msgid "Tuning..."
+msgstr "調整中..."
+
+msgid "{} chooses, {} goes back"
+msgstr "{} で選択、{} で戻る"
+
+msgid "Device profile"
+msgstr "デバイスプロファイル"
+
+msgid "Frame rate"
+msgstr "フレームレート"
+
+msgid "Resolution"
+msgstr "解像度"
+
+msgid "Upscaler"
+msgstr "アップスケーラー"
+
+msgid "Quality"
+msgstr "品質"
+
+msgid "Frame generation"
+msgstr "フレーム生成"
+
+msgid "3D stereo (Uncharted 3)"
+msgstr "3Dステレオ (Uncharted 3)"
+
+msgid "Serve as Build Hub"
+msgstr "ビルドハブとして配信"

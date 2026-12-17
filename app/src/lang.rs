@@ -194,16 +194,7 @@ mod tests {
                 .chain(learned.iter())
                 .map(|item| item.role.to_owned()),
         );
-        use crate::vm::settings::Choice;
-        texts.extend(
-            [
-                Choice::RawMouse,
-                Choice::AimSensitivity,
-                Choice::ButtonPrompts,
-                Choice::Language,
-            ]
-            .map(|choice| choice.label().to_owned()),
-        );
+        texts.extend(crate::vm::settings::Choice::ALL.map(|choice| choice.label().to_owned()));
         texts.extend(crate::prompts::Choice::ALL.map(|choice| choice.label().to_owned()));
         texts.extend(crate::screen::Page::ALL.map(|page| page.label().to_owned()));
         texts
@@ -273,6 +264,25 @@ mod tests {
                     "ui/app.slint line {}: {property}{literal}\" needs @tr",
                     number + 1
                 );
+            }
+            if in_window && (code.contains("text:") || code.contains("label:")) {
+                // Reject quoted non-symbol literals outside `@tr(...)` on `text:` / `label:` lines.
+                let mut rest = code;
+                while let Some(q1) = rest.find('"') {
+                    let before = &rest[..q1];
+                    let after = &rest[q1 + 1..];
+                    let Some(q2) = after.find('"') else { break };
+                    let lit = &after[..q2];
+                    let in_tr = before.ends_with("@tr(");
+                    let allowed = in_tr || !lit.chars().any(char::is_alphabetic);
+                    assert!(
+                        allowed,
+                        "ui/app.slint line {}: literal {:?} needs @tr",
+                        number + 1,
+                        lit
+                    );
+                    rest = &after[q2 + 1..];
+                }
             }
         }
     }
