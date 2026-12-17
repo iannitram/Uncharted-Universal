@@ -1048,11 +1048,23 @@ pub fn generate_prompt_sheets_for_dump(dump_dir: &Path, install_dir: &Path) -> R
     generate_prompt_sheets(base.as_ref(), install_dir)
 }
 
+/// Clear the slot rectangle plus the 3-px outer glow margin extracted by `button_prompts.cpp`
+/// so the original PlayStation icon's glow halo never leaks into replacement patches.
+const SLOT_GLOW_MARGIN: u32 = 3;
+
 fn clear_slot(canvas: &mut RgbaImage, slot: PromptSlot) {
-    let x0 = u32::from(slot.x0).min(canvas.width());
-    let y0 = u32::from(slot.y0).min(canvas.height());
-    let x1 = u32::from(slot.x1).min(canvas.width());
-    let y1 = u32::from(slot.y1).min(canvas.height());
+    let x0 = u32::from(slot.x0)
+        .saturating_sub(SLOT_GLOW_MARGIN)
+        .min(canvas.width());
+    let y0 = u32::from(slot.y0)
+        .saturating_sub(SLOT_GLOW_MARGIN)
+        .min(canvas.height());
+    let x1 = u32::from(slot.x1)
+        .saturating_add(SLOT_GLOW_MARGIN)
+        .min(canvas.width());
+    let y1 = u32::from(slot.y1)
+        .saturating_add(SLOT_GLOW_MARGIN)
+        .min(canvas.height());
     for y in y0..y1 {
         for x in x0..x1 {
             canvas.put_pixel(x, y, Rgba([0, 0, 0, 0]));
@@ -1393,6 +1405,9 @@ mod prompt_sheet_tests {
 
         // Non-slot pixel preserved from the dump's icon sheet.
         assert_eq!(*xbox1.get_pixel(480, 480), sentinel);
+        // 3-px outer glow margin around Cross [197..251, 81..134) must be cleared (no PS4 halo leak).
+        assert_eq!(*xbox1.get_pixel(195, 100), Rgba([0, 0, 0, 0]));
+        assert_eq!(*nintendo.get_pixel(195, 100), Rgba([0, 0, 0, 0]));
         assert_eq!(*nintendo.get_pixel(480, 480), sentinel);
         assert_eq!(*keyboard.get_pixel(480, 480), sentinel);
 

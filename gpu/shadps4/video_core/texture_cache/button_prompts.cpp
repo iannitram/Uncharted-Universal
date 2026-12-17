@@ -1057,10 +1057,11 @@ bool LoadPreparedAtlas(Canvas& canvas, Style style) {
     if (!dir || !*dir) {
         return false;
     }
-    const char* name = style == Style::Xbox       ? "xbox.bbpr"
-                     : style == Style::Nintendo   ? "nintendo.bbpr"
-                     : style == Style::Keyboard   ? "keyboard.bbpr"
-                                                  : nullptr;
+    // Only controller families use setup-generated atlases; Style::Keyboard keeps live
+    // LoadBindings() (BB_INPUT_CONFIG + SDL layout adaptation + mouse_look).
+    const char* name = style == Style::Xbox     ? "xbox.bbpr"
+                     : style == Style::Nintendo ? "nintendo.bbpr"
+                                                : nullptr;
     if (!name) {
         return false;
     }
@@ -1112,28 +1113,28 @@ bool LoadPreparedAtlas(Canvas& canvas, Style style) {
 std::vector<Patch> Build(const Sheet& sheet, u32 levels, Style style) {
     Canvas canvas{sheet.width, sheet.height};
     if (!LoadPreparedAtlas(canvas, style)) {
-    const Bindings bindings = LoadBindings();
-    const Font font;
-    for (const Slot& s : sheet.slots) {
-        if (style == Style::Nintendo) {
-            DrawNintendo(canvas, font, s);
-        } else if (style == Style::Xbox) {
-            DrawXbox(canvas, s);
-        } else if (s.icon >= DPad) {
-            DrawArrows(canvas, font, s, bindings);
-        } else if (s.icon < Actions) {
-            DrawBinding(canvas, font, s, bindings.keys[s.icon]);
-        } else if (s.icon == Look && bindings.mouse_look) {
-            DrawMouse(canvas, s, 0);
-        } else {
-            // Moving (WASD) or looking with keys: the four keys on one cap.
-            std::string label;
-            for (int i = 0; i < 4; ++i) {
-                label += KeyLabel(s.icon == Move ? bindings.move[i] : "");
+        const Bindings bindings = LoadBindings();
+        const Font font;
+        for (const Slot& s : sheet.slots) {
+            if (style == Style::Nintendo) {
+                DrawNintendo(canvas, font, s);
+            } else if (style == Style::Xbox) {
+                DrawXbox(canvas, s);
+            } else if (s.icon >= DPad) {
+                DrawArrows(canvas, font, s, bindings);
+            } else if (s.icon < Actions) {
+                DrawBinding(canvas, font, s, bindings.keys[s.icon]);
+            } else if (s.icon == Look && bindings.mouse_look) {
+                DrawMouse(canvas, s, 0);
+            } else {
+                // Moving (WASD) or looking with keys: the four keys on one cap.
+                std::string label;
+                for (int i = 0; i < 4; ++i) {
+                    label += KeyLabel(s.icon == Move ? bindings.move[i] : "");
+                }
+                DrawKey(canvas, font, s, s.icon == Move ? label : "LOOK");
             }
-            DrawKey(canvas, font, s, s.icon == Move ? label : "LOOK");
         }
-    }
     }
 
     std::vector<Patch> patches;
