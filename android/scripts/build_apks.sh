@@ -159,29 +159,82 @@ echo "== Compiling NDK r30 native glue and C++ bridges"
     -o "$WORK/obj/save_relay_jni.o"
 
 SAVE_RELAY_LIB="${SAVE_RELAY_LIB:-}"
+SAVE_RELAY_SOURCE_DIR="${SAVE_RELAY_SOURCE_DIR:-}"
 if [[ -z "$SAVE_RELAY_LIB" ]]; then
-    if [[ -f "/home/deck/dev/save-relay/target/aarch64-linux-android/release/libsave_relay.a" ]]; then
-        SAVE_RELAY_LIB="/home/deck/dev/save-relay/target/aarch64-linux-android/release/libsave_relay.a"
+    if [[ -n "$SAVE_RELAY_SOURCE_DIR" && -f "$SAVE_RELAY_SOURCE_DIR/target/aarch64-linux-android/release/libsave_relay.a" ]]; then
+        SAVE_RELAY_LIB="$SAVE_RELAY_SOURCE_DIR/target/aarch64-linux-android/release/libsave_relay.a"
     else
         SAVE_RELAY_LIB="$WORK/libsave_relay.a"
     fi
 fi
 if [[ ! -f "$SAVE_RELAY_LIB" ]]; then
-    echo "== Fetching pinned libsave_relay.a from components.lock.json"
-    python3 - "$REPO_ROOT/android/components.lock.json" "$SAVE_RELAY_LIB" <<'PY'
-import hashlib, json, pathlib, sys, urllib.request
+    echo "== Resolving libsave_relay.a from components.lock.json or upstream source"
+    NEED_SOURCE_BUILD=0
+    if [[ "${SAVE_RELAY_FROM_SOURCE:-0}" == "1" ]]; then
+        NEED_SOURCE_BUILD=1
+    else
+        rc=0
+        python3 - "$REPO_ROOT/android/components.lock.json" "$SAVE_RELAY_LIB" <<'PY' || rc=$?
+import hashlib, json, pathlib, sys, urllib.error, urllib.request
 
 lock = json.loads(pathlib.Path(sys.argv[1]).read_text())["save-relay"]
-url = f"{lock['source'].rstrip('/')}/releases/download/{lock['version']}/{lock['asset']}"
+asset = lock.get("asset")
+expected = lock.get("sha256")
+if not asset or not expected or lock.get("build_from_source"):
+    print("No prebuilt Android save-relay release asset pinned; falling back to source build.")
+    raise SystemExit(2)
+url = f"{lock['source'].rstrip('/')}/releases/download/{lock['version']}/{asset}"
 dest = pathlib.Path(sys.argv[2])
 dest.parent.mkdir(parents=True, exist_ok=True)
-urllib.request.urlretrieve(url, dest)
-got = hashlib.sha256(dest.read_bytes()).hexdigest()
-if got != lock["sha256"]:
+try:
+    urllib.request.urlretrieve(url, dest)
+except urllib.error.URLError as exc:
     dest.unlink(missing_ok=True)
-    raise SystemExit(f"SHA-256 mismatch for {url}: got {got}, expected {lock['sha256']}")
+    print(f"Release asset unavailable ({exc}); falling back to source build.")
+    raise SystemExit(2)
+got = hashlib.sha256(dest.read_bytes()).hexdigest()
+if got != expected:
+    dest.unlink(missing_ok=True)
+    raise SystemExit(f"SHA-256 mismatch for {url}: got {got}, expected {expected}")
 print(f"Verified {dest.name} ({got})")
 PY
+        if [[ "$rc" -eq 2 ]]; then
+            NEED_SOURCE_BUILD=1
+        elif [[ "$rc" -ne 0 ]]; then
+            exit "$rc"
+        fi
+    fi
+
+    if [[ "$NEED_SOURCE_BUILD" == "1" ]]; then
+        readarray -t SR_META < <(python3 - "$REPO_ROOT/android/components.lock.json" "$REPO_ROOT/packaging/save-relay/upstream.json" <<'PY'
+import json, pathlib, sys
+lock = json.loads(pathlib.Path(sys.argv[1]).read_text())["save-relay"]
+up_path = pathlib.Path(sys.argv[2])
+up = json.loads(up_path.read_text()) if up_path.is_file() else {}
+repo = lock.get("source") or up["repo"]
+commit = lock.get("upstream_commit") or up.get("upstream_commit") or lock["source_commit"]
+print(repo)
+print(commit)
+PY
+        )
+        SR_REPO="${SR_META[0]}"
+        SR_COMMIT="${SR_META[1]}"
+        SR_SRC="${SAVE_RELAY_SOURCE_DIR:-$WORK/save-relay-src}"
+        if [[ -z "$SAVE_RELAY_SOURCE_DIR" ]]; then
+            if [[ ! -d "$SR_SRC/.git" ]]; then
+                git clone --filter=blob:none --no-checkout -- "$SR_REPO" "$SR_SRC"
+            fi
+            if ! git -C "$SR_SRC" cat-file -e "${SR_COMMIT}^{commit}" 2>/dev/null; then
+                git -C "$SR_SRC" fetch --depth=1 origin -- "$SR_COMMIT"
+            fi
+            git -C "$SR_SRC" checkout --force "$SR_COMMIT"
+        fi
+        echo "== Building libsave_relay.a from $SR_SRC ($SR_COMMIT) for aarch64-linux-android"
+        cargo build --manifest-path "$SR_SRC/Cargo.toml"             --release --lib --no-default-features --features ffi             --target aarch64-linux-android
+        BUILT_SR="${CARGO_TARGET_DIR:-$SR_SRC/target}/aarch64-linux-android/release/libsave_relay.a"
+        mkdir -p "$(dirname "$SAVE_RELAY_LIB")"
+        cp "$BUILT_SR" "$SAVE_RELAY_LIB"
+    fi
 fi
 
 echo "== Compiling Android Java UI and Save Relay bindings -> classes.dex"
