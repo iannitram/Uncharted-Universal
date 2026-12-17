@@ -85,7 +85,8 @@ enum : std::uint64_t {
     UntrackedStreamReads = 1ull << 58,
     /// One upscaler frame start per frame (Uncharted draws twice into its display buffer).
     OneFrameStart = 1ull << 59,
-    // Bits 60-61 reserved for upstream InterleavedWriteRanges / TrackerCap.
+    InterleavedWriteRanges = 1ull << 60, ///< written interleaved views: tracked up to the records' end
+    TrackerCap = 1ull << 61, ///< dispatches flush barriers once the tracker holds many ranges
     SleepingWaits = 1ull << 62, ///< waits on atomics sleep (WaitOnAddress, bbport_wait.h; Supermedo/uncharted_pc 20f1650a, GPL-2.0)
     /// TextureCache::GetSampler answers repeated samplers from a per-thread table within a GC
     /// tick (no hash, no lock): ~5% of the draw recording thread in U1 chapter 2.
@@ -116,6 +117,17 @@ enum : std::uint64_t {
     ChapterGpuResultsOff = 1ull << 13,
     ChapterCopy64EopOn = 1ull << 14,
     ChapterCopy64EopOff = 1ull << 15,
+    // Upstream Supermedo/uncharted_pc@18b8e17b (issue #764, U1 "Sanctuary?"): on by default
+    // (bit set: off). Placed on bits 16-18 because bits 1-15 are already allocated above.
+    /// A compute ring's fences (ReleaseMem, WriteData) wait for the host copies and raycaster
+    /// landings of compute rings only, not the graphics ring's.
+    AscSkipGfxWaits = 1ull << 16,
+    /// The mesh raycaster's compute chain and the body skinning it reads are submitted on another
+    /// queue of the graphics family (Scheduler::BeginChainDispatch; BB_ASYNC_CHAIN=0: off).
+    AsyncChain = 1ull << 17,
+    /// A compute ring drains the draw pipe only before packets that wait on guest-visible memory
+    /// (WaitRegMem, MemSemaphore, Rewind); ReleaseMem/WriteData run in order on the recording thread.
+    AscLazyDrain = 1ull << 18,
 };
 inline bool Disabled2(std::uint64_t bit) {
     return (__atomic_load_n(&runtime_disabled_optimizations2, __ATOMIC_RELAXED) & bit) != 0;
