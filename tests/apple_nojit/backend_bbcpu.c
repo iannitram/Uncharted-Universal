@@ -104,11 +104,23 @@ static void child(const uint8_t *code_in, size_t len, const nojit_state *in, int
 
 int nojit_run(const uint8_t *code, size_t len, const nojit_state *in, nojit_state *out,
               int *fault_vector) {
+    *fault_vector = 255;
     int po[2], pe[2];
-    if (pipe(po) || pipe(pe)) return NOJIT_FAULT;
+    if (pipe(po) != 0) return NOJIT_FAULT;
+    if (pipe(pe) != 0) {
+        close(po[0]);
+        close(po[1]);
+        return NOJIT_FAULT;
+    }
     fflush(NULL);
     pid_t pid = fork();
-    if (pid < 0) { *fault_vector = 255; return NOJIT_FAULT; }
+    if (pid < 0) {
+        close(po[0]);
+        close(po[1]);
+        close(pe[0]);
+        close(pe[1]);
+        return NOJIT_FAULT;
+    }
     if (pid == 0) {
         close(po[0]); close(pe[0]);
         dup2(pe[1], 2);
