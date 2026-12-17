@@ -15,12 +15,24 @@
 #include <string_view>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
 #include <fmt/core.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include "bbport_toggles.h"
 #include "common/types.h"
 #include "video_core/amdgpu/cb_db_extent.h"
+
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-variable"
+#pragma clang diagnostic ignored "-Wsign-compare"
+#endif
 #include "video_core/amdgpu/regs.h"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+
 #include "video_core/landing_gate.h"
 
 namespace Core {
@@ -64,6 +76,7 @@ inline bool IsCapturing() {
 namespace VideoCore {
 struct BufferCacheStub {
     void CheckStableBindings() {}
+    void ReadMemory(VAddr, u64, bool = false, bool = false) {}
 };
 } // namespace VideoCore
 
@@ -74,15 +87,15 @@ struct PreparedDraw {
 };
 
 struct DrawPreparation {
-    struct Submission {
-        u64 seq = 0;
-    };
-    const Submission* Find(u64) const noexcept {
+    void BeginSubmission(u64, const AmdGpu::Regs&, u64, const AmdGpu::ComputeProgram&) {}
+    void EndSubmission() {}
+    const PreparedDraw* NextDraw() const noexcept {
         return nullptr;
     }
-    const PreparedDraw* TakeDraw(const Submission*, u32, u64) const noexcept {
+    std::unique_ptr<int> Build(std::span<const u32>) {
         return nullptr;
     }
+    void Enqueue(u64, std::unique_ptr<int>) {}
 };
 
 struct DrawPipe {
@@ -121,12 +134,18 @@ public:
     void OnSubmit() {}
     void RetireSubmission() {}
     void CheckConstants() {}
-    void ProcessDownloadImages() {}
+    void ProcessDownloadImages(bool = false) {}
+    void ReadBackSmallWrittenBuffers() {}
+    void OnGuestFlip() {}
+    void Finish() {}
+    u32 ReadDataFromGds(u32) {
+        return 0;
+    }
     void WaitDeferredSignals() {}
     void WaitHostCopies() {}
     void Flush() {}
     void Draw(bool, u32, const PreparedDraw* = nullptr) {}
-    void DrawIndirect(bool, VAddr, u32, u32, u32 = 1, VAddr = 0, u32 = 0) {}
+    void DrawIndirect(bool, VAddr, u32, u32, u32 = 1, VAddr = 0, u32 = 0, u32 = 0) {}
     void DispatchDirect() {}
     void DispatchIndirect(VAddr, u32, u32) {}
     void CopyBuffer(VAddr, VAddr, u64, bool = false, bool = false) {}
@@ -162,28 +181,94 @@ private:
 
 } // namespace Vulkan
 
-// Stub out BbStats::fence_write_pos and FenceWrittenSince before including liverpool.cpp if needed
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wsign-compare"
+#pragma clang diagnostic ignored "-Wunused-variable"
+#pragma clang diagnostic ignored "-Wunused-parameter"
+#endif
+#define private public
+#include "video_core/amdgpu/liverpool.h"
+#undef private
 #include "shadps4/video_core/amdgpu/liverpool.cpp"
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif
+
+namespace Libraries::Kernel {
+s32 PS4_SYSV_ABI sceKernelIsNeoMode() {
+    return 0;
+}
+u64 PS4_SYSV_ABI sceKernelGetTscFrequency() {
+    return 1000000000ull;
+}
+u64 PS4_SYSV_ABI sceKernelReadTsc() {
+    return 0;
+}
+} // namespace Libraries::Kernel
+
+namespace Libraries::GnmDriver {
+u32 PS4_SYSV_ABI sceGnmGetGpuCoreClockFrequency() {
+    return 800000000u;
+}
+} // namespace Libraries::GnmDriver
+
+namespace Common {
+void SetCurrentThreadName(const char*) {}
+} // namespace Common
+
+namespace VideoCore {
+void StartCapture() {}
+void EndCapture() {}
+namespace LandingGate {
+u64 Pending() {
+    return 0;
+}
+void Wait(u64) {}
+} // namespace LandingGate
+} // namespace VideoCore
+
+namespace AmdGpu {
+void Regs::SetDefaults() {
+    reg_array.fill(0);
+}
+} // namespace AmdGpu
+
+namespace BbWriteLog {
+void Note(u64, const void*, u64, Source) {}
+void NoteIntent(u64, const void*, u64, Source) {}
+} // namespace BbWriteLog
+
+namespace Core {
+bool MemoryManager::TryWriteBacking(void* dst, const void* src, size_t size) {
+    if (!dst || !src) {
+        return false;
+    }
+    std::memcpy(dst, src, size);
+    return true;
+}
+} // namespace Core
 
 namespace {
 
 AmdGpu::PM4CmdWaitRegMem MakeWaitRegMem(AmdGpu::PM4CmdWaitRegMem::Function fn,
                                         AmdGpu::PM4CmdWaitRegMem::MemSpace space, u32* addr,
                                         u32 ref, u32 mask) {
-    AmdGpu::PM4CmdWaitRegMem cmd{};
-    cmd.header.type = 3;
-    cmd.header.opcode = AmdGpu::PM4ItOpcode::WaitRegMem;
-    cmd.header.count = (sizeof(AmdGpu::PM4CmdWaitRegMem) / sizeof(u32)) - 2;
-    cmd.raw = 0;
-    cmd.function = fn;
-    cmd.mem_space = space;
+    alignas(AmdGpu::PM4CmdWaitRegMem) std::array<u8, sizeof(AmdGpu::PM4CmdWaitRegMem)> storage{};
+    auto* cmd = reinterpret_cast<AmdGpu::PM4CmdWaitRegMem*>(storage.data());
+    cmd->header.type.Assign(3);
+    cmd->header.opcode.Assign(AmdGpu::PM4ItOpcode::WaitRegMem);
+    cmd->header.count.Assign((sizeof(AmdGpu::PM4CmdWaitRegMem) / sizeof(u32)) - 2);
+    cmd->raw = 0;
+    cmd->function.Assign(fn);
+    cmd->mem_space.Assign(space);
     const uintptr_t p = reinterpret_cast<uintptr_t>(addr);
-    cmd.poll_addr_lo_raw = static_cast<u32>(p & 0xFFFFFFFFu);
-    cmd.poll_addr_hi = static_cast<u32>(p >> 32);
-    cmd.ref = ref;
-    cmd.mask = mask;
-    cmd.poll_interval = 10;
-    return cmd;
+    cmd->poll_addr_lo_raw = static_cast<u32>(p & 0xFFFFFFFFu);
+    cmd->poll_addr_hi = static_cast<u32>(p >> 32);
+    cmd->ref = ref;
+    cmd->mask = mask;
+    cmd->poll_interval = 10;
+    return *cmd;
 }
 
 void TestWaitRegMemTestValue() {
@@ -238,7 +323,7 @@ void TestPendingFenceValueAndComputeShortcut() {
 
     AmdGpu::Liverpool liverpool{};
     Vulkan::Rasterizer rasterizer{};
-    liverpool.rasterizer = &rasterizer;
+    liverpool.BindRasterizer(&rasterizer);
 
     alignas(8) u32 label = 0;
     const VAddr label_addr = reinterpret_cast<VAddr>(&label);
@@ -246,9 +331,9 @@ void TestPendingFenceValueAndComputeShortcut() {
     // 1. NotePendingWrite records a pending fence; PendingFenceValue returns latest pending value.
     std::array<u32, 6> wd_words{};
     auto* wd = reinterpret_cast<AmdGpu::PM4CmdWriteData*>(wd_words.data());
-    wd->header.type = 3;
-    wd->header.opcode = AmdGpu::PM4ItOpcode::WriteData;
-    wd->header.count = 4;
+    wd->header.type.Assign(3);
+    wd->header.opcode.Assign(AmdGpu::PM4ItOpcode::WriteData);
+    wd->header.count.Assign(4);
     wd->Address(label_addr);
     wd_words[4] = 0x42u;
     rasterizer.draw_pipe_head = 5;
@@ -259,11 +344,17 @@ void TestPendingFenceValueAndComputeShortcut() {
     assert(val == 0x42u);
 
     // 2. ProcessCompute WaitRegMem is satisfied immediately by PendingFenceValue without yielding.
+    u32 ring_read_ptr = 0;
+    AmdGpu::Liverpool::AscQueueInfo qinfo{};
+    qinfo.read_addr = &ring_read_ptr;
+    qinfo.ring_size_dw = 1024;
+    const auto qid = liverpool.asc_queues.insert(qinfo);
     const auto wait_cmd = MakeWaitRegMem(Fn::Equal, Space::Memory, &label, 0x42u, 0xFFFFFFFFu);
     std::array<u32, sizeof(wait_cmd) / sizeof(u32)> acb{};
     std::memcpy(acb.data(), &wait_cmd, sizeof(wait_cmd));
 
-    auto task = liverpool.ProcessCompute<false>(acb, 0);
+    auto task = liverpool.ProcessCompute<false>(acb, qid.index);
+    task.handle.resume();
     assert(task.handle.done());
     task.handle.destroy();
     assert(rasterizer.drain_calls == 0);
@@ -279,7 +370,8 @@ void TestPendingFenceValueAndComputeShortcut() {
         r->draw_pipe_idle = true;
     };
 
-    auto task_disabled = liverpool.ProcessCompute<false>(acb, 0);
+    auto task_disabled = liverpool.ProcessCompute<false>(acb, qid.index);
+    task_disabled.handle.resume();
     assert(task_disabled.handle.done());
     task_disabled.handle.destroy();
     assert(rasterizer.drain_calls >= 1);
