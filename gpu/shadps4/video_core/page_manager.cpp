@@ -289,9 +289,11 @@ struct PageManager::Impl {
 struct UffdImpl : public PageManager::Impl {
 private:
     std::jthread ufd_thread;
-    int uffd;
+    int uffd{-1};
     std::mutex read_revoked_mutex;
-    std::unordered_set<u64> read_revoked_pages; ///< 4 KiB pages denied reads with mprotect
+    /// 4 KiB pages whose VMA protection is restricted below ReadWrite via mprotect
+    /// (Core::MemoryPermission::None or Core::MemoryPermission::Read).
+    std::unordered_set<u64> read_revoked_pages;
     std::atomic<size_t> num_read_revoked{0};
 
 public:
@@ -316,6 +318,7 @@ public:
                       "uffdio_api call failed: {}, falling back to signal implementation",
                       Common::GetLastErrorMsg());
             close(uffd);
+            uffd = -1;
             throw std::runtime_error("uffdio_api");
         }
 
@@ -327,7 +330,16 @@ public:
         std::printf("GPU: memory tracking with userfaultfd write-protection\n");
     }
 
-    ~UffdImpl() = default;
+    ~UffdImpl() override {
+        if (ufd_thread.joinable()) {
+            ufd_thread.request_stop();
+            ufd_thread.join();
+        }
+        if (uffd != -1) {
+            close(uffd);
+            uffd = -1;
+        }
+    }
 
     void OnMap(VAddr address, size_t size) override {
         uffdio_register reg{};
@@ -341,6 +353,15 @@ public:
     }
 
     void OnUnmap(VAddr address, size_t size) override {
+        if (num_read_revoked.load(std::memory_order_acquire) != 0) {
+            const u64 first = address >> PM_PAGE_BITS;
+            const u64 last = (address + size + PM_PAGE_SIZE - 1) >> PM_PAGE_BITS;
+            std::scoped_lock lk{read_revoked_mutex};
+            for (u64 page = first; page < last; ++page) {
+                read_revoked_pages.erase(page);
+            }
+            num_read_revoked.store(read_revoked_pages.size(), std::memory_order_release);
+        }
         uffdio_range range{};
         range.start = address;
         range.len = size;
@@ -351,11 +372,12 @@ public:
         auto& address_space = Core::Memory::Instance()->GetAddressSpace();
         const bool allow_read = True(perms & Core::MemoryPermission::Read);
         const bool allow_write = True(perms & Core::MemoryPermission::Write);
-        const u64 first = address >> 12, last = (address + size + 4095) >> 12;
+        const u64 first = address >> PM_PAGE_BITS;
+        const u64 last = (address + size + PM_PAGE_SIZE - 1) >> PM_PAGE_BITS;
         if (!allow_read) {
             // Readbacks: deny all access with mprotect.
-            address_space.Protect(address, size, Core::MemoryPermission::None);
             std::scoped_lock lk{read_revoked_mutex};
+            address_space.Protect(address, size, Core::MemoryPermission::None);
             for (u64 page = first; page < last; ++page) {
                 read_revoked_pages.insert(page);
             }
@@ -364,12 +386,30 @@ public:
         }
         if (num_read_revoked.load(std::memory_order_acquire) != 0) {
             std::scoped_lock lk{read_revoked_mutex};
-            bool restore = false;
+            bool has_restricted = false;
             for (u64 page = first; page < last; ++page) {
-                restore |= read_revoked_pages.erase(page) != 0;
+                if (read_revoked_pages.contains(page)) {
+                    has_restricted = true;
+                    break;
+                }
             }
-            num_read_revoked.store(read_revoked_pages.size(), std::memory_order_release);
-            if (restore) {
+            if (has_restricted) {
+                if (!allow_write) {
+                    // Lift read revocation without ever exposing unprotected ReadWrite PTEs
+                    // while write watchers remain active: downgrade VMA to Read-only and keep
+                    // the range tracked until ReadWrite is restored. Guest writes fault into
+                    // GuestFaultSignalHandler -> OnWriteFault.
+                    address_space.Protect(address, size, Core::MemoryPermission::Read);
+                    for (u64 page = first; page < last; ++page) {
+                        read_revoked_pages.insert(page);
+                    }
+                    num_read_revoked.store(read_revoked_pages.size(), std::memory_order_release);
+                    return;
+                }
+                for (u64 page = first; page < last; ++page) {
+                    read_revoked_pages.erase(page);
+                }
+                num_read_revoked.store(read_revoked_pages.size(), std::memory_order_release);
                 address_space.Protect(address, size, Core::MemoryPermission::ReadWrite);
             }
         }

@@ -7,6 +7,7 @@
 #include "common/singleton.h"
 #include "common/types.h"
 
+#include <atomic>
 #include <functional>
 #include <string>
 #include <thread>
@@ -35,7 +36,7 @@ public:
     void Open();
     void Close();
     [[nodiscard]] bool IsOpened() const {
-        return opened;
+        return opened.load(std::memory_order_acquire);
     }
     void FinishPreload();
     /// bbport: removes every cached blob (an incompatible cache is rebuilt, not ignored).
@@ -52,7 +53,7 @@ public:
     /// bbport: names (without extension) of the stored blobs of a type, for loading them one by
     /// one through Load() (in parallel for a folder cache; the zip reader is not thread-safe).
     std::vector<std::string> ListBlobNames(BlobType type);
-    /// bbport: the cache folder (valid after Open(); empty for an archived cache).
+    /// bbport: the cache folder (valid after Open(); empty for an archive).
     [[nodiscard]] const std::filesystem::path& Directory() const {
         return directory;
     }
@@ -65,7 +66,7 @@ private:
     std::jthread io_worker{};
     std::filesystem::path cache_path{};
     std::filesystem::path directory{}; ///< cache_path for a folder cache, empty for an archive
-    bool opened{};
+    std::atomic<bool> opened{false};
 };
 
 } // namespace Storage

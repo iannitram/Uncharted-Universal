@@ -41,6 +41,20 @@ namespace {
         }                                                                                      \
     } while (0)
 
+int SetEnv(const char* name, const char* value, int overwrite) {
+    if (!name || !value) {
+        return -1;
+    }
+#ifdef _WIN32
+    if (!overwrite && std::getenv(name)) {
+        return 0;
+    }
+    return _putenv_s(name, value);
+#else
+    return setenv(name, value, overwrite);
+#endif
+}
+
 bool ReadFile(const std::string& path, std::vector<unsigned char>& data) {
     data.clear();
     std::error_code ec;
@@ -300,9 +314,9 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    setenv("BB_FSR4_PROFILE", "1", 0);
+    SetEnv("BB_FSR4_PROFILE", "1", 0);
     if (stats) {
-        setenv("BB_FSR4_STATS", "1", 1);
+        SetEnv("BB_FSR4_STATS", "1", 1);
     }
     const Gpu gpu = CreateGpu(stats);
 
