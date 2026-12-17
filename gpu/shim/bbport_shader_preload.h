@@ -10,6 +10,8 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,6 +79,19 @@ struct CacheIdentity {
     std::string app_ver{};
 
     bool operator==(const CacheIdentity& other) const = default;
+
+    /// True when this identity is GPU/driver-independent (hub-prepared portable shader bundle).
+    bool IsPortable() const noexcept {
+        if (vendor_id != 0 || device_id != 0 || driver_id != 0 || driver_version != 0) {
+            return false;
+        }
+        for (u8 b : pipeline_cache_uuid) {
+            if (b != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /// Returns true if `other` matches all GPU-independent fields (shader/meta/key versions,
     /// game serial/revision, and shader feature flags) so hub-prepared shader translations can
@@ -224,5 +239,78 @@ struct WarmUpProgress {
         };
     }
 };
+
+/// Reads `BB_SHADER_PRELOAD_DIR` if set to a non-empty path (#905).
+inline std::filesystem::path PreloadDirFromEnv() {
+    if (const char* env = std::getenv("BB_SHADER_PRELOAD_DIR"); env != nullptr && env[0] != '\0') {
+        return std::filesystem::path{env};
+    }
+    return {};
+}
+
+/// Imports GPU-independent shader blobs (`.spv`, `.meta`, `.key`) from a hub-prepared
+/// `<install>/shaders` preload directory (`BB_SHADER_PRELOAD_DIR`), rejecting driver caches
+/// (`.vkc`) and checking `identity.bin` via `CacheIdentity::MatchesPortable` when present (#905).
+template <typename SaveFn>
+size_t ImportPortableBlobs(const std::filesystem::path& preload_dir,
+                           const CacheIdentity& current_identity, SaveFn&& save_blob,
+                           std::string* out_reason = nullptr) {
+    std::error_code ec;
+    if (preload_dir.empty() || !std::filesystem::is_directory(preload_dir, ec)) {
+        return 0;
+    }
+    const auto identity_path = preload_dir / "identity.bin";
+    if (std::filesystem::is_regular_file(identity_path, ec)) {
+        std::ifstream in(identity_path, std::ios::binary | std::ios::ate);
+        if (!in) {
+            return 0;
+        }
+        const auto sz = in.tellg();
+        if (sz <= 0 || sz > 64 * 1024) {
+            return 0;
+        }
+        std::vector<u8> raw(static_cast<size_t>(sz));
+        in.seekg(0);
+        if (!in.read(reinterpret_cast<char*>(raw.data()), sz)) {
+            return 0;
+        }
+        CacheIdentity stored{};
+        std::string reason;
+        if (!stored.Deserialize(std::move(raw)) ||
+            !stored.MatchesPortable(current_identity, reason)) {
+            if (out_reason) {
+                *out_reason = reason.empty() ? "invalid portable shader identity" : reason;
+            }
+            return 0;
+        }
+    }
+    size_t imported = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(preload_dir, ec)) {
+        if (!entry.is_regular_file(ec)) {
+            continue;
+        }
+        const auto& path = entry.path();
+        const std::string ext = path.extension().string();
+        if (ext != ".spv" && ext != ".meta" && ext != ".key") {
+            continue;
+        }
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        if (!in) {
+            continue;
+        }
+        const auto sz = in.tellg();
+        if (sz <= 0 || sz > 64 * 1024 * 1024) {
+            continue;
+        }
+        std::vector<u8> data(static_cast<size_t>(sz));
+        in.seekg(0);
+        if (!in.read(reinterpret_cast<char*>(data.data()), sz)) {
+            continue;
+        }
+        save_blob(std::string_view{ext}, path.stem().string(), std::move(data));
+        ++imported;
+    }
+    return imported;
+}
 
 } // namespace BbShaderPreload

@@ -1035,3 +1035,29 @@ fn serve_hub_flow_shows_pairing_code_and_activity_then_continues() {
     assert_eq!(press(&mut page, DONE_SERVING), Job::None);
     assert_eq!(page.view().title, "Save sync");
 }
+
+#[test]
+fn standalone_serve_hub_returns_finish_on_done_and_back() {
+    let mut page = FirstRun::serve_hub();
+    assert_eq!(page.view().step, "Build hub");
+    assert_eq!(page.view().title, "Serving as a hub");
+    assert_eq!(
+        page.event(Event::HubServing {
+            code: "123 456".into(),
+            addr: "0.0.0.0:47210".into(),
+            targets: vec![Os::Windows],
+        }),
+        Job::None
+    );
+    assert!(page.view().lines.iter().any(|l| l.contains("123 456")));
+    assert_eq!(
+        press(&mut page, DONE_SERVING),
+        Job::Finish { start_steam: false }
+    );
+
+    let mut page2 = FirstRun::serve_hub();
+    assert_eq!(
+        page2.handle(Key::Input(Input::Back)),
+        Job::Finish { start_steam: false }
+    );
+}

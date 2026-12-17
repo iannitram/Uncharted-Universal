@@ -301,6 +301,8 @@ pub enum Effect {
     CrashFocus(usize),
     /// Press after-crash button `index` (`AfterCrash::buttons`).
     Press(usize),
+    /// Open Build Hub serving mode from the Fleet page (#856).
+    ServeHub,
     /// Back to the Continue screen.
     Close,
 }
@@ -392,6 +394,9 @@ impl FleetFocus {
     pub fn activate(&mut self) -> Effect {
         if self.fleet.focused() == self.fleet.back_index() {
             self.back()
+        } else if self.fleet.focused() == self.fleet.serve_hub_index() {
+            self.open = false;
+            Effect::ServeHub
         } else {
             Effect::None
         }
@@ -653,6 +658,15 @@ mod tests {
         assert_eq!(fleet.fleet().focused(), 1);
         let back = fleet.fleet().back_index();
         assert_eq!(fleet.click(back), Effect::Close);
+    }
+
+    #[test]
+    fn fleet_serve_hub_button_triggers_serve_hub_effect() {
+        let mut fleet = with_fleet();
+        fleet.open();
+        let serve = fleet.fleet().serve_hub_index();
+        assert_eq!(fleet.click(serve), Effect::ServeHub);
+        assert!(!fleet.is_open());
     }
 
     #[test]

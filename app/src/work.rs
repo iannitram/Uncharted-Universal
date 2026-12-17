@@ -277,8 +277,6 @@ fn serve_hub(cx: &Context, stop_after: Option<usize>, send: &dyn Fn(Event)) {
         match service.accept(&listener) {
             Ok(Served::Paired(peer)) => {
                 handled += 1;
-                let _ =
-                    setup::record_local_fleet(&cx.dirs, &peer.device, cx.os, &local_build_id, 0);
                 send(Event::HubServed(format!("Paired with {}.", peer.device)));
             }
             Ok(Served::Sent { device, bundle }) => {
@@ -302,6 +300,7 @@ fn serve_hub(cx: &Context, stop_after: Option<usize>, send: &dyn Fn(Event)) {
                 bytes,
             }) => {
                 handled += 1;
+                let _ = setup::record_local_fleet(&cx.dirs, &device, target, &local_build_id, 0);
                 send(Event::HubServed(format!(
                     "Sent {} prepared games ({}) to {device}.",
                     target.key(),

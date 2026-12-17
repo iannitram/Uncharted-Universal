@@ -262,6 +262,8 @@ pub struct FirstRun {
     game_mode: bool,
     /// Opened directly for Save sync from the Saves page, not full first-run setup.
     standalone_save_sync: bool,
+    /// Opened directly to serve as a Build Hub from the Fleet page, not full first-run setup.
+    standalone_serve_hub: bool,
     /// The games prepared on this page so far.
     ready: Vec<Game>,
 }
@@ -308,6 +310,7 @@ impl FirstRun {
             steam_closed: false,
             game_mode: false,
             standalone_save_sync: false,
+            standalone_serve_hub: false,
             ready: Vec::new(),
         }
     }
@@ -328,6 +331,32 @@ impl FirstRun {
             steam_closed: false,
             game_mode,
             standalone_save_sync: true,
+            standalone_serve_hub: false,
+            ready: Vec::new(),
+        }
+    }
+
+    /// Open directly on the Build Hub serving step (e.g. from the Fleet page, #856).
+    pub fn serve_hub() -> FirstRun {
+        FirstRun {
+            step: Step::ServingHub {
+                code: None,
+                addr: String::new(),
+                targets: Vec::new(),
+                activity: Vec::new(),
+                after_lines: Vec::new(),
+            },
+            editor: None,
+            dump_draft: None,
+            hub_draft: None,
+            focus: 0,
+            error: String::new(),
+            only: None,
+            steam: false,
+            steam_closed: false,
+            game_mode: false,
+            standalone_save_sync: false,
+            standalone_serve_hub: true,
             ready: Vec::new(),
         }
     }
@@ -640,14 +669,19 @@ impl FirstRun {
                 });
                 Job::ServeHub { stop_after: None }
             }
-            (Step::Prepared { lines, .. }, _)
-            | (Step::Pulled { lines }, _)
-            | (
+            (Step::Prepared { lines, .. }, _) | (Step::Pulled { lines }, _) => {
+                let lines = lines.clone();
+                self.steam_or_done(lines)
+            }
+            (
                 Step::ServingHub {
                     after_lines: lines, ..
                 },
                 _,
             ) => {
+                if self.standalone_serve_hub {
+                    return Job::Finish { start_steam: false };
+                }
                 let lines = lines.clone();
                 self.steam_or_done(lines)
             }
@@ -838,6 +872,9 @@ impl FirstRun {
             }
             Step::Report { .. } | Step::Prepared { .. } => self.rescan(),
             Step::ServingHub { after_lines, .. } => {
+                if self.standalone_serve_hub {
+                    return Job::Finish { start_steam: false };
+                }
                 let lines = after_lines.clone();
                 self.steam_or_done(lines)
             }
@@ -1365,6 +1402,8 @@ impl FirstRun {
         FirstRunView {
             step: if self.standalone_save_sync {
                 "Save sync".to_owned()
+            } else if self.standalone_serve_hub {
+                "Build hub".to_owned()
             } else if number == 0 {
                 "Setup complete".to_owned()
             } else {

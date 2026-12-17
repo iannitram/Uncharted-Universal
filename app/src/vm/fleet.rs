@@ -68,7 +68,7 @@ impl FleetVm {
         });
         let mut rows: Vec<FleetRow> = here.iter().map(|r| row(r, true)).collect();
         rows.extend(paired.iter().map(|r| row(r, false)));
-        let focus = FocusRing::new(rows.len() + 1);
+        let focus = FocusRing::new(rows.len() + 2);
         FleetVm {
             rows,
             paired: paired.len(),
@@ -120,19 +120,24 @@ impl FleetVm {
         self.rows.len()
     }
 
-    /// Moves focus through the rows and Back; moves wrap around.
+    /// The "Serve as Build Hub" button's item index, after Back (#856).
+    pub fn serve_hub_index(&self) -> usize {
+        self.rows.len() + 1
+    }
+
+    /// Moves focus through the rows, Back, and Serve as Build Hub; moves wrap around.
     pub fn on_nav(&mut self, nav: Nav) {
         self.focus.step(nav);
     }
 
-    /// Focus item `index` (a click); `false`, and no change, past the Back button.
+    /// Focus item `index` (a click); `false`, and no change, past the last button.
     pub fn focus_on(&mut self, index: usize) -> bool {
         self.focus.set(index)
     }
 
     /// Puts focus back on the first item (each time the page opens).
     pub fn reset_focus(&mut self) {
-        self.focus = FocusRing::new(self.rows.len() + 1);
+        self.focus = FocusRing::new(self.rows.len() + 2);
     }
 }
 
@@ -344,14 +349,17 @@ mod tests {
         let mut vm = FleetVm::from_text(FIXTURE).unwrap();
         assert_eq!(vm.focused(), 0);
         assert_eq!(vm.back_index(), 3);
+        assert_eq!(vm.serve_hub_index(), 4);
         vm.on_nav(Nav::Down);
         vm.on_nav(Nav::Down);
         vm.on_nav(Nav::Down);
         assert_eq!(vm.focused(), vm.back_index());
         vm.on_nav(Nav::Down);
+        assert_eq!(vm.focused(), vm.serve_hub_index());
+        vm.on_nav(Nav::Down);
         assert_eq!(vm.focused(), 0);
         vm.on_nav(Nav::Up);
-        assert_eq!(vm.focused(), 3);
+        assert_eq!(vm.focused(), vm.serve_hub_index());
         vm.reset_focus();
         assert_eq!(vm.focused(), 0);
     }
