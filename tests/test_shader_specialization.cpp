@@ -211,7 +211,7 @@ void TestStageSpecializationDescriptorsAndSizes() {
         auto smp_b = MakeValidSpec(info, 0);
         smp_a.samplers.push_back(Shader::SamplerSpecialization{1, 0});
         assert(!(smp_a == smp_b));
-        assert(!(smp_b == img_a));
+        assert(!(smp_b == smp_a));
     }
 
     // Sampler differences must be detected symmetrically.

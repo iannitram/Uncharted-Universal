@@ -448,6 +448,7 @@ target_compile_options(scene-resolution-test PRIVATE -UNDEBUG -fPIC)
 set_source_files_properties(../tests/test_scene_resolution.cpp PROPERTIES
     COMPILE_OPTIONS "-fvisibility=hidden;-fvisibility-inlines-hidden")
 target_link_libraries(scene-resolution-test PRIVATE bbgpu)
+
 add_executable(taa-shader-test EXCLUDE_FROM_ALL ../tests/test_taa_shader.cpp ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(taa-shader-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}" ${SHADER_INCLUDE} third_party/gcn/include)
 target_compile_options(taa-shader-test PRIVATE -UNDEBUG -fPIC)
@@ -598,7 +599,7 @@ target_compile_options(slot-vector-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(slot-vector-test PRIVATE fmt::fmt)
 
 add_executable(pm4-wait-reg-mem-test EXCLUDE_FROM_ALL
-    ../tests/test_pm4_wait_reg_mem.cpp
+    ../tests/test_pm4_wait_reg-mem.cpp
     ../tests/test_gpu_runtime_stubs.cpp
     shim/common/slot_vector_pages.cpp
     shim/common/assert.cpp
@@ -786,6 +787,13 @@ add_executable(clear-snorm-test EXCLUDE_FROM_ALL
 target_include_directories(clear-snorm-test PRIVATE third_party/half/include)
 target_include_directories(clear-snorm-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(clear-snorm-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
+add_executable(shader-specialization-test EXCLUDE_FROM_ALL
+    ../tests/test_shader_specialization.cpp)
+target_include_directories(shader-specialization-test PRIVATE shim third_party/gcn/include)
+target_include_directories(shader-specialization-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(shader-specialization-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+target_link_libraries(shader-specialization-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt magic_enum::magic_enum tsl::robin_map)
 
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(fsr4-bench EXCLUDE_FROM_ALL tools/fsr4_bench.cpp
