@@ -1,0 +1,12 @@
+{
+  "repo": "https://github.com/iannitram/save-relay",
+  "upstream_commit": "a6ce1ee948a9e9f5a61065b1f1ed95fdb0eeee50",
+  "upstream_date": "2026-12-17",
+  "release_tag": "v1.0.0-rc.3",
+  "release_commit": "1bb84b888f43c531afe3181b0888098979df71cb",
+  "license": "MIT",
+  "synced_files": [
+    "packaging/save-relay/LICENSE",
+    "android/apk/native/save_relay.h"
+  ]
+}
