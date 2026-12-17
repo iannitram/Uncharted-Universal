@@ -50,6 +50,7 @@ pub fn dispatch(command: &str, args: &[String], ctx: &Ctx) -> Outcome {
         "generate-art" => generate_art(args),
         "setup" => Ok(crate::setup::run_with_ctx(args, ctx)),
         "playtest" => playtest(args),
+        "report" => report(args, ctx),
         "update" => update(args, ctx),
         other => unreachable!("dispatch is only called with a listed command, not {other}"),
     };
@@ -1400,6 +1401,36 @@ fn playtest(args: &[String]) -> Done {
             ));
         }
     }
+    Ok(out)
+}
+
+fn report(args: &[String], ctx: &Ctx) -> Done {
+    let p = parsed("report", args, &[], 1)?;
+    let v = core("report", vars(ctx))?;
+    let dirs = AppDirs::new(&v);
+    let out_dir = p
+        .positional
+        .first()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs.data.join("reports"));
+    let at_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let details = uncharted_core::logs::ReportDetails {
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        at_unix,
+        system: Vec::new(),
+        settings: serde_json::Value::Null,
+        free_bytes: 0,
+    };
+    let redact = uncharted_core::logs::Redact::for_home(&v.home, Vec::new());
+    let path = core(
+        "report",
+        uncharted_core::logs::create_report(&dirs.logs(), &out_dir, &details, &redact),
+    )?;
+    let mut out = Outcome::default();
+    out.line(path.display().to_string());
     Ok(out)
 }
 

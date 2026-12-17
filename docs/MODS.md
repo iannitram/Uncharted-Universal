@@ -91,7 +91,8 @@ its author.
 To launch from a terminal:
 
 ```sh
-uncharted-universal play u1 --dump /path/to/game
+uncharted-universal prepare u1 --dump /path/to/game
+uncharted-universal play u1
 ```
 
 Order and disabled mods are saved in the data directory's `mods.json`:
