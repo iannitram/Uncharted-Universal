@@ -498,6 +498,10 @@ add_executable(videodec-recovery-test EXCLUDE_FROM_ALL ../tests/test_videodec_re
 target_include_directories(videodec-recovery-test PRIVATE "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(videodec-recovery-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(videodec-bounds-test EXCLUDE_FROM_ALL ../tests/test_videodec_bounds.cpp)
+target_include_directories(videodec-bounds-test PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(videodec-bounds-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 add_executable(expand-image-test EXCLUDE_FROM_ALL ../tests/test_expand_image.cpp)
 target_include_directories(expand-image-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}")
 # vk_common.h carries clang-only pragmas; GCC (the Linux package build) must not fail on them.
