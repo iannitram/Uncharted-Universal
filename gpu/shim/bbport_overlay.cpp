@@ -1452,7 +1452,6 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
         .renderArea = {{0, 0}, extent},
         .layerCount = 1,
         .colorAttachmentCount = 1,
-        .pColorAttachmentFormats = nullptr,
         .pColorAttachments = &attachment,
     });
     {
