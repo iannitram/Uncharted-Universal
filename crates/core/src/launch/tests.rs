@@ -1288,4 +1288,90 @@ fn child_runner_bb_mods_0_disables_overlay_and_enrich_env_wires_bb_mod_overlay()
             .into_iter()
             .collect();
     assert!(!disabled_enriched.contains_key("BB_MOD_OVERLAY"));
+    assert!(
+        !overlay_path.exists(),
+        "BB_MODS=0 must clear stale overlay.json"
+    );
+}
+
+#[test]
+fn child_runner_omits_patches_and_mods_when_absent() {
+    let fx = Fixture::new(&[]);
+    let dump = fx._temp.0.join("dump-u1-clean");
+    let install = fx._temp.0.join("install-u1-clean");
+    fs::create_dir_all(&dump).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"boot").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+
+    let runner = ChildRunner {
+        program: PathBuf::from("uncharted-run"),
+        game_dirs: BTreeMap::from([(Game::U1, dump)]),
+        prepared_dirs: BTreeMap::from([(Game::U1, install.clone())]),
+        paths: fx.paths.clone(),
+        timeout: "0".into(),
+        extra_args: Vec::new(),
+    };
+    let args = runner.args(Game::U1, None).unwrap();
+    assert_eq!(args[0], install.join("boot-linked.bin").as_os_str());
+    assert!(
+        !args.iter().any(|a| a == "--patches"),
+        "expected no --patches when patch/cheat files are absent: {args:?}"
+    );
+    assert!(
+        !args.iter().any(|a| a == "--mods"),
+        "expected no --mods when no mod layers exist: {args:?}"
+    );
+}
+
+#[test]
+fn child_runner_passes_deck_720p_patch_only_when_enabled_and_selects_bb_resolution_boot_res() {
+    let fx = Fixture::new(&[]);
+    let dump = fx._temp.0.join("dump-u2-res");
+    let install = fx._temp.0.join("install-u2-res");
+    fs::create_dir_all(&dump).unwrap();
+    fs::create_dir_all(&install).unwrap();
+    fs::write(install.join("boot-linked.bin"), b"linked").unwrap();
+    fs::write(install.join("boot-res-2560x1440.bin"), b"qhd").unwrap();
+    fs::write(install.join("content.bin"), b"BBCONT0100000000000000000000").unwrap();
+    let deck_bin = install.join(crate::render_size::DECK_720P_FILE);
+    fs::write(&deck_bin, b"BBPATCH2\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0").unwrap();
+
+    let runner = ChildRunner {
+        program: PathBuf::from("uncharted-run"),
+        game_dirs: BTreeMap::from([(Game::U2, dump)]),
+        prepared_dirs: BTreeMap::from([(Game::U2, install.clone())]),
+        paths: fx.paths.clone(),
+        timeout: "0".into(),
+        extra_args: Vec::new(),
+    };
+
+    // Without BB_RENDER_720P=1, render-720p.bin is omitted; BB_RESOLUTION selects boot-res-2560x1440.bin.
+    let qhd_env = vec![("BB_RESOLUTION".to_owned(), "2560x1440".to_owned())];
+    let qhd_args = runner.args_with_env(Game::U2, &qhd_env, None).unwrap();
+    assert_eq!(
+        qhd_args[0],
+        install.join("boot-res-2560x1440.bin").as_os_str()
+    );
+    assert!(
+        !qhd_args
+            .windows(2)
+            .any(|w| w[0] == "--patches" && w[1] == deck_bin.as_os_str()),
+        "render-720p.bin must not be passed when BB_RENDER_720P is unset: {qhd_args:?}"
+    );
+
+    // With BB_RENDER_720P=1 and missing boot-res-1280x720.bin, boot falls back to boot-linked.bin
+    // and render-720p.bin is passed via --patches.
+    let deck_env = vec![
+        ("BB_RENDER_720P".to_owned(), "1".to_owned()),
+        ("BB_RESOLUTION".to_owned(), "1280x720".to_owned()),
+    ];
+    let deck_args = runner.args_with_env(Game::U2, &deck_env, None).unwrap();
+    assert_eq!(deck_args[0], install.join("boot-linked.bin").as_os_str());
+    assert!(
+        deck_args
+            .windows(2)
+            .any(|w| w[0] == "--patches" && w[1] == deck_bin.as_os_str()),
+        "expected --patches <install>/render-720p.bin when BB_RENDER_720P=1: {deck_args:?}"
+    );
 }
