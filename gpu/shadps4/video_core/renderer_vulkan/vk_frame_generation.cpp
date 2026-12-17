@@ -514,8 +514,12 @@ u32 FrameGenerator::Generate(vk::CommandBuffer cmdbuf, vk::Image color, vk::Imag
     cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = used, .pImageMemoryBarriers = to_write.data()});
     u32 generated = 0;
     if (provider == BbSettings::FrameGenDlss) {
-        const u32 count = u32(std::clamp(settings.frame_gen_multiplier.load() - 1, 1,
-                                         std::min<int>(DlssMaxCount(), int(used))));
+        const u32 count =
+            ClampDlssFrameGenCount(settings.frame_gen_multiplier.load(), DlssMaxCount(), used);
+        if (count == 0) {
+            reset = true;
+            return 0;
+        }
         generated = GenerateDlss(cmdbuf, color, color_view, with_hudless ? hudless : vk::Image{},
                                  with_hudless ? hudless_view : vk::ImageView{}, width, height,
                                  outputs, count, frame_ms);
