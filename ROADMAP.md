@@ -1,6 +1,6 @@
 # Roadmap (Local-Model Execution Edition)
 
-Updated: 2026-12-17 (`main` @ `8f19252a` — `SPEC.md` and `PIPELINE.md` approved `2026-12-16`; Waves 1–3, Upstream `0.3.16` + `spacepepperoni` + `shadPS4` peer sync, `R1.28`, `R1.30`, `R1.32`, `R1.34`, and `R3.01`–`R3.04` software foundation merged into `main` via PRs `#1061`–`#1079`; iOS/iPadOS retired; audit: `docs/audits/2026-12-15-gemini-audit.md`; file map: `docs/code-map.md`)
+Updated: 2026-12-17 (`main` @ `f7cf0a52` — PRs `#1061`–`#1080` merged; RTX 3090 Ti Windows 11 live pass cleared `#153`, `#155`, `#638`, `#647` and live-confirmed `#667`/`#668`/`#911`; 419/419 own-code files annotated; audit: `docs/audits/2026-12-15-gemini-audit.md`; file map: `docs/code-map.md`)
 
 ## How a Small Local Model (~30B Qwen) Uses This Roadmap
 
@@ -16,14 +16,15 @@ Updated: 2026-12-17 (`main` @ `8f19252a` — `SPEC.md` and `PIPELINE.md` approve
 
 ## Remaining Steps to 1.0 (Ordered, Runnable, Self-Contained)
 
-### Current Build Status Snapshot (2026-12-17, `main` @ `8f19252a`)
+### Current Build Status Snapshot (2026-12-17, `main` @ `f7cf0a52` + RTX 3090 Ti Live Pass)
 
 - **Merged on `main` (PRs `#1033`–`#1079`):**
   - **Track 1 DONE:** `R1.01`–`R1.28` (`#1069`), `R1.30` (`#1067`, `#1078` closing `#714`, `#720`, `#876`), `R1.32` (`#1064`, `#1078`), `R1.34` (`#1073` closing `#896`), plus **Upstream `0.3.16`** (`#1062`, `#1063`, `#1068`), **`spacepepperoni`** (`#1068`), and **`shadPS4` peer sync** (`#1066`).
   - **Track 1 PARTIAL (remaining items):** `R1.29` (`#729`, `#1023` closed; `#806`, `#882`, `#821`–`#850` remaining), `R1.31` (`#883`, `#912` closed; `#911` patches + desktop cutover landed in `#1074`, waiting on owner `.github/workflows/build.yml` `bb-probe` removal for `#619` `src/` deletion), `R1.33` (Wave 3 `#667`, `#668`, `#897`, `#899`, `#908` closed in `#1064`; `#155`/`#140` guards in `#1077`; remaining `M8` bugs `#108`, `#128`–`#160` await owner hardware verification).
   - **Track 3 SOFTWARE FOUNDATION DONE:** `R3.01` (`#1070` closing `#863`), `R3.02` (`#1075` closing `#862`, `#875`), `R3.03` (`#1079` closing `#884`, `#886`, `#888`, `#893`, `#894`, `#901`, `#906`), `R3.04` (`#1076` `Refs #859, #860, #252`). Hardware acceptance on Mac (`8.05`, `8.06`, `8.12`, `9.02`) moves to Track 2 (`needs-owner-device`).
   - **Owner-only `.github/workflows/` items:** `#913` (`ci_unittest.py`), `#872` (release `manifest.json`), `#909` (PGO), retiring `apple-ios.yml`, and removing `bb-probe` workflow refs to finish `#911`/`#619`.
-  - **Codebase Annotations:** 419/419 own-code source/test files annotated with Teaching guide headers and synced in `docs/code-map.md`.
+  - **RTX 3090 Ti Windows 11 Live Pass (`f7cf0a52`, NVIDIA driver `621.40`):** **CLOSED** `#153` (overlay checkbox/slider + `bbport.ini` restart persistence), `#155` (U2 museum `3440x1440` DLSS SR, FG gated off, `0` crashes, `avg_fps 58.24`), `#638` (ViGEmBus `X360`/`DS4` live controller matrix), and `#647` (launcher `1600x900`/`640x400`, `#670`/`#672` verified). Live-confirmed `#667` (`0` `Claim wait` on U3 via `bin/uncharted-run.exe` `#911`), `#668`/`#173` (`BB_BENCHMARK` auto-passes Friend Stats, writes `benchmark.json` with `reached_gameplay: true`), and `#592` (`PrepareEopFlipInline` crash-free short run; full 30-min cutscene soak still open). **`#675` STILL REPRODUCES** (~12 px dark right column `x=1823..1834` during U1 intro movie at `1835x1032`; gameplay fills width cleanly).
+  - **Codebase Annotations:** 419/419 own-code source/test files annotated with Teaching guide headers and synced in `docs/code-map.md` (PR `#1080`).
 
 ### Track 1 — Approved Musts (`M1`–`M14`, `M19`–`M21`): Buildable & Verifiable Without Owner Hardware
 
