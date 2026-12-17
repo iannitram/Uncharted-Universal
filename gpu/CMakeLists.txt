@@ -776,6 +776,13 @@ target_include_directories(route-a-metal-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_
 target_compile_options(route-a-metal-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(route-a-metal-test PRIVATE Boost::headers)
 
+add_executable(clear-snorm-test EXCLUDE_FROM_ALL
+    ../tests/test_clear_snorm.cpp
+    ${BB_SHADPS4_CORE_DIR}/common/number_utils.cpp)
+target_include_directories(clear-snorm-test PRIVATE third_party/half/include)
+target_include_directories(clear-snorm-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(clear-snorm-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(fsr4-bench EXCLUDE_FROM_ALL tools/fsr4_bench.cpp
     ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)
