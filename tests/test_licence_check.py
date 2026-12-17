@@ -126,6 +126,75 @@ class FfmpegBuildTest(unittest.TestCase):
         problems = licence_check.check_ffmpeg_build('swscale-10.dll', b'GPL version 2 or later')
         self.assertIn('swscale-10.dll', problems[0])
 
+    def test_linux_so_lgpl21_and_cli_gate(self):
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        script = str(ROOT / 'packaging' / 'licence_check.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            good_so = Path(tmp) / 'libavcodec.so.63'
+            good_so.write_bytes(
+                b'\0--target-os=linux --enable-shared --disable-autodetect\0'
+                b'libavcodec license: LGPL version 2.1 or later\0'
+            )
+            bad_so = Path(tmp) / 'libavformat.so.62'
+            bad_so.write_bytes(
+                b'\0--prefix=/usr --enable-gpl --enable-version3\0'
+                b'libavformat license: GPL version 3 or later\0'
+            )
+            self.assertEqual(licence_check.check_ffmpeg_files([good_so]), [])
+            self.assertTrue(licence_check.check_ffmpeg_files([]))
+            missing = licence_check.check_ffmpeg_files([Path(tmp) / 'libavutil.so.60'])
+            self.assertEqual(len(missing), 1)
+            self.assertIn('file not found', missing[0])
+
+            ok = subprocess.run([sys.executable, script, 'ffmpeg', str(good_so)], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            bad = subprocess.run([sys.executable, script, 'ffmpeg', str(good_so), str(bad_so)],
+                                 capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn('--enable-gpl', bad.stderr)
+            self.assertIn('--enable-version3', bad.stderr)
+            empty = subprocess.run([sys.executable, script, 'ffmpeg'], capture_output=True, text=True)
+            self.assertEqual(empty.returncode, 1)
+
+    def test_linux_run_enforces_ffmpeg_gpl3_compatibility(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = root / 'doc'
+            (docs / 'libavcodec61').mkdir(parents=True)
+            (docs / 'libavcodec61' / 'copyright').write_text(
+                'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n'
+            )
+            out_lic = root / 'out_licenses'
+            with mock.patch.object(licence_check, 'DEBIAN_DOCS', docs), \
+                 mock.patch.object(licence_check, '_linux_owner', return_value='libavcodec61'):
+                rc = licence_check.run('linux', out_lic, ['/usr/lib/x86_64-linux-gnu/libavcodec.so.61'])
+            self.assertEqual(rc, 1)
+
+    def test_linux_ffmpeg_scripts_pin_lgpl21_and_gate_packaging(self):
+        import re
+        win_build = (ROOT / 'packaging' / 'windows' / 'build_ffmpeg.sh').read_text(encoding='utf-8')
+        lin_build = (ROOT / 'packaging' / 'linux' / 'build_ffmpeg.sh').read_text(encoding='utf-8')
+        lin_pkg = (ROOT / 'packaging' / 'linux' / 'package.sh').read_text(encoding='utf-8')
+        win_ver = re.search(r'^version=(\S+)', win_build, re.M).group(1)
+        win_sha = re.search(r'^sha256=(\S+)', win_build, re.M).group(1)
+        self.assertIn(f'version={win_ver}', lin_build)
+        self.assertIn(f'sha256={win_sha}', lin_build)
+        self.assertIn('--disable-autodetect', lin_build)
+        self.assertIn('licence_check.py ffmpeg', lin_build)
+        config_line = re.search(r'config=\((.*?)\)', lin_build, re.S).group(1)
+        for forbidden in ('--enable-gpl', '--enable-version3', '--enable-nonfree'):
+            self.assertNotIn(forbidden, config_line)
+        self.assertIn('licence_check.py ffmpeg', lin_pkg)
+        self.assertIn('licenses/ffmpeg/COPYING.LGPLv2.1', lin_pkg)
+        self.assertIn('licenses/ffmpeg/FFmpeg-NOTICE.txt', lin_pkg)
+        self.assertIn('packaging/linux/build_ffmpeg.sh', lin_pkg)
+
 
 class AppleTreeTest(unittest.TestCase):
     """check_apple_tree: the tree vendored for the Apple build (ADR 0006, #396)."""

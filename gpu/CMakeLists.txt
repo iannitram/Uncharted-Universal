@@ -232,6 +232,19 @@ set(COMMON
     ${BB_SHADPS4_CORE_DIR}/common/string_util.cpp ${BB_SHADPS4_CORE_DIR}/common/thread.cpp ${BB_SHADPS4_CORE_DIR}/common/signal_context.cpp
     shim/common/logging/log.cpp)
 file(GLOB AVPLAYER CONFIGURE_DEPENDS ${BB_SHADPS4_CORE_DIR}/core/libraries/avplayer/*.cpp)
+# Linux LGPL-2.1 FFmpeg (#896): prefer out/ffmpeg-lgpl built by packaging/linux/build_ffmpeg.sh
+# over distro packages (which may carry --enable-gpl / --enable-version3) when present.
+if (NOT WIN32 AND NOT APPLE)
+    set(BB_FFMPEG_LGPL_PKGCONFIG "${CMAKE_CURRENT_SOURCE_DIR}/../out/ffmpeg-lgpl/lib/pkgconfig")
+    if (EXISTS "${BB_FFMPEG_LGPL_PKGCONFIG}/libavcodec.pc")
+        if (DEFINED ENV{PKG_CONFIG_PATH} AND NOT "$ENV{PKG_CONFIG_PATH}" STREQUAL "")
+            set(ENV{PKG_CONFIG_PATH} "${BB_FFMPEG_LGPL_PKGCONFIG}:$ENV{PKG_CONFIG_PATH}")
+        else()
+            set(ENV{PKG_CONFIG_PATH} "${BB_FFMPEG_LGPL_PKGCONFIG}")
+        endif()
+        set(BB_FFMPEG_LGPL_LIB "${CMAKE_CURRENT_SOURCE_DIR}/../out/ffmpeg-lgpl/lib")
+    endif()
+endif()
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
 # Includes bbport_settings.cpp and vertex_input_deny.cpp for every GPU build.
 file(GLOB SHIM_SOURCES CONFIGURE_DEPENDS shim/*.cpp shim/*/*.cpp)
@@ -317,6 +330,9 @@ target_compile_options(bbgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-f
 # Runtime symbols (runtime_memory_*, runtime_process_*) resolve against bb-probe.
 if (NOT WIN32)
     target_link_options(bbgpu PRIVATE -Wl,--allow-shlib-undefined)
+    if (DEFINED BB_FFMPEG_LGPL_LIB)
+        target_link_options(bbgpu PRIVATE "-Wl,-rpath,\$ORIGIN/../lib" "-Wl,-rpath,${BB_FFMPEG_LGPL_LIB}")
+    endif()
 endif()
 target_link_libraries(bbgpu PRIVATE ffx-vulkan::portable ffx-vulkan::fsr4-v07-vulkan
     ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
