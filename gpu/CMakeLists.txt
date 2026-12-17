@@ -598,7 +598,7 @@ target_compile_options(slot-vector-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(slot-vector-test PRIVATE fmt::fmt)
 
 add_executable(pm4-wait-reg-mem-test EXCLUDE_FROM_ALL
-    ../tests/test_pm4_wait_reg-mem.cpp
+    ../tests/test_pm4_wait_reg_mem.cpp
     ../tests/test_gpu_runtime_stubs.cpp
     shim/common/slot_vector_pages.cpp
     shim/common/assert.cpp
