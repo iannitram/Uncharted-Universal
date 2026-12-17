@@ -344,10 +344,14 @@ TemporalUpscaler::~TemporalUpscaler() {
         ffxVkPortableUpscaleContextDestroy(precreated.context);
         precreated.context = nullptr;
     }
-    if (resources_ready) scheduler.Finish();
+    DestroyCachedViews(
+        view_cache, resources_ready || context != nullptr,
+        [&] { scheduler.Finish(); },
+        [&](vk::ImageView view) { instance.GetDevice().destroyImageView(view); });
+    view_uses = 0;
     if (context) {
-        scheduler.Finish();
         ffxVkPortableUpscaleContextDestroy(context);
+        context = nullptr;
     }
 }
 

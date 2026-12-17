@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -57,6 +58,38 @@ class FrameGenerator;
     dlss_failed = false;
     xess_failed = false;
     return true;
+}
+
+/// Returns true if any entry in `view_cache` holds a non-null image view.
+template <typename ViewEntryArray>
+[[nodiscard]] inline bool HasCachedViews(const ViewEntryArray& view_cache) noexcept {
+    for (const auto& entry : view_cache) {
+        if (entry.view) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Tears down `view_cache`: calls `finish()` once before destroying any views when
+/// `needs_finish` is true or any entry holds a non-null view, destroys every non-null
+/// `entry.view` via `destroy_view(entry.view)`, and resets all entries. Returns the number
+/// of destroyed views.
+template <typename ViewEntryArray, typename FinishFn, typename DestroyViewFn>
+inline std::size_t DestroyCachedViews(ViewEntryArray& view_cache, bool needs_finish,
+                                      FinishFn&& finish, DestroyViewFn&& destroy_view) {
+    if (needs_finish || HasCachedViews(view_cache)) {
+        finish();
+    }
+    std::size_t destroyed = 0;
+    for (auto& entry : view_cache) {
+        if (entry.view) {
+            destroy_view(entry.view);
+            ++destroyed;
+        }
+        entry = {};
+    }
+    return destroyed;
 }
 
 class TemporalUpscaler {

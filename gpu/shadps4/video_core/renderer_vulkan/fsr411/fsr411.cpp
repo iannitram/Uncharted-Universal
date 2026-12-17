@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <vector>
@@ -57,31 +58,42 @@ uint16_t FloatToHalf(float f) {
     return uint16_t(h);
 }
 
+} // namespace
+
 bool ReadFile(const std::string& path, std::vector<uint8_t>& data) {
+    data.clear();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        return false;
+    }
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) {
         return false;
     }
-    data.resize(size_t(file.tellg()));
-    file.seekg(0);
-    return bool(file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size())));
+    const std::streampos end = file.tellg();
+    if (!file || end < 0) {
+        return false;
+    }
+    const auto size = static_cast<std::streamoff>(end);
+    if (size == 0) {
+        return true;
+    }
+    file.seekg(0, std::ios::beg);
+    if (!file) {
+        return false;
+    }
+    data.resize(static_cast<size_t>(size));
+    if (!file.read(reinterpret_cast<char*>(data.data()), size) || file.gcount() != size) {
+        data.clear();
+        return false;
+    }
+    return true;
 }
 
 // ---- SPIR-V reflection ------------------------------------------------------------------------
 
-struct Binding {
-    uint32_t binding;
-    VkDescriptorType type;
-    std::string name;
-};
-
-struct Reflection {
-    std::string entry = "main";
-    uint32_t local_size[3] = {1, 1, 1};
-    std::vector<Binding> bindings;
-};
-
 bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& error) {
+    out = Reflection{};
     if (words.size() < 5 || words[0] != 0x07230203u) {
         error = "not SPIR-V";
         return false;
@@ -97,57 +109,106 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
         uint32_t id, type, storage;
     };
     std::vector<Var> vars;
-    const auto string_at = [&](size_t start, size_t end) {
-        std::string s;
-        for (size_t i = start; i < end; ++i) {
+    const auto string_at = [&](size_t start, size_t end, std::string& dst) -> bool {
+        dst.clear();
+        if (start >= end || end > words.size()) {
+            return false;
+        }
+        for (size_t idx = start; idx < end; ++idx) {
             for (int k = 0; k < 4; ++k) {
-                const char ch = char((words[i] >> (8 * k)) & 0xffu);
+                const char ch = char((words[idx] >> (8 * k)) & 0xffu);
                 if (!ch) {
-                    return s;
+                    return true;
                 }
-                s.push_back(ch);
+                dst.push_back(ch);
             }
         }
-        return s;
+        return false;
+    };
+    const auto malformed = [&] {
+        error = "malformed SPIR-V";
+        return false;
     };
     for (size_t i = 5; i < words.size();) {
         const uint32_t count = words[i] >> 16, op = words[i] & 0xffffu;
-        if (count == 0 || i + count > words.size()) {
-            error = "malformed SPIR-V";
-            return false;
+        if (count == 0 || count > words.size() - i) {
+            return malformed();
         }
         const uint32_t* w = &words[i];
         switch (op) {
-        case 5: // OpName
-            names[w[1]] = string_at(i + 2, i + count);
+        case 5: { // OpName: target, literal string
+            if (count < 3) {
+                return malformed();
+            }
+            std::string name;
+            if (!string_at(i + 2, i + count, name)) {
+                return malformed();
+            }
+            names[w[1]] = std::move(name);
             break;
-        case 15: // OpEntryPoint: model, id, name
-            out.entry = string_at(i + 3, i + count);
+        }
+        case 15: { // OpEntryPoint: model, id, literal string [, interface...]
+            if (count < 4) {
+                return malformed();
+            }
+            std::string entry;
+            if (!string_at(i + 3, i + count, entry)) {
+                return malformed();
+            }
+            out.entry = std::move(entry);
             break;
-        case 16: // OpExecutionMode LocalSize
-            if (count >= 6 && w[2] == 17) {
+        }
+        case 16: // OpExecutionMode: entry point, mode [, literals...]
+            if (count < 3) {
+                return malformed();
+            }
+            if (w[2] == 17) { // LocalSize
+                if (count < 6 || w[3] == 0 || w[4] == 0 || w[5] == 0) {
+                    return malformed();
+                }
                 out.local_size[0] = w[3];
                 out.local_size[1] = w[4];
                 out.local_size[2] = w[5];
             }
             break;
         case 25: // OpTypeImage: result, sampled type, dim, depth, arrayed, ms, sampled, format
+            if (count < 8) {
+                return malformed();
+            }
             types[w[1]] = {op, w[2], w[3], w[7]};
             break;
-        case 26: // OpTypeSampler
+        case 26: // OpTypeSampler: result
+            if (count < 2) {
+                return malformed();
+            }
             types[w[1]] = {op};
             break;
-        case 30: // OpTypeStruct
+        case 30: // OpTypeStruct: result [, member types...]
+            if (count < 2) {
+                return malformed();
+            }
             types[w[1]] = {op};
             break;
         case 32: // OpTypePointer: result, storage class, type
+            if (count < 4) {
+                return malformed();
+            }
             types[w[1]] = {op, w[2], w[3]};
             break;
-        case 59: // OpVariable: result type, result, storage class
+        case 59: // OpVariable: result type, result, storage class [, initializer]
+            if (count < 4) {
+                return malformed();
+            }
             vars.push_back({w[2], w[1], w[3]});
             break;
-        case 71: // OpDecorate
-            if (count >= 4 && w[2] == 33) {
+        case 71: // OpDecorate: target, decoration [, literals...]
+            if (count < 3) {
+                return malformed();
+            }
+            if (w[2] == 33) { // Binding
+                if (count < 4) {
+                    return malformed();
+                }
                 binding_of[w[1]] = w[3];
             }
             break;
@@ -161,8 +222,10 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
         if (b == binding_of.end()) {
             continue;
         }
-        const Type& ptr = types[v.type];
-        const Type& pointee = types[ptr.b];
+        const auto ptr_it = types.find(v.type);
+        const Type ptr = ptr_it != types.end() ? ptr_it->second : Type{};
+        const auto pointee_it = (ptr.op == 32) ? types.find(ptr.b) : types.end();
+        const Type pointee = pointee_it != types.end() ? pointee_it->second : Type{};
         VkDescriptorType type;
         if (v.storage == 2) {
             type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -184,17 +247,18 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
         const bool seen = std::any_of(out.bindings.begin(), out.bindings.end(),
                                       [&](const Binding& x) { return x.binding == b->second; });
         if (!seen) {
-            std::string name = names[v.id];
+            std::string name;
+            if (const auto name_it = names.find(v.id); name_it != names.end()) {
+                name = name_it->second;
+            }
             if (const size_t u = name.find("_1"); u != std::string::npos && u + 2 == name.size()) {
                 name.resize(u);
             }
-            out.bindings.push_back({b->second, type, name});
+            out.bindings.push_back({b->second, type, std::move(name)});
         }
     }
     return true;
 }
-
-} // namespace
 
 // ---- implementation ---------------------------------------------------------------------------
 
