@@ -26,11 +26,11 @@ body:
     attributes:
       label: Device
       options:
-        - Windows PC
-        - macOS
-        - Steam Deck (Gaming Mode)
-        - Steam Deck (Desktop Mode)
         - Linux PC
+        - Steam Deck (SteamOS, Gaming Mode)
+        - Steam Deck (SteamOS, Desktop Mode)
+        - Windows PC
+        - macOS (Apple silicon)
         - Android
     validations:
       required: true
