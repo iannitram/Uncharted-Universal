@@ -310,6 +310,12 @@ Read-only inspection of upstreams, shadPS4, Uncharted forks, sibling repos, and 
 | [thecrixux/DukePS3](https://github.com/thecrixux/DukePS3) | [`81c109e900ed`](https://github.com/thecrixux/DukePS3/commit/81c109e900ed) | [root `LICENSE`](https://github.com/thecrixux/DukePS3/blob/android-refresh/LICENSE), GPL-2.0 | Android PS3 port derived from `PS3Native` with mobile frame-pacing and scaling experiments. |
 | [aenu1/aps3e](https://github.com/aenu1/aps3e) | [`b5ae1af50d5e`](https://github.com/aenu1/aps3e/commit/b5ae1af50d5e) | No root `LICENSE` found | Experimental Android PS3 emulator based on RPCS3 with native Android UI and Mali Valhall Vulkan workarounds. Learn only; do not copy code until license terms are established. |
 
+## Upstream 0.3.16 view-chunk sync (2026-12-17)
+
+| Source | License | What was ported |
+|---|---|---|
+| [`Supermedo/uncharted_pc` `2f369209`](https://github.com/Supermedo/uncharted_pc/commit/2f36920976c0cf7b928ef572ba08e5f0468bc97b) (originally BilalReloaded's Uncharted port, #52) | GPL-2.0 | Ported Windows 2 MiB view-chunk splitting (`VIEW_CHUNK`, `BB_VIEW_CHUNKS=0` toggle) into `crates/runtime/src/memory/windows.rs` and `Runtime: memory map time` diagnostics into `crates/runtime/src/memory/abi.rs` to avoid cutscene unmap stalls on Windows. |
+
 ## shadPS4 peer sync (2026-12-17)
 
 Back-ported four surgical, zero-conflict `video_core` / `shader_recompiler` fixes from [`shadps4-emu/shadPS4`](https://github.com/shadps4-emu/shadPS4) (`GPL-2.0-or-later`):

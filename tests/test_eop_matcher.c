@@ -8,12 +8,18 @@
  * matcher accepts, and a few that it must leave alone. probe.c is included whole, with its
  * main renamed, so the static function and the image global are reachable. */
 #define _GNU_SOURCE
-/* probe's main falls off its end (implicitly 0); renamed, that is a -Wreturn-type error */
-#pragma GCC diagnostic ignored "-Wreturn-type"
-#define main bb_probe_main
-#include "../src/probe.c"
-#undef main
+#include "../crates/runtime/include/uncharted_runtime.h"
 #include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void runtime_restart(void);
+void runtime_restart(void) { abort(); }
+void runtime_quit(int code);
+void runtime_quit(int code) { fflush(NULL); _Exit(code); }
+void runtime_patch_eop_tick_wait(uint8_t *image, uint64_t image_size);
 
 static const char message[]="GetRenderFrameParams(frameToFreeInstancesFor)->m_gfxEopTick";
 #define SIZE 0x800u
@@ -45,8 +51,7 @@ static size_t site(size_t at, const unsigned char *cmp, size_t cmp_length, int l
 
 static void run(void) {
     memcpy(original,buffer,sizeof(buffer));
-    image=buffer;
-    patch_eop_tick_wait(SIZE);
+    runtime_patch_eop_tick_wait(buffer,SIZE);
 }
 
 /* The 7 bytes after the jne (the assertion path) became pause; jmp rel32 back to the cmp, with the

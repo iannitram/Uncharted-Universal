@@ -1141,41 +1141,46 @@ vk::Sampler TextureCache::GetSampler(const AmdGpu::Sampler& sampler,
     // looked up in the map (which touched its LRU entry), so the GC, which frees only samplers
     // unused for several ticks, cannot have freed it.
     struct MemoEntry {
-        AmdGpu::Sampler sampler;
-        u32 bias_bits;
-        bool is_depth;
+        SamplerKey key;
         const TextureCache* owner;
         u64 tick;
         vk::Sampler handle;
     };
     static thread_local std::array<MemoEntry, 256> memo{};
-    const u32 bias_bits = std::bit_cast<u32>(extra_lod_bias);
+    const auto custom_border_color =
+        ResolveCustomBorderColor(sampler, border_color_base, instance.IsCustomBorderColorSupported());
+    const SamplerKey key = BuildSamplerKey(sampler, is_depth, extra_lod_bias, custom_border_color);
     const bool use_memo = !BbToggle::Disabled(BbToggle::SamplerMemo);
     MemoEntry* slot = nullptr;
     if (use_memo) {
-        u64 words[2];
-        static_assert(sizeof(AmdGpu::Sampler) >= sizeof(words));
-        std::memcpy(words, &sampler, sizeof(words));
-        const u64 mix = (words[0] ^ (words[1] * 0x9E3779B97F4A7C15ull) ^ bias_bits ^ u64(is_depth))
-                        * 0xBF58476D1CE4E5B9ull;
+        u64 mix = (key.sampler.raw0 ^ (key.sampler.raw1 * 0x9E3779B97F4A7C15ull) ^ key.bias_bits ^
+                   u64(key.is_depth)) *
+                  0xBF58476D1CE4E5B9ull;
+        if (key.has_custom_border) {
+            const u64 rgba_lo =
+                u64(key.custom_border_rgba[0]) | (u64(key.custom_border_rgba[1]) << 32);
+            const u64 rgba_hi =
+                u64(key.custom_border_rgba[2]) | (u64(key.custom_border_rgba[3]) << 32);
+            mix = (mix ^ (rgba_lo * 0x9E3779B97F4A7C15ull) ^
+                   (rgba_hi * 0x94D049BB133111EBull) ^ 1ull) *
+                  0xBF58476D1CE4E5B9ull;
+        }
         slot = &memo[mix >> 56];
         const u64 tick = gc_tick;
-        if (slot->owner == this && slot->tick == tick && slot->is_depth == is_depth &&
-            slot->bias_bits == bias_bits &&
-            std::memcmp(&slot->sampler, &sampler, sizeof(sampler)) == 0) {
+        if (slot->owner == this && slot->tick == tick && slot->key == key) {
             return slot->handle;
         }
     }
-    // Compare and plain uses of one S# need separate samplers; so do extra LOD biases.
-    const u64 hash = HashCombine(HashCombine(XXH3_64bits(&sampler, sizeof(sampler)), is_depth),
-                                 u64(bias_bits));
+    // Compare and plain uses of one S#, extra LOD biases, and resolved custom RGBA border colors
+    // each need separate samplers.
+    const u64 hash = key.Hash();
 
     std::scoped_lock lock{samplers_mutex};
     if (slot) {
-        *slot = {sampler, bias_bits, is_depth, this, gc_tick, {}};
+        *slot = {key, this, gc_tick, {}};
     }
-    const auto [it, new_sampler] = samplers.try_emplace(hash, instance, sampler, border_color_base,
-                                                        is_depth, extra_lod_bias);
+    const auto [it, new_sampler] = samplers.try_emplace(
+        hash, instance, sampler, border_color_base, is_depth, extra_lod_bias, custom_border_color);
     if (new_sampler) {
         samplers.at(hash).lru_id = sampler_lru_cache.Insert(hash, gc_tick);
     } else {

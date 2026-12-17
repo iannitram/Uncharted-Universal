@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <cstring>
 #include "shader_recompiler/frontend/instruction.h"
 
 namespace Shader::Gcn {
@@ -26,26 +28,38 @@ Opcode DecodeOpcode(u32 token);
 
 class GcnCodeSlice {
 public:
-    GcnCodeSlice(const u32* ptr, const u32* end) : m_ptr(ptr), m_end(end) {}
+    GcnCodeSlice(const u32* ptr, const u32* end) : m_ptr(ptr), m_end(end < ptr ? ptr : end) {}
     GcnCodeSlice(const GcnCodeSlice& other) = default;
     ~GcnCodeSlice() = default;
 
     u32 at(u32 id) const {
+        if (m_ptr >= m_end || static_cast<std::size_t>(id) >= static_cast<std::size_t>(m_end - m_ptr)) {
+            return 0;
+        }
         return m_ptr[id];
     }
 
     u32 readu32() {
+        if (m_ptr >= m_end) {
+            m_ptr = m_end;
+            return 0;
+        }
         return *(m_ptr++);
     }
 
     u64 readu64() {
-        const u64 value = *(u64*)m_ptr;
+        if (m_ptr >= m_end || static_cast<std::size_t>(m_end - m_ptr) < 2) {
+            m_ptr = m_end;
+            return 0;
+        }
+        u64 value = 0;
+        std::memcpy(&value, m_ptr, sizeof(value));
         m_ptr += 2;
         return value;
     }
 
     bool atEnd() const {
-        return m_ptr == m_end;
+        return m_ptr >= m_end;
     }
 
     // bbport: current read position (fetch shader parse cache)

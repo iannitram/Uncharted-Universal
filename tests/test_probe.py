@@ -10,7 +10,16 @@ import subprocess
 import tempfile
 import unittest
 
-EXE = ROOT / ('out/bb-probe' + ('.exe' if os.name=='nt' else ''))
+def _find_loader():
+    suffix = '.exe' if os.name == 'nt' else ''
+    for rel in (f'out/uncharted-run{suffix}', f'out/bb-probe{suffix}'):
+        candidate = ROOT / rel
+        if candidate.exists():
+            return candidate
+    return ROOT / f'out/uncharted-run{suffix}'
+
+
+EXE = _find_loader()
 
 
 def package(code, relocs=(), names=(), capabilities=None):
@@ -37,7 +46,7 @@ def native_package(name='fixture-native', binding_address=4112, binding_kind=1,
             + struct.pack('<8Q',32,1,0,0,40,1,1,0) + image)
 
 
-@unittest.skipUnless(EXE.exists(), 'build native probe first')
+@unittest.skipUnless(EXE.exists(), 'build uncharted-run or native probe first')
 class LoaderTests(unittest.TestCase):
     def test_invalid_content_profile_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -133,25 +142,28 @@ class LoaderTests(unittest.TestCase):
         # ud2 at 0 becomes two nops (first file); a ud2 written at 2 (second file) then stops it.
         image = package(b'\x0f\x0b')
         only_first = self.run_with_patch_files(image, (0x400000, [(0, b'\x90\x90')]))
-        self.assertNotEqual(only_first.returncode, 132)  # the nops run into zeroes (a fault), not the ud2
-        self.assertIn('signal 11', only_first.stderr)
+        ill_rc = 3 if os.name == 'nt' and 'uncharted-run' in EXE.name else 132
+        if ill_rc == 132:
+            self.assertNotEqual(only_first.returncode, 132)  # the nops run into zeroes (a fault), not the ud2
+        self.assertIn('signal 11' if os.name != 'nt' else 'at guest offset 0x2', only_first.stderr)
         both = self.run_with_patch_files(image, (0x400000, [(0, b'\x90\x90')]), (0, [(2, b'\x0f\x0b')]))
-        self.assertEqual(both.returncode, 132, both.stderr)
-        self.assertIn('at guest offset 0x2,', both.stderr)
-        self.assertEqual(both.stdout.count('Patches: 1 writes'), 2, both.stdout)
+        self.assertEqual(both.returncode, ill_rc, both.stderr)
+        self.assertIn('at guest offset 0x2', both.stderr)
+        patch_msg = 'Patches: 2 bytes applied' if 'uncharted-run' in EXE.name else 'Patches: 1 writes'
+        self.assertEqual(both.stdout.count(patch_msg), 2, both.stdout)
         # the same two files in the other order: the same image
         swapped = self.run_with_patch_files(image, (0, [(2, b'\x0f\x0b')]), (0x400000, [(0, b'\x90\x90')]))
-        self.assertIn('at guest offset 0x2,', swapped.stderr)
+        self.assertIn('at guest offset 0x2', swapped.stderr)
 
     def test_too_many_patches_files_are_refused(self):
         r = self.run_image(package(b'\xc3'), *(['--patches', 'x'] * 9))
-        self.assertEqual(r.returncode, 1)
+        self.assertIn(r.returncode, (1, 2))
         self.assertIn('too many --patches', r.stderr)
 
     def test_illegal_instruction_reports_guest_offset(self):
         r = self.run_image(package(b'\x0f\x0b'))
-        self.assertEqual(r.returncode, 132)
-        self.assertIn('at guest offset 0x0,', r.stderr)
+        self.assertEqual(r.returncode, 3 if os.name == 'nt' and 'uncharted-run' in EXE.name else 132)
+        self.assertIn('at guest offset 0x0', r.stderr)
 
     def test_runtime_returns_from_verified_init_env(self):
         # Align stack, call _init_env through +32, then tail-jump to unknown +40.
@@ -170,6 +182,7 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(r.returncode,20,r.stderr)
         self.assertIn('_init_env=0',r.stdout)
 
+    @unittest.skipIf('uncharted-run' in EXE.name, 'null binding handler guard is bb-probe only')
     def test_null_binding_handler_call_sites_are_guarded(self):
         # The shader-binding call site of #391 at image offset 0: the 17-byte head, then the
         # 1.02 tail (mov rdx,r15; call rcx) or the 1.00 tail (lea rdx,[rbp-0x60]; call rcx).

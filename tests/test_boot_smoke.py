@@ -18,7 +18,16 @@ import subprocess
 import tempfile
 import unittest
 
-EXE = ROOT / ('out/bb-probe' + ('.exe' if os.name == 'nt' else ''))
+def _find_loader():
+    suffix = '.exe' if os.name == 'nt' else ''
+    for rel in (f'out/uncharted-run{suffix}', f'out/bb-probe{suffix}'):
+        candidate = ROOT / rel
+        if candidate.exists():
+            return candidate
+    return ROOT / f'out/uncharted-run{suffix}'
+
+
+EXE = _find_loader()
 
 INIT_ENV = 'bzQExy189ZI#q#q'
 ATEXIT = '8G2LB+A3rzg#q#q'
@@ -50,7 +59,7 @@ def boot_image(capabilities=1):
     return package(code, relocs, [INIT_ENV, ATEXIT, EXIT], capabilities)
 
 
-@unittest.skipUnless(EXE.exists(), 'build native probe first')
+@unittest.skipUnless(EXE.exists(), 'build uncharted-run or native probe first')
 class BootSmokeTests(unittest.TestCase):
     def run_image(self, data, *options):
         with tempfile.TemporaryDirectory() as tmp:
