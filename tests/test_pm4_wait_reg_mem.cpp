@@ -114,6 +114,13 @@ public:
     u64 draw_pipe_reached = 0;
     bool draw_pipe_idle = true;
     u32 drain_calls = 0;
+    u32 reason_compute_drains = 0;
+    u64 host_copies_issued = 0;
+    u32 wait_host_copies_calls = 0;
+    u32 wait_host_copies_up_to_calls = 0;
+    u64 last_wait_host_copies_seq = 0;
+    u32 run_in_order_calls = 0;
+    bool run_in_order_returns = false;
     void (*on_drain)(Rasterizer*) = nullptr;
 
     u64 DrawPipeHead() const noexcept {
@@ -125,8 +132,11 @@ public:
     bool DrawPipeIdle() const noexcept {
         return draw_pipe_idle;
     }
-    void DrainDrawPipe(u32) {
+    void DrainDrawPipe(u32 reason) {
         ++drain_calls;
+        if (reason == DrawPipe::ReasonCompute) {
+            ++reason_compute_drains;
+        }
         if (on_drain) {
             on_drain(this);
         }
@@ -143,11 +153,16 @@ public:
         return 0;
     }
     void WaitDeferredSignals() {}
-    void WaitHostCopies() {}
-    u64 HostCopiesIssued() const noexcept {
-        return 0;
+    void WaitHostCopies() {
+        ++wait_host_copies_calls;
     }
-    void WaitHostCopiesUpTo(u64) {}
+    u64 HostCopiesIssued() const noexcept {
+        return host_copies_issued;
+    }
+    void WaitHostCopiesUpTo(u64 seq) {
+        ++wait_host_copies_up_to_calls;
+        last_wait_host_copies_seq = seq;
+    }
     void Flush() {}
     void Draw(bool, u32, const PreparedDraw* = nullptr) {}
     void DrawIndirect(bool, VAddr, u32, u32, u32 = 1, VAddr = 0, u32 = 0, u32 = 0) {}
@@ -156,8 +171,9 @@ public:
     void CopyBuffer(VAddr, VAddr, u64, bool = false, bool = false) {}
     void FillBuffer(VAddr, u32, u32, bool = false) {}
     template <typename Fn>
-    bool RunInOrder(Fn, const void*, size_t, bool = false) {
-        return false;
+    bool RunInOrder(Fn, const void*, size_t, u64 = 0) {
+        ++run_in_order_calls;
+        return run_in_order_returns;
     }
     template <typename Fn>
     void EnqueueDraw(Fn&&) {}
@@ -226,13 +242,19 @@ namespace VideoCore {
 void StartCapture() {}
 void EndCapture() {}
 namespace LandingGate {
+u64 g_registered = 0;
+u32 g_wait_calls = 0;
+u64 g_last_wait = 0;
 u64 Registered() {
-    return 0;
+    return g_registered;
 }
 u64 Pending() {
     return 0;
 }
-void Wait(u64) {}
+void Wait(u64 seq) {
+    ++g_wait_calls;
+    g_last_wait = seq;
+}
 } // namespace LandingGate
 } // namespace VideoCore
 
@@ -390,9 +412,106 @@ void TestPendingFenceValueAndComputeShortcut() {
 
 } // namespace
 
+void TestAscLazyDrainAndSkipGfxWaits() {
+    AmdGpu::Liverpool liverpool{};
+    Vulkan::Rasterizer rasterizer{};
+    liverpool.BindRasterizer(&rasterizer);
+
+    u32 ring_read_ptr = 0;
+    AmdGpu::Liverpool::AscQueueInfo qinfo{};
+    qinfo.read_addr = &ring_read_ptr;
+    qinfo.ring_size_dw = 1024;
+    const auto qid = liverpool.asc_queues.insert(qinfo);
+
+    alignas(8) u32 fence_mem = 0;
+    const VAddr fence_addr = reinterpret_cast<VAddr>(&fence_mem);
+
+    auto make_release_mem = [fence_addr](u32 value) {
+        alignas(AmdGpu::PM4CmdReleaseMem) std::array<u8, sizeof(AmdGpu::PM4CmdReleaseMem)> raw{};
+        auto* cmd = reinterpret_cast<AmdGpu::PM4CmdReleaseMem*>(raw.data());
+        cmd->header = AmdGpu::PM4Type3Header(AmdGpu::PM4ItOpcode::ReleaseMem, 5);
+        cmd->data_sel.Assign(AmdGpu::DataSelect::Data32Low);
+        cmd->int_sel.Assign(AmdGpu::InterruptSelect::None);
+        cmd->address_lo = static_cast<u32>(fence_addr & 0xFFFF'FFFFu);
+        cmd->address_hi = static_cast<u32>(fence_addr >> 32);
+        cmd->data_lo = value;
+        return raw;
+    };
+
+    auto run_packet = [&](const void* pkt, size_t bytes) {
+        std::vector<u32> acb(bytes / sizeof(u32));
+        std::memcpy(acb.data(), pkt, bytes);
+        auto task = liverpool.ProcessCompute<false>(acb, qid.index);
+        task.handle.resume();
+        assert(task.handle.done());
+        task.handle.destroy();
+    };
+
+    // (a) Default AscLazyDrain + AscSkipGfxWaits ON: ReleaseMem and WriteData on a compute ring
+    //     go to RunInOrder without draining the draw pipe (ReasonCompute drain count stays 0).
+    runtime_disabled_optimizations2 = 0;
+    rasterizer.run_in_order_returns = true;
+    const auto rel_cmd = make_release_mem(0x11u);
+    run_packet(&rel_cmd, sizeof(rel_cmd));
+    assert(rasterizer.drain_calls == 0);
+    assert(rasterizer.reason_compute_drains == 0);
+    assert(rasterizer.run_in_order_calls == 1);
+
+    std::array<u32, 6> wd_words{};
+    auto* wd = reinterpret_cast<AmdGpu::PM4CmdWriteData*>(wd_words.data());
+    wd->header.type.Assign(3);
+    wd->header.opcode.Assign(AmdGpu::PM4ItOpcode::WriteData);
+    wd->header.count.Assign(4);
+    wd->dst_sel.Assign(5);
+    wd->Address(fence_addr);
+    wd_words[4] = 0x22u;
+    run_packet(wd_words.data(), wd_words.size() * sizeof(u32));
+    assert(rasterizer.drain_calls == 0);
+    assert(rasterizer.reason_compute_drains == 0);
+    assert(rasterizer.run_in_order_calls == 2);
+
+    // (b) Disable AscLazyDrain while keeping AscSkipGfxWaits ON: ProcessCompute drains eagerly
+    //     with ReasonCompute and waits only for this ring's own host copy & landing marks.
+    runtime_disabled_optimizations2 = BbToggle::AscLazyDrain;
+    rasterizer.run_in_order_returns = false;
+    VideoCore::LandingGate::g_registered = 0;
+    VideoCore::LandingGate::g_wait_calls = 0;
+    VideoCore::LandingGate::g_last_wait = 0;
+    rasterizer.on_drain = [](Vulkan::Rasterizer* r) {
+        r->host_copies_issued = 7;
+        VideoCore::LandingGate::g_registered = 3;
+    };
+    const auto rel_skip = make_release_mem(0x33u);
+    run_packet(&rel_skip, sizeof(rel_skip));
+    assert(rasterizer.reason_compute_drains >= 1);
+    assert(rasterizer.wait_host_copies_up_to_calls == 1);
+    assert(rasterizer.last_wait_host_copies_seq == 7);
+    assert(rasterizer.wait_host_copies_calls == 0);
+    assert(VideoCore::LandingGate::g_wait_calls == 1);
+    assert(VideoCore::LandingGate::g_last_wait == 3);
+    assert(fence_mem == 0x33u);
+
+    // (c) Disable both AscLazyDrain and AscSkipGfxWaits: restores full WaitHostCopies().
+    runtime_disabled_optimizations2 = BbToggle::AscLazyDrain | BbToggle::AscSkipGfxWaits;
+    rasterizer.wait_host_copies_calls = 0;
+    rasterizer.wait_host_copies_up_to_calls = 0;
+    const auto rel_full = make_release_mem(0x44u);
+    run_packet(&rel_full, sizeof(rel_full));
+    assert(rasterizer.wait_host_copies_calls == 1);
+    assert(rasterizer.wait_host_copies_up_to_calls == 0);
+    assert(fence_mem == 0x44u);
+
+    runtime_disabled_optimizations2 = 0;
+    rasterizer.on_drain = nullptr;
+    VideoCore::LandingGate::g_registered = 0;
+    VideoCore::LandingGate::g_wait_calls = 0;
+    VideoCore::LandingGate::g_last_wait = 0;
+}
+
 int main() {
     TestWaitRegMemTestValue();
     TestPendingFenceValueAndComputeShortcut();
+    TestAscLazyDrainAndSkipGfxWaits();
     std::printf("test_pm4_wait_reg_mem: all checks passed\n");
     return 0;
 }
