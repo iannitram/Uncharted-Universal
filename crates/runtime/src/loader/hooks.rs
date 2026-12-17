@@ -108,11 +108,12 @@ pub unsafe fn emit_callback_thunk(
     let mut k = 0usize;
     let mut buf = [0u8; 320];
 
-    // Save flags + volatile/callee-saved GPRs in `RuntimeGuestRegs` order.
-    const SAVE: [u8; 33] = [
-        0x9c, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53, 0x53, 0x41, 0x54,
-        0x41, 0x55, 0x41, 0x57, 0x48, 0x89, 0xe3, 0x48, 0x83, 0xe4, 0xf0, 0x48, 0x81, 0xec, 0xb0,
-        0x00, 0x00, 0x00,
+    // Skip the System V 128-byte red zone (`lea rsp, [rsp - 128]`), then save flags +
+    // volatile/callee-saved GPRs in `RuntimeGuestRegs` order.
+    const SAVE: [u8; 41] = [
+        0x48, 0x8d, 0xa4, 0x24, 0x80, 0xff, 0xff, 0xff, 0x9c, 0x50, 0x51, 0x52, 0x41, 0x50, 0x41,
+        0x51, 0x41, 0x52, 0x41, 0x53, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x57, 0x48, 0x89, 0xe3,
+        0x48, 0x83, 0xe4, 0xf0, 0x48, 0x81, 0xec, 0xb0, 0x00, 0x00, 0x00,
     ];
     buf[k..k + SAVE.len()].copy_from_slice(&SAVE);
     k += SAVE.len();
@@ -153,9 +154,9 @@ pub unsafe fn emit_callback_thunk(
         k += 9;
     }
 
-    const RESTORE: [u8; 22] = [
+    const RESTORE: [u8; 30] = [
         0x48, 0x89, 0xdc, 0x41, 0x5f, 0x41, 0x5d, 0x41, 0x5c, 0x5b, 0x41, 0x5b, 0x41, 0x5a, 0x41,
-        0x59, 0x41, 0x58, 0x5a, 0x59, 0x58, 0x9d,
+        0x59, 0x41, 0x58, 0x5a, 0x59, 0x58, 0x9d, 0x48, 0x8d, 0xa4, 0x24, 0x80, 0x00, 0x00, 0x00,
     ];
     buf[k..k + RESTORE.len()].copy_from_slice(&RESTORE);
     k += RESTORE.len();
@@ -165,14 +166,18 @@ pub unsafe fn emit_callback_thunk(
     buf[k..k + moved].copy_from_slice(moved_bytes);
     k += moved;
 
-    let back = ((site + moved as u64) as i64 - (thunk + k as u64 + 5) as i64) as i32;
+    let Ok(back) = i32::try_from((site + moved as u64) as i64 - (thunk + k as u64 + 5) as i64)
+    else {
+        return 0;
+    };
+    let Ok(to) = i32::try_from(thunk as i64 - (site + 5) as i64) else {
+        return 0;
+    };
     buf[k] = 0xe9;
     buf[k + 1..k + 5].copy_from_slice(&back.to_le_bytes());
     k += 5;
 
     write_code(thunk, &buf[..k]);
-
-    let to = (thunk as i64 - (site + 5) as i64) as i32;
     // SAFETY: `site` is writable for `moved >= 5` bytes.
     unsafe {
         let dst = std::slice::from_raw_parts_mut(site as *mut u8, moved);
@@ -299,6 +304,10 @@ pub unsafe fn install_game_callbacks(image_base: u64, image_size: u64, segments:
                 cb,
             )
         };
+        if step == 0 {
+            println!("Callbacks: {name}: thunk out of rel32 range, not installed");
+            continue;
+        }
         used += step;
         installed[i] = true;
         if name.contains("(raw mouse)") {
@@ -608,6 +617,43 @@ mod tests {
         assert_eq!(res, 42);
         assert_eq!(SEEN_ARG0.load(Ordering::Relaxed), 41);
         assert_eq!(SEEN_BASE.load(Ordering::Relaxed), 0x1234_5678);
+    }
+
+    #[test]
+    fn callback_thunk_preserves_red_zone_and_rejects_out_of_range_rel32() {
+        let code_mem = host::map(0x2_0100_0000, 4096, true).expect("map test code");
+        // Write 0xdeadbeef_cafebabe into `[rsp - 8]` (SysV red zone), then add/ret:
+        //   48 b8 be ba fe ca ef be ad de  movabs rax, 0xdeadbeefcafebabe
+        //   48 89 44 24 f8                 mov [rsp - 8], rax  (5 bytes -> hooked here)
+        //   48 8b 44 24 f8                 mov rax, [rsp - 8]
+        //   c3                             ret
+        let func = [
+            0x48u8, 0xb8, 0xbe, 0xba, 0xfe, 0xca, 0xef, 0xbe, 0xad, 0xde, 0x48, 0x89, 0x44, 0x24,
+            0xf8, 0x48, 0x8b, 0x44, 0x24, 0xf8, 0xc3,
+        ];
+        write_code(code_mem, &func);
+        let hook_site = code_mem + 10;
+        let thunk = near_image_memory(code_mem, 4096, 4096).expect("near_image_memory");
+
+        // Out-of-range rel32 (> 2 GiB) must return 0 without patching `hook_site`.
+        let rejected = unsafe {
+            emit_callback_thunk(
+                code_mem + 0x9000_0000,
+                hook_site,
+                code_mem,
+                5,
+                test_cb as *const () as usize,
+            )
+        };
+        assert_eq!(rejected, 0);
+
+        let used = unsafe {
+            emit_callback_thunk(thunk, hook_site, code_mem, 5, test_cb as *const () as usize)
+        };
+        assert!(used > 0);
+        let f: unsafe extern "sysv64" fn() -> u64 =
+            unsafe { std::mem::transmute(code_mem as usize) };
+        assert_eq!(unsafe { f() }, 0xdead_beef_cafe_babe);
     }
 
     #[test]

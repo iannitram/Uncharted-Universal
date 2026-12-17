@@ -118,7 +118,10 @@ fn uncharted_run_rejects_invalid_bb_benchmark() {
     );
 }
 
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(all(
+    target_arch = "x86_64",
+    any(target_os = "linux", target_os = "windows")
+))]
 #[test]
 fn uncharted_run_starts_valid_bb_benchmark_and_exits_on_guest_fault() {
     let bin = env!("CARGO_BIN_EXE_uncharted-run");
@@ -161,7 +164,7 @@ fn uncharted_run_starts_valid_bb_benchmark_and_exits_on_guest_fault() {
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir_all(&user_dir);
 
-    assert_eq!(out.status.code(), Some(132));
+    assert_eq!(out.status.code(), Some(if cfg!(windows) { 3 } else { 132 }));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         stdout.contains("Benchmark: on (BB_BENCHMARK)"),

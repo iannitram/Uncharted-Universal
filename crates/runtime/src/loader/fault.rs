@@ -280,7 +280,6 @@ pub fn with_fault_recovery<F: FnOnce() -> T, T>(f: F) -> Option<T> {
 pub mod linux {
     use super::*;
     use crate::cpu_patch::{cpu_patch_breakpoint, cpu_patch_illegal};
-    use std::ffi::CStr;
 
     /// Installs the Linux `SIGSEGV`, `SIGILL`, `SIGBUS`, `SIGTRAP`, `SIGUSR2`, and `SIGALRM`
     /// handlers for guest execution.
@@ -382,31 +381,8 @@ pub mod linux {
         }
 
         let rip = *rip_ref as u64;
-        let mut dl: libc::Dl_info = unsafe { std::mem::zeroed() };
-        let host_where = unsafe {
-            if libc::dladdr(rip as usize as *const c_void, &mut dl) != 0 && !dl.dli_fname.is_null()
-            {
-                let fname = CStr::from_ptr(dl.dli_fname).to_string_lossy();
-                let sname = if dl.dli_sname.is_null() {
-                    None
-                } else {
-                    Some(CStr::from_ptr(dl.dli_sname).to_string_lossy())
-                };
-                Some((
-                    fname.into_owned(),
-                    rip.wrapping_sub(dl.dli_fbase as usize as u64),
-                    sname.map(|s| s.into_owned()),
-                ))
-            } else {
-                None
-            }
-        };
-
-        let host_ref = host_where
-            .as_ref()
-            .map(|(f, off, s)| (f.as_str(), *off, s.as_deref()));
-        let line =
-            crash::format_linux_fault(sig, rip, image_base, fault_addr as usize as u64, host_ref);
+        // Emit the signal-safe Crash: and FPU lines before any dladdr/allocation so a fault
+        // inside malloc/dladdr still produces a diagnostic.
         let (mxcsr, fpucw) = if !uc.uc_mcontext.fpregs.is_null() {
             // SAFETY: kernel-provided `fpregs` in `ucontext_t`.
             let fp = unsafe { &*uc.uc_mcontext.fpregs };
@@ -424,15 +400,25 @@ pub mod linux {
         let mut fpu_buf = [0u8; 128];
         let fpu_len = crash::format_fpu_state_line(&mut fpu_buf, mxcsr, fpucw);
         unsafe {
-            libc::write(2, line.as_ptr() as *const c_void, line.len());
-            libc::write(2, fpu_buf.as_ptr() as *const c_void, fpu_len);
             crash::report_linux_fault_signal_safe(
                 sig,
                 rip,
                 image_base,
                 fault_addr as usize as u64,
-                host_ref,
+                None,
             );
+            libc::write(2, fpu_buf.as_ptr() as *const c_void, fpu_len);
+        }
+        let mut line_buf = [0u8; 256];
+        let line_len = crash::format_linux_fault_into(
+            &mut line_buf,
+            sig,
+            rip,
+            image_base,
+            fault_addr as usize as u64,
+        );
+        unsafe {
+            libc::write(2, line_buf.as_ptr() as *const c_void, line_len);
             if gpu_enabled {
                 let fn_ptr = GPU_DUMP_WRITES_FN.load(Ordering::Acquire);
                 if fn_ptr != 0 {
@@ -790,7 +776,7 @@ pub mod windows {
             let fpu_len = crash::format_fpu_state_line(&mut fpu_buf, ctx.MxCsr, unsafe {
                 ctx.Anonymous.FltSave.ControlWord
             });
-            let _ = std::io::Write::write_all(&mut std::io::stderr(), &fpu_buf[..fpu_len]);
+            crash::write_stderr_raw(&fpu_buf[..fpu_len]);
             if gpu_enabled {
                 let fn_ptr = GPU_DUMP_WRITES_FN.load(Ordering::Acquire);
                 if fn_ptr != 0 {

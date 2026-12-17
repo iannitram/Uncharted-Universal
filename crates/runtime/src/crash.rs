@@ -61,7 +61,7 @@ pub fn report_signal_safe(kind: CrashKind, location: &str, text: &str) -> bool {
     true
 }
 
-fn write_stderr_raw(bytes: &[u8]) {
+pub(crate) fn write_stderr_raw(bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }
@@ -75,7 +75,37 @@ fn write_stderr_raw(bytes: &[u8]) {
             let _ = write(2, bytes.as_ptr().cast(), bytes.len());
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        const STD_ERROR_HANDLE: u32 = (-12i32) as u32;
+        const INVALID_HANDLE_VALUE: *mut std::ffi::c_void = (-1isize) as *mut std::ffi::c_void;
+        extern "system" {
+            fn GetStdHandle(n_std_handle: u32) -> *mut std::ffi::c_void;
+            fn WriteFile(
+                file: *mut std::ffi::c_void,
+                buffer: *const u8,
+                bytes_to_write: u32,
+                bytes_written: *mut u32,
+                overlapped: *mut std::ffi::c_void,
+            ) -> i32;
+        }
+        // SAFETY: writes directly to STD_ERROR_HANDLE without taking Rust's stdio mutex (VEH-safe).
+        unsafe {
+            let handle = GetStdHandle(STD_ERROR_HANDLE);
+            if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+                let mut written = 0u32;
+                let len = u32::try_from(bytes.len()).unwrap_or(u32::MAX);
+                let _ = WriteFile(
+                    handle,
+                    bytes.as_ptr(),
+                    len,
+                    &mut written,
+                    std::ptr::null_mut(),
+                );
+            }
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = io::stderr().write_all(bytes);
     }
@@ -277,7 +307,32 @@ pub fn movbe_decode(code: &[u8], regs: &[u64; 16], rip: u64) -> Option<MovbeAcce
     })
 }
 
-/// Formats a single-line Linux fault summary matching `src/probe.c`.
+/// Formats a Linux fault line into `out` without allocating (async-signal-safe).
+pub fn format_linux_fault_into(
+    out: &mut [u8],
+    sig: i32,
+    rip: u64,
+    image_base: u64,
+    fault_addr: u64,
+) -> usize {
+    let mut buf = StackBuf::new(out);
+    let w: &mut dyn FmtWrite = &mut buf;
+    if image_base != 0 && rip.wrapping_sub(image_base) < 0x1000_0000 {
+        let _ = writeln!(
+            w,
+            "Guest fault (signal {sig}) at guest offset {:#x}, address {:#x}",
+            rip.wrapping_sub(image_base),
+            fault_addr
+        );
+    } else {
+        let _ = writeln!(
+            w,
+            "Fault (signal {sig}) at RIP {rip:#x}, address {fault_addr:#x}"
+        );
+    }
+    buf.pos
+}
+
 pub fn format_linux_fault(
     sig: i32,
     rip: u64,
