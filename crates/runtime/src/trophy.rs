@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use uncharted_core::trophies as core_trophies;
 
 /// The library's error codes (only those the C file returned).
 pub const INVALID_ARGUMENT: i32 = 0x8055_1604_u32 as i32;
@@ -100,10 +101,11 @@ pub struct Set {
 }
 
 impl Set {
-    /// Reads `trophies.txt` (`text`) of the set in `dir`, as `scripts/trophies.py` writes it:
-    /// one record per line, fields split by tabs, `\n`, `\t` and `\\` escaped in the texts.
+    /// Reads `trophies.txt` (`text`) of the set in `dir` via [`core_trophies::parse_cache`]:
+    /// one record per line, fields split by tabs, `\n`, `\t` and `\\` escaped in the texts,
+    /// and a `format` record (when present) must match [`core_trophies::FORMAT`].
     /// Unknown records and trophy ids outside `0..MAX_TROPHIES` are skipped; the id is empty
-    /// when no `npcommid` record names one.
+    /// when no `npcommid` record names one or when the cache format version does not match.
     pub fn parse(dir: &[u8], text: &[u8]) -> Self {
         let mut set = Self {
             dir: dir.to_vec(),
@@ -114,46 +116,42 @@ impl Set {
             platinum: None,
             trophies: vec![None; MAX_TROPHIES],
         };
-        for line in lines(until_nul(text)) {
-            let field: Vec<&[u8]> = line.split(|&b| b == b'\t').take(7).collect();
-            match (field[0], field.len()) {
-                (b"npcommid", 2..) => set.id = truncated(field[1], ID_CAPACITY),
-                (b"title", 2..) => set.title = truncated(&unescape(field[1]), TITLE_CAPACITY),
-                (b"detail", 2..) => set.detail = truncated(&unescape(field[1]), DETAIL_CAPACITY),
-                (b"groups", 2..) => set.groups = atoi(field[1]),
-                (b"trophy", 6..) => {
-                    let Some(id) = trophy_index(atoi(field[1])) else {
-                        continue;
-                    };
-                    let grade = field[2].first().copied().unwrap_or(0);
-                    set.trophies[id] = Some(Trophy {
-                        grade,
-                        hidden: field[3].first() == Some(&b'1'),
-                        name: unescape(field[4]),
-                        detail: unescape(field[5]),
-                        when: 0,
-                    });
-                    if grade == b'P' {
-                        set.platinum = Some(id);
-                    }
-                }
-                _ => {}
+        let text = lossy(until_nul(text));
+        let Some(parsed) = core_trophies::parse_cache(&text) else {
+            return set;
+        };
+        set.id = truncated(parsed.npcommid.as_bytes(), ID_CAPACITY);
+        set.title = truncated(parsed.title.as_bytes(), TITLE_CAPACITY);
+        set.detail = truncated(parsed.detail.as_bytes(), DETAIL_CAPACITY);
+        set.groups = i32::try_from(parsed.groups).unwrap_or(i32::MAX);
+        for trophy in parsed.trophies {
+            let Some(id) = usize::try_from(trophy.id)
+                .ok()
+                .filter(|&id| id < MAX_TROPHIES)
+            else {
+                continue;
+            };
+            let grade = trophy.grade.letter().as_bytes()[0];
+            set.trophies[id] = Some(Trophy {
+                grade,
+                hidden: trophy.hidden,
+                name: trophy.name.into_bytes(),
+                detail: trophy.detail.into_bytes(),
+                when: 0,
+            });
+            if grade == b'P' {
+                set.platinum = Some(id);
             }
         }
         set
     }
 
-    /// Takes the unlocks from the log (`text`): lines `id unix-time`; for a trophy listed more
-    /// than once the earliest time wins. Lines that do not parse, and ids not in the set, are
-    /// skipped.
+    /// Takes the unlocks from the log (`text`) via [`core_trophies::parse_unlocks`]: lines
+    /// `id unix-time`; for a trophy listed more than once the earliest time wins. Lines that do
+    /// not parse, and ids not in the set, are skipped.
     pub fn load_unlocks(&mut self, text: &[u8]) {
-        for line in lines(until_nul(text)) {
-            let Some((id, rest)) = scan_int(line) else {
-                continue;
-            };
-            let Some((when, _)) = scan_int(rest) else {
-                continue;
-            };
+        let text = lossy(until_nul(text));
+        for (id, when) in core_trophies::parse_unlocks(&text) {
             let Some(trophy) = usize::try_from(id)
                 .ok()
                 .filter(|&id| id < MAX_TROPHIES)
@@ -161,6 +159,7 @@ impl Set {
             else {
                 continue;
             };
+            let when = i64::try_from(when).unwrap_or(i64::MAX);
             if trophy.when == 0 || when < trophy.when {
                 trophy.when = if when != 0 { when } else { 1 };
             }
@@ -177,7 +176,7 @@ impl Set {
 
     /// `<user>/trophy/<id>.log`.
     pub fn log_path(&self, user_dir: &[u8]) -> PathBuf {
-        path(&[user_dir, b"/trophy/", &self.id, b".log"].concat())
+        core_trophies::unlock_log(&path(user_dir), &lossy(&self.id))
     }
 
     fn present(&self) -> impl Iterator<Item = (usize, &Trophy)> {
@@ -245,7 +244,7 @@ impl Trophies {
     /// `runtime_trophy_configure`: loads `<dir>/trophies.txt` and the unlock log. A missing file
     /// leaves the state as it was; a set without an id leaves no set.
     pub fn configure(&mut self, dir: &[u8], host: &dyn Host) {
-        let Some(text) = read_file(&path(&[dir, b"/trophies.txt"].concat())) else {
+        let Some(text) = read_file(&path(dir).join(core_trophies::CACHE_FILE)) else {
             println!(
                 "Trophies: no set in {} (accepted and logged only)",
                 lossy(dir)
@@ -606,79 +605,9 @@ fn until_nul(text: &[u8]) -> &[u8] {
         .map_or(text, |end| &text[..end])
 }
 
-/// The non-empty lines of `text`, split at CR and LF.
-fn lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
-    text.split(|&b| b == b'\r' || b == b'\n')
-        .filter(|line| !line.is_empty())
-}
-
 /// The first `capacity - 1` bytes of `text` (a C buffer of `capacity` bytes with its NUL).
 fn truncated(text: &[u8], capacity: usize) -> Vec<u8> {
     text[..text.len().min(capacity - 1)].to_vec()
-}
-
-/// `\n` and `\t` to a newline and a tab; a backslash before any other byte keeps that byte.
-fn unescape(text: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(text.len());
-    let mut bytes = text.iter();
-    while let Some(&b) = bytes.next() {
-        if b != b'\\' {
-            out.push(b);
-            continue;
-        }
-        match bytes.next() {
-            Some(b'n') => out.push(b'\n'),
-            Some(b't') => out.push(b'\t'),
-            Some(&other) => out.push(other),
-            None => out.push(b'\\'),
-        }
-    }
-    out
-}
-
-fn is_space(b: u8) -> bool {
-    matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
-}
-
-/// A decimal integer after optional white space and sign, and the rest of the text after it;
-/// `None` without a digit (`sscanf`'s `%d`). Saturates instead of overflowing.
-fn scan_int(text: &[u8]) -> Option<(i64, &[u8])> {
-    let start = text
-        .iter()
-        .position(|&b| !is_space(b))
-        .unwrap_or(text.len());
-    let mut rest = &text[start..];
-    let negative = match rest.first() {
-        Some(b'-') => {
-            rest = &rest[1..];
-            true
-        }
-        Some(b'+') => {
-            rest = &rest[1..];
-            false
-        }
-        _ => false,
-    };
-    let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 {
-        return None;
-    }
-    let magnitude = rest[..digits].iter().fold(0i64, |value, &d| {
-        value.saturating_mul(10).saturating_add(i64::from(d - b'0'))
-    });
-    let value = if negative {
-        magnitude.saturating_neg()
-    } else {
-        magnitude
-    };
-    Some((value, &rest[digits..]))
-}
-
-/// `atoi`: the leading integer, 0 without one.
-fn atoi(text: &[u8]) -> i32 {
-    scan_int(text).map_or(0, |(value, _)| {
-        value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
-    })
 }
 
 fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
@@ -713,8 +642,10 @@ fn read_file(path: &std::path::Path) -> Option<Vec<u8>> {
 /// Appends `id when` to `<user>/trophy/<set id>.log`, making the `trophy` folder (not the user
 /// folder). Best effort: a failure leaves the unlock unsaved, as in the C file.
 fn append_unlock(user_dir: &[u8], set_id: &[u8], id: usize, when: i64) {
-    let _ = fs::create_dir(path(&[user_dir, b"/trophy"].concat()));
-    let log = path(&[user_dir, b"/trophy/", set_id, b".log"].concat());
+    let log = core_trophies::unlock_log(&path(user_dir), &lossy(set_id));
+    if let Some(parent) = log.parent() {
+        let _ = fs::create_dir(parent);
+    }
     if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(log) {
         let _ = file.write_all(format!("{id} {when}\n").as_bytes());
     }
@@ -1001,7 +932,8 @@ fn start_test_unlocks() {
                 std::thread::sleep(pause);
                 let mut guard = state();
                 let Global { trophies, host } = &mut *guard;
-                let result = trophies.unlock(1, 1, atoi(id), None, host);
+                let parsed_id = lossy(id).trim().parse::<i32>().unwrap_or(0);
+                let result = trophies.unlock(1, 1, parsed_id, None, host);
                 drop(guard);
                 println!("Runtime: BB_TROPHY_TEST unlock {} -> {result}", lossy(id));
                 pause = Duration::from_secs(7);
@@ -1130,16 +1062,30 @@ mod tests {
     }
 
     #[test]
-    fn unescape_and_number_parsing_follow_the_c_library() {
-        assert_eq!(unescape(b"a\\nb\\tc\\\\d\\qe\\"), b"a\nb\tc\\dqe\\");
-        assert_eq!(atoi(b"  042xyz"), 42);
-        assert_eq!(atoi(b"-7"), -7);
-        assert_eq!(atoi(b"x"), 0);
-        assert_eq!(atoi(b"99999999999"), i32::MAX);
-        assert_eq!(scan_int(b" 5 1700"), Some((5, &b" 1700"[..])));
-        assert_eq!(scan_int(b"+"), None);
+    fn buffer_helpers_and_core_unescape_match_contract() {
+        assert_eq!(
+            core_trophies::unescape("a\\nb\\tc\\\\d\\qe\\"),
+            "a\nb\tc\\dqe\\"
+        );
         assert_eq!(truncated(b"abcdef", 4), b"abc");
         assert_eq!(until_nul(b"ab\0cd"), b"ab");
+    }
+
+    #[test]
+    fn a_cache_with_mismatched_format_version_is_rejected() {
+        let dir = TempDir::new("bad-format");
+        let host = FakeHost::new(&dir);
+        let stale = format!("format\t1\n{SET}");
+        fs::write(dir.0.join("set/trophies.txt"), &stale).unwrap();
+        let mut trophies = Trophies::new();
+        trophies.configure(&dir.set(), &host);
+        assert!(trophies.set().is_none());
+
+        let current = format!("format\t{}\n{SET}", core_trophies::FORMAT);
+        fs::write(dir.0.join("set/trophies.txt"), &current).unwrap();
+        trophies.configure(&dir.set(), &host);
+        assert!(trophies.set().is_some());
+        assert_eq!(trophies.set().unwrap().id(), b"NPWR00000_00");
     }
 
     #[test]
@@ -1209,7 +1155,7 @@ mod tests {
         assert_eq!(platinum, -1);
         assert_eq!(fs::read_to_string(dir.log()).unwrap(), "1 1700000000\n");
         let notices = host.notices.borrow().clone();
-        let title = unescape(b"Uncharted\\u2122 Test");
+        let title = core_trophies::unescape("Uncharted\\u2122 Test").into_bytes();
         assert_eq!(
             notices,
             [(
@@ -1335,7 +1281,10 @@ mod tests {
         );
         let counts: Vec<u32> = (0..6).map(|i| u32_at(&game, 8 + i * 4)).collect();
         assert_eq!(counts, [1, 4, 1, 1, 1, 1]);
-        assert_eq!(c_text(&game[32..160]), unescape(b"Uncharted\\u2122 Test"));
+        assert_eq!(
+            c_text(&game[32..160]),
+            core_trophies::unescape("Uncharted\\u2122 Test").as_bytes()
+        );
         assert_eq!(c_text(&game[160..]), b"A made-up\tset");
         let earned: Vec<u32> = (0..6).map(|i| u32_at(&data, 8 + i * 4)).collect();
         assert_eq!(earned, [1, 0, 1, 0, 0, 25]);
