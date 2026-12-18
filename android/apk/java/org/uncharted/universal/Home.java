@@ -6,7 +6,6 @@ package org.uncharted.universal;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -34,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 public class Home extends Activity {
     private static final int PICK_FOLDER = 1;
     private static final int REQ_NOTIFICATIONS = 2;
+    private static final int REQ_GAME_SESSION = 3;
 
     private GameInfo game;
     private LinearLayout box;
@@ -381,10 +381,14 @@ public class Home extends Activity {
         }, "save-sync-pull").start();
     }
 
+    private void startGameActivity() {
+        startActivityForResult(new Intent(this, GameActivity.class), REQ_GAME_SESSION);
+    }
+
     private void launchRuntime() {
         if (busy) return;
         if (Relay.state(this) != Relay.ON) {
-            startActivity(new Intent(this, NativeActivity.class));
+            startGameActivity();
             return;
         }
         busy = true;
@@ -393,6 +397,87 @@ public class Home extends Activity {
             JSONObject res = Relay.pullSaves(this, game, null);
             runOnUiThread(() -> handleSyncResult(res, true));
         }, "save-pull-launch").start();
+    }
+
+    private void pushSavesAfterSession() {
+        if (busy || Relay.state(this) != Relay.ON) return;
+        if (!GameActivity.claimPostSessionPush()) return;
+        busy = true;
+        say("Uploading saves to Dropbox...", false);
+        new Thread(() -> {
+            JSONObject res = Relay.pushSaves(this, game, null);
+            runOnUiThread(() -> handlePushResult(res));
+        }, "save-sync-push").start();
+    }
+
+    private void handlePushResult(JSONObject res) {
+        busy = false;
+        if (isFinishing()) return;
+        if (res != null && res.optBoolean("ok")) {
+            JSONObject data = res.optJSONObject("data");
+            String action = optText(data, "action");
+            if (action.isEmpty()) {
+                action = optText(data, "outcome");
+            }
+            if (action.isEmpty()) {
+                action = "done";
+            }
+            if ("conflict".equals(action)) {
+                showPushConflictDialog();
+                return;
+            }
+            if ("offline".equals(action)) {
+                say("Save upload skipped while offline — saves remain on this device.", false);
+                return;
+            }
+            String statusText;
+            switch (action) {
+                case "pushed":
+                    statusText = "uploaded saves";
+                    break;
+                case "noop":
+                case "up_to_date":
+                    statusText = "already in sync";
+                    break;
+                case "adopted":
+                    statusText = "matching revision recorded";
+                    break;
+                case "empty":
+                    statusText = "no local saves to upload";
+                    break;
+                default:
+                    statusText = action;
+                    break;
+            }
+            say("Save sync: " + statusText, false);
+            return;
+        }
+        JSONObject err = res != null ? res.optJSONObject("error") : null;
+        String msg = optText(err, "message");
+        if (msg.isEmpty()) {
+            msg = "Save upload failed";
+        }
+        say("Save sync: " + msg, true);
+    }
+
+    private void showPushConflictDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Save Conflict")
+                .setMessage("Cloud saves and local saves differ after your session. Which copy should be kept?")
+                .setPositiveButton("Keep Local", (d, w) -> resolvePushConflict("keep-local"))
+                .setNeutralButton("Keep Cloud", (d, w) -> resolvePushConflict("keep-server"))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void resolvePushConflict(String resolve) {
+        if (busy) return;
+        busy = true;
+        say("Resolving save conflict...", false);
+        new Thread(() -> {
+            JSONObject res = Relay.pushSaves(this, game, resolve);
+            runOnUiThread(() -> handlePushResult(res));
+        }, "save-sync-push-resolve").start();
     }
 
     private static String optText(JSONObject obj, String key) {
@@ -438,7 +523,7 @@ public class Home extends Activity {
             if ("offline".equals(action)) {
                 say("Save sync: offline — using local saves.", false);
                 if (launchAfter) {
-                    startActivity(new Intent(this, NativeActivity.class));
+                    startGameActivity();
                 }
                 return;
             }
@@ -466,7 +551,7 @@ public class Home extends Activity {
             }
             say("Save sync: " + statusText, false);
             if (launchAfter) {
-                startActivity(new Intent(this, NativeActivity.class));
+                startGameActivity();
             }
             return;
         }
@@ -479,8 +564,7 @@ public class Home extends Activity {
             new AlertDialog.Builder(this)
                     .setTitle("Save Sync Notice")
                     .setMessage(msg + "\n\nLaunch anyway using local saves?")
-                    .setPositiveButton("Launch Anyway", (d, w) ->
-                            startActivity(new Intent(this, NativeActivity.class)))
+                    .setPositiveButton("Launch Anyway", (d, w) -> startGameActivity())
                     .setNegativeButton("Cancel", null)
                     .show();
         } else {
@@ -531,6 +615,8 @@ public class Home extends Activity {
             } catch (Exception e) {
                 say("Could not save selected folder: " + e.getMessage(), true);
             }
+        } else if (req == REQ_GAME_SESSION) {
+            pushSavesAfterSession();
         }
     }
 
