@@ -3,9 +3,6 @@
 
 #include <span>
 
-#include <boost/container/small_vector.hpp>
-#include <boost/container/static_vector.hpp>
-
 #include "shader_recompiler/resource.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
@@ -21,7 +18,6 @@ Pipeline::Pipeline(const Instance& instance_, Scheduler& scheduler_, DescriptorH
       is_compute{is_compute_} {}
 
 Pipeline::~Pipeline() = default;
-
 
 void Pipeline::BindResources(DescriptorWrites& set_writes,
                              const Shader::PushData& push_data) const {
@@ -50,12 +46,24 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
         }
         // Writes and the infos they point to are laid out in the recording chunk, with the
         // pointers already aimed at those copies: the command only carries a span.
-        size_t bytes = set_writes.size() * sizeof(vk::WriteDescriptorSet) + 64;
+        size_t bytes =
+            set_writes.size() * sizeof(vk::WriteDescriptorSet) + alignof(vk::WriteDescriptorSet);
         for (const auto& write : set_writes) {
-            bytes += write.descriptorCount *
-                         (sizeof(vk::DescriptorBufferInfo) + sizeof(vk::DescriptorImageInfo) +
-                          sizeof(vk::BufferView)) +
-                     32;
+            if (write.descriptorCount == 0) {
+                continue;
+            }
+            if (write.pBufferInfo) {
+                bytes += write.descriptorCount * sizeof(vk::DescriptorBufferInfo) +
+                         alignof(vk::DescriptorBufferInfo);
+            }
+            if (write.pImageInfo) {
+                bytes += write.descriptorCount * sizeof(vk::DescriptorImageInfo) +
+                         alignof(vk::DescriptorImageInfo);
+            }
+            if (write.pTexelBufferView) {
+                bytes += write.descriptorCount * sizeof(vk::BufferView) +
+                         alignof(vk::BufferView);
+            }
         }
         scheduler.ReserveRecordData(bytes);
         const auto writes = scheduler.RecordData(std::span<const vk::WriteDescriptorSet>{set_writes});

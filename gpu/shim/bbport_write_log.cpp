@@ -12,10 +12,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <new>
 #ifdef _WIN32
 #include <windows.h>
 #undef near
 #elif defined(__linux__)
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -35,15 +37,35 @@ struct Entry {
     std::uint32_t source, tid;
 };
 constexpr std::size_t Size = 1 << 20;
-std::array<Entry, Size> ring;
+// Lazily allocated (~40 MiB) only when BB_WRITE_LOG != 0; stays null with zero heap/BSS cost when disabled.
+std::atomic<Entry*> ring_ptr{nullptr};
 std::atomic<std::uint64_t> head{0};
 // Writes that contained the suspicious qword (see Note), with the exact address.
 std::array<Entry, 256> hits;
 std::atomic<std::uint64_t> hits_head{0};
 constexpr std::uint64_t Pattern = 0x0000005300000000ull;
 
-void Push(std::array<Entry, Size>& r, std::atomic<std::uint64_t>& h, const Entry& e) {
-    r[h.fetch_add(1, std::memory_order_relaxed) % r.size()] = e;
+Entry* EnsureRing() noexcept {
+    if (Entry* p = ring_ptr.load(std::memory_order_acquire)) {
+        return p;
+    }
+    // Intentionally immortal (matches the previous .bss array lifetime) so late faults
+    // or concurrent writers during teardown never see a dangling ring_ptr.
+    static Entry* const storage = []() noexcept -> Entry* {
+        Entry* buf = new (std::nothrow) Entry[Size]();
+        if (buf != nullptr) {
+            ring_ptr.store(buf, std::memory_order_release);
+        }
+        return buf;
+    }();
+    return storage;
+}
+
+void Push(Entry* r, std::atomic<std::uint64_t>& h, const Entry& e) {
+    if (r == nullptr) {
+        return;
+    }
+    r[h.fetch_add(1, std::memory_order_relaxed) % Size] = e;
 }
 
 #ifdef _WIN32
@@ -149,6 +171,9 @@ void Note(std::uint64_t address, const void* data, std::uint64_t size, Source so
 }
 
 void Record(std::uint64_t address, const void* data, std::uint64_t size, Source source) {
+    if (Mode() == 0) {
+        return;
+    }
     static thread_local const std::uint32_t tid = []() -> std::uint32_t {
 #ifdef _WIN32
         return static_cast<std::uint32_t>(GetCurrentThreadId());
@@ -157,14 +182,19 @@ void Record(std::uint64_t address, const void* data, std::uint64_t size, Source 
         pthread_threadid_np(nullptr, &id);
         return static_cast<std::uint32_t>(id);
 #elif defined(__linux__)
+#if defined(__ANDROID__) || \
+    (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30)))
         return static_cast<std::uint32_t>(gettid());
+#else
+        return static_cast<std::uint32_t>(::syscall(SYS_gettid));
+#endif
 #else
         return 0;
 #endif
     }();
     Entry e{address, size, 0, BbThreads::ReadTickCounter(), source, tid};
     std::memcpy(&e.first, data, size < 8 ? size : 8);
-    Push(ring, head, e);
+    Push(EnsureRing(), head, e);
     // Only small writes are scanned: scanning downloads of megabytes delays them enough to hide
     // the race this log is for.
     if (size > 64) {
@@ -270,8 +300,9 @@ extern "C" void bbgpu_dump_guest_writes(void* ucontext) {
             }
         }
     }
-    {
-        const std::uint64_t n = head.load();
+    const Entry* const ring = ring_ptr.load(std::memory_order_acquire);
+    const std::uint64_t n = head.load();
+    if (ring != nullptr) {
         int shown = 0;
         for (std::uint64_t i = n; i-- > (n > Size ? n - Size : 0) && shown < 200;) {
             const Entry& e = ring[i % Size];
@@ -289,24 +320,24 @@ extern "C" void bbgpu_dump_guest_writes(void* ucontext) {
                 ++shown;
             }
         }
-    }
-    // Writes that cover the chunk header the guest read (rax..rax+0x40) or the registers.
-    const std::uint64_t n = head.load();
-    int shown = 0;
-    constexpr std::uint64_t kNearWindow = 0x1000;
-    for (std::uint64_t i = n; i-- > (n > Size ? n - Size : 0) && shown < 64;) {
-        const Entry& e = ring[i % Size];
-        const std::uint64_t e_end_near = SaturatingAdd(SaturatingAdd(e.address, e.size), kNearWindow);
-        bool near = false;
-        for (const auto r : regs) {
-            if (r == 0) {
-                continue;
+        // Writes that cover the chunk header the guest read (rax..rax+0x40) or the registers.
+        shown = 0;
+        constexpr std::uint64_t kNearWindow = 0x1000;
+        for (std::uint64_t i = n; i-- > (n > Size ? n - Size : 0) && shown < 64;) {
+            const Entry& e = ring[i % Size];
+            const std::uint64_t e_end_near =
+                SaturatingAdd(SaturatingAdd(e.address, e.size), kNearWindow);
+            bool near = false;
+            for (const auto r : regs) {
+                if (r == 0) {
+                    continue;
+                }
+                near |= SaturatingAdd(r, kNearWindow) > e.address && r < e_end_near;
             }
-            near |= SaturatingAdd(r, kNearWindow) > e.address && r < e_end_near;
-        }
-        if (near) {
-            print(e, "near");
-            ++shown;
+            if (near) {
+                print(e, "near");
+                ++shown;
+            }
         }
     }
     std::fprintf(stderr, "Write log: %llu writes logged\n", (unsigned long long)n);
