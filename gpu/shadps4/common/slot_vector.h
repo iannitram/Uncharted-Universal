@@ -95,8 +95,6 @@ public:
 
     using iterator = Iterator<T, T*, T&>;
     using const_iterator = Iterator<const T, const T*, const T&>;
-    using reverse_iterator = std::reverse_iterator<iterator>;
-    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
     SlotVector() {
         AddChunk();
@@ -210,30 +208,6 @@ public:
         return end();
     }
 
-    reverse_iterator rbegin() noexcept {
-        return reverse_iterator(end());
-    }
-
-    const_reverse_iterator rbegin() const noexcept {
-        return const_reverse_iterator(end());
-    }
-
-    const_reverse_iterator crbegin() const noexcept {
-        return rbegin();
-    }
-
-    reverse_iterator rend() noexcept {
-        return reverse_iterator(begin());
-    }
-
-    const_reverse_iterator rend() const noexcept {
-        return const_reverse_iterator(begin());
-    }
-
-    const_reverse_iterator crend() const noexcept {
-        return rend();
-    }
-
 private:
     struct NonTrivialDummy {
         NonTrivialDummy() noexcept {}
@@ -264,7 +238,7 @@ private:
         std::shared_lock lk{mutex};
         DEBUG_ASSERT(id);
         DEBUG_ASSERT(id.index / 64 < stored_bitset.size());
-        DEBUG_ASSERT(((stored_bitset[id.index / 64] >> (id.index % 64)) & 1) != 0);
+        DEBUG_ASSERT(ReadStorageBit(id.index));
 #endif
     }
 

@@ -198,15 +198,7 @@ struct CacheIdentity {
             !r.TryRead(feature_flags)) {
             return false;
         }
-        auto read_str = [&](std::string& out) {
-            size_t len{};
-            if (!r.TryRead(len) || len > 1024 || !r.CanRead(len)) {
-                return false;
-            }
-            out.resize(len);
-            return len == 0 || r.TryRead(out.data(), len);
-        };
-        return read_str(game_serial) && read_str(app_ver);
+        return r.TryRead(game_serial, 1024) && r.TryRead(app_ver, 1024);
     }
 };
 
