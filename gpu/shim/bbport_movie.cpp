@@ -26,10 +26,6 @@ struct Size {
 
 const Size& Display() {
     static const Size size = [] {
-        const auto automatic = bbgpu_auto_render_size();
-        if (automatic.width) {
-            return Size{automatic.width, automatic.height};
-        }
         Size s;
         if (const char* env = std::getenv("BB_MOVIE_SIZE")) {
             if (std::sscanf(env, "%ux%u", &s.width, &s.height) == 2 && s.width >= 64 && s.height >= 64 &&
