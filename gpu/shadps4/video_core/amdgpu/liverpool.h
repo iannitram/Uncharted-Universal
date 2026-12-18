@@ -190,8 +190,9 @@ public:
         u32* read_addr;
         u32 ring_size_dw;
         u32 pipe_id;
-        std::array<u32, Pm4BufferSize> tmp_packet;
-        u32 tmp_dwords;
+        std::array<u32, Pm4BufferSize> tmp_packet{};
+        u32 tmp_dwords{};
+        u32 skip_dwords{};
     };
     Common::SlotVector<AscQueueInfo> asc_queues{};
 
