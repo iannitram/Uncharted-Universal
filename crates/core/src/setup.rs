@@ -286,33 +286,7 @@ pub fn install_pulled(staged: &Path, install: &Path) -> Result<()> {
             prepare::MANIFEST_FILE
         )));
     }
-    if let Some(parent) = install.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let aside = install.with_extension("replaced");
-    if aside.exists() {
-        fs::remove_dir_all(&aside)?;
-    }
-    if install.exists() {
-        for owned in crate::bundle::DEVICE_OWNED {
-            let old = install.join(owned);
-            let new = staged.join(owned);
-            if old.exists() && !new.exists() {
-                fs::rename(&old, &new)?;
-            }
-        }
-        fs::rename(install, &aside)?;
-    }
-    if let Err(error) = fs::rename(staged, install) {
-        if aside.exists() {
-            let _ = fs::rename(&aside, install);
-        }
-        return Err(error.into());
-    }
-    if aside.exists() {
-        fs::remove_dir_all(&aside)?;
-    }
-    Ok(())
+    crate::bundle::replace_preserving_owned(staged, install, "replaced")
 }
 
 /// Each game the pull brought (`<staged>/<game key>/install.json`), put into its install folder
