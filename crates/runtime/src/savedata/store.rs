@@ -42,14 +42,11 @@ pub(crate) const MODE_CREATE: u32 = 4;
 pub(crate) const MODE_CREATE2: u32 = 32;
 pub(crate) const SLOTS: usize = 16;
 
-/// `OrbisSaveDataParam`: title[128], subtitle[128], detail[1024], user_param u32, pad,
-/// mtime i64, reserved[32].
-pub(crate) const PARAM_SIZE: usize = 1328;
-const TITLE: (usize, usize) = (0, 128);
-const SUBTITLE: (usize, usize) = (128, 128);
-const DETAIL: (usize, usize) = (256, 1024);
-const USER_PARAM: usize = 1280;
-const MTIME: usize = 1288;
+pub(crate) use uncharted_core::saves::PARAM_SIZE;
+use uncharted_core::saves::{
+    param_text, PARAM_DETAIL as DETAIL, PARAM_FILE, PARAM_MTIME as MTIME,
+    PARAM_SUBTITLE as SUBTITLE, PARAM_TITLE as TITLE, PARAM_USER_PARAM as USER_PARAM,
+};
 
 /// The guest's `OrbisSaveDataParam`, byte for byte (it is what `param.bin` holds).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -60,10 +57,8 @@ impl Param {
         Self([0; PARAM_SIZE])
     }
 
-    fn text(&self, (at, len): (usize, usize)) -> String {
-        let field = &self.0[at..at + len];
-        let end = field.iter().position(|&b| b == 0).unwrap_or(len);
-        String::from_utf8_lossy(&field[..end]).into_owned()
+    fn text(&self, field: (usize, usize)) -> String {
+        param_text(&self.0, field)
     }
 
     /// `snprintf(field, len, "%.*s", size, data)`: at most `size` bytes up to a NUL, cut to
@@ -115,13 +110,13 @@ fn write_param(meta: &str, param: &Param) -> std::io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     copy.set_mtime(now);
-    fs::write(Path::new(meta).join("param.bin"), copy.0)
+    fs::write(Path::new(meta).join(PARAM_FILE), copy.0)
 }
 
 /// `param.bin` of `meta`: zeros for a missing file, a short file fills what it has, and the
 /// time is the file's own. Callers use whatever there is, as the C reader's did.
 pub(crate) fn read_param(meta: &str) -> Param {
-    let path = Path::new(meta).join("param.bin");
+    let path = Path::new(meta).join(PARAM_FILE);
     let mut param = Param::zero();
     let Ok(mut file) = fs::File::open(&path) else {
         return param;
