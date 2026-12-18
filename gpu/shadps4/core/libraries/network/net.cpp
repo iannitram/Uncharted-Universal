@@ -788,13 +788,12 @@ int PS4_SYSV_ABI sceNetEpollCreate(const char* name, int flags) {
         return ORBIS_NET_ERROR_EINVAL;
     }
 
-    auto fd = FDTable::Instance()->CreateHandle();
-    auto* epoll = FDTable::Instance()->GetFile(fd);
+    auto epoll = std::make_shared<Core::FileSys::File>();
     epoll->is_opened = true;
     epoll->type = Core::FileSys::FileType::Epoll;
     epoll->epoll = std::make_shared<Epoll>(name);
     epoll->m_guest_name = name ? name : "";
-    return fd;
+    return FDTable::Instance()->CreateHandle(std::move(epoll));
 }
 
 int PS4_SYSV_ABI sceNetEpollDestroy(OrbisNetId epollid) {
@@ -1421,13 +1420,12 @@ int PS4_SYSV_ABI sceNetResolverCreate(const char* name, int poolid, int flags) {
         return ORBIS_NET_ERROR_EINVAL;
     }
 
-    auto fd = FDTable::Instance()->CreateHandle();
-    auto* resolver = FDTable::Instance()->GetFile(fd);
+    auto resolver = std::make_shared<Core::FileSys::File>();
     resolver->is_opened = true;
     resolver->type = Core::FileSys::FileType::Resolver;
     resolver->resolver = std::make_shared<Resolver>(safe_name, poolid, flags);
     resolver->m_guest_name = safe_name;
-    return fd;
+    return FDTable::Instance()->CreateHandle(std::move(resolver));
 }
 
 int PS4_SYSV_ABI sceNetResolverDestroy(OrbisNetId resolverid) {
