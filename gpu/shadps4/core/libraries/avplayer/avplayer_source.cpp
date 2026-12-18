@@ -7,7 +7,6 @@
 #include "core/libraries/avplayer/avplayer_error.h"
 #include "core/libraries/avplayer/avplayer_file_streamer.h"
 #include "core/libraries/avplayer/avplayer_source.h"
-#include "core/libraries/videodec/video_utils.h"
 #include "core/memory.h"
 
 #include <magic_enum/magic_enum.hpp>
@@ -17,9 +16,13 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 #include <libavutil/mathematics.h>
+#include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
+
+#define VIDEODEC_ENABLE_FFMPEG_UTILS 1
+#include "core/libraries/videodec/video_utils.h"
 
 #include "bbport_movie.h"
 #include "common/support/avdec.h"
@@ -82,7 +85,7 @@ bool AvPlayerSource::Init(const AvPlayerInitData& init_data, std::string_view pa
             return false;
         }
     } else {
-        // bbport: guest paths are translated by the port's file system (runtime_file.c).
+        // bbport: guest paths are translated by the Rust runtime file layer (crates/runtime/src/file.rs).
         char host[1024];
         if (runtime_file_translate(std::string(path).c_str(), host, sizeof(host)) != 0) {
             LOG_ERROR(Lib_AvPlayer, "Cannot translate guest path {}", path);
@@ -621,35 +624,26 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
 }
 
 AvPlayerSource::AVFramePtr AvPlayerSource::ConvertVideoFrame(const AVFrame& frame) {
-    auto nv12_frame = AVFramePtr{av_frame_alloc(), &ReleaseAVFrame};
-    nv12_frame->best_effort_timestamp = frame.best_effort_timestamp;
-    nv12_frame->pts = frame.pts;
-    nv12_frame->pkt_dts = frame.pkt_dts < 0 ? 0 : frame.pkt_dts;
-    nv12_frame->format = AV_PIX_FMT_NV12;
-    nv12_frame->width = frame.width;
-    nv12_frame->height = frame.height;
-    nv12_frame->sample_aspect_ratio = frame.sample_aspect_ratio;
-    nv12_frame->crop_top = frame.crop_top;
-    nv12_frame->crop_bottom = frame.crop_bottom;
-    nv12_frame->crop_left = frame.crop_left;
-    nv12_frame->crop_right = frame.crop_right;
-
-    av_frame_get_buffer(nv12_frame.get(), 0);
-
-    if (m_sws_context == nullptr) {
-        m_sws_context =
-            SWSContextPtr(sws_getContext(frame.width, frame.height, AVPixelFormat(frame.format),
-                                         nv12_frame->width, nv12_frame->height, AV_PIX_FMT_NV12,
-                                         SWS_FAST_BILINEAR, nullptr, nullptr, nullptr),
-                          &ReleaseSWSContext);
-    }
-    const auto res = sws_scale(m_sws_context.get(), frame.data, frame.linesize, 0, frame.height,
-                               nv12_frame->data, nv12_frame->linesize);
-    if (res < 0) {
-        LOG_ERROR(Lib_AvPlayer, "Could not convert to NV12: {}", av_err2str(res));
+    int err = 0;
+    AVFrame* nv12_frame = Videodec::ConvertFrameToNV12(
+        frame,
+        [&](int sw, int sh, int sfmt, int dw, int dh, int dfmt, int sflags) -> SwsContext* {
+            const SwsParams params{sw, sh, sfmt, dw, dh, dfmt, sflags};
+            if (m_sws_context == nullptr || m_sws_params != params) {
+                m_sws_context.reset();
+                m_sws_context = SWSContextPtr(
+                    Videodec::CreateSwsContext(sw, sh, sfmt, dw, dh, dfmt, sflags),
+                    &ReleaseSWSContext);
+                m_sws_params = m_sws_context ? params : SwsParams{};
+            }
+            return m_sws_context.get();
+        },
+        &err);
+    if (!nv12_frame) {
+        LOG_ERROR(Lib_AvPlayer, "Could not convert to NV12: {}", av_err2str(err));
         return AVFramePtr{nullptr, &ReleaseAVFrame};
     }
-    return nv12_frame;
+    return AVFramePtr{nv12_frame, &ReleaseAVFrame};
 }
 
 static u64 FrameTimestampMillis(const AVFrame& frame, AVRational time_base) {

@@ -1034,8 +1034,9 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
             for (const auto& resource : vs->buffers) {
                 if (resource.IsSpecial()) continue;
                 const auto buffer = resource.GetSharp(*vs);
-                if (buffer.Valid() && buffer.GetStride() == 16 &&
-                    Motion::ClassifyBuffer(buffer.GetSize()) != Motion::BufferRole::Other) {
+                if (buffer.Valid() &&
+                    Motion::ClassifyConstantBuffer(buffer.GetSize(), buffer.GetStride()) !=
+                        Motion::BufferRole::Other) {
                     sel.motion = true;
                     break;
                 }
