@@ -57,8 +57,6 @@ private:
     u32 num_images{};
 
     vk::UniqueDescriptorSetLayout descriptor_set_layout{};
-    vk::UniqueDescriptorSet easu_descriptor_set{};
-    vk::UniqueDescriptorSet rcas_descriptor_set{};
     vk::UniqueSampler sampler{};
     vk::UniquePipelineLayout pipeline_layout{};
     vk::UniquePipeline easu_pipeline{};
