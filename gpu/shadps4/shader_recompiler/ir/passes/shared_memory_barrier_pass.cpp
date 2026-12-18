@@ -63,7 +63,14 @@ static void EmitBarrierInBlock(IR::Block* block) {
         }
     }
     if (action != BarrierAction::None) {
-        IR::IREmitter ir{*block, --block->end()};
+        auto insert_point = block->end();
+        if (!block->empty()) {
+            const IR::Opcode last_op = block->back().GetOpcode();
+            if (last_op == IR::Opcode::ConditionRef || last_op == IR::Opcode::Epilogue) {
+                --insert_point;
+            }
+        }
+        IR::IREmitter ir{*block, insert_point};
         ir.Barrier();
     }
 }
