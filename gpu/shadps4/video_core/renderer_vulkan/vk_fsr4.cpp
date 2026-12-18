@@ -11,10 +11,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
+#include "common/path_util.h"
 #include "ffx_vk_fsr4_v07.h"
 #include "ffx_vk_fsr4_v07_assets.h"
 #include "bbport_settings.h"
@@ -26,22 +23,6 @@
 namespace Vulkan {
 
 namespace {
-
-std::filesystem::path ExecutableDirectory() {
-    std::error_code error;
-#ifdef _WIN32
-    std::wstring path(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
-    if (length == 0 || length >= path.size()) {
-        return std::filesystem::current_path(error);
-    }
-    path.resize(length);
-    return std::filesystem::path{path}.parent_path();
-#else
-    const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
-    return error ? std::filesystem::current_path(error) : exe.parent_path();
-#endif
-}
 
 std::string PathForLog(const std::filesystem::path& path) {
     const auto u8 = path.u8string();
@@ -65,7 +46,7 @@ std::filesystem::path ResolveAssetDir([[maybe_unused]] const char* env_var,
     if (std::filesystem::is_directory(rel, error)) {
         return rel;
     }
-    const auto exe_dir = ExecutableDirectory();
+    const auto exe_dir = Common::FS::ExecutableDirectory();
     for (const auto& candidate : {exe_dir / folder_name, exe_dir.parent_path() / folder_name}) {
         if (std::filesystem::is_directory(candidate, error)) {
             return candidate;

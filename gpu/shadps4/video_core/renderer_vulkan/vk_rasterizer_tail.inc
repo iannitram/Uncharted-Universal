@@ -48,13 +48,8 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     const void* checkpoint =
         NoteCheckpoint("indirect dispatch", pipeline->GetStage(Shader::SwStage::Compute).pgm_hash,
                        0, size, 0, 0, address + offset);
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
     const bool bind_pipeline =
-        !dedup || bind_state.ShouldBindPipeline(vk::PipelineBindPoint::eCompute, handle);
+        ShouldBindPipeline(scheduler, vk::PipelineBindPoint::eCompute, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             BeginCheckpoint(cmdbuf, checkpoint);
@@ -404,20 +399,17 @@ void Rasterizer::EmitVertexBuffers() {
     auto& v = vertex_binds;
     const bool dynamic_input = instance.IsVertexInputDynamicState();
     const u32 num_buffers = v.num_buffers;
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
+    auto* bind_state = ActiveBindState(scheduler);
     const bool need_vertex_input =
-        dynamic_input && (!dedup || bind_state.ShouldSetVertexInput(v.bindings, v.attributes));
+        dynamic_input && (!bind_state || bind_state->ShouldSetVertexInput(v.bindings, v.attributes));
     const bool need_vertex_buffers =
         num_buffers > 0 &&
-        (!dedup || bind_state.ShouldBindVertexBuffers(
-                       dynamic_input, std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers},
-                       std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers},
-                       std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers},
-                       std::span<const vk::DeviceSize>{v.host_strides.data(), num_buffers}));
+        (!bind_state ||
+         bind_state->ShouldBindVertexBuffers(
+             dynamic_input, std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers},
+             std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers},
+             std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers},
+             std::span<const vk::DeviceSize>{v.host_strides.data(), num_buffers}));
     if (!need_vertex_input && !need_vertex_buffers) {
         return;
     }
@@ -618,13 +610,9 @@ void Rasterizer::BindIndexBuffer(u32 index_offset) {
 }
 
 void Rasterizer::EmitIndexBuffer() {
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
-    if (dedup && !bind_state.ShouldBindIndexBuffer(index_bind.handle, index_bind.offset,
-                                                   index_bind.type)) {
+    if (auto* bind_state = ActiveBindState(scheduler);
+        bind_state && !bind_state->ShouldBindIndexBuffer(index_bind.handle, index_bind.offset,
+                                                         index_bind.type)) {
         return;
     }
     scheduler.Record([handle = index_bind.handle, offset = index_bind.offset,

@@ -14,6 +14,7 @@
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_vram.h"
+#include "video_core/renderer_vulkan/vk_vram_image.h"
 #include "video_core/texture_cache/blit_helper.h"
 #include "video_core/texture_cache/image.h"
 
@@ -112,93 +113,37 @@ void UniqueImage::Destroy() {
 void UniqueImage::Create(const vk::ImageCreateInfo& image_ci) {
     this->image_ci = image_ci;
     ASSERT(!image);
-    const VmaAllocationCreateInfo alloc_ci = {
-        .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-        .requiredFlags = 0,
-        .preferredFlags = 0,
-        .pool = VK_NULL_HANDLE,
-        .pUserData = nullptr,
-    };
-
     const VkImageCreateInfo image_ci_unsafe = static_cast<VkImageCreateInfo>(image_ci);
-    VkImage unsafe_image{};
-    VmaAllocationInfo alloc_info{};
-    VkResult result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    u64 estimate = 0;
-    const auto query_estimate = [&] {
-        if (!estimate && device) {
-            const vk::DeviceImageMemoryRequirements req{.pCreateInfo = &image_ci};
-            estimate = device.getImageMemoryRequirements(req).memoryRequirements.size;
-        }
-        return estimate;
+    const Vulkan::Vram::ImageAllocPolicy policy{
+        .check_test_budget = true,
+        .try_reclaim = true,
+        .honor_legacy_and_strict = true,
     };
-    if (Vulkan::Vram::TestLimit() && device) {
-        query_estimate();
-    }
-    if (Vulkan::Vram::Allows(estimate)) {
-        result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image, &allocation,
-                                &alloc_info);
-    }
-    bool host_fallback = false;
-    if (result != VK_SUCCESS) {
-        Vulkan::Vram::failed_allocs.fetch_add(1, std::memory_order_relaxed);
-        Vulkan::Vram::urgent.store(true, std::memory_order_relaxed);
-        const u64 needed = query_estimate();
-        // bbport: evict idle cached images, wait for deferred frees and trim scratch before
-        // relaxing the budget or falling back to system memory.
-        for (const bool aggressive : {false, true}) {
-            if (result == VK_SUCCESS) {
-                break;
+    // bbport: evict idle cached images, wait for deferred frees and trim scratch before
+    // relaxing the budget or falling back to system memory.
+    const auto alloc = Vulkan::Vram::CreateImageWithFallback(
+        allocator, image_ci_unsafe, policy, [&]() -> u64 {
+            if (!device) {
+                return 0;
             }
-            if (Vulkan::Vram::Reclaim(needed, aggressive) && Vulkan::Vram::Allows(needed)) {
-                allocation = nullptr;
-                unsafe_image = VK_NULL_HANDLE;
-                result = vmaCreateImage(allocator, &image_ci_unsafe, &alloc_ci, &unsafe_image,
-                                        &allocation, &alloc_info);
-                if (result == VK_SUCCESS) {
-                    Vulkan::Vram::recovered_allocs.fetch_add(1, std::memory_order_relaxed);
-                }
-            }
-        }
-        if (result != VK_SUCCESS && !Vulkan::Vram::ExplicitLegacy()) {
-            if (!Vulkan::Vram::Strict() || Vulkan::Vram::Allows(needed)) {
-                VmaAllocationCreateInfo relaxed = alloc_ci;
-                relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
-                allocation = nullptr;
-                unsafe_image = VK_NULL_HANDLE;
-                result = vmaCreateImage(allocator, &image_ci_unsafe, &relaxed, &unsafe_image,
-                                        &allocation, &alloc_info);
-                if (result == VK_SUCCESS) {
-                    Vulkan::Vram::recovered_allocs.fetch_add(1, std::memory_order_relaxed);
-                    static std::atomic<u32> logged{0};
-                    if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
-                        std::printf("Texture cache: over device budget for %ux%ux%u image (%llu MiB), "
-                                    "allocated outside budget\n",
-                                    image_ci.extent.width, image_ci.extent.height,
-                                    image_ci.extent.depth,
-                                    static_cast<unsigned long long>(alloc_info.size >> 20));
-                    }
-                }
-            }
-            if (result != VK_SUCCESS && (!Vulkan::Vram::Strict() || !Vulkan::Vram::TestLimit())) {
-                VmaAllocationCreateInfo host_ci = alloc_ci;
-                host_ci.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
-                host_ci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-                allocation = nullptr;
-                unsafe_image = VK_NULL_HANDLE;
-                result = vmaCreateImage(allocator, &image_ci_unsafe, &host_ci, &unsafe_image,
-                                        &allocation, &alloc_info);
-                if (result == VK_SUCCESS) {
-                    host_fallback = true;
-                }
-            }
+            const vk::DeviceImageMemoryRequirements req{.pCreateInfo = &image_ci};
+            return device.getImageMemoryRequirements(req).memoryRequirements.size;
+        });
+    if (alloc.path == Vulkan::Vram::ImageAllocPath::RelaxedBudget) {
+        static std::atomic<u32> logged{0};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 8) {
+            std::printf("Texture cache: over device budget for %ux%ux%u image (%llu MiB), "
+                        "allocated outside budget\n",
+                        image_ci.extent.width, image_ci.extent.height, image_ci.extent.depth,
+                        static_cast<unsigned long long>(alloc.alloc_info.size >> 20));
         }
     }
-    ASSERT_MSG(result == VK_SUCCESS, "Failed allocating image with error {}",
-               vk::to_string(vk::Result{result}));
-    image = vk::Image{unsafe_image};
-    size_bytes = alloc_info.size;
+    ASSERT_MSG(alloc.vk_result == VK_SUCCESS, "Failed allocating image with error {}",
+               vk::to_string(vk::Result{alloc.vk_result}));
+    image = vk::Image{alloc.image};
+    allocation = alloc.allocation;
+    size_bytes = alloc.alloc_info.size;
+    const bool host_fallback = alloc.path == Vulkan::Vram::ImageAllocPath::HostFallback;
     VkMemoryPropertyFlags placed{};
     vmaGetAllocationMemoryProperties(allocator, allocation, &placed);
     if (placed & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
