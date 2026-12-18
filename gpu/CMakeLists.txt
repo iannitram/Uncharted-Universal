@@ -829,6 +829,15 @@ target_include_directories(wave10-shader-ir-test SYSTEM PRIVATE "${BB_SHADPS4_CO
 target_compile_options(wave10-shader-ir-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_link_libraries(wave10-shader-ir-test PRIVATE Boost::headers fmt::fmt)
 
+add_executable(wave10-gpu-safety-test EXCLUDE_FROM_ALL
+    ../tests/test_wave10_gpu_safety.cpp
+    ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)
+target_include_directories(wave10-gpu-safety-test PRIVATE
+    "${BB_SHADPS4_CORE_DIR}"
+    "${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411")
+target_compile_options(wave10-gpu-safety-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-missing-field-initializers)
+target_link_libraries(wave10-gpu-safety-test PRIVATE Vulkan::Headers)
+
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(fsr4-bench EXCLUDE_FROM_ALL tools/fsr4_bench.cpp
     ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)
