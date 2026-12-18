@@ -421,30 +421,8 @@ if [[ ! -f "$SAVE_RELAY_LIB" ]]; then
         NEED_SOURCE_BUILD=1
     else
         rc=0
-        python3 - "$REPO_ROOT/android/components.lock.json" "$SAVE_RELAY_LIB" <<'PY' || rc=$?
-import hashlib, json, pathlib, sys, urllib.error, urllib.request
-
-lock = json.loads(pathlib.Path(sys.argv[1]).read_text())["save-relay"]
-asset = lock.get("asset")
-expected = lock.get("sha256")
-if not asset or not expected or lock.get("build_from_source"):
-    print("No prebuilt Android save-relay release asset pinned; falling back to source build.")
-    raise SystemExit(2)
-url = f"{lock['source'].rstrip('/')}/releases/download/{lock['version']}/{asset}"
-dest = pathlib.Path(sys.argv[2])
-dest.parent.mkdir(parents=True, exist_ok=True)
-try:
-    urllib.request.urlretrieve(url, dest)
-except urllib.error.URLError as exc:
-    dest.unlink(missing_ok=True)
-    print(f"Release asset unavailable ({exc}); falling back to source build.")
-    raise SystemExit(2)
-got = hashlib.sha256(dest.read_bytes()).hexdigest()
-if got != expected:
-    dest.unlink(missing_ok=True)
-    raise SystemExit(f"SHA-256 mismatch for {url}: got {got}, expected {expected}")
-print(f"Verified {dest.name} ({got})")
-PY
+        python3 -I "$REPO_ROOT/packaging/save_relay_common.py" fetch-android-lib \
+            "$REPO_ROOT/android/components.lock.json" "$SAVE_RELAY_LIB" || rc=$?
         if [[ "$rc" -eq 2 ]]; then
             NEED_SOURCE_BUILD=1
         elif [[ "$rc" -ne 0 ]]; then
@@ -453,17 +431,8 @@ PY
     fi
 
     if [[ "$NEED_SOURCE_BUILD" == "1" ]]; then
-        readarray -t SR_META < <(python3 - "$REPO_ROOT/android/components.lock.json" "$REPO_ROOT/packaging/save-relay/upstream.json" <<'PY'
-import json, pathlib, sys
-lock = json.loads(pathlib.Path(sys.argv[1]).read_text())["save-relay"]
-up_path = pathlib.Path(sys.argv[2])
-up = json.loads(up_path.read_text()) if up_path.is_file() else {}
-repo = lock.get("source") or up["repo"]
-commit = lock.get("upstream_commit") or up.get("upstream_commit") or lock["source_commit"]
-print(repo)
-print(commit)
-PY
-        )
+        readarray -t SR_META < <(python3 -I "$REPO_ROOT/packaging/save_relay_common.py" source-meta \
+            "$REPO_ROOT/android/components.lock.json" "$REPO_ROOT/packaging/save-relay/upstream.json")
         SR_REPO="${SR_META[0]}"
         SR_COMMIT="${SR_META[1]}"
         SR_SRC="${SAVE_RELAY_SOURCE_DIR:-$WORK/save-relay-src}"

@@ -120,16 +120,12 @@ Additional flags are documented in `crates/runtime/src/loader/`, `src/probe.c`, 
 three games on the **`01.00`** base dump (`CUSA02320`, `CUSA02343`, `CUSA02344`,
 `CUSA02826`). Merged `01.02` updates are refused by `check_revision()`.
 
-`patches/Bloodborne.xml` is an inherited shadPS4/GoldHEN community patch database in the
-guest's address space. It is **not** applied at runtime directly:
-`crates/core::patches` compiles selected patches into `patches.bin` (literal
-writes only — pattern/mask patches are rejected), and the loader applies the result via
-`--patches`.
-
-**That database is Bloodborne's.** All 60 of its metadata blocks are
-`Title="Bloodborne"`, its eight `<TitleID>` values are Bloodborne (`CUSA03173` and DLC
-variants), and its `AppVer` is `01.09`. There is no Uncharted patch set in that file, so
-for Uncharted dumps the compiler declines it and the games run unpatched.
+There is **no built-in patch database** shipped in the repository (the legacy Bloodborne
+community patch XML was removed). Third-party shadPS4/GoldHEN XML patch files supplied by
+the user are **not** applied at runtime directly: `crates/core::patches` compiles selected
+patches into `patches.bin` (literal writes only — pattern/mask patches are rejected), and
+the loader applies the result via `--patches`. Without matching external Uncharted patches,
+the games run unpatched.
 
 For reference, the collection's Title IDs and the retail updates Sony shipped on PSN
 ([orbispatches.com](https://orbispatches.com/), checked 2026-10-18) are:
@@ -194,6 +190,6 @@ The Rust workspace, C runtime contract test, and C++ GPU/renderer unit tests all
 | Launcher UI or Continue screen | `app/src/` and `app/ui/` (Slint) |
 | A shader renders wrong | `gpu/shadps4/video_core/renderer_vulkan/`, `BB_CAPTURE_TRIGGER` |
 | Upscaling or frame generation | `gpu/shim/`, `host_shaders/`, [docs/upscaler.md](upscaler.md) |
-| FPS, resolution or cheat patches | `crates/core/src/render_size.rs`, `crates/core/src/patches.rs`, `patches/Bloodborne.xml` |
+| FPS, resolution or cheat patches | `crates/core/src/render_size.rs`, `crates/core/src/patches.rs` |
 | Performance regressions | [docs/parallel_gpu.md](parallel_gpu.md), `BB_FRAME_STATS`, `tools/ab.sh` |
 | What ships to players | `packaging/windows/package.sh`, `packaging/linux/package.sh`, `licenses/MANIFEST.txt` |
