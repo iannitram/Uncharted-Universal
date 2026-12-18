@@ -8,7 +8,6 @@
 #include "common/types.h"
 
 #include <atomic>
-#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,22 +37,19 @@ public:
     [[nodiscard]] bool IsOpened() const {
         return opened.load(std::memory_order_acquire);
     }
-    void FinishPreload();
     /// bbport: removes every cached blob (an incompatible cache is rebuilt, not ignored).
     void Clear();
 
-    bool Save(BlobType type, const std::string& name, std::vector<u8>&& data);
-    bool Save(BlobType type, const std::string& name, std::vector<u32>&& data);
+    template <typename T>
+    bool Save(BlobType type, const std::string& name, std::vector<T>&& data);
 
-    void Load(BlobType type, const std::string& name, std::vector<u8>& data);
-    void Load(BlobType type, const std::string& name, std::vector<u32>& data);
-
-    void ForEachBlob(BlobType type, const std::function<void(std::vector<u8>&& data)>& func);
+    template <typename T>
+    void Load(BlobType type, const std::string& name, std::vector<T>& data);
 
     /// bbport: names (without extension) of the stored blobs of a type, for loading them one by
-    /// one through Load() (in parallel for a folder cache; the zip reader is not thread-safe).
+    /// one through Load() (safe to call in parallel).
     std::vector<std::string> ListBlobNames(BlobType type);
-    /// bbport: the cache folder (valid after Open(); empty for an archive).
+    /// bbport: the cache folder (valid after Open()).
     [[nodiscard]] const std::filesystem::path& Directory() const {
         return directory;
     }
@@ -65,7 +61,7 @@ public:
 private:
     std::jthread io_worker{};
     std::filesystem::path cache_path{};
-    std::filesystem::path directory{}; ///< cache_path for a folder cache, empty for an archive
+    std::filesystem::path directory{}; ///< cache_path once the cache directory is opened
     std::atomic<bool> opened{false};
 };
 

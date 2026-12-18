@@ -275,7 +275,6 @@ void PipelineCache::StartWarmUp() {
     }
     // BB_WARM_MODE=0: no preload (the pipelines compile as the game needs them).
     if (const char* mode = std::getenv("BB_WARM_MODE"); mode && mode[0] == '0') {
-        Storage::DataBase::Instance().FinishPreload();
         warm_done.store(true, std::memory_order_release);
         return;
     }
@@ -331,7 +330,6 @@ void PipelineCache::WarmUpThread() {
     };
     bool compatible = true;
     if (profile_data.empty()) {
-        db.FinishPreload();
         write_profile();
         compatible = false;
     } else {
@@ -362,7 +360,6 @@ void PipelineCache::WarmUpThread() {
                         "Pipeline cache isn't compatible with current system ({}): rebuilding it",
                         mismatch_reason.empty() ? "profile or device mismatch" : mismatch_reason);
             db.Clear();
-            db.FinishPreload();
             write_profile();
             compatible = false;
         }
@@ -406,9 +403,6 @@ void PipelineCache::WarmUpThread() {
     u32 threads = std::clamp<u32>(BbThreads::Available() > 2 ? BbThreads::Available() - 2 : 1, 1, 16);
     if (const char* env = std::getenv("BB_WARM_THREADS")) { // 1 = the old serial load, for timing
         threads = std::clamp<u32>(static_cast<u32>(std::atoi(env)), 1, 64);
-    }
-    if (EmulatorSettings.IsPipelineCacheArchived()) {
-        threads = 1; // the zip reader is not thread-safe
     }
     const auto device = instance.GetDevice();
 
@@ -507,8 +501,6 @@ void PipelineCache::WarmUpThread() {
         stage.module = CompileSPV(spv, device);
     });
     const double t_shaders = elapsed_ms();
-    // Everything is read: an archived cache turns writable now (the game saves what it compiles).
-    db.FinishPreload();
 
     // 3. Into the program cache, in order. A permutation lives at its original index.
     std::unordered_map<u64, LoadedStage*> by_hash;
