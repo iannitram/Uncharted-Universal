@@ -1,13 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-#include <cstdio>
 #include "videodec2_impl.h"
 
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
-#include "video_utils.h"
 #include "videodec_error.h"
 
 #include <algorithm>
@@ -19,6 +17,9 @@
 extern "C" {
 #include <libavutil/opt.h>
 }
+
+#define VIDEODEC_ENABLE_FFMPEG_UTILS 1
+#include "video_utils.h"
 
 #include "common/support/avdec.h"
 #include "core/memory.h"
@@ -37,27 +38,7 @@ SwsContext* VdecDecoder::SwsCache::Get(int sw, int sh, int sfmt, int dw, int dh,
         return ctx;
     }
     sws_freeContext(ctx);
-    ctx = sws_alloc_context();
-    if (ctx) {
-        const unsigned hw_threads = std::thread::hardware_concurrency();
-        const int threads = static_cast<int>(std::clamp(hw_threads ? hw_threads : 4u, 1u, 4u));
-        av_opt_set_int(ctx, "threads", threads, 0);
-        av_opt_set_int(ctx, "srcw", sw, 0);
-        av_opt_set_int(ctx, "srch", sh, 0);
-        av_opt_set_int(ctx, "src_format", sfmt, 0);
-        av_opt_set_int(ctx, "dstw", dw, 0);
-        av_opt_set_int(ctx, "dsth", dh, 0);
-        av_opt_set_int(ctx, "dst_format", dfmt, 0);
-        av_opt_set_int(ctx, "sws_flags", sflags, 0);
-        if (sws_init_context(ctx, nullptr, nullptr) < 0) {
-            sws_freeContext(ctx);
-            ctx = nullptr;
-        }
-    }
-    if (!ctx) {
-        ctx = sws_getContext(sw, sh, AVPixelFormat(sfmt), dw, dh, AVPixelFormat(dfmt), sflags,
-                             nullptr, nullptr, nullptr);
-    }
+    ctx = Videodec::CreateSwsContext(sw, sh, sfmt, dw, dh, dfmt, sflags);
     if (!ctx) {
         return nullptr;
     }
@@ -220,9 +201,9 @@ s32 VdecDecoder::EmitFrame(AVFrame* frame, OrbisVideodec2FrameBuffer& frame_buff
         av_frame_free(&frame);
         frame = nv12_frame;
     }
-    // Linux fork: in the Steam Deck's 720p mode (scripts/render_720p.py) the game asks for
-    // 1280x720 decoders and the collection's movies are 1080p: their frames did not fit its
-    // 720p buffers (green and pink logo screens). FitToMaxSize makes them fit.
+    // When running in a 720p/sub-1080p mode without BB_GAME_RES (crates/core render sizing),
+    // the game requests 1280x720 decoders while the collection's movies are 1080p and would
+    // overflow its 720p frame buffers. FitToMaxSize scales them down to fit.
     // The game's 720p movie textures put the chroma plane after 768 luma rows (rows aligned to
     // 64; 1080p frames come out at 1088 rows either way).
     u32 height_align = 16;
@@ -310,35 +291,24 @@ s32 VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
                              ? 0ULL
                              : static_cast<u64>(frame.pkt_dts);
 
+    const auto populate_picture_info = [&](auto& picture_info) {
+        picture_info = {};
+        picture_info.is_valid = true;
+        picture_info.pts_data = pts_data;
+        picture_info.dts_data = dts_data;
+        picture_info.attached_data = reinterpret_cast<u64>(frame.opaque);
+        picture_info.frame_crop_top_offset = 0;
+        picture_info.frame_crop_left_offset = 0;
+        picture_info.frame_crop_right_offset = BbMovie::FrameCropOffset(width, shown_width);
+        picture_info.frame_crop_bottom_offset = BbMovie::FrameCropOffset(height, shown_height);
+    };
+
+    u8* const picture_info_ptr =
+        static_cast<u8*>(output_info.frame_buffer) + output_info.frame_buffer_size;
     if (is_avc) {
-        auto& picture_info = *(OrbisVideodec2AvcPictureInfo*)((u8*)output_info.frame_buffer +
-                                                              output_info.frame_buffer_size);
-
-        picture_info = {};
-        picture_info.is_valid = true;
-
-        picture_info.pts_data = pts_data;
-        picture_info.dts_data = dts_data;
-        picture_info.attached_data = reinterpret_cast<u64>(frame.opaque);
-
-        picture_info.frame_crop_top_offset = 0;
-        picture_info.frame_crop_left_offset = 0;
-        picture_info.frame_crop_right_offset = BbMovie::FrameCropOffset(width, shown_width);
-        picture_info.frame_crop_bottom_offset = BbMovie::FrameCropOffset(height, shown_height);
+        populate_picture_info(*reinterpret_cast<OrbisVideodec2AvcPictureInfo*>(picture_info_ptr));
     } else {
-        auto& picture_info = *(OrbisVideodec2HevcPictureInfo*)((u8*)output_info.frame_buffer +
-                                                               output_info.frame_buffer_size);
-        picture_info = {};
-        picture_info.is_valid = true;
-
-        picture_info.pts_data = pts_data;
-        picture_info.dts_data = dts_data;
-        picture_info.attached_data = reinterpret_cast<u64>(frame.opaque);
-
-        picture_info.frame_crop_top_offset = 0;
-        picture_info.frame_crop_left_offset = 0;
-        picture_info.frame_crop_right_offset = BbMovie::FrameCropOffset(width, shown_width);
-        picture_info.frame_crop_bottom_offset = BbMovie::FrameCropOffset(height, shown_height);
+        populate_picture_info(*reinterpret_cast<OrbisVideodec2HevcPictureInfo*>(picture_info_ptr));
     }
     return ORBIS_OK;
 }
@@ -442,35 +412,41 @@ AVFrame* VdecDecoder::FitToMaxSize(AVFrame& frame) {
     // top left, the rest black, and comes out full screen.
     const u32 width = m_max_width & ~1u;
     const u32 height = m_max_height & ~1u;
+    if (width == 0 || height == 0 || frame.width <= 0 || frame.height <= 0) {
+        return nullptr;
+    }
     // Rounded up to even sizes: the shader reaches 1280 * 2/3 = 853.3 (852 left a bright line
     // at the right edge of the screen).
     const auto share = [](u32 size, int full) {
         const u64 span = u64(size) * size;
         return std::min<u32>(size, u32((span + u32(full) - 1) / u32(full) + 1) & ~1u);
     };
-    const u32 pic_width = share(width, std::max(frame.width, 1));
-    const u32 pic_height = share(height, std::max(frame.height, 1));
+    const u32 pic_width = share(width, frame.width);
+    const u32 pic_height = share(height, frame.height);
+    if (pic_width == 0 || pic_height == 0) {
+        return nullptr;
+    }
     static bool logged = false;
     if (!logged) {
         logged = true;
         std::printf("Videodec2: %dx%d frames as %ux%u pictures in %ux%u frames\n", frame.width,
                     frame.height, pic_width, pic_height, width, height);
     }
-    AVFrame* fitted = av_frame_alloc();
-    fitted->pts = frame.pts;
-    fitted->pkt_dts = frame.pkt_dts;
-    fitted->best_effort_timestamp = frame.best_effort_timestamp;
-    fitted->format = AV_PIX_FMT_NV12;
-    fitted->width = int(width);
-    fitted->height = int(height);
-    fitted->sample_aspect_ratio = frame.sample_aspect_ratio;
-    fitted->opaque = frame.opaque;
-    av_frame_get_buffer(fitted, 0);
+    AVFrame* fitted = Videodec::AllocNV12FrameFrom(frame, int(width), int(height), false, false);
+    if (!fitted) {
+        return nullptr;
+    }
+    if (!fitted->data[0] || !fitted->data[1]) {
+        av_frame_free(&fitted);
+        return nullptr;
+    }
     for (u32 y = 0; y < height; ++y) {
-        std::memset(fitted->data[0] + y * fitted->linesize[0], 16, width); // black
+        std::memset(fitted->data[0] + static_cast<std::ptrdiff_t>(y) * fitted->linesize[0], 16,
+                    width); // black
     }
     for (u32 y = 0; y < height / 2; ++y) {
-        std::memset(fitted->data[1] + y * fitted->linesize[1], 128, width);
+        std::memset(fitted->data[1] + static_cast<std::ptrdiff_t>(y) * fitted->linesize[1], 128,
+                    width);
     }
     SwsContext* fit_ctx = m_fit_cache.Get(frame.width, frame.height, AV_PIX_FMT_NV12,
                                           int(pic_width), int(pic_height), AV_PIX_FMT_NV12,
@@ -484,60 +460,16 @@ AVFrame* VdecDecoder::FitToMaxSize(AVFrame& frame) {
 }
 
 AVFrame* VdecDecoder::ConvertNV12Frame(AVFrame& frame) {
-    AVFrame* nv12_frame = av_frame_alloc();
+    int err = 0;
+    AVFrame* nv12_frame = Videodec::ConvertFrameToNV12(
+        frame,
+        [&](int sw, int sh, int sfmt, int dw, int dh, int dfmt, int sflags) {
+            return m_sws_cache.Get(sw, sh, sfmt, dw, dh, dfmt, sflags);
+        },
+        &err);
     if (!nv12_frame) {
-        return nullptr;
+        LOG_ERROR(Lib_Vdec2, "Could not convert to NV12: {}", av_err2str(err));
     }
-    nv12_frame->pts = frame.pts;
-    nv12_frame->pkt_dts = frame.pkt_dts < 0 ? 0 : frame.pkt_dts;
-    nv12_frame->best_effort_timestamp = frame.best_effort_timestamp;
-    nv12_frame->format = AV_PIX_FMT_NV12;
-    nv12_frame->width = frame.width;
-    nv12_frame->height = frame.height;
-    nv12_frame->sample_aspect_ratio = frame.sample_aspect_ratio;
-    nv12_frame->crop_top = frame.crop_top;
-    nv12_frame->crop_bottom = frame.crop_bottom;
-    nv12_frame->crop_left = frame.crop_left;
-    nv12_frame->crop_right = frame.crop_right;
-    nv12_frame->opaque = frame.opaque;
-
-    if (av_frame_get_buffer(nv12_frame, 0) < 0) {
-        av_frame_free(&nv12_frame);
-        return nullptr;
-    }
-
-    if (frame.format == AV_PIX_FMT_YUV420P) {
-        for (int y = 0; y < frame.height; ++y) {
-            std::memcpy(nv12_frame->data[0] + static_cast<size_t>(y) * nv12_frame->linesize[0],
-                        frame.data[0] + static_cast<size_t>(y) * frame.linesize[0],
-                        static_cast<size_t>(frame.width));
-        }
-        const int chroma_w = frame.width / 2;
-        const int chroma_h = frame.height / 2;
-        for (int y = 0; y < chroma_h; ++y) {
-            const u8* u = frame.data[1] + static_cast<size_t>(y) * frame.linesize[1];
-            const u8* v = frame.data[2] + static_cast<size_t>(y) * frame.linesize[2];
-            u8* uv = nv12_frame->data[1] + static_cast<size_t>(y) * nv12_frame->linesize[1];
-            for (int x = 0; x < chroma_w; ++x) {
-                uv[x * 2] = u[x];
-                uv[x * 2 + 1] = v[x];
-            }
-        }
-        return nv12_frame;
-    }
-
-    SwsContext* sws_ctx = m_sws_cache.Get(frame.width, frame.height, frame.format,
-                                          nv12_frame->width, nv12_frame->height, AV_PIX_FMT_NV12,
-                                          SWS_FAST_BILINEAR);
-    const auto res = sws_ctx ? sws_scale(sws_ctx, frame.data, frame.linesize, 0, frame.height,
-                                         nv12_frame->data, nv12_frame->linesize)
-                             : -1;
-    if (res < 0) {
-        LOG_ERROR(Lib_Vdec2, "Could not convert to NV12: {}", av_err2str(res));
-        av_frame_free(&nv12_frame);
-        return nullptr;
-    }
-
     return nv12_frame;
 }
 
