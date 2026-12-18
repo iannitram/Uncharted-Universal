@@ -67,13 +67,8 @@ python3 packaging/windows/bundle_relay.py "$dest" out/component-cache
 cp LICENSE "$dest/"
 cp packaging/windows/README-Uncharted.txt "$dest/README.txt"
 # Texts for code built into the executables. The DLLs' texts come from licence_check.py below
-# (pacman, else this folder). Not copied: the GPL-3.0 MSYS2 FFmpeg and the libraries only it
-# linked (x264, x265, lame, ...), none of which ships since #625.
-msys2_ffmpeg_only=' ffmpeg gmp gnutls lame libidn2 libssh libtheora libvorbis libvpx libx264 nettle opencore-amr p11-kit rtmpdump x265 xvidcore '
-for f in packaging/windows/licenses/*-LICENSE.txt; do
-    name=${f##*/}; name=${name%-LICENSE.txt}
-    [[ $msys2_ffmpeg_only == *" $name "* ]] || cp "$f" "$dest/licenses/"
-done
+# (pacman, else this folder).
+cp packaging/windows/licenses/*-LICENSE.txt "$dest/licenses/"
 # FFmpeg (LGPL-2.1): the licence, the notice and where its source is.
 mkdir -p "$dest/licenses/ffmpeg"
 cp "$ffmpeg/COPYING.LGPLv2.1" "$dest/licenses/ffmpeg/COPYING.LGPLv2.1"
