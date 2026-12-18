@@ -6,7 +6,7 @@
 //! download prompt hook for Stage 7.03 (`#524`).
 
 use crate::gamepad::{LauncherInput, Nav};
-use crate::save_relay::{game_id, GameFilesBackend, GameFilesResult, SaveRelayOutcome};
+use crate::save_relay::{GameFilesBackend, GameFilesResult, SaveRelayOutcome};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -78,9 +78,21 @@ impl AndroidGame {
         }
     }
 
-    /// Local per-game directory under `app_storage_dir` (`<app_storage_dir>/games/<game-id>`).
+    /// Local per-game directory under `app_storage_dir` (`<app_storage_dir>/games/{u1,u2,u3}`),
+    /// matching `GameInfo.gameDir` and `android_bridge.cpp`.
     pub fn game_dir(self, app_storage_dir: &Path) -> PathBuf {
-        app_storage_dir.join("games").join(game_id(self))
+        app_storage_dir.join("games").join(self.key())
+    }
+
+    /// Canonical manifest path (`<app_storage_dir>/games/{u1,u2,u3}/manifest.json`).
+    pub fn manifest_path(self, app_storage_dir: &Path) -> PathBuf {
+        self.game_dir(app_storage_dir).join(GAME_FILES_MANIFEST_NAME)
+    }
+
+    /// Canonical install completion marker (`<app_storage_dir>/games/{u1,u2,u3}/.installed`).
+    pub fn installed_marker_path(self, app_storage_dir: &Path) -> PathBuf {
+        self.game_dir(app_storage_dir)
+            .join(GAME_FILES_INSTALLED_MARKER)
     }
 
     /// Returns the compile-time selected game when built with `--features game-u1|game-u2|game-u3`.
@@ -171,8 +183,12 @@ pub enum DownloadPhase {
     Failed(String),
 }
 
-/// Manifest filename stored in the per-game directory when game files are downloaded.
-pub const GAME_FILES_MANIFEST_NAME: &str = "game-files.json";
+/// Manifest filename stored in the per-game directory when game files are downloaded
+/// (matches `GameDownload.java`).
+pub const GAME_FILES_MANIFEST_NAME: &str = "manifest.json";
+
+/// Completion marker written after manifest verification (matches `GameInfo.java` / `GameDownload.java`).
+pub const GAME_FILES_INSTALLED_MARKER: &str = ".installed";
 
 fn dir_has_part_files(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
@@ -195,13 +211,17 @@ fn dir_has_part_files(dir: &Path) -> bool {
     false
 }
 
-/// Returns `true` when `u1data`/`u2data`/`u3data` and `game-files.json` exist under
-/// `<app_storage_dir>/games/<game-id>` with no leftover `.part` files.
+/// Returns `true` when `u1data`/`u2data`/`u3data`, `manifest.json`, and `.installed` exist under
+/// `<app_storage_dir>/games/{u1,u2,u3}` with no leftover `.part` files.
 pub fn local_game_files_complete(app_storage_dir: &Path, game: AndroidGame) -> bool {
     let dest = game.game_dir(app_storage_dir);
     let data_dir = dest.join(game.data_dir_name());
     let manifest_path = dest.join(GAME_FILES_MANIFEST_NAME);
-    data_dir.is_dir() && manifest_path.is_file() && !dir_has_part_files(&dest)
+    let installed_marker = dest.join(GAME_FILES_INSTALLED_MARKER);
+    data_dir.is_dir()
+        && manifest_path.is_file()
+        && installed_marker.is_file()
+        && !dir_has_part_files(&dest)
 }
 
 /// Checks local game-file completeness including SHA-256 and byte-size verification via `save-relay`.
@@ -213,7 +233,8 @@ pub fn local_game_files_complete_with_backend(
     let dest = game.game_dir(app_storage_dir);
     let data_dir = dest.join(game.data_dir_name());
     let manifest_path = dest.join(GAME_FILES_MANIFEST_NAME);
-    if !data_dir.is_dir() || !manifest_path.is_file() {
+    let installed_marker = dest.join(GAME_FILES_INSTALLED_MARKER);
+    if !data_dir.is_dir() || !manifest_path.is_file() || !installed_marker.is_file() {
         return false;
     }
     let Ok(manifest_json) = fs::read_to_string(&manifest_path) else {
@@ -474,6 +495,7 @@ impl FirstBootState {
         let dest = game.game_dir(app_storage_dir);
         let data_dir = dest.join(game.data_dir_name());
         let manifest_path = dest.join(GAME_FILES_MANIFEST_NAME);
+        let installed_marker = dest.join(GAME_FILES_INSTALLED_MARKER);
         let mut state = Self::evaluate(game, false);
         if let (Some(dest_str), Ok(manifest_json)) =
             (dest.to_str(), fs::read_to_string(&manifest_path))
@@ -481,7 +503,11 @@ impl FirstBootState {
             let status = backend.game_files_status(game, dest_str, &manifest_json);
             if status.outcome == SaveRelayOutcome::Done {
                 state.download.sync_status_from_result(&status);
-                if data_dir.is_dir() && status.complete && status.partial_files == 0 {
+                if data_dir.is_dir()
+                    && installed_marker.is_file()
+                    && status.complete
+                    && status.partial_files == 0
+                {
                     state.decision = FirstBootDecision::AlreadyInstalled { game };
                 }
             }
@@ -527,6 +553,7 @@ impl FirstBootState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save_relay::game_id;
 
     #[test]
     fn stage_704_download_state_tracks_progress_pause_resume_and_cancel() {
@@ -661,22 +688,38 @@ mod tests {
         let base = std::env::temp_dir().join("uu_apk_test_first_boot_storage");
         let _ = fs::remove_dir_all(&base);
 
+        assert_eq!(GAME_FILES_MANIFEST_NAME, "manifest.json");
+        assert_eq!(GAME_FILES_INSTALLED_MARKER, ".installed");
+
         for game in AndroidGame::ALL {
+            // Canonical directory matches Java GameInfo.gameDir and C++ android_bridge.cpp:
+            // `<app_storage_dir>/games/{u1,u2,u3}` (not `games/uncharted-{1,2,3}`).
+            let dest = game.game_dir(&base);
+            assert_eq!(dest, base.join("games").join(game.key()));
+            assert_eq!(game.manifest_path(&base), dest.join("manifest.json"));
+            assert_eq!(game.installed_marker_path(&base), dest.join(".installed"));
+
             // 1. Empty storage -> PromptDownload with exact prompt text.
             let state = FirstBootState::evaluate_from_storage(game, &base);
             assert_eq!(state.prompt_text, FIRST_BOOT_DOWNLOAD_PROMPT);
             assert_eq!(state.decision, FirstBootDecision::PromptDownload);
 
-            // 2. Data dir exists without manifest -> still PromptDownload.
-            let dest = game.game_dir(&base);
+            // 2. Data dir exists without manifest or `.installed` -> still PromptDownload.
             fs::create_dir_all(dest.join(game.data_dir_name())).unwrap();
             assert_eq!(
                 FirstBootState::evaluate_from_storage(game, &base).decision,
                 FirstBootDecision::PromptDownload
             );
 
-            // 3. Manifest exists, but `.part` file remains -> still PromptDownload.
+            // 3. `manifest.json` exists without `.installed` -> still PromptDownload.
             fs::write(dest.join(GAME_FILES_MANIFEST_NAME), "{}").unwrap();
+            assert_eq!(
+                FirstBootState::evaluate_from_storage(game, &base).decision,
+                FirstBootDecision::PromptDownload
+            );
+
+            // 4. `manifest.json` + `.installed` exist, but `.part` file remains -> still PromptDownload.
+            fs::write(dest.join(GAME_FILES_INSTALLED_MARKER), "ok\n").unwrap();
             fs::write(
                 dest.join(game.data_dir_name()).join("a.psarc.part"),
                 b"partial",
@@ -687,7 +730,7 @@ mod tests {
                 FirstBootDecision::PromptDownload
             );
 
-            // 4. Clean complete directory + manifest -> AlreadyInstalled.
+            // 5. Clean complete directory + `manifest.json` + `.installed` -> AlreadyInstalled.
             fs::remove_file(dest.join(game.data_dir_name()).join("a.psarc.part")).unwrap();
             assert_eq!(
                 FirstBootState::evaluate_from_storage(game, &base).decision,
