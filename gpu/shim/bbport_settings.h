@@ -209,6 +209,8 @@ bool ProfileAllowsStereo(int effective_profile, int stereo_mode);
 
 /// Render resolution divisor of a preset (1.0 native, 1.5 quality, ...).
 float PresetScale(int preset);
+/// Preset index for an effective render scale divisor (NaN defaults to NativeAA).
+int PresetForScale(float scale);
 const char* PresetName(int preset);
 const char* UpscalerName(int upscaler);
 const char* FrameGenName(int frame_gen);

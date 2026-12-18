@@ -34,28 +34,6 @@ pub const OUTPUT_SIZE: (u32, u32) = (1920, 1080);
 pub const MIN_SIZE: (u32, u32) = (640, 360);
 pub const MAX_SIZE: (u32, u32) = (7680, 4320);
 
-/// The upscaling presets (`UPSCALE_SCALES` in `run.py`): the game draws at the chosen
-/// resolution divided by the scale and the upscaler fills the rest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpscaleQuality {
-    Quality,
-    Balanced,
-    Performance,
-    Ultra,
-}
-
-impl UpscaleQuality {
-    /// 1.5, 1.7, 2.0, 3.0.
-    pub fn scale(self) -> f64 {
-        match self {
-            UpscaleQuality::Quality => 1.5,
-            UpscaleQuality::Balanced => 1.7,
-            UpscaleQuality::Performance => 2.0,
-            UpscaleQuality::Ultra => 3.0,
-        }
-    }
-}
-
 /// What a resolution patch did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Patched {

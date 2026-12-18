@@ -42,6 +42,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/texture_cache/button_prompts.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
+#include "video_core/renderer_vulkan/ui_composition.h"
 
 extern "C" {
 // crates/runtime memory (Linux, Android, Windows; src/runtime_memory.c was deleted in 3.17e)
@@ -270,17 +271,13 @@ extern "C" BbFovScale bbgpu_fov_scale() {
 
 extern "C" BbMovieRect bbgpu_movie_fit_rect(uint32_t screen_w, uint32_t screen_h,
                                             uint32_t movie_w, uint32_t movie_h) {
-    if (!screen_w || !screen_h || !movie_w || !movie_h) {
-        return {0, 0, 0, 0};
-    }
-    const u64 cw = screen_w, ch = screen_h, aw = movie_w, ah = movie_h;
-    const u32 width = cw * ah >= ch * aw ? u32(ch * aw / ah) : screen_w;
-    const u32 height = cw * ah >= ch * aw ? screen_h : u32(cw * ah / aw);
-    return {(screen_w - width) / 2, (screen_h - height) / 2, width, height};
+    const auto rect = Vulkan::UiComposition::FitRect(screen_w, screen_h, movie_w, movie_h);
+    return {rect.x, rect.y, rect.width, rect.height};
 }
 
 extern "C" BbMovieRect bbgpu_safe_area(uint32_t screen_w, uint32_t screen_h) {
-    return bbgpu_movie_fit_rect(screen_w, screen_h, 16, 9);
+    const auto rect = Vulkan::UiComposition::SafeArea(screen_w, screen_h);
+    return {rect.x, rect.y, rect.width, rect.height};
 }
 
 extern "C" int bbgpu_notify_resize(uint32_t width, uint32_t height) {
