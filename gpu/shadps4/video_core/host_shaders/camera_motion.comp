@@ -29,6 +29,23 @@ layout(push_constant) uniform Constants {
                        // 2 view z / 50, 3 reprojected previous frame, 4 |difference|
 };
 
+vec2 ReprojectBloodborne(vec2 scene_uv, float depth, out float z, out bool sky) {
+    const vec2 ndc = vec2(scene_uv.x * 2.0 - 1.0, 1.0 - scene_uv.y * 2.0);
+    // Clip z = zs * z + zo, w = z; depth = zs + zo / z (zo < 0, depth < zs in front).
+    sky = depth >= 1.0;
+    const float denom = min(depth - proj.z, -1e-8);
+    z = sky ? 1.0 : proj.w / denom;
+    // Clear depth is an infinite direction: rotate it with the camera, without translation.
+    // A threshold below 1 incorrectly classified distant geometry as motionless sky.
+    const vec4 view = vec4(ndc.x * z / proj.x, ndc.y * z / proj.y, z, sky ? 0.0 : 1.0);
+    const vec3 prev_view =
+        vec3(dot(reproject[0], view), dot(reproject[1], view), dot(reproject[2], view));
+    const vec2 prev_ndc =
+        vec2(prev_view.x * prev_proj.x, prev_view.y * prev_proj.y) / max(prev_view.z, 1e-4);
+    const vec2 prev_uv = vec2(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
+    return (prev_uv - scene_uv) * size;
+}
+
 void main() {
     const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     if (pixel.x >= int(size.x) || pixel.y >= int(size.y)) {
@@ -39,23 +56,11 @@ void main() {
     // Depth was rasterised through a shifted viewport. Reconstruct its unjittered
     // position, and keep jitter out of FSR's motion vectors (as for the object vectors).
     const vec2 scene_uv = uv - jitter / size;
-    const vec2 ndc = vec2(scene_uv.x * 2.0 - 1.0, 1.0 - scene_uv.y * 2.0);
-
-    // Clip z = zs * z + zo, w = z; depth = zs + zo / z (zo < 0, depth < zs in front).
-    const bool sky = depth >= 1.0;
-    const float denom = min(depth - proj.z, -1e-8);
-    const float z = sky ? 1.0 : proj.w / denom;
-    // Clear depth is an infinite direction: rotate it with the camera, without translation.
-    // A threshold below 1 incorrectly classified distant geometry as motionless sky.
-    const vec4 view = vec4(ndc.x * z / proj.x, ndc.y * z / proj.y, z, sky ? 0.0 : 1.0);
-    const vec3 prev_view =
-        vec3(dot(reproject[0], view), dot(reproject[1], view), dot(reproject[2], view));
-    const vec2 prev_ndc =
-        vec2(prev_view.x * prev_proj.x, prev_view.y * prev_proj.y) / max(prev_view.z, 1e-4);
-    const vec2 prev_uv = vec2(prev_ndc.x * 0.5 + 0.5, 0.5 - prev_ndc.y * 0.5);
-    const vec2 motion = (prev_uv - scene_uv) * size;
 
 #ifdef DEBUG_OVERLAY
+    float z;
+    bool sky;
+    const vec2 motion = ReprojectBloodborne(scene_uv, depth, z, sky);
     const vec4 current = imageLoad(color_img, pixel);
     next_frame[pixel.y * int(size.x) + pixel.x] = packUnorm4x8(current);
     if (mode == 3 || mode == 4) {
@@ -84,8 +89,25 @@ void main() {
     const vec3 mv_color = sky ? vec3(0.0, 0.0, 0.3) : vec3(0.5) + vec3(motion / 128.0, 0.0);
     imageStore(color_img, pixel, vec4(mix(current.rgb, mv_color, 0.75), current.a));
 #else
-    vec2 result = motion;
-    if (mode == 2) {
+    vec2 result = vec2(0.0);
+    if (mode <= 1u) {
+        float z;
+        bool sky;
+        result = ReprojectBloodborne(scene_uv, depth, z, sky);
+        if (mode == 1u) {
+            const vec4 object_motion = texelFetch(object_tex, pixel, 0);
+            // A later ordinary draw may have covered this pixel without touching the motion
+            // target. Its final depth then differs from the depth stored with the vector.
+            // Both depths are full precision. Do not accept an old foreground vector merely
+            // because perspective depth compresses distant surfaces into a small interval.
+            float depth_threshold = max(2e-7, (proj.z - depth) * 0.01);
+            if (object_motion.b > 0.99 && abs(object_motion.a - depth) < depth_threshold &&
+                !any(isnan(object_motion.rg)) &&
+                !any(isinf(object_motion.rg))) {
+                result = object_motion.rg;
+            }
+        }
+    } else if (mode == 2u) {
         // Uncharted's camera velocity pass (CameraMotion::OnVelocityConstants): reproject holds
         // the view to previous clip x, y, w rows; proj the view from uv; prev_proj.xy the view
         // z from depth.
@@ -99,21 +121,8 @@ void main() {
         if (any(isnan(result)) || any(isinf(result))) {
             result = vec2(0.0);
         }
-    } else if (mode == 3) {
-        result = vec2(0.0); // no camera this frame
-    } else if (mode == 1) {
-        const vec4 object_motion = texelFetch(object_tex, pixel, 0);
-        // A later ordinary draw may have covered this pixel without touching the motion
-        // target. Its final depth then differs from the depth stored with the vector.
-        // Both depths are full precision. Do not accept an old foreground vector merely
-        // because perspective depth compresses distant surfaces into a small interval.
-        float depth_threshold = max(2e-7, (proj.z - depth) * 0.01);
-        if (object_motion.b > 0.99 && abs(object_motion.a - depth) < depth_threshold &&
-            !any(isnan(object_motion.rg)) &&
-            !any(isinf(object_motion.rg))) {
-            result = object_motion.rg;
-        }
     }
+    // mode == 3u: no camera this frame, result stays vec2(0.0)
     imageStore(motion_img, pixel, vec4(result, 0.0, 0.0));
 #endif
 }

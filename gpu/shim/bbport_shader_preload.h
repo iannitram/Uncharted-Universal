@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "bbport_shader_env.h"
 #include "common/serdes.h"
 #include "common/types.h"
 
@@ -29,34 +30,54 @@ inline constexpr u64 EffectLoopClamp = 1ull << 2;
 inline constexpr u64 InterpIntFix = 1ull << 3;
 inline constexpr u64 MultiwaveLdsBarriers = 1ull << 4;
 inline constexpr u64 ScopeSplitBarrier = 1ull << 5;
+inline constexpr u64 LdsBarrierRegions = 1ull << 6;
+inline constexpr u64 WaveBufferBarriers = 1ull << 7;
+inline constexpr u64 LdsBounds = 1ull << 8;
 } // namespace FeatureFlag
 
 /// Reads the current shader-affecting feature flags from environment toggles.
 inline u64 CurrentFeatureFlags() {
     auto flag_on = [](const char* name, bool default_val) {
         if (const char* env = std::getenv(name)) {
-            return env[0] != '0';
+            return env[0] != '\0' && env[0] != '0';
         }
         return default_val;
     };
+    auto flag_is_one = [](const char* name) {
+        const char* env = std::getenv(name);
+        return env && env[0] == '1';
+    };
+    auto hash_list_on = [](const char* name) {
+        constexpr std::array<u64, 1> kNonEmptyDefault{2ull};
+        return !BbShaderEnv::ParseShaderHashEnv(name, kNonEmptyDefault).empty();
+    };
     u64 flags = 0;
-    if (flag_on("BB_SAFE_SHADERS", false)) {
+    if (flag_on(BbShaderEnv::SafeShaders, false)) {
         flags |= FeatureFlag::SafeShaders;
     }
-    if (flag_on("BB_NAN_GUARD", true)) {
+    if (flag_on(BbShaderEnv::NanGuard, true)) {
         flags |= FeatureFlag::NanGuard;
     }
-    if (flag_on("BB_EFFECT_LOOP_CLAMP", true)) {
+    if (flag_on(BbShaderEnv::EffectLoopClamp, true)) {
         flags |= FeatureFlag::EffectLoopClamp;
     }
-    if (flag_on("BB_INTERP_INT_FIX", false)) {
+    if (flag_on(BbShaderEnv::InterpIntFix, false)) {
         flags |= FeatureFlag::InterpIntFix;
     }
-    if (flag_on("BB_MULTIWAVE_LDS_BARRIERS", true)) {
+    if (hash_list_on(BbShaderEnv::LdsBarriersMultiwave)) {
         flags |= FeatureFlag::MultiwaveLdsBarriers;
     }
-    if (flag_on("BB_SCOPE_SPLIT_BARRIER", true)) {
+    if (flag_on(BbShaderEnv::ScopeSplitBarrier, true)) {
         flags |= FeatureFlag::ScopeSplitBarrier;
+    }
+    if (hash_list_on(BbShaderEnv::LdsBarrierRegions)) {
+        flags |= FeatureFlag::LdsBarrierRegions;
+    }
+    if (flag_is_one(BbShaderEnv::WaveBufferBarriers)) {
+        flags |= FeatureFlag::WaveBufferBarriers;
+    }
+    if (flag_on(BbShaderEnv::LdsBounds, true)) {
+        flags |= FeatureFlag::LdsBounds;
     }
     return flags;
 }

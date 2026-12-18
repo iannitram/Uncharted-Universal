@@ -29,6 +29,7 @@
 #include "ffx_vk_fsr4_v07.h"
 #include "ffx_vk_fsr4_v07_assets.h"
 #include "fsr411.h"
+#include "../vk_fsr4_common.h"
 
 namespace {
 
@@ -95,10 +96,9 @@ struct Gpu {
 };
 
 uint32_t MemoryType(const Gpu& gpu, uint32_t bits, VkMemoryPropertyFlags flags) {
-    for (uint32_t i = 0; i < gpu.memory.memoryTypeCount; ++i) {
-        if ((bits & (1u << i)) && (gpu.memory.memoryTypes[i].propertyFlags & flags) == flags) {
-            return i;
-        }
+    const uint32_t idx = Fsr4Common::MemoryType(gpu.memory, bits, flags);
+    if (idx != UINT32_MAX) {
+        return idx;
     }
     std::fprintf(stderr, "no memory type\n");
     std::exit(1);
@@ -217,18 +217,6 @@ Buffer CreateHostBuffer(const Gpu& gpu, VkDeviceSize size, VkBufferUsageFlags us
     return b;
 }
 
-uint16_t Half(float f) {
-    // Inputs in [0, 2): exact enough for test data (truncating conversion).
-    uint32_t x;
-    std::memcpy(&x, &f, 4);
-    const uint32_t sign = (x >> 16) & 0x8000u;
-    const int exp = int((x >> 23) & 0xffu) - 127 + 15;
-    if (exp <= 0) {
-        return uint16_t(sign);
-    }
-    return uint16_t(sign | (uint32_t(exp) << 10) | ((x >> 13) & 0x3ffu));
-}
-
 struct Image {
     VkImage image{};
     VkImageView view{};
@@ -265,21 +253,6 @@ Image CreateImage(const Gpu& gpu, VkFormat format, uint32_t w, uint32_t h, VkIma
     vi.subresourceRange = {aspect, 0, 1, 0, 1};
     CHECK(vkCreateImageView(gpu.device, &vi, nullptr, &image.view));
     return image;
-}
-
-FfxFsr4ModelPreset ModelPreset(int preset) {
-    switch (preset) {
-    case 0:
-        return FFX_FSR4_MODEL_PRESET_NATIVE_AA;
-    case 1:
-        return FFX_FSR4_MODEL_PRESET_QUALITY;
-    case 2:
-        return FFX_FSR4_MODEL_PRESET_BALANCED;
-    case 3:
-        return FFX_FSR4_MODEL_PRESET_PERFORMANCE;
-    default:
-        return FFX_FSR4_MODEL_PRESET_ULTRA_PERFORMANCE;
-    }
 }
 
 } // namespace
@@ -326,7 +299,7 @@ int main(int argc, char** argv) {
     if (!fsr411) {
     // Assets, as vk_fsr4.cpp loads them.
     FfxFsr4V07AssetSet assets{};
-    if (!ffxFsr4V07BuildAssetSet(ModelPreset(preset), ow, oh, &assets)) {
+    if (!ffxFsr4V07BuildAssetSet(Fsr4Common::ModelPreset(preset), ow, oh, &assets)) {
         std::fprintf(stderr, "unsupported output size\n");
         return 1;
     }
@@ -391,7 +364,7 @@ int main(int argc, char** argv) {
     }
     ffxFsr4V07SetBackendInterface(nullptr);
     std::printf("FSR 4 %s %ux%u -> %ux%u, %d frames\n",
-                ffxFsr4ModelPresetName(ModelPreset(preset)), rw, rh, ow, oh, frames);
+                ffxFsr4ModelPresetName(Fsr4Common::ModelPreset(preset)), rw, rh, ow, oh, frames);
     }
 
     const VkImageUsageFlags rw_usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
@@ -478,15 +451,15 @@ int main(int argc, char** argv) {
         auto* bytes = static_cast<unsigned char*>(staging.data);
         auto* c16 = reinterpret_cast<uint16_t*>(bytes);
         for (VkDeviceSize i = 0; i < VkDeviceSize(rw) * rh; ++i) {
-            c16[i * 4 + 0] = Half(next() * 1.5f);
-            c16[i * 4 + 1] = Half(next() * 1.5f);
-            c16[i * 4 + 2] = Half(next() * 1.5f);
-            c16[i * 4 + 3] = Half(1.0f);
+            c16[i * 4 + 0] = Fsr4Common::FloatToHalf(next() * 1.5f);
+            c16[i * 4 + 1] = Fsr4Common::FloatToHalf(next() * 1.5f);
+            c16[i * 4 + 2] = Fsr4Common::FloatToHalf(next() * 1.5f);
+            c16[i * 4 + 3] = Fsr4Common::FloatToHalf(1.0f);
         }
         auto* m16 = reinterpret_cast<uint16_t*>(bytes + color_bytes);
         for (VkDeviceSize i = 0; i < VkDeviceSize(rw) * rh * 2; ++i) {
             const float v = next() * 4.0f - 2.0f;
-            m16[i] = Half(v);
+            m16[i] = Fsr4Common::FloatToHalf(v);
         }
         auto* d32 = reinterpret_cast<float*>(bytes + color_bytes + motion_bytes);
         for (VkDeviceSize i = 0; i < VkDeviceSize(rw) * rh; ++i) {
