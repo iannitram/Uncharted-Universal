@@ -13,22 +13,7 @@
 #include <string>
 #include <string_view>
 #include "bbport_settings.h"
-
-static void SetEnv(const char* key, const char* value) {
-#ifdef _WIN32
-    if (_putenv_s(key, value) != 0) std::abort();
-#else
-    if (setenv(key, value, 1) != 0) std::abort();
-#endif
-}
-
-static void UnsetEnv(const char* key) {
-#ifdef _WIN32
-    if (_putenv_s(key, "") != 0) std::abort();
-#else
-    if (unsetenv(key) != 0) std::abort();
-#endif
-}
+#include "portable.h"
 
 int main() {
     using namespace BbSettings;
@@ -45,10 +30,10 @@ int main() {
     }
     assert(created);
     std::fclose(created);
-    SetEnv("BB_CONFIG", path.c_str());
-    UnsetEnv("BB_UPSCALER");
-    UnsetEnv("BB_UPSCALE_PRESET");
-    UnsetEnv("BB_RENDER_RES");
+    bb_test_setenv("BB_CONFIG", path.c_str());
+    bb_test_unsetenv("BB_UPSCALER");
+    bb_test_unsetenv("BB_UPSCALE_PRESET");
+    bb_test_unsetenv("BB_RENDER_RES");
     auto& s = Get();
     s.upscaler = UpscalerTaa;
     s.preset = Performance;
@@ -153,7 +138,7 @@ int main() {
         const auto tier0 = fsr411_root / "t1080_m0";
         populate_tier(tier0);
         assert(Fsr411AssetsPresent(fsr411_root.string()));
-        SetEnv("BB_FSR411_DIR", fsr411_root.string().c_str());
+        bb_test_setenv("BB_FSR411_DIR", fsr411_root.string().c_str());
         assert(Fsr411AssetsPresent());
 
         // Corrupt SPIR-V magic.
@@ -193,7 +178,7 @@ int main() {
         populate_tier(fsr411_root / "t2160_m1");
         assert(Fsr411AssetsPresent(fsr411_root.string()));
 
-        UnsetEnv("BB_FSR411_DIR");
+        bb_test_unsetenv("BB_FSR411_DIR");
         std::filesystem::remove_all(fsr411_root, ec);
     }
 
@@ -274,7 +259,7 @@ int main() {
     s.upscaler = UpscalerFsr3;
     s.preset = Performance;
     assert(RenderPreset() == Performance && !ResolutionNeedsRestart());
-    SetEnv("BB_RENDER_RES", "1706x960");
+    bb_test_setenv("BB_RENDER_RES", "1706x960");
     assert(RenderPreset() == Quality && ResolutionNeedsRestart());
     s.preset = Quality;
     assert(!ResolutionNeedsRestart());
@@ -289,9 +274,9 @@ int main() {
     s.output_res = (output + 1) % OutputCount;
     assert(ResolutionNeedsRestart());
     s.output_res = output;
-    SetEnv("BB_RENDER_RES", "");
+    bb_test_setenv("BB_RENDER_RES", "");
     assert(!FixedRenderSession() && !ResolutionNeedsRestart());
-    UnsetEnv("BB_RENDER_RES");
+    bb_test_unsetenv("BB_RENDER_RES");
     std::remove(path.c_str());
     std::puts("Upscaler support: saved choices and FSR 3.1 fallback PASS");
 }

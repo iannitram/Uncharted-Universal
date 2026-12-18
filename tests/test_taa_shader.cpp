@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "spirv_test_utils.h"
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -101,17 +102,6 @@ int main(int argc, char** argv) {
             .dstStageMask=dest,.dstAccessMask=dest_access};
         cmd.pipelineBarrier2({.memoryBarrierCount=1,.pMemoryBarriers=&b},d);
     };
-    const auto half = [](u16 v) {
-        const int exponent=(v>>10)&31;
-        const float mantissa=float(v&1023);
-        if (exponent==31) {
-            return mantissa!=0.f ? std::numeric_limits<float>::quiet_NaN()
-                                 : (v&0x8000 ? -std::numeric_limits<float>::infinity()
-                                             : std::numeric_limits<float>::infinity());
-        }
-        return (v&0x8000 ? -1.f : 1.f)*
-            (exponent==0 ? std::ldexp(mantissa,-24) : std::ldexp(1.f+mantissa/1024.f,exponent-15));
-    };
     const auto run = [&](const char* label, u32 reset, float history, float history_depth,
                          float motion, float high, float expected, bool poison=false,
                          float scene_depth=0.5f, float z_translation=0.f,
@@ -201,7 +191,7 @@ int main(int argc, char** argv) {
         const auto* result=static_cast<u16*>(ai.pMappedData);
         const auto* next=reinterpret_cast<const float*>(static_cast<const char*>(ai.pMappedData)+16);
         for (u32 ch = 0; ch < 3; ++ch) {
-            const float r_ch = half(result[ch]);
+            const float r_ch = BbTest::Fp16ToFloat(result[ch]);
             const float n_ch = next[ch];
             if (!std::isfinite(r_ch) || !std::isfinite(n_ch) ||
                 std::abs(r_ch - expected) >= 0.001f || std::abs(n_ch - expected) >= 0.001f) {
@@ -214,9 +204,9 @@ int main(int argc, char** argv) {
             assert(std::abs(r_ch - expected) < 0.001f);
             assert(std::abs(n_ch - expected) < 0.001f);
         }
-        assert(half(result[3])==1.f &&
+        assert(BbTest::Fp16ToFloat(result[3])==1.f &&
                std::abs(next[3]-(thin_edge ? 0.99f : scene_depth+jitter_x*depth_slope))<1e-7f);
-        std::printf("TAA shader: %s PASS (%.3f)\n",label,half(result[0]));
+        std::printf("TAA shader: %s PASS (%.3f)\n",label,BbTest::Fp16ToFloat(result[0]));
     };
     run("reset ignores poisoned history",1,0.75f,0.5f,0,1,0.25f,true);
     run("reset unjitters current color",1,0.75f,0.5f,0,1,0.625f,true,0.5f,0,0.5f);
@@ -350,7 +340,7 @@ int main(int argc, char** argv) {
         const auto* output_u16=reinterpret_cast<const u16*>(bytes+N*32);
         const auto* output_u8=reinterpret_cast<const u8*>(bytes+N*32);
         const auto read_chan=[&](u32 p, u32 c) {
-            return ldr ? float(output_u8[p*4+c]) / 255.f : half(output_u16[p*4+c]);
+            return ldr ? float(output_u8[p*4+c]) / 255.f : BbTest::Fp16ToFloat(output_u16[p*4+c]);
         };
         const float max_allowed = ldr ? 1.f : std::max(1.f, scale);
         const float tol = ldr ? (2.f / 255.f) : 0.003f;
