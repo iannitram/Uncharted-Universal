@@ -8,9 +8,11 @@
 #include "core/libraries/network/http2.h"
 
 #include <map>
+#include <mutex>
 
 namespace Libraries::Http2 {
 
+std::mutex requests_to_connections_mutex{};
 std::map<s32, s32> requests_to_connections{};
 
 s32 PS4_SYSV_ABI sceHttp2AbortRequest(s32 req_id) {
@@ -75,9 +77,13 @@ s32 PS4_SYSV_ABI sceHttp2CreateRequestWithURL(s32 tmpl_id, const char* method, c
         Libraries::Http::sceHttpCreateRequestWithURL2(conn_id, method, url, content_length);
     if (req_id < 0) {
         LOG_ERROR(Lib_Http2, "Failed to create HTTP request, error = {:#x}", req_id);
+        Libraries::Http::sceHttpDeleteConnection(conn_id);
         return req_id;
     }
-    requests_to_connections[req_id] = conn_id;
+    {
+        std::scoped_lock lock{requests_to_connections_mutex};
+        requests_to_connections[req_id] = conn_id;
+    }
     return req_id;
 }
 
@@ -104,7 +110,19 @@ s32 PS4_SYSV_ABI sceHttp2DeleteRequest(s32 req_id) {
         LOG_ERROR(Lib_Http2, "Failed to delete HTTP request, error = {:#x}", result);
         return result;
     }
-    s32 conn_id = requests_to_connections[req_id];
+    s32 conn_id = -1;
+    bool has_conn = false;
+    {
+        std::scoped_lock lock{requests_to_connections_mutex};
+        if (auto it = requests_to_connections.find(req_id); it != requests_to_connections.end()) {
+            conn_id = it->second;
+            has_conn = true;
+            requests_to_connections.erase(it);
+        }
+    }
+    if (!has_conn) {
+        return result;
+    }
     result = Libraries::Http::sceHttpDeleteConnection(conn_id);
     if (result < 0) {
         LOG_ERROR(Lib_Http2, "Failed to delete HTTP connection, error = {:#x}", result);
