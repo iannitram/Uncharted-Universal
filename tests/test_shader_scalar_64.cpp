@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "spirv_test_utils.h"
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/frontend/decode.h"
@@ -136,28 +137,10 @@ int main() {
         return Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
     };
 
-    const auto count_opcodes = [](const std::vector<u32>& spv) {
-        std::unordered_map<u16, u32> counts;
-        if (spv.size() < 5 || spv[0] != 0x07230203u) {
-            return counts;
-        }
-        for (size_t i = 5; i < spv.size();) {
-            const u32 wc = spv[i] >> 16;
-            const u16 op = static_cast<u16>(spv[i] & 0xffffu);
-            if (wc == 0 || i + wc > spv.size()) {
-                counts.clear();
-                return counts;
-            }
-            ++counts[op];
-            i += wc;
-        }
-        return counts;
-    };
-
     // SPIR-V opcodes: OpSelectionMerge=247, OpBranchConditional=250, OpPhi=245,
     // OpAtomicSMin=236, OpAtomicSMax=237, OpAtomicUMin=238, OpAtomicUMax=239,
     // OpAtomicFMinEXT=5614, OpAtomicFMaxEXT=5615.
-    const auto fallback_counts = count_opcodes(emit_atomics(false));
+    const auto fallback_counts = BbTest::CountSpirvOpcodes(emit_atomics(false));
     if (fallback_counts.empty() || fallback_counts.at(247) != 4 ||
         fallback_counts.at(250) != 4 || fallback_counts.at(245) < 4 ||
         fallback_counts.at(236) != 2 || fallback_counts.at(237) != 2 ||
@@ -166,7 +149,7 @@ int main() {
         return 7;
     }
 
-    const auto native_counts = count_opcodes(emit_atomics(true));
+    const auto native_counts = BbTest::CountSpirvOpcodes(emit_atomics(true));
     if (native_counts.empty() || native_counts.at(5614) != 2 || native_counts.at(5615) != 2 ||
         native_counts.contains(247) || native_counts.contains(250)) {
         return 8;

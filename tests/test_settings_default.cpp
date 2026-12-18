@@ -8,6 +8,7 @@
 #include <cstdlib>
 
 #include "gpu/shim/bbport_settings.h"
+#include "portable.h"
 
 using namespace BbSettings;
 
@@ -15,22 +16,6 @@ static int failures = 0;
 static void Check(bool ok, const char* what) {
     std::printf("%s: %s\n", ok ? "ok" : "FAIL", what);
     if (!ok) ++failures;
-}
-
-static void SetEnv(const char* key, const char* value) {
-#ifdef _WIN32
-    if (_putenv_s(key, value) != 0) std::abort();
-#else
-    if (setenv(key, value, 1) != 0) std::abort();
-#endif
-}
-
-static void UnsetEnv(const char* key) {
-#ifdef _WIN32
-    if (_putenv_s(key, "") != 0) std::abort();
-#else
-    if (unsetenv(key) != 0) std::abort();
-#endif
 }
 
 int main() {
@@ -45,8 +30,8 @@ int main() {
     Check(DriverDefaultUpscaler(UpscalerOff, false, false) == UpscalerOff, "Off stays Off");
 
     // Through Load(): no ini, no BB_UPSCALER -> not chosen; BB_UPSCALER=fsr3 -> chosen
-    SetEnv("BB_CONFIG", "/nonexistent/bbport-test.ini");
-    UnsetEnv("BB_UPSCALER");
+    if (bb_test_setenv("BB_CONFIG", "/nonexistent/bbport-test.ini") != 0) std::abort();
+    if (bb_test_unsetenv("BB_UPSCALER") != 0) std::abort();
     Load();
     Check(!Get().upscaler_chosen && Get().upscaler == UpscalerFsr3, "no ini: FSR 3.1, not chosen");
     ConfigureDriverDefault(3 /* VK_DRIVER_ID_MESA_RADV */, "test GPU, driver test");
@@ -54,7 +39,7 @@ int main() {
           "an unchecked driver turns the default Off (and the startup value)");
     Get().upscaler = UpscalerFsr3;
     Get().startup_upscaler = UpscalerFsr3;
-    SetEnv("BB_UPSCALER", "fsr3");
+    if (bb_test_setenv("BB_UPSCALER", "fsr3") != 0) std::abort();
     Load();
     ConfigureDriverDefault(3, "test GPU, driver test");
     Check(Get().upscaler_chosen && Get().upscaler == UpscalerFsr3, "BB_UPSCALER=fsr3 is kept");
