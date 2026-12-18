@@ -3,6 +3,7 @@
 // How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_movie.h, core/libraries/videodec/video_utils.h.
 // What to read next: docs/code-map.md and build.sh.
 #include "bbport_movie.h"
+#include "portable.h"
 #if __has_include(<libavcodec/avcodec.h>) && __has_include(<fmt/ranges.h>)
 #define BB_MOVIE_TEST_HAVE_FFMPEG 1
 #include "core/libraries/videodec/video_utils.h"
@@ -46,14 +47,6 @@ constexpr std::tuple<std::uint32_t, std::uint32_t, std::size_t> ImageSizeLinearA
 #endif
 
 namespace {
-
-void SetEnv(const char* key, const char* value) {
-#ifdef _WIN32
-    if (_putenv_s(key, value) != 0) std::abort();
-#else
-    if (setenv(key, value, 1) != 0) std::abort();
-#endif
-}
 
 constexpr std::uint32_t Align16(std::uint32_t v) {
     return (v + 15) & ~15u;
@@ -195,7 +188,7 @@ void TestDecoder1620pNativePath() {
 
 int main() {
     // Set BB_MOVIE_SIZE=2880x1620 before any BbMovie call caches Display().
-    SetEnv("BB_MOVIE_SIZE", "2880x1620");
+    if (bb_test_setenv("BB_MOVIE_SIZE", "2880x1620") != 0) std::abort();
 
     std::uint32_t disp_w = 0, disp_h = 0;
     assert(BbMovie::DisplaySize(disp_w, disp_h));
