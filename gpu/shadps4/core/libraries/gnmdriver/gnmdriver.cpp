@@ -144,21 +144,24 @@ s32 PS4_SYSV_ABI sceGnmAddEqEvent(OrbisKernelEqueue eq, u64 id, void* udata) {
 
     equeue->AddEvent(kernel_event);
 
+    std::weak_ptr<EqueueInternal> weak_equeue = equeue;
     Platform::IrqC::Instance()->Register(
         static_cast<Platform::InterruptId>(id),
-        [=](Platform::InterruptId irq) {
+        [weak_equeue = std::move(weak_equeue), id](Platform::InterruptId irq) {
             ASSERT_MSG(irq == static_cast<Platform::InterruptId>(id), "An unexpected IRQ occured");
 
             // We need to convert IRQ# to event id
             if (!IsValidEventType(irq))
                 return;
 
-            // Event data is expected to be an event type as per sceGnmGetEqEventType.
-            equeue->TriggerEvent(static_cast<GnmEventType>(id),
-                                 OrbisKernelEvent::Filter::GraphicsCore,
-                                 reinterpret_cast<void*>(id));
+            if (auto eq_ptr = weak_equeue.lock()) {
+                // Event data is expected to be an event type as per sceGnmGetEqEventType.
+                eq_ptr->TriggerEvent(static_cast<GnmEventType>(id),
+                                     OrbisKernelEvent::Filter::GraphicsCore,
+                                     reinterpret_cast<void*>(id));
+            }
         },
-        equeue);
+        equeue.get());
     return ORBIS_OK;
 }
 
@@ -283,7 +286,7 @@ s32 PS4_SYSV_ABI sceGnmDeleteEqEvent(OrbisKernelEqueue eq, u64 id) {
 
     equeue->RemoveEvent(id, OrbisKernelEvent::Filter::GraphicsCore);
 
-    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue);
+    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue.get());
     return ORBIS_OK;
 }
 
@@ -296,18 +299,23 @@ void PS4_SYSV_ABI sceGnmDingDong(u32 gnm_vqid, u32 next_offs_dw) {
     HLE_TRACE;
     LOG_DEBUG(Lib_GnmDriver, "vqid {}, offset_dw {}", gnm_vqid, next_offs_dw);
 
-    if (gnm_vqid == 0) {
+    if (gnm_vqid == 0 || gnm_vqid > Liverpool::NumComputeRings) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid compute queue vqid {}", gnm_vqid);
         return;
     }
 
     std::scoped_lock lk{m_submit_lock};
+    const auto vqid = gnm_vqid - 1;
+    if (!liverpool->asc_queues.is_allocated(Common::SlotId{vqid})) {
+        LOG_ERROR(Lib_GnmDriver, "Unallocated compute queue vqid {}", gnm_vqid);
+        return;
+    }
     WaitGpuIdle();
 
     if (DebugState.ShouldPauseInSubmit()) {
         DebugState.PauseGuestThreads();
     }
 
-    auto vqid = gnm_vqid - 1;
     auto& asc_queue = liverpool->asc_queues[{vqid}];
 
     auto& offs_dw = asc_next_offs_dw[vqid];
@@ -644,7 +652,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndirectMulti(u32* cmdbuf, u32 size, u32 data_offset,
         instance_sgpr_offset < 0x10) {
         const auto predicate = flags & 1 ? PM4Predicate::PredEnable : PM4Predicate::PredDisable;
         cmdbuf = WriteHeader<PM4ItOpcode::DrawIndirectMulti>(
-            cmdbuf, 4, PM4ShaderType::ShaderGraphics, predicate);
+            cmdbuf, 6, PM4ShaderType::ShaderGraphics, predicate);
 
         const auto sgpr_offset = indirect_sgpr_offsets[shader_stage];
         cmdbuf[0] = data_offset;
@@ -1220,12 +1228,18 @@ int PS4_SYSV_ABI sceGnmMapComputeQueue(u32 pipe_id, u32 queue_id, VAddr ring_bas
         return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_RING_SIZE;
     }
 
-    if (VAddr(read_ptr_addr) % 4 != 0) { // alignment check
+    if (read_ptr_addr == nullptr || VAddr(read_ptr_addr) % 4 != 0) { // alignment check
         return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_READ_PTR_ADDR;
     }
 
+    std::scoped_lock lk{m_submit_lock};
     const auto vqid =
         liverpool->asc_queues.insert(VAddr(ring_base_addr), read_ptr_addr, ring_size_dw, pipe_id);
+    if (vqid.index >= Liverpool::NumComputeRings) {
+        liverpool->asc_queues.erase(vqid);
+        LOG_ERROR(Lib_GnmDriver, "Compute queue capacity exceeded (vqid index = {})", vqid.index);
+        return ORBIS_GNM_ERROR_COMPUTEQUEUE_INTERNAL;
+    }
     // We need to offset index as `dingDong` assumes it to be from the range [1..64]
     const auto gnm_vqid = vqid.index + 1;
     LOG_INFO(Lib_GnmDriver, "ASC pipe {} queue {} mapped to vqueue {}", pipe_id, queue_id,
@@ -2092,6 +2106,11 @@ int PS4_SYSV_ABI sceGnmSqttWaitForEvent() {
 
 static inline s32 PatchFlipRequest(u32* cmdbuf, u32 size, u32 vo_handle, u32 buf_idx, u32 flip_mode,
                                    s64 flip_arg, void* unk) {
+    if (cmdbuf == nullptr || size < 64) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid flip command buffer (cmdbuf = {:#x}, size_dw = {})",
+                  reinterpret_cast<uintptr_t>(cmdbuf), size);
+        return ORBIS_GNM_ERROR_SUBMISSION_AND_FLIP_FAILED_INVALID_COMMAND_BUFFER;
+    }
     // check for `prepareFlip` packet
     cmdbuf += size - 64;
     ASSERT_MSG(cmdbuf[0] == 0xc03e1000, "Can't find `prepareFlip` packet");
@@ -2264,35 +2283,32 @@ s32 PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffersForWorkload(
     LOG_DEBUG(Lib_GnmDriver, "called [buf = {}]", buf_idx);
     Vulkan::LowLatency::RenderSubmit(); // bbport: low latency mode, the game's frame goes out
 
-    if (count != 0) {
-        if (!dcb_gpu_addrs) {
-            LOG_ERROR(Lib_GnmDriver, "dcbGpuAddrs must not be NULL");
-            return 0x80d11000;
-        }
-        if (!dcb_sizes_in_bytes) {
-            LOG_ERROR(Lib_GnmDriver, "dcbSizesInBytes must not be NULL");
-            return 0x80d11000;
-        }
-        if (ccb_sizes_in_bytes && !ccb_gpu_addrs) {
-            LOG_ERROR(Lib_GnmDriver, "ccbGpuAddrs must not be NULL if ccbSizesInBytes is non-NULL");
-            return 0x80d11000;
-        }
+    if (count == 0 || !dcb_gpu_addrs || !dcb_sizes_in_bytes) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid command buffer arguments (count = {})", count);
+        return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
+    }
+    if (ccb_sizes_in_bytes && !ccb_gpu_addrs) {
+        LOG_ERROR(Lib_GnmDriver, "ccbGpuAddrs must not be NULL if ccbSizesInBytes is non-NULL");
+        return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
     }
 
     for (u32 i = 0; i < count; i++) {
-        if (dcb_sizes_in_bytes[i] == 0) {
-            LOG_ERROR(Lib_GnmDriver, "Submitting a null DCB {}", i);
-            return 0x80d11000;
+        if (!dcb_gpu_addrs[i] || dcb_sizes_in_bytes[i] == 0 ||
+            (dcb_sizes_in_bytes[i] & 3u) != 0) {
+            LOG_ERROR(Lib_GnmDriver, "Submitting an invalid DCB {} (size = {})", i,
+                      dcb_sizes_in_bytes[i]);
+            return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
         }
         if (dcb_sizes_in_bytes[i] > 0x3ffffc) {
             LOG_ERROR(Lib_GnmDriver, "dcbSizesInBytes[{}] ({}) is limited to (2*20)-1 DWORDS", i,
                       dcb_sizes_in_bytes[i]);
-            return 0x80d11000;
+            return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
         }
-        if (ccb_sizes_in_bytes && ccb_sizes_in_bytes[i] > 0x3ffffc) {
-            LOG_ERROR(Lib_GnmDriver, "ccbSizesInBytes[{}] ({}) is limited to (2*20)-1 DWORDS", i,
+        if (ccb_sizes_in_bytes &&
+            ((ccb_sizes_in_bytes[i] & 3u) != 0 || ccb_sizes_in_bytes[i] > 0x3ffffc)) {
+            LOG_ERROR(Lib_GnmDriver, "ccbSizesInBytes[{}] ({}) is invalid", i,
                       ccb_sizes_in_bytes[i]);
-            return 0x80d11000;
+            return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
         }
     }
 
@@ -2394,6 +2410,15 @@ s32 PS4_SYSV_ABI sceGnmSubmitDone() {
 }
 
 int PS4_SYSV_ABI sceGnmUnmapComputeQueue(u32 vqid) {
+    if (vqid == 0 || vqid > Liverpool::NumComputeRings) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid compute queue vqid {}", vqid);
+        return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_QUEUE_ID;
+    }
+    std::scoped_lock lk{m_submit_lock};
+    if (!liverpool->asc_queues.is_allocated(Common::SlotId{vqid - 1})) {
+        LOG_ERROR(Lib_GnmDriver, "Unallocated compute queue vqid {}", vqid);
+        return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_QUEUE_ID;
+    }
     liverpool->asc_queues.erase(Common::SlotId{vqid - 1});
     return ORBIS_OK;
 }
