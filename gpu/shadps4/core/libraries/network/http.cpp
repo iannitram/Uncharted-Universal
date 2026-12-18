@@ -10,6 +10,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -3305,53 +3306,47 @@ int PS4_SYSV_ABI sceHttpParseStatusLine(const char* statusLine, u64 lineLen, int
     };
 
     // First byte of major version
-    if (!isAsciiDigit(statusLine[5])) {
+    u64 index = 5;
+    if (!isAsciiDigit(statusLine[index])) {
         return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
     }
 
     // Major version digit loop
-    u64 index = 7;
-    {
-        unsigned char ch = static_cast<unsigned char>(statusLine[5]);
-        while (ch < 0x80 && std::isdigit(ch)) {
-            *httpMajorVer = *httpMajorVer * 10 + (statusLine[index - 2] - '0');
-            const char next = statusLine[index - 1];
-            index++;
-            if (static_cast<unsigned char>(next) >= 0x80) {
-                return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
-            }
-            ch = static_cast<unsigned char>(next);
+    while (index < lineLen && isAsciiDigit(statusLine[index])) {
+        const int32_t digit = statusLine[index] - '0';
+        if (*httpMajorVer > (std::numeric_limits<int32_t>::max() - digit) / 10) {
+            return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
         }
+        *httpMajorVer = *httpMajorVer * 10 + digit;
+        ++index;
     }
 
-    // After major loop, the previously-loaded byte must be '.'.
-    if (statusLine[index - 2] != '.') {
+    // After major loop, the next byte must be '.'.
+    if (index >= lineLen || statusLine[index] != '.') {
         return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
     }
+    ++index;
 
     // First byte of minor version
-    if (!isAsciiDigit(statusLine[index - 1])) {
+    if (index >= lineLen || !isAsciiDigit(statusLine[index])) {
         return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
     }
 
     // Minor version digit loop
-    {
-        unsigned char ch = static_cast<unsigned char>(statusLine[index - 1]);
-        while (ch < 0x80 && std::isdigit(ch)) {
-            *httpMinorVer = *httpMinorVer * 10 + (statusLine[index - 1] - '0');
-            const char next = statusLine[index];
-            index++;
-            if (static_cast<unsigned char>(next) >= 0x80) {
-                return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
-            }
-            ch = static_cast<unsigned char>(next);
+    while (index < lineLen && isAsciiDigit(statusLine[index])) {
+        const int32_t digit = statusLine[index] - '0';
+        if (*httpMinorVer > (std::numeric_limits<int32_t>::max() - digit) / 10) {
+            return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
         }
+        *httpMinorVer = *httpMinorVer * 10 + digit;
+        ++index;
     }
 
-    // After minor loop, statusLine[index - 1] must be ' '.
-    if (statusLine[index - 1] != ' ') {
+    // After minor loop, the next byte must be ' '.
+    if (index >= lineLen || statusLine[index] != ' ') {
         return ORBIS_HTTP_ERROR_PARSE_HTTP_INVALID_RESPONSE;
     }
+    ++index;
 
     // Need >=3 bytes for the response code
     const u64 remaining = lineLen - index;
@@ -3370,7 +3365,7 @@ int PS4_SYSV_ABI sceHttpParseStatusLine(const char* statusLine, u64 lineLen, int
 
     const char* phraseStart = statusLine + index + 3;
     const u64 maxScan = remaining - 3;
-    for (u64 scanLen = 0; scanLen <= maxScan; ++scanLen) {
+    for (u64 scanLen = 0; scanLen < maxScan; ++scanLen) {
         if (phraseStart[scanLen] != '\n') {
             continue;
         }
