@@ -50,6 +50,12 @@ constexpr auto LOG_FILE = "shad_log.txt";
 [[nodiscard]] std::string PathToUTF8String(const std::filesystem::path& path);
 
 /**
+ * Returns the directory containing the running executable (using a 32,768-wchar buffer on
+ * Windows and /proc/self/exe on POSIX), falling back to the current working directory.
+ */
+[[nodiscard]] std::filesystem::path ExecutableDirectory();
+
+/**
  * Gets the filesystem path associated with the PathType enum.
  *
  * @param user_path PathType enum

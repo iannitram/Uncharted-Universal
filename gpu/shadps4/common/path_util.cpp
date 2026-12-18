@@ -6,13 +6,18 @@
 #include "common/logging/log.h"
 #include "common/path_util.h"
 
-#ifndef MAX_PATH
 #ifdef _WIN32
-// This is the maximum number of UTF-16 code units permissible in Windows file paths
-#define MAX_PATH 260
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <Shlobj.h>
 #include <windows.h>
+#ifndef MAX_PATH
+// This is the maximum number of UTF-16 code units permissible in Windows file paths
+#define MAX_PATH 260
+#endif
 #else
+#ifndef MAX_PATH
 // This is the maximum number of UTF-8 code units permissible in all other OSes' file paths
 #define MAX_PATH 1024
 #endif
@@ -103,6 +108,22 @@ bool ValidatePath(const fs::path& path) {
 std::string PathToUTF8String(const std::filesystem::path& path) {
     const auto u8_string = path.u8string();
     return std::string{u8_string.begin(), u8_string.end()};
+}
+
+std::filesystem::path ExecutableDirectory() {
+    std::error_code error;
+#ifdef _WIN32
+    std::wstring path(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
+    if (length == 0 || length >= path.size()) {
+        return std::filesystem::current_path(error);
+    }
+    path.resize(length);
+    return std::filesystem::path{path}.parent_path();
+#else
+    const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
+    return error ? std::filesystem::current_path(error) : exe.parent_path();
+#endif
 }
 
 const fs::path& GetUserPath(PathType shad_path) {
