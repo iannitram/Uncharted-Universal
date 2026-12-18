@@ -708,10 +708,6 @@ void EmitGetExec(EmitContext& ctx) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
 
-void EmitGetVcc(EmitContext& ctx) {
-    UNREACHABLE_MSG("Unreachable instruction");
-}
-
 void EmitGetVccLo(EmitContext& ctx) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
@@ -729,10 +725,6 @@ void EmitSetScc(EmitContext& ctx) {
 }
 
 void EmitSetExec(EmitContext& ctx) {
-    UNREACHABLE_MSG("Unreachable instruction");
-}
-
-void EmitSetVcc(EmitContext& ctx) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
 
