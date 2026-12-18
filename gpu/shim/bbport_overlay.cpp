@@ -117,6 +117,34 @@ std::atomic<bool> memory_ready{false}; // memory_gpu/allocator/budget are set (e
 std::chrono::steady_clock::time_point memory_at{};
 double ram_gib = -1.0, ram_total_gib = 0.0, vram_gib = 0.0, vram_total_gib = 0.0;
 
+struct DeviceLocalMemoryBytes {
+    u64 used_bytes = 0;
+    u64 total_bytes = 0;
+};
+
+DeviceLocalMemoryBytes QueryDeviceLocalMemoryBytes() {
+    vk::PhysicalDeviceMemoryBudgetPropertiesEXT budget{};
+    vk::PhysicalDeviceMemoryProperties2 props{.pNext = memory_budget ? &budget : nullptr};
+    memory_gpu.getMemoryProperties2(&props);
+    // Without the extension, count VMA blocks plus the separately allocated sparse arenas.
+    VmaBudget tracked[VK_MAX_MEMORY_HEAPS]{};
+    if (!memory_budget && memory_allocator) {
+        vmaGetHeapBudgets(memory_allocator, tracked);
+    }
+    DeviceLocalMemoryBytes result{
+        .used_bytes = memory_budget ? 0 : Vulkan::Vram::arena_bytes.load(std::memory_order_relaxed),
+        .total_bytes = 0,
+    };
+    for (u32 i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
+        if (props.memoryProperties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
+            result.total_bytes += props.memoryProperties.memoryHeaps[i].size;
+            result.used_bytes +=
+                memory_budget ? budget.heapUsage[i] : tracked[i].statistics.blockBytes;
+        }
+    }
+    return result;
+}
+
 void UpdateMemory() {
     const auto now = std::chrono::steady_clock::now();
     if (now - memory_at < std::chrono::seconds(1) && memory_at.time_since_epoch().count() != 0) {
@@ -155,24 +183,9 @@ void UpdateMemory() {
     }
 #endif
     if (memory_gpu) {
-        vk::PhysicalDeviceMemoryBudgetPropertiesEXT budget{};
-        vk::PhysicalDeviceMemoryProperties2 props{.pNext = memory_budget ? &budget : nullptr};
-        memory_gpu.getMemoryProperties2(&props);
-        // Without the extension, count VMA blocks plus the separately allocated sparse arenas.
-        VmaBudget tracked[VK_MAX_MEMORY_HEAPS]{};
-        if (!memory_budget && memory_allocator) {
-            vmaGetHeapBudgets(memory_allocator, tracked);
-        }
-        u64 used = memory_budget ? 0 : Vulkan::Vram::arena_bytes.load(std::memory_order_relaxed);
-        u64 total = 0;
-        for (u32 i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
-            if (props.memoryProperties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
-                total += props.memoryProperties.memoryHeaps[i].size;
-                used += memory_budget ? budget.heapUsage[i] : tracked[i].statistics.blockBytes;
-            }
-        }
-        vram_gib = double(used) / GiB;
-        vram_total_gib = double(total) / GiB;
+        const auto mem = QueryDeviceLocalMemoryBytes();
+        vram_gib = double(mem.used_bytes) / GiB;
+        vram_total_gib = double(mem.total_bytes) / GiB;
     }
 }
 
@@ -1321,20 +1334,7 @@ u64 DeviceLocalMemoryMiB() {
     if (at >= 0 && now_ms - at < 1000) {
         return cached.load(std::memory_order_relaxed);
     }
-    vk::PhysicalDeviceMemoryBudgetPropertiesEXT budget{};
-    vk::PhysicalDeviceMemoryProperties2 props{.pNext = memory_budget ? &budget : nullptr};
-    memory_gpu.getMemoryProperties2(&props);
-    VmaBudget tracked[VK_MAX_MEMORY_HEAPS]{};
-    if (!memory_budget && memory_allocator) {
-        vmaGetHeapBudgets(memory_allocator, tracked);
-    }
-    u64 used = memory_budget ? 0 : Vulkan::Vram::arena_bytes.load(std::memory_order_relaxed);
-    for (u32 i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
-        if (props.memoryProperties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
-            used += memory_budget ? budget.heapUsage[i] : tracked[i].statistics.blockBytes;
-        }
-    }
-    const u64 mib = used / (1024 * 1024);
+    const u64 mib = QueryDeviceLocalMemoryBytes().used_bytes / (1024 * 1024);
     cached.store(mib, std::memory_order_relaxed);
     cached_at_ms.store(now_ms, std::memory_order_relaxed);
     return mib;
