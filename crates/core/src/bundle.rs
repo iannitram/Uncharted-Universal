@@ -285,24 +285,40 @@ fn regular_file_in_tree(root: &Path, rel_path: &str) -> std::io::Result<()> {
 /// Any failed step rolls back earlier moves (`put_back`) so `install_dir` keeps its
 /// device-owned entries and `staged` stays intact (ported from `iannitram/totk-native`
 /// `c038153`, MIT).
-pub fn install(b: &Bundle, staged: &Path, install_dir: &Path) -> Result<()> {
+/// Refuses if `staged` still carries `.uu-transfer-incomplete`.
+fn check_transfer_complete(staged: &Path) -> Result<()> {
     match std::fs::symlink_metadata(staged.join(".uu-transfer-incomplete")) {
-        Ok(_) => {
-            return Err(Error::Hub(
-                "game-data transfer is incomplete; this install is not ready".into(),
-            ));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
+        Ok(_) => Err(Error::Hub(
+            "game-data transfer is incomplete; this install is not ready".into(),
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
     }
-    verify(b, staged)?;
+}
+
+/// Atomically replaces `install_dir` with `staged`, preserving each existing `DEVICE_OWNED`
+/// folder from `install_dir`. Refuses if `.uu-transfer-incomplete` is present in `staged` or if
+/// `staged/<owned>` already exists alongside `install_dir/<owned>`, appends `.<backup_suffix>`
+/// to the `OsString` (never clobbering dotted names via `Path::with_extension`), and restores
+/// every moved `DEVICE_OWNED` folder via `put_back` on any failure.
+pub(crate) fn replace_preserving_owned(
+    staged: &Path,
+    install_dir: &Path,
+    backup_suffix: &str,
+) -> Result<()> {
+    check_transfer_complete(staged)?;
 
     if !install_dir.exists() {
+        if let Some(parent) = install_dir.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
         std::fs::rename(staged, install_dir)?;
         return Ok(());
     }
 
-    let old = with_extension(install_dir, "old");
+    let old = with_extension(install_dir, backup_suffix);
     if old.exists() {
         std::fs::remove_dir_all(&old)?;
     }
@@ -340,6 +356,12 @@ pub fn install(b: &Bundle, staged: &Path, install_dir: &Path) -> Result<()> {
 
     let _ = std::fs::remove_dir_all(&old);
     Ok(())
+}
+
+pub fn install(b: &Bundle, staged: &Path, install_dir: &Path) -> Result<()> {
+    check_transfer_complete(staged)?;
+    verify(b, staged)?;
+    replace_preserving_owned(staged, install_dir, "old")
 }
 
 /// Moves the device-owned entries named in `moved` from `from` back into `to`, to undo a

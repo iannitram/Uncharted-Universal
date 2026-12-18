@@ -320,7 +320,8 @@ fn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
         .into_iter()
         .find_map(|game| setup::dump_folder(game, cx.env, Some(&cx.dirs)));
     let images = setup::launcher_images(dump.as_deref());
-    let result = setup::add_to_steam(&userdata, &cx.app_exe, &images, cx.steam_running);
+    let target = steam_shortcut_target(cx);
+    let result = setup::add_to_steam(&userdata, &target, &images, cx.steam_running);
     if closed {
         if let Some(command) = setup::steam_command(cx.os, false) {
             progress("starting Steam again");
@@ -345,6 +346,18 @@ fn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
         }
         Err(err) => fail(message(&err)),
     }
+}
+
+/// The launcher path written into Steam's `shortcuts.vdf`: inside a Linux AppImage the AppImage
+/// file itself (`APPIMAGE`), else `cx.app_exe`. Keeping `cx.app_exe` untouched preserves
+/// `current_exe().parent()` resolution for bundled `save-relay` and `save-relay-manifests`.
+fn steam_shortcut_target(cx: &Cx) -> PathBuf {
+    if cx.os == Os::Linux {
+        if let Some(appimage) = (cx.env)("APPIMAGE").filter(|v| !v.is_empty()) {
+            return PathBuf::from(appimage);
+        }
+    }
+    cx.app_exe.clone()
 }
 
 fn close_steam(cx: &Cx) -> Result<(), String> {
@@ -679,5 +692,38 @@ mod tests {
             cached.trophies.iter().any(|t| t.name == "Primer Paso"),
             "setup hub should prepare trophies in saved Spanish ui_language"
         );
+    }
+
+    #[test]
+    fn steam_shortcut_target_uses_appimage_on_linux_and_preserves_app_exe() {
+        let temp = Temp::new();
+        let userdata = temp.0.join("home/.local/share/Steam/userdata");
+        std::fs::create_dir_all(userdata.join("1234/config")).unwrap();
+
+        let appimage_path = "/opt/Uncharted-Universal.AppImage";
+        let env_fn = |k: &str| (k == "APPIMAGE").then(|| appimage_path.to_owned());
+        let mut c = cx(&temp.0, &|| false);
+        c.env = &env_fn;
+
+        assert_eq!(steam_shortcut_target(&c), PathBuf::from(appimage_path));
+        // Bundled helper resolution still points beside cx.app_exe, not APPIMAGE.
+        assert_eq!(c.app_exe, temp.0.join("uncharted-app"));
+
+        let out = run_quiet(&["steam"], &c);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let vdf_bytes = std::fs::read(userdata.join("1234/config/shortcuts.vdf")).unwrap();
+        let vdf_text = String::from_utf8_lossy(&vdf_bytes);
+        assert!(
+            vdf_text.contains(appimage_path),
+            "shortcuts.vdf missing APPIMAGE path"
+        );
+
+        // Empty APPIMAGE or non-Linux falls back to cx.app_exe.
+        let empty_env = |k: &str| (k == "APPIMAGE").then(String::new);
+        c.env = &empty_env;
+        assert_eq!(steam_shortcut_target(&c), c.app_exe);
+        c.os = Os::Windows;
+        c.env = &env_fn;
+        assert_eq!(steam_shortcut_target(&c), c.app_exe);
     }
 }
