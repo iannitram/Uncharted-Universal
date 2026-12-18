@@ -64,64 +64,15 @@ fn offset(value: usize) -> String {
     }
 }
 
-/// A number as C's `strto*` functions read it at the start of `text`: leading white space, a
-/// sign, for base 16 an optional `0x`, then at least one digit. Returns the magnitude (`None`
-/// when it does not fit 64 bits), whether a minus sign came first and the bytes read, or `None`
-/// without a digit.
-fn c_number(text: &[u8], radix: u32) -> Option<(Option<u64>, bool, usize)> {
-    let digit = |at: usize| {
-        text.get(at)
-            .and_then(|&byte| char::from(byte).to_digit(radix))
-    };
-    let mut at = text
-        .iter()
-        // C's `isspace`: space, tab, new line, vertical tab, form feed, carriage return.
-        .position(|byte| !matches!(byte, b' ' | 0x09..=0x0d))
-        .unwrap_or(text.len());
-    let negative = text.get(at) == Some(&b'-');
-    if matches!(text.get(at), Some(b'-' | b'+')) {
-        at += 1;
-    }
-    if radix == 16
-        && text.get(at) == Some(&b'0')
-        && matches!(text.get(at + 1), Some(b'x' | b'X'))
-        && digit(at + 2).is_some()
-    {
-        at += 2;
-    }
-    let start = at;
-    let mut magnitude = Some(0u64);
-    while let Some(d) = digit(at) {
-        magnitude = magnitude
-            .and_then(|value| value.checked_mul(u64::from(radix)))
-            .and_then(|value| value.checked_add(u64::from(d)));
-        at += 1;
-    }
-    (at > start).then_some((magnitude, negative, at))
-}
-
 /// `strtoul`: too large is `u64::MAX`, a minus sign negates modulo 2^64. Returns the value and
 /// the bytes read, or `None` without a digit.
 fn c_unsigned(text: &[u8], radix: u32) -> Option<(u64, usize)> {
-    let (magnitude, negative, end) = c_number(text, radix)?;
-    let value = match magnitude {
-        None => u64::MAX,
-        Some(value) if negative => value.wrapping_neg(),
-        Some(value) => value,
-    };
-    Some((value, end))
+    crate::c_int_parse::parse_c_u64_prefix(text, radix)
 }
 
 /// `strtoll(text, NULL, 10)`: 0 without digits, clamped to the `i64` range.
 fn c_signed(text: &[u8]) -> i64 {
-    match c_number(text, 10) {
-        None => 0,
-        Some((Some(value), false, _)) => i64::try_from(value).unwrap_or(i64::MAX),
-        Some((None, false, _)) => i64::MAX,
-        // 2^63 itself is `i64::MIN` (`as` wraps it there, and negating it keeps it).
-        Some((Some(value), true, _)) if value <= 1 << 63 => (value as i64).wrapping_neg(),
-        Some((_, true, _)) => i64::MIN,
-    }
+    crate::c_int_parse::parse_c_i64_saturating(text, 10)
 }
 
 /// `sscanf(res, "%ux%u")` (each number truncated to 32 bits, as C's `unsigned`).

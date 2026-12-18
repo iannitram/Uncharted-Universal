@@ -130,6 +130,34 @@ fn pcm_size(format: u32) -> u32 {
     }
 }
 
+/// Encodes `samples * channels` samples into `format` (interleaved or planar when
+/// `non_interleaved` is true), allocating `samples * channels * pcm_size(format)` bytes directly.
+fn encode_pcm_frame<F>(
+    samples: usize,
+    channels: usize,
+    format: u32,
+    non_interleaved: bool,
+    mut write_sample: F,
+) -> Vec<u8>
+where
+    F: FnMut(usize, usize, &mut [u8]),
+{
+    let width = pcm_size(format) as usize;
+    let mut converted = vec![0u8; samples * channels * width];
+    for s in 0..samples {
+        for c in 0..channels {
+            let index = if non_interleaved {
+                c * samples + s
+            } else {
+                s * channels + c
+            };
+            let target = &mut converted[index * width..(index + 1) * width];
+            write_sample(s, c, target);
+        }
+    }
+    converted
+}
+
 fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
 }
@@ -795,26 +823,21 @@ impl Instance {
         FRAMES_DECODED.fetch_add(1, Ordering::Relaxed);
         let (channels, frame) = (channels as u32, frame as u32);
         let (skip, samples) = self.trim(frame, channels, out);
-        let mut converted = Vec::with_capacity((samples * channels * 4) as usize);
-        let planes = if self.non_interleaved() { samples } else { 0 };
-        converted.resize((samples * channels * pcm_size(self.format)) as usize, 0);
-        let width = pcm_size(self.format) as usize;
-        for s in 0..samples {
-            for c in 0..channels {
-                let v = pcm[((skip + s) * channels + c) as usize];
-                let index = if planes != 0 {
-                    (c * samples + s) as usize
-                } else {
-                    (s * channels + c) as usize
-                };
-                let target = &mut converted[index * width..(index + 1) * width];
-                match self.format {
+        let format = self.format;
+        let converted = encode_pcm_frame(
+            samples as usize,
+            channels as usize,
+            format,
+            self.non_interleaved(),
+            |s, c, target| {
+                let v = pcm[(skip as usize + s) * channels as usize + c];
+                match format {
                     FORMAT_S16 => target.copy_from_slice(&v.to_le_bytes()),
                     FORMAT_S32 => target.copy_from_slice(&(i32::from(v) << 16).to_le_bytes()),
                     _ => target.copy_from_slice(&(f32::from(v) / 32768.0).to_le_bytes()),
                 }
-            }
-        }
+            },
+        );
         out.write(&converted);
         self.trimmed(frame, samples);
         self.frames += 1;
@@ -970,26 +993,23 @@ impl Instance {
         if samples as usize > cap {
             samples = cap as u32;
         }
-        let width = pcm_size(self.format) as usize;
-        let mut converted = vec![0u8; samples as usize * channels * width];
-        for s in 0..samples as usize {
-            for c in 0..channels {
+        let format = self.format;
+        let converted = encode_pcm_frame(
+            samples as usize,
+            channels,
+            format,
+            self.non_interleaved(),
+            |s, c, target| {
                 let v = planar[c * frames + skip as usize + s].clamp(-1.0, 1.0);
-                let index = if self.non_interleaved() {
-                    c * samples as usize + s
-                } else {
-                    s * channels + c
-                };
-                let target = &mut converted[index * width..(index + 1) * width];
-                match self.format {
+                match format {
                     FORMAT_S16 => target.copy_from_slice(&((v * 32767.0) as i16).to_le_bytes()),
                     FORMAT_S32 => {
                         target.copy_from_slice(&((v * 2_147_483_647.0) as i32).to_le_bytes());
                     }
                     _ => target.copy_from_slice(&v.to_le_bytes()),
                 }
-            }
-        }
+            },
+        );
         out.write(&converted);
         self.trimmed(frame, samples);
         (0, samples)

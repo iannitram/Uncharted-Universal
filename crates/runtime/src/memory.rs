@@ -407,38 +407,7 @@ pub fn pool_size(dmem_mb: Option<&str>) -> u64 {
 /// C `strtoull` for `base` 10, or 0 (a `0x` prefix is hex, a leading `0` octal): leading
 /// white space and a sign, then as many digits as there are; overflow gives `u64::MAX`.
 pub fn strtoull(text: &str, base: u32) -> u64 {
-    let text = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
-    let (negative, text) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let (base, digits) = if base != 0 {
-        (base, text)
-    } else if (text.starts_with("0x") || text.starts_with("0X"))
-        && text[2..].starts_with(|c: char| c.is_ascii_hexdigit())
-    {
-        (16, &text[2..])
-    } else if text.starts_with('0') {
-        (8, text)
-    } else {
-        (10, text)
-    };
-    let mut value = 0u64;
-    for digit in digits.chars().map_while(|c| c.to_digit(base)) {
-        match value
-            .checked_mul(u64::from(base))
-            .and_then(|v| v.checked_add(u64::from(digit)))
-        {
-            Some(next) => value = next,
-            None => return u64::MAX,
-        }
-    }
-    if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    }
+    crate::c_int_parse::parse_c_u64(text.as_bytes(), base)
 }
 
 /// The toggle file as `fscanf(f, "%llu %llu")` reads it: missing numbers are 0.

@@ -932,7 +932,7 @@ fn start_test_unlocks() {
                 std::thread::sleep(pause);
                 let mut guard = state();
                 let Global { trophies, host } = &mut *guard;
-                let parsed_id = lossy(id).trim().parse::<i32>().unwrap_or(0);
+                let parsed_id = crate::c_int_parse::parse_c_i32_saturating(&lossy(id));
                 let result = trophies.unlock(1, 1, parsed_id, None, host);
                 drop(guard);
                 println!("Runtime: BB_TROPHY_TEST unlock {} -> {result}", lossy(id));
