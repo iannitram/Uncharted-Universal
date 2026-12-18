@@ -26,8 +26,12 @@ void main() {
     fault_buffer[id] = 0u;
     const uint base_bit = id * 32u;
     while (word != 0u) {
+        if (download_buffer32[0] >= MAX_PAGE_FAULTS - 1u) {
+            return;
+        }
         const uint store_index = atomicAdd(download_buffer32[0], 1u) + 1u;
         if (store_index >= MAX_PAGE_FAULTS) {
+            atomicMin(download_buffer32[0], MAX_PAGE_FAULTS - 1u);
             return;
         }
         const uint bit = findLSB(word);

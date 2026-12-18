@@ -821,6 +821,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
 }
 
 ImageId TextureCache::FindImageFromRange(VAddr address, size_t size, bool ensure_valid) {
+    std::scoped_lock lock{mutex};
     ImageIds image_ids;
     ForEachImageInRegion(address, size, [&](ImageId image_id, Image& image) {
         if (image.info.guest_address != address) {
@@ -884,16 +885,18 @@ ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& des
     UpdateImage(image_id);
 
     // Register meta data for this color buffer
-    if (desc.info.meta_info.cmask_addr) {
-        surface_metas.emplace(desc.info.meta_info.cmask_addr,
-                              MetaDataInfo{.type = MetaType::CMask});
-        image.info.meta_info.cmask_addr = desc.info.meta_info.cmask_addr;
-    }
-
-    if (desc.info.meta_info.fmask_addr) {
-        surface_metas.emplace(desc.info.meta_info.fmask_addr,
-                              MetaDataInfo{.type = MetaType::FMask});
-        image.info.meta_info.fmask_addr = desc.info.meta_info.fmask_addr;
+    if (desc.info.meta_info.cmask_addr || desc.info.meta_info.fmask_addr) {
+        std::scoped_lock lock{mutex};
+        if (desc.info.meta_info.cmask_addr) {
+            surface_metas.emplace(desc.info.meta_info.cmask_addr,
+                                  MetaDataInfo{.type = MetaType::CMask});
+            image.info.meta_info.cmask_addr = desc.info.meta_info.cmask_addr;
+        }
+        if (desc.info.meta_info.fmask_addr) {
+            surface_metas.emplace(desc.info.meta_info.fmask_addr,
+                                  MetaDataInfo{.type = MetaType::FMask});
+            image.info.meta_info.fmask_addr = desc.info.meta_info.fmask_addr;
+        }
     }
 
     return image.FindView(desc.view_info, false);
@@ -908,6 +911,7 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
 
     // Register meta data for this depth buffer
     if (desc.info.meta_info.htile_addr) {
+        std::scoped_lock lock{mutex};
         surface_metas.emplace(desc.info.meta_info.htile_addr,
                               MetaDataInfo{.type = MetaType::HTile,
                                            .clear_mask = image.info.meta_info.htile_clear_mask});
@@ -919,6 +923,7 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
     if (desc.info.stencil_addr != 0 &&
         desc.info.stencil_addr != desc.info.guest_address && desc.info.props.has_stencil &&
         desc.info.stencil_size != 0) {
+        std::scoped_lock lock{mutex};
         ImageId stencil_id{};
         // Only an image whose format can hold stencil (or one not given a format yet, as made below)
         // is the stencil attachment, not another image the game keeps at that address. From
