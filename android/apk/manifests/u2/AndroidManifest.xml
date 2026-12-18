@@ -19,6 +19,12 @@
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Signature-protected permission for cross-APK Save Relay token sharing (#1032). -->
+    <permission
+        android:name="org.uncharted.universal.permission.READ_SHARED_TOKEN"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="org.uncharted.universal.permission.READ_SHARED_TOKEN" />
+
     <!-- Vulkan 1.1+ required; explicit Turnip or validated system driver is checked at startup. -->
     <uses-feature
         android:name="android.hardware.vulkan.version"
@@ -91,10 +97,11 @@
         <provider
             android:name="org.uncharted.universal.SharedTokenProvider"
             android:authorities="org.uncharted.universal.u2.saverelay.token"
-            android:exported="true" />
+            android:exported="true"
+            android:permission="org.uncharted.universal.permission.READ_SHARED_TOKEN" />
 
         <activity
-            android:name="android.app.NativeActivity"
+            android:name="org.uncharted.universal.GameActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|navigation"
             android:exported="true"
             android:launchMode="singleTask"
