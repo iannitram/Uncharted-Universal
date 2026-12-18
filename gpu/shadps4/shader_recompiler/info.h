@@ -210,7 +210,15 @@ struct Info : InfoPersistent {
 
     template <typename T>
     inline T ReadUdSharp(u32 sharp_idx) const noexcept {
-        return *reinterpret_cast<const T*>(&FlatUserData()[sharp_idx]);
+        const auto flat = FlatUserData();
+        constexpr std::size_t num_dwords = sizeof(T) / sizeof(u32);
+        if (sharp_idx == UNKNOWN_LOCATION || flat.size() < num_dwords ||
+            sharp_idx > flat.size() - num_dwords) {
+            return T{};
+        }
+        T data{};
+        std::memcpy(static_cast<void*>(&data), &flat[sharp_idx], sizeof(T));
+        return data;
     }
 
     /// bbport: the table pointer in user data register ptr_index is null (see ReadUdReg).
