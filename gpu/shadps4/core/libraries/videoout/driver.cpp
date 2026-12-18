@@ -619,7 +619,8 @@ void VideoOutDriver::Flip(const Request& req) {
 
     // Reset prev flip label
     if (port->prev_index != -1) {
-        port->buffer_labels[port->prev_index] = 0;
+        std::atomic_ref<u64>{port->buffer_labels[port->prev_index]}.store(
+            0, std::memory_order_release);
         port->SignalVoLabel();
     }
     // save to prev buf index
