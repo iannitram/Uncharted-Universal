@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -59,7 +60,7 @@ struct Reflection {
 };
 
 /// Reads a regular file into `data`. Returns false (with `data` cleared) on error.
-bool ReadFile(const std::string& path, std::vector<uint8_t>& data);
+bool ReadFile(const std::filesystem::path& path, std::vector<uint8_t>& data);
 
 /// Parses SPIR-V words to extract compute entry point, local size, and descriptor bindings.
 /// Returns false with `error` set on truncated or malformed SPIR-V.
@@ -68,11 +69,12 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
 class Upscaler {
 public:
     /// `dir`: the asset sets (t1080_m0 ... t2160_m1).
-    Upscaler(VkPhysicalDevice physical, VkDevice device, std::string dir);
+    Upscaler(VkPhysicalDevice physical, VkDevice device, std::filesystem::path dir);
     ~Upscaler();
 
     /// Records one upscale; false with Error() set when it cannot (assets, device, sizes).
     bool Record(const Frame& frame);
+    [[nodiscard]] bool Fatal() const noexcept;
     [[nodiscard]] const std::string& Error() const noexcept;
     /// The asset set and sizes in use, for logs ("t2160_m0 2260x1272 -> 3840x2160").
     [[nodiscard]] std::string Describe() const;
