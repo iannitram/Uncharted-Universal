@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 //! Teaching guide — What it does: `uncharted-universal`: the launcher without its window.
 //! How it fits: Called by CLI/launcher/build entry points; coordinates with mod args, mod commands.
 //! What to read next: crates/cli/src/commands.rs and crates/core/src/lib.rs.
@@ -259,11 +260,17 @@ fn not_built_panic(payload: &(dyn std::any::Any + Send)) -> Option<String> {
 /// Runs `args` (without the program name). A core stub that panics instead of returning
 /// `NotBuilt` (one whose signature cannot fail) is caught here and reported the same way.
 fn run(args: &[String], ctx: &Ctx) -> Outcome {
-    let Some(command) = args.first().map(String::as_str) else {
+    let Some(raw_command) = args.first().map(String::as_str) else {
         return Outcome {
             stdout: usage(),
             ..Outcome::default()
         };
+    };
+    // Accept `--report` as an alias for `report` (#806) so desktop/AppImage invocations match `uncharted-app --report`.
+    let command = if raw_command == "--report" {
+        "report"
+    } else {
+        raw_command
     };
     let rest = &args[1..];
     if matches!(command, "-h" | "--help" | "help") {
@@ -467,6 +474,47 @@ pub(crate) mod tests {
         std::fs::create_dir_all(dirs.logs()).unwrap();
         std::fs::write(dirs.logs().join("launcher.log"), "hello from launcher\n").unwrap();
         let res = commands::dispatch("report", &[out_dir.to_string_lossy().into_owned()], &c);
+        assert_eq!(res.code, OK, "{}", res.stderr);
+        assert!(res.stdout.contains("uncharted-report-"), "{}", res.stdout);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn report_flag_alias_runs_report_command() {
+        let help = run(&args(&["--report", "--help"]), &ctx());
+        assert_eq!(help.code, OK, "{}", help.stderr);
+        assert!(help.stdout.starts_with("usage: uncharted-universal report "));
+
+        let dir = std::env::temp_dir().join(format!(
+            "uncharted-cli-report-flag-{}",
+            std::process::id()
+        ));
+        let out_dir = dir.join("out");
+        let mut c = ctx();
+        let home = dir.to_string_lossy().into_owned();
+        c.env.insert("HOME".into(), home.clone());
+        c.env.insert("USERPROFILE".into(), home);
+        c.env.insert(
+            "XDG_DATA_HOME".into(),
+            dir.join("data").to_string_lossy().into_owned(),
+        );
+        c.env.insert(
+            "XDG_CONFIG_HOME".into(),
+            dir.join("config").to_string_lossy().into_owned(),
+        );
+        c.env.insert(
+            "LOCALAPPDATA".into(),
+            dir.join("data").to_string_lossy().into_owned(),
+        );
+        c.env.insert(
+            "APPDATA".into(),
+            dir.join("config").to_string_lossy().into_owned(),
+        );
+        let v = uncharted_core::platform::Vars::from_lookup(c.os, |k| c.var(k)).unwrap();
+        let dirs = uncharted_core::platform::AppDirs::new(&v);
+        std::fs::create_dir_all(dirs.logs()).unwrap();
+        std::fs::write(dirs.logs().join("launcher.log"), "flag alias log\n").unwrap();
+        let res = run(&args(&["--report", &out_dir.to_string_lossy()]), &c);
         assert_eq!(res.code, OK, "{}", res.stderr);
         assert!(res.stdout.contains("uncharted-report-"), "{}", res.stdout);
         let _ = std::fs::remove_dir_all(&dir);
