@@ -3,9 +3,9 @@
 //! What to read next: crates/core/src/lib.rs and docs/code-map.md.
 //!
 //! Third-party patches (shadPS4/GoldHEN XML): parse, pick the ones for this executable and
-//! revision, apply, list for About. Replaces `scripts/patches.py` (the external-patch half; its
-//! Bloodborne-only built-in database `patches/Bloodborne.xml`, FPS presets and effect switches
-//! are not carried over). Patches are byte writes at the addresses of ONE build, so they are
+//! revision, apply, list for About. Replaces `scripts/patches.py` (the external-patch half;
+//! the legacy Bloodborne-only built-in XML database, FPS presets and effect switches were
+//! removed). Patches are byte writes at the addresses of ONE build, so they are
 //! keyed by title id, executable (`AppElf`) and `APP_VER`, and never applied to another build.
 //!
 //! Only literal writes are supported (`bytes`, `bytes16/32/64`, `float32/64`, `utf8`,

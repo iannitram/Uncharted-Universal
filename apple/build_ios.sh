@@ -30,7 +30,7 @@ esac
 
 out=${OUT:-$root/out/apple-ios}
 cache=${CACHE:-$out/cache}
-version=${VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)}
+version=${VERSION:-$(python3 -I "$root/packaging/cargo_version.py" "$root/Cargo.toml")}
 [ -n "$version" ] || fail "no version: set VERSION"
 # CFBundleVersion must be integers separated by dots: 0.0.0-ci.7 becomes 0.0.0.7.
 build=$(printf '%s' "$version" | sed -E 's/-[A-Za-z]+\./\./')

@@ -22,7 +22,7 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/../.."
 # shellcheck source=packaging/rust_faces.sh
 source packaging/rust_faces.sh
-version=${BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
+version=${BUNDLE_VERSION:-$(python3 -I packaging/cargo_version.py Cargo.toml)}
 [[ -n $version ]] || { echo 'No version: set BUNDLE_VERSION' >&2; exit 1; }
 
 app="out/stage/Uncharted Universal.app"
