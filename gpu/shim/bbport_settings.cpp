@@ -4,6 +4,11 @@
 // What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 #include "bbport_settings.h"
 #include "core/emulator_settings.h"
+#if __has_include("video_core/renderer_vulkan/scene_resolution.h")
+#include "video_core/renderer_vulkan/scene_resolution.h"
+#else
+#include "../shadps4/video_core/renderer_vulkan/scene_resolution.h"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -771,9 +776,14 @@ bool Save() {
     return true;
 }
 
+static_assert(PresetCount == int(Vulkan::SceneResolution::kPresetScales.size()));
+
 float PresetScale(int preset) {
-    static constexpr float scales[PresetCount] = {1.0f, 1.5f, 1.7f, 2.0f, 3.0f};
-    return scales[std::clamp(preset, 0, PresetCount - 1)];
+    return static_cast<float>(Vulkan::SceneResolution::PresetScale(preset));
+}
+
+int PresetForScale(float scale) {
+    return Vulkan::SceneResolution::PresetForScale(scale);
 }
 
 const char* PresetName(int preset) {
