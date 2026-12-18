@@ -469,22 +469,24 @@ fn decode_sign_in_nextcloud(
     if is_missing_vcruntime(code) {
         return Err(account_error(MISSING_VCRUNTIME));
     }
-    let json_failed = serde_json::from_slice::<Value>(stdout)
+    let report = serde_json::from_slice::<Value>(stdout);
+    let json_failed = report
+        .as_ref()
         .ok()
-        .is_some_and(|report| report["ok"].as_bool() == Some(false));
+        .is_some_and(|r| r["ok"].as_bool() == Some(false));
     if !success || json_failed {
         return Err(decode_setup_error(stdout, || {
             "Save Relay could not sign in to Nextcloud. Check the address, user and app password."
                 .into()
         }));
     }
-    let reported_account = serde_json::from_slice::<Value>(stdout)
-        .ok()
-        .and_then(|report| {
-            report["data"]["account"]
-                .as_str()
-                .and_then(|s| sanitize_text(s, 256))
-        });
+    let report = report.map_err(|_| account_invalid())?;
+    if report["ok"].as_bool() != Some(true) {
+        return Err(account_invalid());
+    }
+    let reported_account = report["data"]["account"]
+        .as_str()
+        .and_then(|s| sanitize_text(s, 256));
     Ok(RelayAccountStatus {
         service: Some(CloudService::Nextcloud),
         account: reported_account.or_else(|| sanitize_text(account, 256)),
@@ -535,13 +537,19 @@ fn decode_sign_out(success: bool, code: Option<i32>, stdout: &[u8]) -> Result<()
     if is_missing_vcruntime(code) {
         return Err(account_error(MISSING_VCRUNTIME));
     }
-    let json_failed = serde_json::from_slice::<Value>(stdout)
+    let report = serde_json::from_slice::<Value>(stdout);
+    let json_failed = report
+        .as_ref()
         .ok()
-        .is_some_and(|report| report["ok"].as_bool() == Some(false));
+        .is_some_and(|r| r["ok"].as_bool() == Some(false));
     if !success || json_failed {
         return Err(decode_setup_error(stdout, || {
             "Save Relay could not sign out.".into()
         }));
+    }
+    let report = report.map_err(|_| account_invalid())?;
+    if report["ok"].as_bool() != Some(true) {
+        return Err(account_invalid());
     }
     Ok(())
 }
