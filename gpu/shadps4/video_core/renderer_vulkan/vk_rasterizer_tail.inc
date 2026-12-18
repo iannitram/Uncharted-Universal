@@ -190,9 +190,10 @@ bool Rasterizer::HelperEligible(const Pipeline* pipeline) const {
                 return false;
             }
         }
-        // Storage writes invalidate cached images from the buffer side.
+        // Storage writes invalidate cached images from the buffer side, and formatted/texel
+        // buffers may synchronize from TextureCache (SynchronizeMemoryFromImage).
         for (const auto& buffer : stage->buffers) {
-            if (!buffer.IsSpecial() && buffer.is_written) {
+            if (!buffer.IsSpecial() && (buffer.is_written || buffer.is_formatted)) {
                 return false;
             }
         }
@@ -224,11 +225,11 @@ bool Rasterizer::TexturesBindableOnHelper(const Shader::Info& stage,
             return false;
         }
         VideoCore::ImageId image_id = entry.found_id;
-        auto* image = &texture_cache.GetImage(image_id);
+        auto* image = &texture_cache.GetImageNoTouch(image_id);
         if (const auto depth_image_id =
                 texture_cache.GetAssociatedDepth(*image, entry.found_desc.view_info.format)) {
             image_id = depth_image_id;
-            image = &texture_cache.GetImage(image_id);
+            image = &texture_cache.GetImageNoTouch(image_id);
         }
         if (image->binding.needs_rebind || !texture_cache.IsUpToDate(image_id) ||
             scene_targets->Tracks(image->image_uid) ||
@@ -1417,11 +1418,13 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 image_binding_entries.push_back(&desc_entry);
                 binding_proxy_ok.push_back(proxy_candidate);
                 texture_cache.MarkFound(image_id);
-                auto* image = &texture_cache.GetImage(image_id);
+                auto* image = &(on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                          : texture_cache.GetImage(image_id));
                 if (auto depth_image_id = texture_cache.GetAssociatedDepth(
                         *image, desc_entry.found_desc.view_info.format)) {
                     image_id = depth_image_id;
-                    image = &texture_cache.GetImage(image_id);
+                    image = &(on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                        : texture_cache.GetImage(image_id));
                 }
                 debug_native(*image);
                 if (image->binding.is_bound) {
@@ -1483,7 +1486,8 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         if (!image_id) {
             image_infos.emplace_back(VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
         } else {
-            if (auto& old_image = texture_cache.GetImage(image_id);
+            if (auto& old_image = (on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                             : texture_cache.GetImage(image_id));
                 old_image.binding.needs_rebind) {
                 old_image.binding = {};
                 auto& rebind_desc = image_desc_storage.emplace_back(desc);
@@ -1495,7 +1499,8 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
             bound_images.emplace_back(image_id);
 
-            auto& image = texture_cache.GetImage(image_id);
+            auto& image = on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                    : texture_cache.GetImage(image_id);
             auto& image_view = texture_cache.FindTexture(
                 image_id, desc, memo_entry ? &memo_entry->view_memo : nullptr, !on_helper);
             if (FrameCapture::Active() && !is_storage) {
