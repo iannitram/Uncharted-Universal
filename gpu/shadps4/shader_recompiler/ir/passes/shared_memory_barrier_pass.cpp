@@ -112,7 +112,6 @@ static bool IsGroupNonUniform(const IR::U1& cond) {
                    }
                    return true;
                case Op::GetExec:
-               case Op::GetVcc:
                case Op::GetVccLo:
                case Op::GetVccHi:
                case Op::GetScc:
