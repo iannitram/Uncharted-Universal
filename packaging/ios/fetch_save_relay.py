@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 # Teaching guide — What it does: Fetch the pinned Save Relay iOS library (apple/ios/components.lock.json) and print its folder.
 # How it fits: Called by apple/build_ios.sh, apple/tests/relay_host_test.sh; coordinates with hashlib, json.
 # What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
@@ -64,16 +65,94 @@ def fetch_release(component, cache):
     return folder
 
 
-def build_simulator(component, cache):
-    source = cache / "save-relay-src"
+def _repo_url(source_url):
+    return source_url if source_url.endswith(".git") else source_url + ".git"
+
+
+def _git_env(source):
+    env = dict(os.environ)
+    env["GIT_CEILING_DIRECTORIES"] = str(Path(source).resolve().parent)
+    return env
+
+
+def _git_head(source):
+    source = Path(source)
+    if not (source / ".git").exists():
+        return None
+    result = subprocess.run(
+        ["git", "-C", str(source), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        env=_git_env(source),
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def _remove_path(path):
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _clone_source(component, source):
+    source.parent.mkdir(parents=True, exist_ok=True)
+    log(f'cloning {component["source"]} at {component["version"]}')
+    subprocess.run(
+        [
+            "git", "clone", "-q", "--depth", "1", "--branch", component["version"],
+            _repo_url(component["source"]), str(source),
+        ],
+        check=True,
+        stdout=sys.stderr,
+    )
+
+
+def ensure_source_checkout(component, source):
+    source = Path(source)
     if not source.exists():
-        log(f'cloning {component["source"]} at {component["version"]}')
-        subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", component["version"],
-                        component["source"] + ".git", str(source)], check=True, stdout=sys.stderr)
-    head = subprocess.run(["git", "-C", str(source), "rev-parse", "HEAD"], check=True,
-                          capture_output=True, text=True).stdout.strip()
+        _clone_source(component, source)
+    elif not (source / ".git").exists():
+        log(f'stale non-git directory at {source}; re-cloning {component["source"]} at {component["version"]}')
+        _remove_path(source)
+        _clone_source(component, source)
+    else:
+        head = _git_head(source)
+        if head != component["source_commit"]:
+            log(f'refreshing {source} to {component["version"]}')
+            git_env = _git_env(source)
+            fetch = subprocess.run(
+                [
+                    "git", "-C", str(source), "fetch", "-q", "--depth", "1", "--force",
+                    "origin", "tag", component["version"],
+                ],
+                stdout=sys.stderr,
+                env=git_env,
+            )
+            checkout = (
+                subprocess.run(
+                    ["git", "-C", str(source), "checkout", "-q", "--force", "FETCH_HEAD"],
+                    stdout=sys.stderr,
+                    env=git_env,
+                )
+                if fetch.returncode == 0
+                else None
+            )
+            if fetch.returncode != 0 or checkout.returncode != 0:
+                log(f'refresh failed; re-cloning {component["source"]} at {component["version"]}')
+                _remove_path(source)
+                _clone_source(component, source)
+    head = _git_head(source)
     if head != component["source_commit"]:
         raise SystemExit(f"the tag now points at {head}, not the pinned {component['source_commit']}")
+    return head
+
+
+def build_simulator(component, cache):
+    source = cache / "save-relay-src"
+    ensure_source_checkout(component, source)
     env = dict(os.environ, CARGO_TARGET_DIR=str(cache / "save-relay-sim-target"))
     env.setdefault("CARGO_BUILD_JOBS", "3")
     subprocess.run(["cargo", "build", "--release", "--lib", "--no-default-features", "--features", "ffi",
