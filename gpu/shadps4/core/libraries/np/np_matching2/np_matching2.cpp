@@ -24,26 +24,23 @@ namespace Libraries::Np::NpMatching2 {
 
 int PS4_SYSV_ABI sceNpMatching2CreateContext(const OrbisNpMatching2CreateContextParameter* param,
                                              OrbisNpMatching2ContextId* ctxId) {
-    LOG_INFO(Lib_NpMatching2, "called, npId = {}, serviceLabel = {}, size = {}",
-             param->npId->handle.data, param->serviceLabel, param->size);
-
     if (!IsInitialized()) {
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    if (!param || param->size != 0x28 || !ctxId) {
-        LOG_ERROR(Lib_NpMatching2, "param null, invalid size, or ctxId null");
+    if (!param || param->size != 0x28 || !param->npId || !ctxId) {
+        LOG_ERROR(Lib_NpMatching2, "param null, invalid size, npId null, or ctxId null");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
+
+    LOG_INFO(Lib_NpMatching2, "called, npId = {}, serviceLabel = {}, size = {}",
+             param->npId->handle.data, param->serviceLabel, param->size);
 
     return ContextManager::Instance().CreateContext(param->npId, param->serviceLabel, ctxId);
 }
 
 int PS4_SYSV_ABI sceNpMatching2CreateContextA(const OrbisNpMatching2CreateContextParameterA* param,
                                               OrbisNpMatching2ContextId* ctxId) {
-    LOG_INFO(Lib_NpMatching2, "called, userId = {}, serviceLabel = {}, size = {}", param->userId,
-             param->serviceLabel, param->size);
-
     if (!IsInitialized()) {
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
@@ -52,6 +49,9 @@ int PS4_SYSV_ABI sceNpMatching2CreateContextA(const OrbisNpMatching2CreateContex
         LOG_ERROR(Lib_NpMatching2, "param null, invalid size, or ctxId null");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
+
+    LOG_INFO(Lib_NpMatching2, "called, userId = {}, serviceLabel = {}, size = {}", param->userId,
+             param->serviceLabel, param->size);
 
     const Libraries::Np::OrbisNpId np_id =
         Libraries::Np::NpHandler::GetInstance().GetNpId(param->userId);
