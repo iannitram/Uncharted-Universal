@@ -775,7 +775,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         if (exact_fmt && info.pixel_format != image_resolved.info.pixel_format) {
             // Cannot reuse this image as we need the exact requested format.
             image_id = {};
-        } else if (!image_resolved.info.resources.CanContain(info.resources)) {
+        } else if (!image_resolved.info.resources.Contains(info.resources)) {
             // bbport: shadPS4 #4818 by @jute-ado, via Pepin208/uncharted_pc_linux 1d02741
             // The image was clearly picked up wrong.
             FreeImage(image_id);
