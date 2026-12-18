@@ -337,10 +337,10 @@ target_compile_options(bbgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-f
 if (APPLE)
     target_link_options(bbgpu PRIVATE -Wl,-undefined,dynamic_lookup)
 elseif (NOT WIN32)
-    target_link_options(bbgpu PRIVATE -Wl,--allow-shlib-undefined)
-    if (DEFINED BB_FFMPEG_LGPL_LIB)
-        target_link_options(bbgpu PRIVATE "-Wl,-rpath,\$ORIGIN/../lib")
-    endif()
+    target_link_options(bbgpu PRIVATE -Wl,--allow-shlib-undefined "-Wl,-rpath,\$ORIGIN/../lib:\$ORIGIN")
+    set_target_properties(bbgpu PROPERTIES
+        BUILD_RPATH "\$ORIGIN/../lib;\$ORIGIN"
+        INSTALL_RPATH "\$ORIGIN/../lib;\$ORIGIN")
 endif()
 target_link_libraries(bbgpu PRIVATE ffx-vulkan::portable ffx-vulkan::fsr4-v07-vulkan
     ffx-vulkan::fsr3-vk-framegeneration-3.1.6)

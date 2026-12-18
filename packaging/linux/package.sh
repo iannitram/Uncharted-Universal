@@ -25,6 +25,11 @@ for face in "${faces[@]}"; do strip --strip-debug -o "$dest/$face" "$faces_dir/$
 strip --strip-debug -o "$dest/bin/uncharted-run" out/uncharted-run
 strip --strip-debug -o "$dest/bin/bb-probe" out/bb-probe
 strip --strip-debug -o "$dest/bin/gpu/libbbgpu.so" out/gpu/libbbgpu.so
+uncharted_run_dyn=$(readelf -d "$dest/bin/uncharted-run")
+grep -Eq '\(NEEDED\).*\[libbbgpu\.so\]' <<<"$uncharted_run_dyn" || {
+    echo 'bin/uncharted-run does not link libbbgpu.so: rebuild with bash build.sh' >&2
+    exit 1
+}
 # Linux fork: NVIDIA DLSS (DLAA) when packaging/linux/build_dlss.sh has put the bridge and the
 # SDK's DLSS library in out/dlss: next to bb-probe, where vk_dlss.cpp looks for them.
 if [[ -f out/dlss/libbbport_dlss.so ]] && compgen -G 'out/dlss/libnvidia-ngx-dlss.so.*' >/dev/null; then
@@ -73,6 +78,20 @@ done < <(LD_LIBRARY_PATH="$ffmpeg_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd 
 [[ ${#ffmpeg_libs[@]} -gt 0 ]] || { echo 'bb-probe / libbbgpu.so links no FFmpeg library: check ldd output' >&2; exit 1; }
 "$python" -I packaging/licence_check.py ffmpeg "${ffmpeg_libs[@]}" ||
     { echo 'Refusing to package: FFmpeg must be an LGPL-2.1 build (no GPL, version 3 or nonfree parts).' >&2; exit 1; }
+# Normalize RPATH/RUNPATH on packaged ELF binaries so neither the tarball nor the AppImage needs
+# LD_LIBRARY_PATH (including transitive deps in bin/lib/) and no build-time path leaks (#803).
+if command -v patchelf >/dev/null 2>&1; then
+    patchelf --set-rpath '$ORIGIN/gpu:$ORIGIN/lib:$ORIGIN' "$dest/bin/uncharted-run" "$dest/bin/bb-probe"
+    patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN' "$dest/bin/gpu/libbbgpu.so"
+    for lib in "$dest"/bin/lib/*.so*; do
+        [[ -f $lib && ! -L $lib ]] || continue
+        readelf -h "$lib" >/dev/null 2>&1 || continue
+        chmod u+w "$lib"
+        patchelf --set-rpath '$ORIGIN' "$lib"
+    done
+else
+    echo 'Note: patchelf not found; keeping link-time $ORIGIN RPATHs on packaged binaries.' >&2
+fi
 cp LICENSE "$dest/"
 cp README.md "$dest/README.md"
 cp crates/core/data/icons/uncharted.ico "$dest/uncharted.ico"

@@ -197,8 +197,8 @@ UNCHARTED_GPU_BUILD=$PWD/out/gpu UNCHARTED_GPU_CMAKE_ARGS=$(IFS=$'\x1f'; printf 
     cargo build -q -p uncharted_runtime --lib --bin uncharted-run --release --target-dir out/rust
 cp out/rust/release/uncharted-run out/uncharted-run
 echo "Built $PWD/out/uncharted-run"
-# $ORIGIN/gpu: packaged copies keep the library next to the binary without patching it.
-gpu=(-Lout/gpu -lbbgpu -Wl,-rpath,'$ORIGIN/gpu' -Wl,-rpath,"$PWD/out/gpu" -rdynamic)
+# $ORIGIN/gpu and $ORIGIN/lib: packaged copies find libbbgpu.so and bundled libs without LD_LIBRARY_PATH (#803).
+gpu=(-Lout/gpu -lbbgpu -Wl,-rpath,'$ORIGIN/gpu:$ORIGIN/lib:$ORIGIN' -Wl,-rpath,"$PWD/out/gpu" -rdynamic)
 # Right after the C sources that call it and ahead of the GPU library it calls (bbgpu_resolve),
 # with the system libraries Rust's std needs (rustc --print native-static-libs). Symbols only
 # libbbgpu.so asks for (memory's): --undefined makes the linker take them from the archive.

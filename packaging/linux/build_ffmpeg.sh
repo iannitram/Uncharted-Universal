@@ -27,7 +27,8 @@ python=${PYTHON:-python3}
 # x265, ...) and its licence out.
 config=(--target-os=linux --arch=x86_64 --cc="$cc" --cxx="$cxx"
     --enable-shared --disable-static --disable-programs --disable-doc --disable-debug
-    --disable-avdevice --disable-avfilter --disable-network --disable-autodetect --enable-pthreads)
+    --disable-avdevice --disable-avfilter --disable-network --disable-autodetect --enable-pthreads
+    --extra-ldflags='-Wl,-rpath,$ORIGIN')
 if ! command -v nasm >/dev/null && ! command -v yasm >/dev/null; then
     echo 'Note: neither nasm nor yasm found; building FFmpeg with --disable-x86asm.' >&2
     config+=(--disable-x86asm)

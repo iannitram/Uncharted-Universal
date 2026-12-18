@@ -128,7 +128,7 @@ if (mode == 1) {
 ### Визуальная проверка
 ```bash
 # TAA в нативном разрешении
-BB_UPSCALER=taa bash run.sh
+BB_UPSCALER=taa uncharted-universal play u1
 
 # Проверить:
 # 1. Мерцание далёких стен (Hunter's Dream, верхние этажи)
@@ -140,11 +140,11 @@ BB_UPSCALER=taa bash run.sh
 ### Debug режимы
 ```bash
 # Визуализация глубины
-BB_DEBUG_MOTION=1 bash run.sh
-# Toggle: (1<<21) = raw depth, (1<<22) = view-space z
+BB_DEBUG_MOTION=1 uncharted-universal play u1
+# Toggle: 0 = blended motion, (1<<20) = raw depth, (1<<21) = view-space z
 
-# Проверка motion vectors
-# Toggle: (1<<20) = blended motion, (1<<23) = reprojection, (1<<24) = difference
+# Проверка motion vectors и A/B апскейлера
+# Toggle: (1<<22) = reprojection, (1<<23) = difference, (1<<24) = upscaler A/B off
 ```
 
 ### A/B сравнение
