@@ -607,16 +607,7 @@ void Translator::V_MUL_F32(const GcnInst& inst) {
 }
 
 void Translator::V_MUL_LEGACY_F32(const GcnInst& inst) {
-    // GCN V_MUL_LEGACY_F32: if either source is zero, the result is +0.0
-    // regardless of the other operand (even if NaN or Inf).
-    // Standard IEEE multiply would produce NaN for 0 * Inf.
-    const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    const IR::F32 src1{GetSrc<IR::F32>(inst.src[1])};
-    const IR::F32 zero{ir.Imm32(0.0f)};
-    const IR::U1 src0_zero{ir.FPEqual(src0, zero)};
-    const IR::U1 src1_zero{ir.FPEqual(src1, zero)};
-    const IR::U1 either_zero{ir.LogicalOr(src0_zero, src1_zero)};
-    SetDst(inst.dst[0], IR::F32{ir.Select(either_zero, zero, ir.FPMul(src0, src1))});
+    SetDst(inst.dst[0], LegacyMul(GetSrc<IR::F32>(inst.src[0]), GetSrc<IR::F32>(inst.src[1])));
 }
 
 // bbport: the other DX9-style ("legacy") multiplies have the same rule (0 * Inf or NaN = 0):
@@ -1244,6 +1235,10 @@ void Translator::V_CMP_F32(ConditionOp op, bool ordered, bool set_exec, const Gc
             UNREACHABLE();
         }
     }();
+    CommitVCmpResult(result, set_exec, inst);
+}
+
+void Translator::CommitVCmpResult(const IR::U1& result, bool set_exec, const GcnInst& inst) {
     if (set_exec) {
         // V_CMPX evaluates on active lanes only; hardware writes exec & result to both EXEC
         // and the VCC/SDST destination, zeroing inactive lanes' bits.
@@ -1282,14 +1277,7 @@ void Translator::V_CMP_F64(ConditionOp op, bool ordered, bool set_exec, const Gc
             UNREACHABLE();
         }
     }();
-    if (set_exec) {
-        // See the V_CMPX note in V_CMP_F32.
-        const IR::U1 masked{ir.LogicalAnd(ir.GetExec(), result)};
-        ir.SetExec(masked);
-        SetDst64(inst.dst[1], ir.Ballot(masked));
-        return;
-    }
-    SetDst64(inst.dst[1], ir.Ballot(result));
+    CommitVCmpResult(result, set_exec, inst);
 }
 
 void Translator::V_CMP_U32(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst) {
@@ -1317,14 +1305,7 @@ void Translator::V_CMP_U32(ConditionOp op, bool is_signed, bool set_exec, const 
             UNREACHABLE();
         }
     }();
-    if (set_exec) {
-        // See the V_CMPX note in V_CMP_F32.
-        const IR::U1 masked{ir.LogicalAnd(ir.GetExec(), result)};
-        ir.SetExec(masked);
-        SetDst64(inst.dst[1], ir.Ballot(masked));
-        return;
-    }
-    SetDst64(inst.dst[1], ir.Ballot(result));
+    CommitVCmpResult(result, set_exec, inst);
 }
 
 void Translator::V_CMP_U64(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst) {
@@ -1352,14 +1333,7 @@ void Translator::V_CMP_U64(ConditionOp op, bool is_signed, bool set_exec, const 
             UNREACHABLE();
         }
     }();
-    if (set_exec) {
-        // See the V_CMPX note in V_CMP_F32.
-        const IR::U1 masked{ir.LogicalAnd(ir.GetExec(), result)};
-        ir.SetExec(masked);
-        SetDst64(inst.dst[1], ir.Ballot(masked));
-        return;
-    }
-    SetDst64(inst.dst[1], ir.Ballot(result));
+    CommitVCmpResult(result, set_exec, inst);
 }
 
 void Translator::V_CMP_CLASS_F32(const GcnInst& inst) {
@@ -1558,11 +1532,6 @@ void Translator::V_MED3_U32(bool is_signed, const GcnInst& inst) {
     const IR::U32 src1{GetSrc(inst.src[1])};
     const IR::U32 src2{GetSrc(inst.src[2])};
     SetDst(inst.dst[0], ir.IMedTri(src0, src1, src2, is_signed));
-}
-
-void Translator::V_SAD(const GcnInst& inst) {
-    const IR::U32 abs_diff = ir.IAbs(ir.ISub(GetSrc(inst.src[0]), GetSrc(inst.src[1])));
-    SetDst(inst.dst[0], ir.IAdd(abs_diff, GetSrc(inst.src[2])));
 }
 
 void Translator::V_SAD_U32(const GcnInst& inst) {
