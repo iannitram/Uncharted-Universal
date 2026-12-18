@@ -539,6 +539,29 @@ fn play_plan_desktop_prefers_packaged_bin_uncharted_run_over_bb_probe() {
 }
 
 #[test]
+fn play_plan_linux_prefers_packaged_bin_uncharted_run_over_stub_and_respects_override() {
+    let dir = TempDir::new("play-linux-pkg-803");
+    let pkg = dir.path().join("uncharted-linux");
+    fs::create_dir_all(pkg.join("bin").join("gpu")).unwrap();
+    fs::create_dir_all(pkg.join("bin").join("lib")).unwrap();
+    fs::write(pkg.join("uncharted-run"), b"stub").unwrap();
+    fs::write(pkg.join("bin").join("bb-probe"), b"legacy").unwrap();
+    fs::write(pkg.join("bin").join("uncharted-run"), b"gpu-loader").unwrap();
+
+    let mut ctx = home(dir.path());
+    ctx.os = Os::Linux;
+    ctx.exe = pkg.join("uncharted-universal");
+
+    let plan = play_plan(Game::U1, &ctx).unwrap();
+    assert_eq!(plan.program, pkg.join("bin").join("uncharted-run"));
+
+    let custom = pkg.join("custom-runtime");
+    let ctx_override = set(ctx, "BB_RUNTIME", &custom);
+    let override_plan = play_plan(Game::U1, &ctx_override).unwrap();
+    assert_eq!(override_plan.program, custom);
+}
+
+#[test]
 fn runtime_runner_missing_loader_fails_actionably_and_preserves_guest_argv() {
     let dir = TempDir::new("runner-missing");
     let missing = dir.path().join("bin").join("bb-probe.exe");
