@@ -29,6 +29,7 @@ use std::sync::{Mutex, PoisonError, RwLock};
 const NEED_BMI1: u32 = 1;
 const NEED_LZCNT: u32 = 2;
 const NEED_MOVBE: u32 = 4;
+#[cfg(test)]
 const NEED_RDTSC: u32 = 8;
 
 const LZCNT: i32 = 0;
@@ -63,6 +64,7 @@ pub fn tsc_scale_factor(guest_hz: u64, host_hz: u64) -> u64 {
 }
 
 /// Set the 32.32 fixed-point multiplier used by rewritten inline `rdtsc` thunks.
+#[cfg(test)]
 pub fn set_tsc_scale(mul_32_32: u64) {
     TSC_SCALE.store(mul_32_32, Ordering::Relaxed);
 }
@@ -197,6 +199,7 @@ fn wanted(need: u32, m: Mnemonic) -> bool {
         | Mnemonic::Tzcnt => need & NEED_BMI1 != 0,
         Mnemonic::Lzcnt => need & NEED_LZCNT != 0,
         Mnemonic::Movbe => need & NEED_MOVBE != 0,
+        #[cfg(test)]
         Mnemonic::Rdtsc => need & NEED_RDTSC != 0,
         _ => false,
     }
@@ -1154,7 +1157,7 @@ fn illegal(at: u64) -> Option<u64> {
         return Some(thunk);
     }
     let offset = at - image.addr();
-    let every = NEED_BMI1 | NEED_LZCNT | NEED_MOVBE | NEED_RDTSC;
+    let every = NEED_BMI1 | NEED_LZCNT | NEED_MOVBE;
     let item = decode(&image, every, offset, image.size()).filter(|item| item.rewrite)?;
     let (thunk, starts) = emit_thunk(&mut st, std::slice::from_ref(&item))?;
     debug_assert_eq!(thunk, starts[0]);
