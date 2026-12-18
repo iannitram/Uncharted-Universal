@@ -2204,7 +2204,7 @@ void IREmitter::ImageWrite(const Value& handle, const Value& coords, const U32& 
 void IREmitter::DebugPrint(const char* fmt, boost::container::small_vector<Value, 5> format_args) {
     std::array<Value, DEBUGPRINT_NUM_FORMAT_ARGS> args;
 
-    ASSERT_MSG(format_args.size() < DEBUGPRINT_NUM_FORMAT_ARGS,
+    ASSERT_MSG(format_args.size() <= DEBUGPRINT_NUM_FORMAT_ARGS,
                "DebugPrint only supports up to {} format args", DEBUGPRINT_NUM_FORMAT_ARGS);
 
     for (int i = 0; i < format_args.size(); i++) {
