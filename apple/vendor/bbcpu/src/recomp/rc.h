@@ -144,16 +144,18 @@ static inline double rc_round_mxcsr(double x, uint32_t mxcsr) {
     case 0: return __builtin_nearbyint(x);
     case 1: return __builtin_floor(x);
     case 2: return __builtin_ceil(x);
-    default: return x;
+    default: return __builtin_trunc(x);
     }
 }
 static inline int32_t rc_f2i32(double x, int truncate, uint32_t mxcsr) {
-    if (x != x || x >= 2147483648.0 || x < -2147483648.0) return INT32_MIN;
-    return (int32_t)(truncate ? x : rc_round_mxcsr(x, mxcsr));
+    const double r = truncate ? __builtin_trunc(x) : rc_round_mxcsr(x, mxcsr);
+    if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
+    return (int32_t)r;
 }
 static inline int64_t rc_f2i64(double x, int truncate, uint32_t mxcsr) {
-    if (x != x || x >= 9223372036854775808.0 || x < -9223372036854775808.0) return INT64_MIN;
-    return (int64_t)(truncate ? x : rc_round_mxcsr(x, mxcsr));
+    const double r = truncate ? __builtin_trunc(x) : rc_round_mxcsr(x, mxcsr);
+    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)r;
 }
 
 /* Flags after shl/shr/sar of `a` by `count` (masked, non-zero) giving `r` (the interpreter's). */

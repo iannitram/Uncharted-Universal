@@ -439,11 +439,31 @@ static void double_shift(BbCpu *cpu, const BbInsn *in) {
     uint64_t r;
     int cf;
     if (in->mnemonic == M(SHLD)) {
-        r = ((a << count) | (count == (unsigned)bits ? b : b >> (bits - count))) & m;
-        cf = (a >> (bits - count)) & 1;
+        if (count < (unsigned)bits) {
+            r = ((a << count) | (b >> (bits - count))) & m;
+            cf = (int)((a >> (bits - count)) & 1);
+        } else if (count == (unsigned)bits) {
+            r = b & m;
+            cf = (int)(a & 1);
+        } else {
+            const unsigned extra = count - (unsigned)bits;
+            const unsigned rem = (unsigned)bits - extra;
+            r = ((b << extra) | (a >> rem)) & m;
+            cf = (int)((b >> rem) & 1);
+        }
     } else {
-        r = ((a >> count) | (b << (bits - count))) & m;
-        cf = (a >> (count - 1)) & 1;
+        if (count < (unsigned)bits) {
+            r = ((a >> count) | (b << (bits - count))) & m;
+            cf = (int)((a >> (count - 1)) & 1);
+        } else if (count == (unsigned)bits) {
+            r = b & m;
+            cf = (int)((a >> (bits - 1)) & 1);
+        } else {
+            const unsigned extra = count - (unsigned)bits;
+            const unsigned rem = (unsigned)bits - extra;
+            r = ((b >> extra) | (a << rem)) & m;
+            cf = (int)((b >> (extra - 1)) & 1);
+        }
     }
     uint64_t f = (cpu->flags & ~(uint64_t)(F_CF | F_OF)) | (cf ? F_CF : 0);
     if (((r ^ a) & bb_sign(size)) != 0) f |= F_OF;
