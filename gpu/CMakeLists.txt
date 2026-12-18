@@ -184,21 +184,32 @@ if (TARGET ffx_vulkan_fsr3_vk_backend_1_1_4)
     target_compile_options(ffx_vulkan_fsr3_vk_backend_1_1_4 PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include mutex>")
 endif()
 
-# Host shaders -> headers (same scheme as shadPS4's host_shaders/CMakeLists.txt).
+# Host shaders -> headers (single source of truth; unused host_shaders/CMakeLists.txt removed).
 set(SHADER_SRC ${BB_SHADPS4_CORE_DIR}/video_core/host_shaders)
 set(SHADER_INCLUDE ${CMAKE_CURRENT_BINARY_DIR}/include)
 set(SHADER_DIR ${SHADER_INCLUDE}/video_core/host_shaders)
 set(SHADER_HEADERS "")
 function(add_host_shader FILENAME SHADER_NAME)
     set(OUT ${SHADER_DIR}/${SHADER_NAME}.h)
+    set(DEPFILE ${OUT}.d)
     string(TOUPPER ${SHADER_NAME} SYMBOL)
     set(DEFINES ${ARGN})
     list(TRANSFORM DEFINES PREPEND "-D")
-    add_custom_command(OUTPUT ${OUT}
+    add_custom_command(
+        OUTPUT ${OUT}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_DIR}
-        COMMAND ${GLSLANG_COMPILER} --target-env vulkan1.3 -o ${OUT} --vn ${SYMBOL} ${DEFINES} ${SHADER_SRC}/${FILENAME}
-        COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${OUT}" -P ${SHADER_SRC}/AddShaderHeaderInclude.cmake
-        DEPENDS ${SHADER_SRC}/${FILENAME} VERBATIM)
+        COMMAND ${GLSLANG_COMPILER} --target-env vulkan1.3
+                -o ${OUT} --vn ${SYMBOL} --depfile ${DEPFILE}
+                ${DEFINES} ${SHADER_SRC}/${FILENAME}
+        COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${OUT}"
+                -P ${SHADER_SRC}/AddShaderHeaderInclude.cmake
+        DEPENDS ${GLSLANG_COMPILER} ${SHADER_SRC}/${FILENAME}
+                ${SHADER_SRC}/AddShaderHeaderInclude.cmake
+        DEPFILE ${DEPFILE}
+        BYPRODUCTS ${DEPFILE}
+        COMMENT "Building host shader ${FILENAME} -> ${OUT}"
+        VERBATIM
+    )
     set(SHADER_HEADERS ${SHADER_HEADERS} ${OUT} PARENT_SCOPE)
 endfunction()
 add_host_shader(color_to_ms_depth.frag color_to_ms_depth_frag)
