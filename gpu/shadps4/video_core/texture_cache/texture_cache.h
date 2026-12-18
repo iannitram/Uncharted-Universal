@@ -180,18 +180,8 @@ public:
         // Every texture binding comes here; the mutex (shared with the fault handlers of the
         // guest threads) was ~3% of the GPU thread. Flags are read atomically: an invalidation
         // racing with this check races the same way with the locked path.
-        if (!BbToggle::Disabled(BbToggle::UpdateImageFastPath)) {
-            const Image& image = slot_images[image_id];
-            const u32 flags = std::atomic_ref<u32>(const_cast<u32&>(reinterpret_cast<const u32&>(image.flags)))
-                                  .load(std::memory_order_acquire);
-            constexpr u32 Dirty = static_cast<u32>(ImageFlagBits::Dirty);
-            constexpr u32 Registered = static_cast<u32>(ImageFlagBits::Registered);
-            if ((flags & (Dirty | Registered)) == Registered &&
-                !has_backing_writes.load(std::memory_order_acquire) &&
-                image.track_addr == image.guest_begin && image.track_addr_end == image.guest_end &&
-                image.lru_touched_tick == gc_tick) {
-                return;
-            }
+        if (!BbToggle::Disabled(BbToggle::UpdateImageFastPath) && IsUpToDate(image_id)) {
+            return;
         }
         std::scoped_lock lock{mutex};
         ApplyBackingWrites();

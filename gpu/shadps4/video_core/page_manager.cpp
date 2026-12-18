@@ -133,19 +133,13 @@ struct PageManager::Impl {
         return false;
     }
 
-    template <bool track, bool is_read>
-    void UpdatePageWatchers(VAddr addr, u64 size) {
-        RENDERER_TRACE;
+    template <bool track, bool is_read, typename ShouldUpdate>
+    void UpdatePageWatchersRange(size_t page_begin, size_t page_end, ShouldUpdate&& should_update) {
+        if (page_begin >= page_end) {
+            return;
+        }
 
-        size_t page = addr >> PM_PAGE_BITS;
-        const u64 page_end = Common::DivCeil(addr + size, PM_PAGE_SIZE);
-
-        // Acquire locks for the range of pages
-        const auto lock_start = locks.begin() + (page / PAGES_PER_LOCK);
-        const auto lock_end = locks.begin() + Common::DivCeil(page_end, PAGES_PER_LOCK);
-        Common::RangeLockGuard lk(lock_start, lock_end);
-
-        auto perms = cached_pages[page].Perms();
+        auto perms = cached_pages[page_begin].Perms();
         u64 range_begin = 0;
         u64 range_bytes = 0;
         u64 potential_range_bytes = 0;
@@ -160,81 +154,9 @@ struct PageManager::Impl {
             }
         };
 
-        // Iterate requested pages
-        const u64 aligned_addr = page << PM_PAGE_BITS;
-        const u64 aligned_end = page_end << PM_PAGE_BITS;
-        if (!rasterizer->IsMapped(aligned_addr, aligned_end - aligned_addr)) {
-            LOG_WARNING(Render,
-                        "Tracking memory region {:#x} - {:#x} which is not fully GPU mapped.",
-                        aligned_addr, aligned_end);
-        }
-
-        for (; page != page_end; ++page) {
+        for (size_t page = page_begin; page < page_end; ++page) {
             PageState& state = cached_pages[page];
-
-            // Apply the change to the page state
-            const u8 new_count = state.AddDelta<track ? 1 : -1, is_read>();
-
-            if (auto new_perms = state.Perms(); new_perms != perms) [[unlikely]] {
-                // If the protection changed add pending (un)protect action
-                release_pending();
-                perms = new_perms;
-            } else if (range_bytes != 0) {
-                // If the protection did not change, extend the potential range
-                potential_range_bytes += PM_PAGE_SIZE;
-            }
-
-            // Only start a new range if the page must be (un)protected
-            if ((new_count == 0 && !track) || (new_count == 1 && track)) {
-                if (range_bytes == 0) {
-                    // Start a new potential range
-                    range_begin = page;
-                    potential_range_bytes = PM_PAGE_SIZE;
-                }
-                // Extend current range up to potential range
-                range_bytes = potential_range_bytes;
-            }
-        }
-
-        // Add pending (un)protect action
-        release_pending();
-    }
-
-    template <bool track, bool is_read>
-    void UpdatePageWatchersForRegion(VAddr base_addr, RegionBits& mask) {
-        RENDERER_TRACE;
-        auto start_range = mask.FirstRange();
-        auto end_range = mask.LastRange();
-
-        if (start_range.second == end_range.second) {
-            // if all pages are contiguous, use the regular UpdatePageWatchers
-            const VAddr start_addr = base_addr + (start_range.first << PM_PAGE_BITS);
-            const u64 size = (start_range.second - start_range.first) << PM_PAGE_BITS;
-            return UpdatePageWatchers<track, is_read>(start_addr, size);
-        }
-
-        size_t base_page = (base_addr >> PM_PAGE_BITS);
-        ASSERT(base_page % PAGES_PER_LOCK == 0);
-        std::scoped_lock lk(locks[base_page / PAGES_PER_LOCK]);
-        auto perms = cached_pages[base_page + start_range.first].Perms();
-        u64 range_begin = 0;
-        u64 range_bytes = 0;
-        u64 potential_range_bytes = 0;
-
-        const auto release_pending = [&] {
-            if (range_bytes > 0) {
-                RENDERER_TRACE;
-                // Perform pending (un)protect action
-                Protect((range_begin << PM_PAGE_BITS), range_bytes, perms);
-                range_bytes = 0;
-                potential_range_bytes = 0;
-            }
-        };
-
-        // Iterate pages
-        for (size_t page = start_range.first; page < end_range.second; ++page) {
-            PageState& state = cached_pages[base_page + page];
-            const bool update = mask.Get(page);
+            const bool update = should_update(page);
 
             // Apply the change to the page state
             const u8 new_count =
@@ -254,20 +176,66 @@ struct PageManager::Impl {
                 continue;
             }
 
-            // If the page must be (un)protected
+            // Only start a new range if the page must be (un)protected
             if ((new_count == 0 && !track) || (new_count == 1 && track)) {
                 if (range_bytes == 0) {
                     // Start a new potential range
-                    range_begin = base_page + page;
+                    range_begin = page;
                     potential_range_bytes = PM_PAGE_SIZE;
                 }
-                // Extend current rango up to potential range
+                // Extend current range up to potential range
                 range_bytes = potential_range_bytes;
             }
         }
 
         // Add pending (un)protect action
         release_pending();
+    }
+
+    template <bool track, bool is_read>
+    void UpdatePageWatchers(VAddr addr, u64 size) {
+        RENDERER_TRACE;
+
+        const size_t page = addr >> PM_PAGE_BITS;
+        const size_t page_end = Common::DivCeil(addr + size, PM_PAGE_SIZE);
+
+        // Acquire locks for the range of pages
+        const auto lock_start = locks.begin() + (page / PAGES_PER_LOCK);
+        const auto lock_end = locks.begin() + Common::DivCeil(page_end, PAGES_PER_LOCK);
+        Common::RangeLockGuard lk(lock_start, lock_end);
+
+        // Iterate requested pages
+        const u64 aligned_addr = page << PM_PAGE_BITS;
+        const u64 aligned_end = page_end << PM_PAGE_BITS;
+        if (!rasterizer->IsMapped(aligned_addr, aligned_end - aligned_addr)) {
+            LOG_WARNING(Render,
+                        "Tracking memory region {:#x} - {:#x} which is not fully GPU mapped.",
+                        aligned_addr, aligned_end);
+        }
+
+        UpdatePageWatchersRange<track, is_read>(page, page_end, [](size_t) { return true; });
+    }
+
+    template <bool track, bool is_read>
+    void UpdatePageWatchersForRegion(VAddr base_addr, RegionBits& mask) {
+        RENDERER_TRACE;
+        auto start_range = mask.FirstRange();
+        auto end_range = mask.LastRange();
+
+        if (start_range.second == end_range.second) {
+            // if all pages are contiguous, use the regular UpdatePageWatchers
+            const VAddr start_addr = base_addr + (start_range.first << PM_PAGE_BITS);
+            const u64 size = (start_range.second - start_range.first) << PM_PAGE_BITS;
+            return UpdatePageWatchers<track, is_read>(start_addr, size);
+        }
+
+        const size_t base_page = base_addr >> PM_PAGE_BITS;
+        ASSERT(base_page % PAGES_PER_LOCK == 0);
+        std::scoped_lock lk(locks[base_page / PAGES_PER_LOCK]);
+
+        UpdatePageWatchersRange<track, is_read>(
+            base_page + start_range.first, base_page + end_range.second,
+            [&mask, base_page](size_t page) { return mask.Get(page - base_page); });
     }
 
     std::array<PageState, NUM_ADDRESS_PAGES> cached_pages{};
