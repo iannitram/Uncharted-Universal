@@ -453,8 +453,7 @@ bool TemporalUpscaler::OnFrameStart() {
     // only; below the output size (upscaling presets) the preset (FSR 4's model) follows the
     // scale: 1.5 Quality, 1.7 Balanced, 2 Performance, more Ultra Performance. By the height.
     const float scale = float(target_height) / float(std::max(1u, render_height));
-    const int preset = composite_frames ? (scale <= 1.01f ? 0 : scale <= 1.51f ? 1 : scale <= 1.71f ? 2
-                                                          : scale <= 2.01f ? 3 : 4)
+    const int preset = composite_frames ? SceneResolution::PresetForScale(scale)
                        : camera_motion.VelocityMode() ? 0 : BbSettings::RenderPreset();
     if (applied_preset != preset || upscaler_in_use == BbSettings::UpscalerOff) failed = false;
     const bool active = Active();
