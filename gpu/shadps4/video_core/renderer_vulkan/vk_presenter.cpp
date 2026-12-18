@@ -96,11 +96,6 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format for
     };
 }
 
-[[nodiscard]] vk::ImageBlit MakeImageBlitStretch(s32 frame_width, s32 frame_height,
-                                                 s32 swapchain_width, s32 swapchain_height) {
-    return MakeImageBlit(frame_width, frame_height, swapchain_width, swapchain_height, 0, 0);
-}
-
 static vk::Rect2D FitImage(s32 frame_width, s32 frame_height, s32 swapchain_width,
                            s32 swapchain_height) {
     if (frame_width > 0 && frame_height > 0 && swapchain_width > 0 && swapchain_height > 0) {
@@ -494,7 +489,7 @@ static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat form
     case Libraries::VideoOut::PixelFormat::A8B8G8R8Srgb:
         return vk::Format::eR8G8B8A8Srgb;
     case Libraries::VideoOut::PixelFormat::A8R8G8B8Srgb:
-        return vk::Format::eB8G8R8A8Srgb;
+        return vk::Format::eB8G8B8A8Srgb;
     case Libraries::VideoOut::PixelFormat::A2R10G10B10:
     case Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb:
     case Libraries::VideoOut::PixelFormat::A2R10G10B10Bt2020Pq:
