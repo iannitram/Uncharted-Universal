@@ -7,6 +7,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NativeActivity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
@@ -207,24 +208,46 @@ public class Home extends Activity {
         message.setVisibility(View.VISIBLE);
     }
 
-    private void openOAuthBrowser(String url) {
-        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-        Intent chrome = new Intent(i).setPackage("com.android.chrome");
-        if (getPackageManager().resolveActivity(chrome, 0) != null) {
-            startActivity(chrome);
-        } else {
-            startActivity(i);
+    private boolean openOAuthBrowser(String url) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            Intent chrome = new Intent(i).setPackage("com.android.chrome");
+            if (getPackageManager().resolveActivity(chrome, 0) != null) {
+                startActivity(chrome);
+            } else {
+                startActivity(i);
+            }
+            return true;
+        } catch (ActivityNotFoundException e) {
+            say("No web browser is available to complete Dropbox sign-in.", true);
+            return false;
+        } catch (RuntimeException e) {
+            String detail = e.getMessage();
+            say("Could not open browser for Dropbox sign-in"
+                    + (detail == null || detail.isEmpty() ? "." : ": " + detail), true);
+            return false;
         }
+    }
+
+    private void abortPendingDownloadAuth() {
+        DropboxAuth.cancel(DropboxAuth.current());
+        GameDownload.stopWorker();
+        stopService(new Intent(this, GameDownload.class));
+        if (progress != null) progress.setVisibility(View.GONE);
+        if (bar != null) bar.setVisibility(View.GONE);
     }
 
     private void download() {
         if (GameDownload.running) {
             if (DropboxAuth.signedIn(this)) return;
-            try {
-                String url = DropboxAuth.start(this);
-                openOAuthBrowser(url);
-            } catch (Exception e) {
-                say("Dropbox sign-in could not start: " + e.getMessage(), true);
+            String active = DropboxAuth.activeUrl();
+            if (active != null) {
+                say("Sign in to Dropbox in your browser, allow access, then return to " + game.shortLabel + ".", false);
+                if (!openOAuthBrowser(active)) {
+                    abortPendingDownloadAuth();
+                }
+            } else {
+                say("Waiting for Dropbox sign-in to finish...", false);
             }
             return;
         }
@@ -236,9 +259,11 @@ public class Home extends Activity {
             return;
         }
         String url = null;
+        int authGen = -1;
         if (!DropboxAuth.signedIn(this)) {
             try {
                 url = DropboxAuth.start(this);
+                authGen = DropboxAuth.current();
             } catch (Exception e) {
                 say("Dropbox sign-in could not start: " + e.getMessage(), true);
                 return;
@@ -251,12 +276,18 @@ public class Home extends Activity {
             GameDownload.start(this);
         } catch (Exception e) {
             GameDownload.running = false;
+            if (url != null) {
+                DropboxAuth.cancel(authGen);
+            }
             say("Download could not start: " + e.getMessage(), true);
             return;
         }
         if (url != null) {
             say("Sign in to Dropbox in your browser, allow access, then return to " + game.shortLabel + ".", false);
-            openOAuthBrowser(url);
+            if (!openOAuthBrowser(url)) {
+                abortPendingDownloadAuth();
+                return;
+            }
         }
         tick();
     }
@@ -296,6 +327,9 @@ public class Home extends Activity {
                 show(null);
                 say("Game files downloaded and verified!", false);
                 return;
+            } else {
+                progress.setVisibility(View.GONE);
+                bar.setVisibility(View.GONE);
             }
         }
         ticks.postDelayed(this::tick, 500);
@@ -306,14 +340,20 @@ public class Home extends Activity {
         busy = true;
         try {
             String url = DropboxAuth.start(this);
+            final int gen = DropboxAuth.current();
             try {
                 GameDownload.startAuthKeepAlive(this);
             } catch (Exception ignored) {
             }
             say("Sign in to Dropbox in your browser, then return here.", false);
-            openOAuthBrowser(url);
+            if (!openOAuthBrowser(url)) {
+                DropboxAuth.cancel(gen);
+                stopService(new Intent(this, GameDownload.class));
+                busy = false;
+                return;
+            }
             new Thread(() -> {
-                String err = DropboxAuth.await(DropboxAuth.current());
+                String err = DropboxAuth.await(gen);
                 runOnUiThread(() -> {
                     busy = false;
                     if (isFinishing()) return;
@@ -355,24 +395,86 @@ public class Home extends Activity {
         }, "save-pull-launch").start();
     }
 
+    private static String optText(JSONObject obj, String key) {
+        if (obj == null || obj.isNull(key)) return "";
+        return obj.optString(key, "");
+    }
+
     private void handleSyncResult(JSONObject res, boolean launchAfter) {
         busy = false;
         if (isFinishing()) return;
-        if (res.optBoolean("ok")) {
+        if (res != null && res.optBoolean("ok")) {
             JSONObject data = res.optJSONObject("data");
-            String outcome = data != null ? data.optString("outcome", "done") : "done";
-            if ("conflict".equals(outcome)) {
+            String action = optText(data, "action");
+            if (action.isEmpty()) {
+                action = optText(data, "outcome");
+            }
+            if (action.isEmpty()) {
+                action = "done";
+            }
+            if ("conflict".equals(action)) {
                 showConflictDialog(launchAfter);
                 return;
             }
-            say("Save sync: " + outcome, false);
+            if ("held".equals(action)) {
+                JSONObject held = data != null ? data.optJSONObject("held") : null;
+                String device = optText(held, "device");
+                String since = optText(held, "since");
+                String heldMsg = !device.isEmpty()
+                        ? "Another device (" + device + (since.isEmpty() ? "" : ", since " + since)
+                                + ") currently has this game open. Quit it there and try again."
+                        : "Another device currently has this game open. Quit it there and try again.";
+                if (launchAfter) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Game Open Elsewhere")
+                            .setMessage(heldMsg)
+                            .setPositiveButton("OK", null)
+                            .show();
+                } else {
+                    say("Save sync: " + heldMsg, true);
+                }
+                return;
+            }
+            if ("offline".equals(action)) {
+                say("Save sync: offline — using local saves.", false);
+                if (launchAfter) {
+                    startActivity(new Intent(this, NativeActivity.class));
+                }
+                return;
+            }
+            String statusText;
+            switch (action) {
+                case "pulled":
+                    statusText = "downloaded saves";
+                    break;
+                case "pushed":
+                    statusText = "uploaded saves";
+                    break;
+                case "noop":
+                case "up_to_date":
+                    statusText = "already in sync";
+                    break;
+                case "adopted":
+                    statusText = "matching revision recorded";
+                    break;
+                case "empty":
+                    statusText = "no cloud saves yet";
+                    break;
+                default:
+                    statusText = action;
+                    break;
+            }
+            say("Save sync: " + statusText, false);
             if (launchAfter) {
                 startActivity(new Intent(this, NativeActivity.class));
             }
             return;
         }
-        JSONObject err = res.optJSONObject("error");
-        String msg = err != null ? err.optString("message", "Save sync failed") : "Save sync failed";
+        JSONObject err = res != null ? res.optJSONObject("error") : null;
+        String msg = optText(err, "message");
+        if (msg.isEmpty()) {
+            msg = "Save sync failed";
+        }
         if (launchAfter) {
             new AlertDialog.Builder(this)
                     .setTitle("Save Sync Notice")
