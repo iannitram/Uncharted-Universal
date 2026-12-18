@@ -7,7 +7,6 @@
 //! `emulate_movbe`, `thread_dump`, and `watchdog` from `src/probe.c` into Rust for roadmap 3.17).
 
 use crate::crash;
-use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
@@ -77,203 +76,6 @@ pub fn fault_context() -> (u64, u64, bool) {
         EXE_BASE.load(Ordering::Acquire),
         GPU_ENABLED.load(Ordering::Acquire),
     )
-}
-
-/// Saved register state for speculative guest-memory reads inside [`with_fault_recovery`].
-#[repr(C, align(16))]
-#[derive(Default)]
-struct FaultRecoveryBuf {
-    words: [u64; 32],
-}
-
-thread_local! {
-    static RUST_FAULT_RECOVER: Cell<*mut FaultRecoveryBuf> = const { Cell::new(std::ptr::null_mut()) };
-}
-
-#[cfg(target_os = "linux")]
-core::arch::global_asm!(
-    ".globl uncharted_run_with_recovery",
-    "uncharted_run_with_recovery:",
-    "push rbx",
-    "push rbp",
-    "push r12",
-    "push r13",
-    "push r14",
-    "push r15",
-    "sub rsp, 8",
-    "mov [rdi + 0], rbx",
-    "mov [rdi + 8], rbp",
-    "mov [rdi + 16], r12",
-    "mov [rdi + 24], r13",
-    "mov [rdi + 32], r14",
-    "mov [rdi + 40], r15",
-    "mov [rdi + 48], rsp",
-    "lea rax, [rip + 2f]",
-    "mov [rdi + 56], rax",
-    "stmxcsr [rdi + 64]",
-    "fnstcw [rdi + 68]",
-    "mov rdi, rdx",
-    "call rsi",
-    "xor eax, eax",
-    "jmp 3f",
-    "2:",
-    "mov eax, 1",
-    "3:",
-    "add rsp, 8",
-    "pop r15",
-    "pop r14",
-    "pop r13",
-    "pop r12",
-    "pop rbp",
-    "pop rbx",
-    "ret",
-    ".globl uncharted_fault_longjmp",
-    "uncharted_fault_longjmp:",
-    "mov eax, esi",
-    "test eax, eax",
-    "jnz 1f",
-    "mov eax, 1",
-    "1:",
-    "mov rbx, [rdi + 0]",
-    "mov rbp, [rdi + 8]",
-    "mov r12, [rdi + 16]",
-    "mov r13, [rdi + 24]",
-    "mov r14, [rdi + 32]",
-    "mov r15, [rdi + 40]",
-    "ldmxcsr [rdi + 64]",
-    "fldcw [rdi + 68]",
-    "mov rsp, [rdi + 48]",
-    "jmp qword ptr [rdi + 56]",
-);
-
-#[cfg(windows)]
-core::arch::global_asm!(
-    ".globl uncharted_run_with_recovery",
-    "uncharted_run_with_recovery:",
-    "push rbx",
-    "push rbp",
-    "push rdi",
-    "push rsi",
-    "push r12",
-    "push r13",
-    "push r14",
-    "push r15",
-    "sub rsp, 40",
-    "mov [rcx + 0], rbx",
-    "mov [rcx + 8], rbp",
-    "mov [rcx + 16], rdi",
-    "mov [rcx + 24], rsi",
-    "mov [rcx + 32], r12",
-    "mov [rcx + 40], r13",
-    "mov [rcx + 48], r14",
-    "mov [rcx + 56], r15",
-    "mov [rcx + 64], rsp",
-    "lea rax, [rip + 2f]",
-    "mov [rcx + 72], rax",
-    "movups [rcx + 80], xmm6",
-    "movups [rcx + 96], xmm7",
-    "movups [rcx + 112], xmm8",
-    "movups [rcx + 128], xmm9",
-    "movups [rcx + 144], xmm10",
-    "movups [rcx + 160], xmm11",
-    "movups [rcx + 176], xmm12",
-    "movups [rcx + 192], xmm13",
-    "movups [rcx + 208], xmm14",
-    "movups [rcx + 224], xmm15",
-    "stmxcsr [rcx + 240]",
-    "fnstcw [rcx + 244]",
-    "mov rcx, r8",
-    "call rdx",
-    "xor eax, eax",
-    "jmp 3f",
-    "2:",
-    "mov eax, 1",
-    "3:",
-    "add rsp, 40",
-    "pop r15",
-    "pop r14",
-    "pop r13",
-    "pop r12",
-    "pop rsi",
-    "pop rdi",
-    "pop rbp",
-    "pop rbx",
-    "ret",
-    ".globl uncharted_fault_longjmp",
-    "uncharted_fault_longjmp:",
-    "mov eax, edx",
-    "test eax, eax",
-    "jnz 1f",
-    "mov eax, 1",
-    "1:",
-    "mov rbx, [rcx + 0]",
-    "mov rbp, [rcx + 8]",
-    "mov rdi, [rcx + 16]",
-    "mov rsi, [rcx + 24]",
-    "mov r12, [rcx + 32]",
-    "mov r13, [rcx + 40]",
-    "mov r14, [rcx + 48]",
-    "mov r15, [rcx + 56]",
-    "movups xmm6, [rcx + 80]",
-    "movups xmm7, [rcx + 96]",
-    "movups xmm8, [rcx + 112]",
-    "movups xmm9, [rcx + 128]",
-    "movups xmm10, [rcx + 144]",
-    "movups xmm11, [rcx + 160]",
-    "movups xmm12, [rcx + 176]",
-    "movups xmm13, [rcx + 192]",
-    "movups xmm14, [rcx + 208]",
-    "movups xmm15, [rcx + 224]",
-    "ldmxcsr [rcx + 240]",
-    "fldcw [rcx + 244]",
-    "mov rsp, [rcx + 64]",
-    "jmp qword ptr [rcx + 72]",
-);
-
-extern "C" {
-    fn uncharted_run_with_recovery(
-        buf: *mut FaultRecoveryBuf,
-        cb: extern "C" fn(*mut c_void),
-        ctx: *mut c_void,
-    ) -> i32;
-    fn uncharted_fault_longjmp(buf: *mut FaultRecoveryBuf, value: i32) -> !;
-}
-
-/// Runs `f` with speculative memory-fault recovery armed on the current thread.
-///
-/// Returns `Some(T)` when `f` completes normally, or `None` if a `SIGSEGV`/`SIGBUS` (Linux) or
-/// access violation (Windows) is caught by the installed loader fault handler while `f` executes.
-/// `f` must only perform plain reads/writes that do not rely on destructors running on fault.
-pub fn with_fault_recovery<F: FnOnce() -> T, T>(f: F) -> Option<T> {
-    struct State<F, T> {
-        func: Option<F>,
-        out: Option<T>,
-    }
-    extern "C" fn trampoline<F: FnOnce() -> T, T>(ctx: *mut c_void) {
-        // SAFETY: `ctx` points to `State<F, T>` on `with_fault_recovery`'s stack and runs once.
-        let state = unsafe { &mut *(ctx as *mut State<F, T>) };
-        if let Some(f) = state.func.take() {
-            state.out = Some(f());
-        }
-    }
-
-    let mut state = State {
-        func: Some(f),
-        out: None,
-    };
-    let mut buf = FaultRecoveryBuf::default();
-    let prev = RUST_FAULT_RECOVER.get();
-    RUST_FAULT_RECOVER.set(&raw mut buf);
-    // SAFETY: `buf` and `state` live on the stack for the duration of the synchronous call.
-    let faulted = unsafe {
-        uncharted_run_with_recovery(&raw mut buf, trampoline::<F, T>, (&raw mut state).cast())
-    };
-    RUST_FAULT_RECOVER.set(prev);
-    if faulted == 0 {
-        state.out
-    } else {
-        None
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -365,18 +167,6 @@ pub mod linux {
                 if unsafe { f(sig, context) } != 0 {
                     return;
                 }
-            }
-            let recover_buf = RUST_FAULT_RECOVER.get();
-            if !recover_buf.is_null() {
-                RUST_FAULT_RECOVER.set(std::ptr::null_mut());
-                let rsp = uc.uc_mcontext.gregs[libc::REG_RSP as usize] as u64;
-                uc.uc_mcontext.gregs[libc::REG_RSP as usize] =
-                    ((rsp.wrapping_sub(128)) & !15u64) as libc::greg_t;
-                uc.uc_mcontext.gregs[libc::REG_RDI as usize] = recover_buf as usize as libc::greg_t;
-                uc.uc_mcontext.gregs[libc::REG_RSI as usize] = 1;
-                uc.uc_mcontext.gregs[libc::REG_RIP as usize] =
-                    uncharted_fault_longjmp as *const () as usize as libc::greg_t;
-                return;
             }
         }
 
@@ -702,15 +492,6 @@ pub mod windows {
                     return EXCEPTION_CONTINUE_EXECUTION;
                 }
             }
-            let recover_buf = RUST_FAULT_RECOVER.get();
-            if !recover_buf.is_null() {
-                RUST_FAULT_RECOVER.set(std::ptr::null_mut());
-                ctx.Rsp = ((ctx.Rsp.wrapping_sub(128)) & !15u64).wrapping_sub(40);
-                ctx.Rcx = recover_buf as usize as u64;
-                ctx.Rdx = 1;
-                ctx.Rip = uncharted_fault_longjmp as *const () as usize as u64;
-                return EXCEPTION_CONTINUE_EXECUTION;
-            }
         }
 
         if code == EXCEPTION_ILLEGAL_INSTRUCTION
@@ -865,11 +646,23 @@ mod tests {
         // Run signal-handler tests in forked child processes so parallel tests (e.g. red_zone)
         // never race on the process-wide SIGSEGV handler.
 
-        // 1. Speculative read recovery via `with_fault_recovery`.
-        let pid = unsafe { libc::fork() };
-        assert!(pid >= 0, "fork failed");
-        if pid == 0 {
-            unsafe { linux::install_handlers() };
+        // 1. External `FaultHooks::fault_recover` interception.
+        static RECOVER_CALLED: AtomicBool = AtomicBool::new(false);
+        static RECOVER_PAGE: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn hook_recover(sig: i32, ctx: *mut c_void) -> i32 {
+            if sig == libc::SIGSEGV && !ctx.is_null() {
+                let page = RECOVER_PAGE.load(Ordering::SeqCst);
+                if page != 0 {
+                    RECOVER_CALLED.store(true, Ordering::SeqCst);
+                    unsafe { libc::mprotect(page as *mut c_void, 4096, libc::PROT_READ) };
+                    return 1;
+                }
+            }
+            0
+        }
+        let pid2 = unsafe { libc::fork() };
+        assert!(pid2 >= 0);
+        if pid2 == 0 {
             let page = unsafe {
                 libc::mmap(
                     std::ptr::null_mut(),
@@ -883,62 +676,18 @@ mod tests {
             if page == libc::MAP_FAILED {
                 unsafe { libc::_exit(2) };
             }
-            let faulted =
-                with_fault_recovery(|| unsafe { std::ptr::read_volatile(page as *const u8) });
-            if faulted.is_some() {
-                unsafe { libc::_exit(3) };
-            }
-            let ok = with_fault_recovery(|| 42u32);
-            unsafe {
-                libc::munmap(page, 4096);
-                libc::_exit(if ok == Some(42) { 0 } else { 4 });
-            }
-        }
-        let mut status: libc::c_int = 0;
-        assert_eq!(unsafe { libc::waitpid(pid, &mut status, 0) }, pid);
-        assert!(libc::WIFEXITED(status));
-        assert_eq!(libc::WEXITSTATUS(status), 0);
-
-        // 2. External `FaultHooks::fault_recover` interception.
-        static RECOVER_CALLED: AtomicBool = AtomicBool::new(false);
-        extern "C" fn hook_recover(sig: i32, ctx: *mut c_void) -> i32 {
-            if sig == libc::SIGSEGV && !ctx.is_null() {
-                RECOVER_CALLED.store(true, Ordering::SeqCst);
-                let recover_buf = RUST_FAULT_RECOVER.get();
-                if !recover_buf.is_null() {
-                    RUST_FAULT_RECOVER.set(std::ptr::null_mut());
-                    let uc = unsafe { &mut *(ctx as *mut libc::ucontext_t) };
-                    uc.uc_mcontext.gregs[libc::REG_RDI as usize] =
-                        recover_buf as usize as libc::greg_t;
-                    uc.uc_mcontext.gregs[libc::REG_RSI as usize] = 1;
-                    uc.uc_mcontext.gregs[libc::REG_RIP as usize] =
-                        uncharted_fault_longjmp as *const () as usize as libc::greg_t;
-                    return 1;
-                }
-            }
-            0
-        }
-        let pid2 = unsafe { libc::fork() };
-        assert!(pid2 >= 0);
-        if pid2 == 0 {
+            RECOVER_PAGE.store(page as usize, Ordering::SeqCst);
             configure_fault_hooks(FaultHooks {
                 fault_recover: Some(hook_recover),
                 ..Default::default()
             });
             unsafe { linux::install_handlers() };
-            let page = unsafe {
-                libc::mmap(
-                    std::ptr::null_mut(),
-                    4096,
-                    libc::PROT_NONE,
-                    libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                    -1,
-                    0,
-                )
-            };
-            let res = with_fault_recovery(|| unsafe { std::ptr::read_volatile(page as *const u8) });
-            let ok = res.is_none() && RECOVER_CALLED.load(Ordering::SeqCst);
-            unsafe { libc::_exit(if ok { 0 } else { 5 }) };
+            let val = unsafe { std::ptr::read_volatile(page as *const u8) };
+            let ok = val == 0 && RECOVER_CALLED.load(Ordering::SeqCst);
+            unsafe {
+                libc::munmap(page, 4096);
+                libc::_exit(if ok { 0 } else { 5 });
+            }
         }
         let mut status2: libc::c_int = 0;
         assert_eq!(unsafe { libc::waitpid(pid2, &mut status2, 0) }, pid2);
