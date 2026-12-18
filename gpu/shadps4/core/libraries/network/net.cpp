@@ -631,6 +631,8 @@ int PS4_SYSV_ABI sceNetEpollControl(OrbisNetId epollid, OrbisNetEpollFlag op, Or
     LOG_WARNING(Lib_Net, "called, epollid = {} ({}), op = {}, id = {}", epollid, epoll->name,
                 magic_enum::enum_name(op), id);
 
+    std::scoped_lock lock{epoll->m_mutex};
+
     auto find_id = [&](OrbisNetId id) {
         return std::ranges::find_if(epoll->events, [&](auto& el) { return el.first == id; });
     };
@@ -780,7 +782,7 @@ int PS4_SYSV_ABI sceNetEpollControl(OrbisNetId epollid, OrbisNetEpollFlag op, Or
 }
 
 int PS4_SYSV_ABI sceNetEpollCreate(const char* name, int flags) {
-    LOG_INFO(Lib_Net, "called, name = {}, flags = {}", name, flags);
+    LOG_INFO(Lib_Net, "called, name = {}, flags = {}", name ? name : "(null)", flags);
     if (flags != 0) {
         *sceNetErrnoLoc() = ORBIS_NET_EINVAL;
         return ORBIS_NET_ERROR_EINVAL;
@@ -791,7 +793,7 @@ int PS4_SYSV_ABI sceNetEpollCreate(const char* name, int flags) {
     epoll->is_opened = true;
     epoll->type = Core::FileSys::FileType::Epoll;
     epoll->epoll = std::make_shared<Epoll>(name);
-    epoll->m_guest_name = name;
+    epoll->m_guest_name = name ? name : "";
     return fd;
 }
 
@@ -820,11 +822,23 @@ int PS4_SYSV_ABI sceNetEpollWait(OrbisNetId epollid, OrbisNetEpollEvent* events,
         *sceNetErrnoLoc() = ORBIS_NET_EBADF;
         return ORBIS_NET_ERROR_EBADF;
     }
+    if (maxevents <= 0) {
+        *sceNetErrnoLoc() = ORBIS_NET_EINVAL;
+        return ORBIS_NET_ERROR_EINVAL;
+    }
+    if (events == nullptr) {
+        *sceNetErrnoLoc() = ORBIS_NET_EFAULT;
+        return ORBIS_NET_ERROR_EFAULT;
+    }
     auto epoll = file->epoll;
     LOG_DEBUG(Lib_Net, "called, epollid = {} ({}), maxevents = {}, timeout = {}", epollid,
               epoll->name, maxevents, timeout);
 
-    int sockets_waited_on = (epoll->events.size() - epoll->async_resolutions.size()) > 0;
+    bool sockets_waited_on = false;
+    {
+        std::scoped_lock lock{epoll->m_mutex};
+        sockets_waited_on = epoll->events.size() > epoll->async_resolutions.size();
+    }
 
     std::vector<epoll_event> native_events{static_cast<size_t>(maxevents)};
     int result = ORBIS_OK;
@@ -860,13 +874,16 @@ int PS4_SYSV_ABI sceNetEpollWait(OrbisNetId epollid, OrbisNetEpollEvent* events,
     } else if (result == 0) {
         LOG_TRACE(Lib_Net, "timed out");
     } else {
-        for (; i < result; ++i) {
-            const auto& current_event = native_events[i];
-            LOG_DEBUG(Lib_Net, "native_event[{}] = ( .events = {}, .data = {:#x} )", i,
+        std::scoped_lock lock{epoll->m_mutex};
+        for (int n = 0; n < result && i < maxevents; ++n) {
+            const auto& current_event = native_events[n];
+            LOG_DEBUG(Lib_Net, "native_event[{}] = ( .events = {}, .data = {:#x} )", n,
                       current_event.events, current_event.data.u64);
             const auto it = std::ranges::find_if(
-                epoll->events, [&](auto& el) { return el.first == current_event.data.fd; });
-            ASSERT(it != epoll->events.end());
+                epoll->events, [&](auto& el) { return el.first == static_cast<u32>(current_event.data.fd); });
+            if (it == epoll->events.end()) {
+                continue;
+            }
             events[i] = {
                 .events = ConvertEpollEventsOut(current_event.events),
                 .ident = static_cast<u64>(current_event.data.fd),
@@ -874,35 +891,44 @@ int PS4_SYSV_ABI sceNetEpollWait(OrbisNetId epollid, OrbisNetEpollEvent* events,
             };
             LOG_DEBUG(Lib_Net, "event[{}] = ( .events = {:#x}, .ident = {}, .data = {:#x} )", i,
                       events[i].events, events[i].ident, events[i].data.data_u64);
+            ++i;
         }
     }
 
     if (result >= 0) {
-        while (!epoll->async_resolutions.empty()) {
-            if (i == maxevents) {
-                break;
+        while (i < maxevents) {
+            u32 rid = 0;
+            {
+                std::scoped_lock lock{epoll->m_mutex};
+                if (epoll->async_resolutions.empty()) {
+                    break;
+                }
+                rid = epoll->async_resolutions.front();
+                epoll->async_resolutions.pop_front();
             }
-            auto rid = epoll->async_resolutions.front();
-            epoll->async_resolutions.pop_front();
-            auto file = FDTable::Instance()->GetResolver(rid);
-            if (!file) {
+
+            auto resolver_file = FDTable::Instance()->GetResolver(rid);
+            if (!resolver_file) {
                 LOG_ERROR(Lib_Net, "resolver {} does not exist", rid);
                 continue;
             }
 
-            file->resolver->Resolve();
-            if (file->resolver->resolution_error != ORBIS_OK) {
-                // Resolution failed, shouldn't appear.
-                continue;
-            }
+            resolver_file->resolver->Resolve();
 
-            const auto it =
-                std::ranges::find_if(epoll->events, [&](auto& el) { return el.first == rid; });
-            ASSERT(it != epoll->events.end());
+            OrbisNetEpollData event_data{};
+            {
+                std::scoped_lock lock{epoll->m_mutex};
+                const auto it =
+                    std::ranges::find_if(epoll->events, [&](auto& el) { return el.first == rid; });
+                if (it == epoll->events.end()) {
+                    continue;
+                }
+                event_data = it->second.data;
+            }
             events[i] = {
                 .events = ORBIS_NET_EPOLLDESCID,
                 .ident = static_cast<u64>(rid),
-                .data = it->second.data,
+                .data = event_data,
             };
             LOG_DEBUG(Lib_Net, "event[{}] = ( .events = {:#x}, .ident = {}, .data = {:#x} )", i,
                       events[i].events, events[i].ident, events[i].data.data_u64);
@@ -1304,9 +1330,8 @@ u32 PS4_SYSV_ABI sceNetNtohl(u32 net32) {
     return ntohl(net32);
 }
 
-int PS4_SYSV_ABI sceNetNtohll() {
-    LOG_ERROR(Lib_Net, "(STUBBED) called");
-    return ORBIS_OK;
+u64 PS4_SYSV_ABI sceNetNtohll(u64 net64) {
+    return NTOHLL(net64);
 }
 
 u16 PS4_SYSV_ABI sceNetNtohs(u16 net16) {
@@ -1314,7 +1339,8 @@ u16 PS4_SYSV_ABI sceNetNtohs(u16 net16) {
 }
 
 int PS4_SYSV_ABI sceNetPoolCreate(const char* name, int size, int flags) {
-    LOG_ERROR(Lib_Net, "(DUMMY) name = {} size = {} flags = {} ", std::string(name), size, flags);
+    LOG_ERROR(Lib_Net, "(DUMMY) name = {} size = {} flags = {} ", name ? name : "(null)", size,
+              flags);
     static s32 id = 1;
     return id++;
 }
@@ -1482,11 +1508,39 @@ int PS4_SYSV_ABI sceNetResolverStartNtoaMultipleRecords(OrbisNetId resolverid, c
                                                         int retry, int flags) {
     LOG_WARNING(Lib_Net, "redirected to sceNetResolverStartNtoa");
 
+    if (info == nullptr) {
+        LOG_ERROR(Lib_Net, "info == nullptr");
+        *sceNetErrnoLoc() = ORBIS_NET_EINVAL;
+        return ORBIS_NET_ERROR_EINVAL;
+    }
+    if (hostname == nullptr) {
+        LOG_ERROR(Lib_Net, "hostname == nullptr");
+        *sceNetErrnoLoc() = ORBIS_NET_EINVAL;
+        return ORBIS_NET_ERROR_EINVAL;
+    }
+
+    if ((flags & ORBIS_NET_RESOLVER_ASYNC) != 0) {
+        auto file = FDTable::Instance()->GetResolver(resolverid);
+        if (!file) {
+            LOG_ERROR(Lib_Net, "invalid resolverid {}", resolverid);
+            *sceNetErrnoLoc() = ORBIS_NET_EBADF;
+            return ORBIS_NET_ERROR_EBADF;
+        }
+
+        if (!EmulatorSettings.IsConnectedToNetwork()) {
+            *sceNetErrnoLoc() = ORBIS_NET_RESOLVER_ENODNS;
+            file->resolver->resolution_error = ORBIS_NET_ERROR_RESOLVER_ENODNS;
+            return ORBIS_NET_ERROR_RESOLVER_ENODNS;
+        }
+
+        return file->resolver->ResolveAsync(hostname, info, timeout, retry, flags);
+    }
+
     OrbisNetInAddr addr{};
     auto result = sceNetResolverStartNtoa(resolverid, hostname, &addr, timeout, retry, flags);
 
     if (result == ORBIS_OK) {
-        info->addrs[0] = {.u = {.addr = addr}, .af = ORBIS_NET_AF_INET};
+        info->addrs[0] = {.u = {.addr = addr}, .af = ORBIS_NET_AF_INET, .pad = {}};
         info->records = 1;
         info->recordsv4 = 1;
     }

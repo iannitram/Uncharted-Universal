@@ -419,7 +419,7 @@ int PS4_SYSV_ABI sceNetListen(OrbisNetId s, int backlog);
 int PS4_SYSV_ABI sceNetMemoryAllocate();
 int PS4_SYSV_ABI sceNetMemoryFree();
 u32 PS4_SYSV_ABI sceNetNtohl(u32 net32);
-int PS4_SYSV_ABI sceNetNtohll();
+u64 PS4_SYSV_ABI sceNetNtohll(u64 net64);
 u16 PS4_SYSV_ABI sceNetNtohs(u16 net16);
 int PS4_SYSV_ABI sceNetPoolCreate(const char* name, int size, int flags);
 int PS4_SYSV_ABI sceNetPoolDestroy();
