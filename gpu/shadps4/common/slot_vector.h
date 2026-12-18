@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <mutex>
 #include <numeric>
+#include <shared_mutex>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -81,7 +83,8 @@ public:
 
     private:
         void AdvanceToValid() {
-            while (slot < vector.values_capacity && !vector.ReadStorageBit(slot.index)) {
+            std::shared_lock lk{vector.mutex};
+            while (slot.index < vector.values_capacity && !vector.ReadStorageBit(slot.index)) {
                 ++slot.index;
             }
         }
@@ -100,6 +103,7 @@ public:
     }
 
     ~SlotVector() noexcept {
+        std::unique_lock lk{mutex};
         std::size_t index = 0;
         for (u64 bits : stored_bitset) {
             for (std::size_t bit = 0; bits; ++bit, bits >>= 1) {
@@ -126,6 +130,7 @@ public:
     }
 
     bool is_allocated(SlotId id) const noexcept {
+        std::shared_lock lk{mutex};
         if (!id || id.index >= values_capacity) {
             return false;
         }
@@ -134,23 +139,40 @@ public:
 
     template <typename... Args>
     SlotId insert(Args&&... args) noexcept {
-        const u32 index = FreeValueIndex();
+        u32 index;
+        {
+            std::unique_lock lk{mutex};
+            index = FreeValueIndex();
+        }
+        // Construct outside mutex so T's constructor cannot deadlock on re-entry or another lock.
         new (&values[index].object) T(std::forward<Args>(args)...);
-        SetStorageBit(index);
+        {
+            std::unique_lock lk{mutex};
+            SetStorageBit(index);
+        }
 
         return SlotId{index};
     }
 
     void erase(SlotId id) noexcept {
-        if (!id || id.index >= values_capacity || !ReadStorageBit(id.index)) {
-            return;
+        {
+            std::unique_lock lk{mutex};
+            if (!id || id.index >= values_capacity || !ReadStorageBit(id.index)) {
+                return;
+            }
+            ResetStorageBit(id.index);
         }
+        // Destroy outside mutex; bit is already cleared so concurrent erase is a no-op and
+        // index is not returned to free_list until destruction finishes.
         values[id.index].object.~T();
-        free_list.push_back(id.index);
-        ResetStorageBit(id.index);
+        {
+            std::unique_lock lk{mutex};
+            free_list.push_back(id.index);
+        }
     }
 
     std::size_t size() const noexcept {
+        std::shared_lock lk{mutex};
         return values_capacity - free_list.size();
     }
 
@@ -167,11 +189,21 @@ public:
     }
 
     iterator end() noexcept {
-        return iterator(*this, values_capacity);
+        std::size_t cap;
+        {
+            std::shared_lock lk{mutex};
+            cap = values_capacity;
+        }
+        return iterator(*this, static_cast<u32>(cap));
     }
 
     const_iterator end() const noexcept {
-        return const_iterator(*this, values_capacity);
+        std::size_t cap;
+        {
+            std::shared_lock lk{mutex};
+            cap = values_capacity;
+        }
+        return const_iterator(*this, static_cast<u32>(cap));
     }
 
     const_iterator cend() const noexcept {
@@ -228,9 +260,12 @@ private:
     }
 
     void ValidateIndex([[maybe_unused]] SlotId id) const noexcept {
+#ifdef _DEBUG
+        std::shared_lock lk{mutex};
         DEBUG_ASSERT(id);
         DEBUG_ASSERT(id.index / 64 < stored_bitset.size());
         DEBUG_ASSERT(((stored_bitset[id.index / 64] >> (id.index % 64)) & 1) != 0);
+#endif
     }
 
     [[nodiscard]] u32 FreeValueIndex() noexcept {
@@ -276,6 +311,7 @@ private:
     std::size_t values_capacity = 0;
     std::size_t committed_bytes = 0;
 
+    mutable std::shared_mutex mutex;
     std::vector<u64> stored_bitset;
     std::vector<u32> free_list;
 };
