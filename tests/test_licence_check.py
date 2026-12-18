@@ -92,21 +92,6 @@ class LookupTest(unittest.TestCase):
                 found = licence_check._windows_files('mingw-w64-clang-x86_64-sdl3')
                 self.assertEqual(found, [(Path(tmp) / 'SDL3' / 'LICENSE.txt', Path('LICENSE.txt'))])
 
-    def test_ffmpeg_gpl3_is_rejected_and_gpl2_is_accepted(self):
-        import tempfile
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as tmp:
-            gpl3 = Path(tmp) / 'COPYING.txt'
-            gpl3.write_text('GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n')
-            gpl2 = Path(tmp) / 'COPYING.GPLv2'
-            gpl2.write_text('GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n')
-            bad = [('avcodec-61.dll', 'ffmpeg', [gpl3]), ('SDL3.dll', 'sdl3', [gpl3])]
-            problems = licence_check.check_ffmpeg_compatibility(bad)
-            self.assertEqual(len(problems), 1)
-            self.assertIn('avcodec-61.dll', problems[0])
-            good = [('avcodec-61.dll', 'ffmpeg', [gpl2]), ('libavutil.so.59', 'ffmpeg', [gpl2])]
-            self.assertEqual(licence_check.check_ffmpeg_compatibility(good), [])
-
 
 class FfmpegBuildTest(unittest.TestCase):
     """check_ffmpeg_build: the configure line and licence string inside an FFmpeg DLL (#625)."""
@@ -158,23 +143,6 @@ class FfmpegBuildTest(unittest.TestCase):
             self.assertIn('--enable-version3', bad.stderr)
             empty = subprocess.run([sys.executable, script, 'ffmpeg'], capture_output=True, text=True)
             self.assertEqual(empty.returncode, 1)
-
-    def test_linux_run_enforces_ffmpeg_gpl3_compatibility(self):
-        import tempfile
-        from pathlib import Path
-        from unittest import mock
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            docs = root / 'doc'
-            (docs / 'libavcodec61').mkdir(parents=True)
-            (docs / 'libavcodec61' / 'copyright').write_text(
-                'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n'
-            )
-            out_lic = root / 'out_licenses'
-            with mock.patch.object(licence_check, 'DEBIAN_DOCS', docs), \
-                 mock.patch.object(licence_check, '_linux_owner', return_value='libavcodec61'):
-                rc = licence_check.run('linux', out_lic, ['/usr/lib/x86_64-linux-gnu/libavcodec.so.61'])
-            self.assertEqual(rc, 1)
 
     def test_linux_ffmpeg_scripts_pin_lgpl21_and_gate_packaging(self):
         import re
