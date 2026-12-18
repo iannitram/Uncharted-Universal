@@ -9,7 +9,8 @@
 
 use crate::display::{DisplayAdaptation, DisplayError, DisplayMetrics, DisplayState};
 use crate::driver::{
-    open_validated_driver, DriverLoaderProbe, DriverMode, DriverValidationError, TurnipDriverConfig,
+    open_validated_driver, select_driver_for_gpu, DriverLoaderProbe, DriverMode,
+    DriverValidationError, MaliVulkanCaps, TurnipDriverConfig,
 };
 use crate::game::{local_game_files_complete, DownloadPhase, FirstBootDecision, FirstBootState};
 pub use crate::game::{AndroidGame, FIRST_BOOT_DOWNLOAD_PROMPT};
@@ -92,7 +93,7 @@ impl AndroidLaunchConfig {
         )
     }
 
-    /// Updates `game_files_present` by inspecting `u1data`/`u2data`/`u3data` + manifest under `app_storage_dir`.
+    /// Updates `game_files_present` by inspecting `u1data`/`u2data`/`u3data`, `manifest.json`, and `.installed` under `<app_storage_dir>/games/{u1,u2,u3}`.
     pub fn check_local_game_files(mut self, app_storage_dir: &Path) -> Self {
         self.game_files_present = local_game_files_complete(app_storage_dir, self.game);
         self
@@ -316,8 +317,21 @@ pub struct AndroidApkFfiSession {
     inner: AndroidApkSession<()>,
 }
 
+/// FFI capability bitmask flags mirroring `BbAndroidVulkanCaps` for `uncharted_apk_session_create`.
+pub const VK_CAP_DYNAMIC_RENDERING: u32 = 1 << 0;
+pub const VK_CAP_SYNCHRONIZATION2: u32 = 1 << 1;
+pub const VK_CAP_TIMELINE_SEMAPHORE: u32 = 1 << 2;
+pub const VK_CAP_BUFFER_DEVICE_ADDRESS: u32 = 1 << 3;
+pub const VK_CAP_SWAPCHAIN_EXT: u32 = 1 << 4;
+pub const VK_CAPS_MALI_REQUIRED_MASK: u32 = VK_CAP_DYNAMIC_RENDERING
+    | VK_CAP_SYNCHRONIZATION2
+    | VK_CAP_TIMELINE_SEMAPHORE
+    | VK_CAP_BUFFER_DEVICE_ADDRESS
+    | VK_CAP_SWAPCHAIN_EXT;
+
 struct FfiBootstrapProbe {
     driver_name: String,
+    mali_caps: Option<MaliVulkanCaps>,
 }
 
 impl DriverLoaderProbe for FfiBootstrapProbe {
@@ -329,17 +343,34 @@ impl DriverLoaderProbe for FfiBootstrapProbe {
 
     fn open_custom(
         &mut self,
-        _native_library_dir: &str,
-        _parts: &crate::driver::DriverPathParts,
+        native_library_dir: &str,
+        parts: &crate::driver::DriverPathParts,
     ) -> Result<Self::Handle, String> {
+        if native_library_dir.trim().is_empty()
+            || parts.driver_dir.is_empty()
+            || parts.driver_name.is_empty()
+        {
+            return Err("missing Turnip driver path components".to_owned());
+        }
         Ok(())
     }
 
     fn query_driver_name(&mut self, _handle: &Self::Handle) -> Result<String, String> {
-        Ok(self.driver_name.clone())
+        let trimmed = self.driver_name.trim();
+        if trimmed.is_empty() {
+            return Err("empty Vulkan driver identity".to_owned());
+        }
+        Ok(trimmed.to_owned())
     }
 
     fn close_handle(&mut self, _handle: Self::Handle) {}
+
+    fn query_mali_caps(
+        &mut self,
+        _handle: &Self::Handle,
+    ) -> Option<Result<MaliVulkanCaps, String>> {
+        self.mali_caps.clone().map(Ok)
+    }
 }
 
 unsafe fn cstr_to_str<'a>(ptr: *const core::ffi::c_char) -> Option<&'a str> {
@@ -368,16 +399,25 @@ pub extern "C" fn uncharted_apk_first_boot_prompt_text() -> *const core::ffi::c_
 
 /// Creates and validates an Android thin-APK session from `NativeActivity` / JNI metadata.
 ///
+/// Enforces fail-closed driver validation matching `android/driver_loader.cpp`:
+/// - Qualcomm / Adreno (`0x5143`): requires a bundled/custom Turnip `.so` inside `app_storage_dir`
+///   and a Turnip driver identity (never falls back to stock Adreno).
+/// - ARM / Tensor / Mali (`0x13B5`): validates Vulkan 1.3 and all required `VK_CAP_*` features.
+/// - Unknown GPU vendors fail closed.
+///
 /// # Safety
 /// All non-null string pointers must be valid NUL-terminated UTF-8 C strings.
 #[no_mangle]
 pub unsafe extern "C" fn uncharted_apk_session_create(
     game_id: *const core::ffi::c_char,
     package_name: *const core::ffi::c_char,
-    _native_lib_dir: *const core::ffi::c_char,
-    _app_storage_dir: *const core::ffi::c_char,
+    native_lib_dir: *const core::ffi::c_char,
+    app_storage_dir: *const core::ffi::c_char,
+    turnip_driver_so: *const core::ffi::c_char,
     gpu_vendor_id: u32,
     gpu_driver_name: *const core::ffi::c_char,
+    vk_api_version: u32,
+    vk_caps_flags: u32,
     display_width: u32,
     display_height: u32,
     game_files_present: bool,
@@ -394,18 +434,33 @@ pub unsafe extern "C" fn uncharted_apk_session_create(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| game.application_id());
 
-    let driver_name = cstr_to_str(gpu_driver_name)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("system-vulkan");
+    let native_lib = cstr_to_str(native_lib_dir).map(str::trim).unwrap_or("");
+    let app_storage = cstr_to_str(app_storage_dir).map(str::trim).unwrap_or("");
+    let turnip_so = cstr_to_str(turnip_driver_so).map(str::trim).unwrap_or("");
+    let driver_name = cstr_to_str(gpu_driver_name).map(str::trim).unwrap_or("");
+
+    let turnip_cfg = (!turnip_so.is_empty())
+        .then(|| TurnipDriverConfig::bundled_turnip(native_lib, app_storage, turnip_so));
+
+    let Ok(selected_driver) =
+        select_driver_for_gpu(gpu_vendor_id, driver_name, turnip_cfg.as_ref())
+    else {
+        return core::ptr::null_mut();
+    };
+
+    let mali_caps = (selected_driver.mode == DriverMode::System).then(|| MaliVulkanCaps {
+        vendor_id: gpu_vendor_id,
+        api_version: vk_api_version,
+        dynamic_rendering: (vk_caps_flags & VK_CAP_DYNAMIC_RENDERING) != 0,
+        synchronization2: (vk_caps_flags & VK_CAP_SYNCHRONIZATION2) != 0,
+        timeline_semaphore: (vk_caps_flags & VK_CAP_TIMELINE_SEMAPHORE) != 0,
+        buffer_device_address: (vk_caps_flags & VK_CAP_BUFFER_DEVICE_ADDRESS) != 0,
+        swapchain_extension: (vk_caps_flags & VK_CAP_SWAPCHAIN_EXT) != 0,
+        driver_name: driver_name.to_owned(),
+    });
 
     let mut cfg = AndroidLaunchConfig::for_game_with_system_mali(game);
-    cfg.driver = if gpu_vendor_id == crate::driver::VENDOR_ID_QUALCOMM {
-        TurnipDriverConfig::system_adreno()
-    } else {
-        TurnipDriverConfig::system_mali()
-    };
-    cfg.driver.expected_driver_name = driver_name.to_owned();
+    cfg.driver = selected_driver;
     cfg.package_name = pkg.to_owned();
     cfg.bundled_game_assets = false;
     cfg.game_files_present = game_files_present;
@@ -415,6 +470,7 @@ pub unsafe extern "C" fn uncharted_apk_session_create(
 
     let mut probe = FfiBootstrapProbe {
         driver_name: driver_name.to_owned(),
+        mali_caps,
     };
     match bootstrap_session(&cfg, &mut probe) {
         Ok(session) => Box::into_raw(Box::new(AndroidApkFfiSession { inner: session })),
@@ -947,8 +1003,11 @@ mod tests {
                 c"org.uncharted.universal.u3".as_ptr(),
                 c"/data/app/org.uncharted.universal.u3/lib/arm64".as_ptr(),
                 c"/data/user/0/org.uncharted.universal.u3/files".as_ptr(),
-                0x13B5,
+                core::ptr::null(),
+                crate::driver::VENDOR_ID_ARM,
                 c"Mali-G710".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
                 2208,
                 1840,
                 false,
@@ -977,6 +1036,147 @@ mod tests {
             );
             uncharted_apk_session_disconnect_gamepad(session, 4);
             uncharted_apk_session_destroy(session);
+        }
+    }
+
+    #[test]
+    fn ffi_session_fails_closed_on_adreno_without_turnip_or_stock_fallback() {
+        unsafe {
+            // Missing Turnip path on Qualcomm 0x5143 must fail closed.
+            let missing = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"".as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Mesa Turnip 26.2.5".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(missing.is_null());
+
+            // Turnip path escaping app_storage_dir must fail closed.
+            let escaped = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"/data/local/tmp/libvulkan_freedreno.so".as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Mesa Turnip 26.2.5".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(escaped.is_null());
+
+            // Stock Qualcomm Adreno identity must fail closed even when Turnip path is provided.
+            let stock = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so"
+                    .as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Qualcomm Adreno (TM) 750".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(stock.is_null());
+
+            // Valid bundled Turnip path + Turnip driver identity succeeds.
+            let ok = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so"
+                    .as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Mesa Turnip 26.2.5".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                true,
+            );
+            assert!(!ok.is_null());
+            assert_eq!(uncharted_apk_session_first_boot_decision(ok), 3);
+            uncharted_apk_session_destroy(ok);
+        }
+    }
+
+    #[test]
+    fn ffi_session_fails_closed_on_mali_missing_vk13_caps_and_unknown_gpu() {
+        unsafe {
+            // Mali with Vulkan 1.2 must fail closed.
+            let old_vk = uncharted_apk_session_create(
+                c"u2".as_ptr(),
+                c"org.uncharted.universal.u2".as_ptr(),
+                c"/data/app/org.uncharted.universal.u2/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u2/files".as_ptr(),
+                core::ptr::null(),
+                crate::driver::VENDOR_ID_ARM,
+                c"Mali-G710".as_ptr(),
+                (1u32 << 22) | (2u32 << 12),
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(old_vk.is_null());
+
+            // Mali with Vulkan 1.3 missing any required cap bit must fail closed.
+            for bit in [
+                VK_CAP_DYNAMIC_RENDERING,
+                VK_CAP_SYNCHRONIZATION2,
+                VK_CAP_TIMELINE_SEMAPHORE,
+                VK_CAP_BUFFER_DEVICE_ADDRESS,
+                VK_CAP_SWAPCHAIN_EXT,
+            ] {
+                let incomplete = uncharted_apk_session_create(
+                    c"u2".as_ptr(),
+                    c"org.uncharted.universal.u2".as_ptr(),
+                    c"/data/app/org.uncharted.universal.u2/lib/arm64".as_ptr(),
+                    c"/data/user/0/org.uncharted.universal.u2/files".as_ptr(),
+                    core::ptr::null(),
+                    crate::driver::VENDOR_ID_ARM,
+                    c"Mali-G710".as_ptr(),
+                    crate::driver::VK_API_VERSION_1_3,
+                    VK_CAPS_MALI_REQUIRED_MASK & !bit,
+                    1920,
+                    1080,
+                    false,
+                );
+                assert!(incomplete.is_null(), "expected fail-closed when missing cap bit {bit:#x}");
+            }
+
+            // Unknown GPU vendor must fail closed.
+            let unknown = uncharted_apk_session_create(
+                c"u2".as_ptr(),
+                c"org.uncharted.universal.u2".as_ptr(),
+                c"/data/app/org.uncharted.universal.u2/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u2/files".as_ptr(),
+                core::ptr::null(),
+                0x9999,
+                c"UnknownGPU".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(unknown.is_null());
         }
     }
 }

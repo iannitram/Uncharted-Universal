@@ -28,6 +28,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -46,8 +47,11 @@ AndroidApkFfiSession* uncharted_apk_session_create(const char* game_id,
                                                    const char* package_name,
                                                    const char* native_lib_dir,
                                                    const char* app_storage_dir,
+                                                   const char* turnip_driver_so,
                                                    uint32_t gpu_vendor_id,
                                                    const char* gpu_driver_name,
+                                                   uint32_t vk_api_version,
+                                                   uint32_t vk_caps_flags,
                                                    uint32_t display_width,
                                                    uint32_t display_height,
                                                    bool game_files_present);
@@ -84,6 +88,12 @@ struct AppJniMetadata {
     bool game_files_present = false;
 };
 
+constexpr uint32_t kVkCapDynamicRendering = 1u << 0;
+constexpr uint32_t kVkCapSynchronization2 = 1u << 1;
+constexpr uint32_t kVkCapTimelineSemaphore = 1u << 2;
+constexpr uint32_t kVkCapBufferDeviceAddress = 1u << 3;
+constexpr uint32_t kVkCapSwapchainExt = 1u << 4;
+
 struct ApkRuntimeState {
     AndroidApkFfiSession* session = nullptr;
     bool session_failed = false;
@@ -91,6 +101,12 @@ struct ApkRuntimeState {
     uint32_t gpu_vendor_id = 0;
     std::string gpu_driver_name = "unknown-vulkan";
     std::string vk_api_str = "0.0.0";
+    uint32_t vk_api_version = 0;
+    uint32_t vk_caps_flags = 0;
+    void* driver_handle = nullptr;
+    std::string turnip_driver_so;
+    std::string driver_error;
+    bool driver_ready = false;
     int driver_family = 0;
     int driver_rc = -1;
     uint32_t driver_mode = 0;
@@ -423,7 +439,12 @@ std::string JStringToStd(JNIEnv* env, jstring jstr) {
 
 bool FileExists(const std::string& path) {
     struct stat st {};
-    return ::stat(path.c_str(), &st) == 0;
+    return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+bool IsSymlink(const std::string& path) {
+    struct stat st {};
+    return ::lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
 }
 
 AppJniMetadata QueryAppMetadataViaJni(ANativeActivity* activity) {
@@ -578,21 +599,208 @@ AppJniMetadata QueryAppMetadataViaJni(ANativeActivity* activity) {
         activity->vm->DetachCurrentThread();
     }
 
-    // M9 thin APK: check if Stage 7.04 downloaded game files already exist in internal storage.
+    // M9 thin APK: check if Stage 7.04 downloaded game files already exist in internal storage
+    // (`<filesDir>/games/{u1,u2,u3}/manifest.json` + `.installed`, matching GameInfo.java/game.rs).
     if (!meta.app_storage_dir.empty() && !meta.game_id.empty()) {
-        const std::string marker = meta.app_storage_dir + "/games/" + meta.game_id + "/.installed";
-        meta.game_files_present = FileExists(marker);
+        const std::string game_dir = meta.app_storage_dir + "/games/" + meta.game_id;
+        const std::string marker = game_dir + "/.installed";
+        const std::string manifest = game_dir + "/manifest.json";
+        meta.game_files_present = FileExists(marker) && FileExists(manifest);
     }
     return meta;
+}
+
+std::string StripTrailingSlashes(const std::string& path) {
+    std::string out = path;
+    while (!out.empty() && out.back() == '/') {
+        out.pop_back();
+    }
+    return out;
+}
+
+bool EnsureDirExists(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    struct stat lst {};
+    if (::lstat(path.c_str(), &lst) == 0) {
+        return S_ISDIR(lst.st_mode);
+    }
+    if (::mkdir(path.c_str(), 0755) == 0) {
+        return true;
+    }
+    if (errno == EEXIST) {
+        return ::lstat(path.c_str(), &lst) == 0 && S_ISDIR(lst.st_mode);
+    }
+    return false;
+}
+
+bool CopyFileAtomic(const std::string& src, const std::string& dst) {
+    const int in_fd = ::open(src.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in_fd < 0) {
+        return false;
+    }
+    struct stat in_st {};
+    if (::fstat(in_fd, &in_st) != 0 || !S_ISREG(in_st.st_mode) || in_st.st_size <= 0) {
+        ::close(in_fd);
+        return false;
+    }
+    const std::string tmp = dst + ".tmp";
+    ::unlink(tmp.c_str());
+    const int out_fd =
+        ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0755);
+    if (out_fd < 0) {
+        ::close(in_fd);
+        return false;
+    }
+    char buf[65536];
+    bool ok = true;
+    for (;;) {
+        const ssize_t n = ::read(in_fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        if (n == 0) {
+            break;
+        }
+        ssize_t written = 0;
+        while (written < n) {
+            const ssize_t w = ::write(out_fd, buf + written, static_cast<size_t>(n - written));
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            written += w;
+        }
+        if (!ok) {
+            break;
+        }
+    }
+    ::close(in_fd);
+    if (ok && ::fchmod(out_fd, 0755) != 0) {
+        ok = false;
+    }
+    if (::close(out_fd) != 0) {
+        ok = false;
+    }
+    if (ok && IsSymlink(dst)) {
+        ::unlink(dst.c_str());
+    }
+    if (!ok || ::rename(tmp.c_str(), dst.c_str()) != 0) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+uint32_t PackVulkanCapsFlags(const BbAndroidVulkanCaps& caps) {
+    uint32_t flags = 0;
+    if (caps.has_dynamic_rendering) flags |= kVkCapDynamicRendering;
+    if (caps.has_synchronization2) flags |= kVkCapSynchronization2;
+    if (caps.has_timeline_semaphore) flags |= kVkCapTimelineSemaphore;
+    if (caps.has_buffer_device_address) flags |= kVkCapBufferDeviceAddress;
+    if (caps.has_swapchain_ext) flags |= kVkCapSwapchainExt;
+    return flags;
+}
+
+// Resolves the packaged or user-supplied Turnip Vulkan driver inside `app_storage_dir`
+// (`<app_storage_dir>/drivers/libvulkan_freedreno.so`) so `bb_android_open_vulkan_driver`
+// can load it through `libadrenotools` while respecting the strict app-storage boundary.
+std::string ResolveAndStageTurnipDriverSo(const AppJniMetadata& meta,
+                                          uint32_t& out_mode,
+                                          std::string& out_err) {
+    out_mode = BB_ANDROID_DRIVER_BUNDLED;
+    const std::string storage = StripTrailingSlashes(meta.app_storage_dir);
+    if (storage.empty()) {
+        out_err = "app_storage_dir is empty; cannot stage Turnip driver";
+        return {};
+    }
+
+    const std::string tmp_dir = storage + "/adrenotools_tmp";
+    if (!EnsureDirExists(tmp_dir)) {
+        out_err = "failed to create adrenotools_tmp directory inside app_storage_dir";
+        return {};
+    }
+
+    if (const char* env_so = std::getenv("UNCHARTED_TURNIP_SO")) {
+        if (env_so[0] != '\0') {
+            out_mode = BB_ANDROID_DRIVER_CUSTOM;
+            const std::string custom_path(env_so);
+            if (IsSymlink(custom_path) || !FileExists(custom_path)) {
+                out_err = "UNCHARTED_TURNIP_SO must be a readable regular file: " + custom_path;
+                return {};
+            }
+            return custom_path;
+        }
+    }
+
+    const std::string drivers_dir = storage + "/drivers";
+    if (!EnsureDirExists(drivers_dir)) {
+        out_err = "failed to create drivers directory inside app_storage_dir";
+        return {};
+    }
+    const std::string staged_so = drivers_dir + "/libvulkan_freedreno.so";
+    if (IsSymlink(staged_so)) {
+        ::unlink(staged_so.c_str());
+    }
+
+    const std::string native_dir = StripTrailingSlashes(meta.native_lib_dir);
+    if (!native_dir.empty()) {
+        const std::string packaged_so = native_dir + "/libvulkan_freedreno.so";
+        struct stat pkg_st {};
+        if (::stat(packaged_so.c_str(), &pkg_st) == 0 && S_ISREG(pkg_st.st_mode) &&
+            pkg_st.st_size > 0) {
+            struct stat staged_st {};
+            const bool staged_valid =
+                !IsSymlink(staged_so) && ::stat(staged_so.c_str(), &staged_st) == 0 &&
+                S_ISREG(staged_st.st_mode) && staged_st.st_size == pkg_st.st_size &&
+                staged_st.st_mtime >= pkg_st.st_mtime;
+            if (staged_valid) {
+                return staged_so;
+            }
+            if (CopyFileAtomic(packaged_so, staged_so)) {
+                LOGI("Staged packaged Turnip driver: %s -> %s", packaged_so.c_str(),
+                     staged_so.c_str());
+                return staged_so;
+            }
+            out_err = "failed to stage packaged Turnip driver into app storage";
+            return {};
+        }
+    }
+
+    struct stat staged_st {};
+    if (!IsSymlink(staged_so) && ::stat(staged_so.c_str(), &staged_st) == 0 &&
+        S_ISREG(staged_st.st_mode) && staged_st.st_size > 0) {
+        return staged_so;
+    }
+
+    out_err = "packaged libvulkan_freedreno.so not found in nativeLibraryDir or app_storage_dir/drivers";
+    return {};
 }
 
 void ProbeVulkanGpuAndDriver(const AppJniMetadata& meta, ApkRuntimeState& state) {
     state.gpu_vendor_id = 0;
     state.gpu_driver_name = "unknown-vulkan";
     state.vk_api_str = "0.0.0";
+    state.vk_api_version = 0;
+    state.vk_caps_flags = 0;
+    state.driver_ready = false;
+    state.driver_rc = -1;
+    state.driver_error.clear();
+    state.turnip_driver_so.clear();
+    if (state.driver_handle) {
+        dlclose(state.driver_handle);
+        state.driver_handle = nullptr;
+    }
 
     void* vk_lib = dlopen("libvulkan.so", RTLD_NOW);
     if (!vk_lib) {
+        state.driver_rc = -2;
+        state.driver_error = "dlopen(libvulkan.so) failed";
+        state.session_failed = true;
         LOGE("dlopen(libvulkan.so) failed: %s", dlerror());
         return;
     }
@@ -629,6 +837,7 @@ void ProbeVulkanGpuAndDriver(const AppJniMetadata& meta, ApkRuntimeState& state)
                     vk_get_props(gpu, &props);
                     state.gpu_vendor_id = props.vendorID;
                     state.gpu_driver_name = props.deviceName;
+                    state.vk_api_version = props.apiVersion;
                     char api_buf[32];
                     std::snprintf(api_buf, sizeof(api_buf), "%u.%u.%u",
                                   VK_API_VERSION_MAJOR(props.apiVersion),
@@ -648,24 +857,109 @@ void ProbeVulkanGpuAndDriver(const AppJniMetadata& meta, ApkRuntimeState& state)
 
     const BbAndroidGpuFamily family =
         bb_android_classify_gpu(state.gpu_vendor_id, state.gpu_driver_name.c_str());
+    state.driver_family = static_cast<int>(family);
+
+    std::string stage_err;
+    uint32_t turnip_mode = BB_ANDROID_DRIVER_BUNDLED;
+    if (family == BB_ANDROID_GPU_ADRENO) {
+        state.turnip_driver_so = ResolveAndStageTurnipDriverSo(meta, turnip_mode, stage_err);
+    }
+
     BbAndroidDriverConfig turnip_cfg{};
-    turnip_cfg.mode = BB_ANDROID_DRIVER_BUNDLED;
+    turnip_cfg.mode = turnip_mode;
     turnip_cfg.use_legacy_packaging = 1;
     turnip_cfg.native_library_dir = meta.native_lib_dir.c_str();
     turnip_cfg.app_storage_dir = meta.app_storage_dir.c_str();
-    turnip_cfg.custom_driver_so = "";
+    turnip_cfg.custom_driver_so = state.turnip_driver_so.c_str();
     turnip_cfg.expected_driver_name = "Turnip";
 
     BbAndroidDriverConfig selected{};
     char err_buf[256] = {};
+    const BbAndroidDriverConfig* turnip_ptr =
+        state.turnip_driver_so.empty() ? nullptr : &turnip_cfg;
     const int sel_rc = bb_android_select_driver_for_gpu(
-        state.gpu_vendor_id, state.gpu_driver_name.c_str(), &turnip_cfg, &selected, err_buf,
+        state.gpu_vendor_id, state.gpu_driver_name.c_str(), turnip_ptr, &selected, err_buf,
         sizeof(err_buf));
-    state.driver_family = static_cast<int>(family);
     state.driver_rc = sel_rc;
     state.driver_mode = selected.mode;
-    LOGI("Driver selector: family=%d rc=%d mode=%u msg=\"%s\"", state.driver_family, sel_rc,
-         selected.mode, err_buf);
+    if (sel_rc < 0) {
+        state.driver_error = err_buf[0] != '\0' ? err_buf : stage_err;
+        state.driver_ready = false;
+        state.session_failed = true;
+        LOGE("Driver selection failed fail-closed: family=%d rc=%d msg=\"%s\" stage_err=\"%s\"",
+             state.driver_family, sel_rc, state.driver_error.c_str(), stage_err.c_str());
+        return;
+    }
+
+    void* driver_handle = nullptr;
+    err_buf[0] = '\0';
+    const int open_rc =
+        bb_android_open_vulkan_driver(&selected, nullptr, &driver_handle, err_buf, sizeof(err_buf));
+    if (open_rc < 0 || !driver_handle) {
+        state.driver_rc = open_rc < 0 ? open_rc : -2;
+        state.driver_error =
+            err_buf[0] != '\0' ? err_buf : "bb_android_open_vulkan_driver failed";
+        state.driver_ready = false;
+        state.session_failed = true;
+        LOGE("bb_android_open_vulkan_driver failed fail-closed: family=%d rc=%d mode=%u msg=\"%s\"",
+             state.driver_family, state.driver_rc, selected.mode, state.driver_error.c_str());
+        return;
+    }
+
+    BbAndroidVulkanCaps probed_caps{};
+    char caps_err[256] = {};
+    if (bb_android_probe_vulkan_caps_from_handle(driver_handle, &probed_caps, caps_err,
+                                                 sizeof(caps_err)) < 0) {
+        dlclose(driver_handle);
+        state.driver_rc = -3;
+        state.driver_error =
+            caps_err[0] != '\0' ? caps_err : "failed to probe validated Vulkan driver caps";
+        state.driver_ready = false;
+        state.session_failed = true;
+        LOGE("Validated Vulkan driver caps probe failed fail-closed: msg=\"%s\"",
+             state.driver_error.c_str());
+        return;
+    }
+
+    if (selected.mode == BB_ANDROID_DRIVER_SYSTEM ||
+        bb_android_classify_gpu(probed_caps.vendor_id, probed_caps.driver_name) ==
+            BB_ANDROID_GPU_MALI) {
+        caps_err[0] = '\0';
+        if (bb_android_validate_mali_caps(&probed_caps, caps_err, sizeof(caps_err)) < 0) {
+            dlclose(driver_handle);
+            state.driver_rc = -3;
+            state.driver_error =
+                caps_err[0] != '\0' ? caps_err : "Tensor/Mali Vulkan 1.3 capability check failed";
+            state.driver_ready = false;
+            state.session_failed = true;
+            LOGE("Tensor/Mali Vulkan 1.3 capability validation failed fail-closed: msg=\"%s\"",
+                 state.driver_error.c_str());
+            return;
+        }
+    }
+
+    if (probed_caps.vendor_id != 0) {
+        state.gpu_vendor_id = probed_caps.vendor_id;
+    }
+    if (probed_caps.driver_name[0] != '\0') {
+        state.gpu_driver_name = probed_caps.driver_name;
+    }
+    state.vk_api_version = probed_caps.api_version;
+    state.vk_caps_flags = PackVulkanCapsFlags(probed_caps);
+    char api_buf[32];
+    std::snprintf(api_buf, sizeof(api_buf), "%u.%u.%u",
+                  VK_API_VERSION_MAJOR(probed_caps.api_version),
+                  VK_API_VERSION_MINOR(probed_caps.api_version),
+                  VK_API_VERSION_PATCH(probed_caps.api_version));
+    state.vk_api_str = api_buf;
+
+    state.driver_handle = driver_handle;
+    state.driver_rc = 0;
+    state.driver_mode = selected.mode;
+    state.driver_ready = true;
+    LOGI("Vulkan driver validated & opened: family=%d mode=%u driver=\"%s\" api=%s caps=0x%x",
+         state.driver_family, state.driver_mode, state.gpu_driver_name.c_str(),
+         state.vk_api_str.c_str(), state.vk_caps_flags);
 }
 
 void VerifyFexRuntimeBridge(ApkRuntimeState& state) {
@@ -864,6 +1158,15 @@ bool EnsureSessionInitialized(struct android_app* app, ApkRuntimeState* state,
     if (!app || !state || state->session_failed) {
         return false;
     }
+    if (!state->driver_ready) {
+        state->session_failed = true;
+        LOGE("Refusing session init without validated Vulkan driver: rc=%d msg=\"%s\"",
+             state->driver_rc, state->driver_error.c_str());
+        if (app->activity) {
+            ANativeActivity_finish(app->activity);
+        }
+        return false;
+    }
     if (state->session) {
         return true;
     }
@@ -873,7 +1176,8 @@ bool EnsureSessionInitialized(struct android_app* app, ApkRuntimeState* state,
     state->session = uncharted_apk_session_create(
         state->meta.game_id.c_str(), state->meta.package_name.c_str(),
         state->meta.native_lib_dir.c_str(), state->meta.app_storage_dir.c_str(),
-        state->gpu_vendor_id, state->gpu_driver_name.c_str(), init_w, init_h,
+        state->turnip_driver_so.c_str(), state->gpu_vendor_id, state->gpu_driver_name.c_str(),
+        state->vk_api_version, state->vk_caps_flags, init_w, init_h,
         state->meta.game_files_present);
 
     if (!state->session) {
@@ -1077,6 +1381,13 @@ void android_main(struct android_app* app) {
 
     VerifyFexRuntimeBridge(state);
     ProbeVulkanGpuAndDriver(state.meta, state);
+    if (!state.driver_ready || state.session_failed) {
+        LOGE("Failing closed on startup: Vulkan driver validation failed (rc=%d, msg=\"%s\")",
+             state.driver_rc, state.driver_error.c_str());
+        if (app->activity) {
+            ANativeActivity_finish(app->activity);
+        }
+    }
 
     app->userData = &state;
     app->onAppCmd = HandleAppCmd;
@@ -1102,6 +1413,10 @@ void android_main(struct android_app* app) {
     if (state.session) {
         uncharted_apk_session_destroy(state.session);
         state.session = nullptr;
+    }
+    if (state.driver_handle) {
+        dlclose(state.driver_handle);
+        state.driver_handle = nullptr;
     }
     LOGI("Thin APK exiting cleanly: game_id=%s", state.meta.game_id.c_str());
 }
