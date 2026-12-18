@@ -15,7 +15,7 @@ you get them wrong:
 - **Everything is big-endian** — the magic is the raw bytes `7F 43 4E 54`, and both the header
   fields and the 32-byte entry table are big-endian. This was verified against a real retail
   package: read little-endian, the entry count comes out as `0x33000000` and the table offset as
-  3 GB. `tests/test_pkg.py` pins the header values observed in a real file.
+  3 GB. The `crates/core/src/pkg.rs` unit tests pin the header values observed in a real file.
 - **Entry names come from the file** and are treated as untrusted input. `safe_relative()`
   refuses absolute paths, drive letters, and anything containing `..`, so a hostile package
   cannot write outside the folder you chose.
@@ -53,7 +53,7 @@ merged. See [MODS.md](MODS.md).
 
 ## Layout reference
 
-Header (little-endian, `0x1000` bytes):
+Header (big-endian, `0x1000` bytes):
 
 | Offset | Field |
 |---|---|
@@ -87,5 +87,5 @@ the update, with `drm_type` `0x0F` and content type `0x1A` in both.
 
 What is **not** verified: writing a real package's files out. Both of these are retail packages,
 so the files they would write are metadata only. The extraction path is exercised against
-synthetic images that carry game files (`tests/test_pkg.py`), and the two code paths are the
+synthetic images that carry game files (`crates/core/src/pkg.rs` unit tests), and the two code paths are the
 same, but no real package containing a plaintext `eboot.bin` was available to try.
