@@ -7,7 +7,6 @@
 #include <queue>
 #include <unordered_map>
 #include <boost/container/flat_map.hpp>
-#include "bbport_toggles.h"
 #include "common/arch.h"
 #include "common/io_file.h"
 #include "common/logging/log.h"
@@ -25,6 +24,7 @@
 #ifdef ARCH_X86_64
 #include <xbyak/xbyak.h>
 #include <xbyak/xbyak_util.h>
+#include "bbport_toggles.h"
 #include "common/decoder.h"
 #include "common/signal_context.h"
 #include "core/signals.h"
