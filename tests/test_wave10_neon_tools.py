@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Teaching guide — What it does: Regression tests for Wave 10 Neon tools & install fixes (#818, #816, #806).
-# How it fits: Discovered by python3 -m unittest discover -s tests; verifies tools/drive.py, bridge_helper.c, install.sh, AppRun, and bug_report.yml.
-# What to read next: tools/drive.py, tools/bridge_helper/bridge_helper.c, and install.sh.
+# How it fits: Discovered by python3 -m unittest discover -s tests; verifies tools/drive.py, install.sh, AppRun, and bug_report.yml.
+# What to read next: tools/drive.py and install.sh.
 import importlib.util
 import re
 import tempfile
@@ -72,36 +72,12 @@ class TestDriveAndLegacyCleanup818(unittest.TestCase):
             )
 
 
-class TestBridgeHelperSafety816(unittest.TestCase):
-    def setUp(self):
-        self.src = (ROOT / "tools" / "bridge_helper" / "bridge_helper.c").read_text(encoding="utf-8")
-
-    def test_uuid_length_and_hex_validation_present(self):
-        self.assertIn("#include <ctype.h>", self.src)
-        self.assertIn("strlen(hex) != 2 * VK_UUID_SIZE", self.src)
-        self.assertIn("isxdigit((unsigned char)hex[i])", self.src)
-        self.assertIn("parse_uuid_hex(argv[3], uuid)", self.src)
-
-    def test_memory_type_loops_bounded_and_checked(self):
-        self.assertIn("memory_props.memoryTypeCount < 32 ? memory_props.memoryTypeCount : 32", self.src)
-        self.assertGreaterEqual(self.src.count("while (type < max_types &&"), 2)
-        self.assertGreaterEqual(self.src.count("if (type >= max_types)"), 2)
-
-    def test_vulkan_calls_check_vkresult(self):
-        for fn in (
-            "vkEnumeratePhysicalDevices",
-            "vkCreateBuffer",
-            "vkAllocateMemory",
-            "vkBindBufferMemory",
-            "vkMapMemory",
-        ):
-            unassigned = re.findall(rf"^\s+{fn}\(", self.src, flags=re.MULTILINE)
-            self.assertEqual(
-                unassigned,
-                [],
-                f"{fn} must assign and check its VkResult",
-            )
-            self.assertRegex(self.src, rf"r\s*=\s*{fn}\(")
+class TestBridgeHelperRemoved1019(unittest.TestCase):
+    def test_unreferenced_wine_bridge_helper_removed(self):
+        self.assertFalse(
+            (ROOT / "tools" / "bridge_helper").exists(),
+            "unreferenced Wine prototype tools/bridge_helper/ should be removed (#1019)",
+        )
 
 
 class TestInstallAndReportWiring806(unittest.TestCase):

@@ -6,36 +6,23 @@
 #include <cstdlib>
 
 #include "bbport_threads.h"
-
-#ifdef _WIN32
-static void set_env_var(const char* name, const char* value) {
-    _putenv_s(name, value ? value : "");
-}
-#else
-static void set_env_var(const char* name, const char* value) {
-    if (value) {
-        setenv(name, value, 1);
-    } else {
-        unsetenv(name);
-    }
-}
-#endif
+#include "portable.h"
 
 int main() {
     // 1. EnvSpinMicros: respects explicit override, clamps negatives, falls back by core count.
-    set_env_var("BB_TEST_SPIN_US", nullptr);
+    bb_test_setenv("BB_TEST_SPIN_US", nullptr);
     const int expected_default = BbThreads::Available() >= 12 ? 200 : 20;
     assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == expected_default);
 
-    set_env_var("BB_TEST_SPIN_US", "0");
+    bb_test_setenv("BB_TEST_SPIN_US", "0");
     assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == 0);
 
-    set_env_var("BB_TEST_SPIN_US", "75");
+    bb_test_setenv("BB_TEST_SPIN_US", "75");
     assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == 75);
 
-    set_env_var("BB_TEST_SPIN_US", "-15");
+    bb_test_setenv("BB_TEST_SPIN_US", "-15");
     assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == 0);
-    set_env_var("BB_TEST_SPIN_US", nullptr);
+    bb_test_setenv("BB_TEST_SPIN_US", nullptr);
 
     // 2. WaitBackoff: progresses through pause -> yield -> sleep and resets cleanly.
     BbThreads::WaitBackoff backoff{0, 2, 2, std::chrono::microseconds{200}};

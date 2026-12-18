@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "spirv_test_utils.h"
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/frontend/decode.h"
@@ -33,24 +34,6 @@ std::array<u32, 2> EncodeMimgSample(u32 op, u32 dmask, u32 vaddr, u32 vdst, u32 
     const u32 dword1 = ((ssamp & 0x1fu) << 21) | ((srsrc & 0x1fu) << 16) | ((vdst & 0xffu) << 8) |
                        (vaddr & 0xffu);
     return {dword0, dword1};
-}
-
-std::unordered_map<u16, u32> CountSpirvOpcodes(const std::vector<u32>& spv) {
-    std::unordered_map<u16, u32> counts;
-    if (spv.size() < 5 || spv[0] != 0x07230203u) {
-        return counts;
-    }
-    for (size_t i = 5; i < spv.size();) {
-        const u32 wc = spv[i] >> 16;
-        const u16 op = static_cast<u16>(spv[i] & 0xffffu);
-        if (wc == 0 || i + wc > spv.size()) {
-            counts.clear();
-            return counts;
-        }
-        ++counts[op];
-        i += wc;
-    }
-    return counts;
 }
 
 } // namespace
@@ -191,7 +174,7 @@ int main() {
         Optimization::CollectShaderInfoPass(program, profile);
         Backend::Bindings bindings{};
         const auto spv = Backend::SPIRV::EmitSPIRV(profile, runtime, program, bindings);
-        const auto op_counts = CountSpirvOpcodes(spv);
+        const auto op_counts = BbTest::CountSpirvOpcodes(spv);
         assert(!op_counts.empty());
         // OpImageSampleDrefExplicitLod = 90, OpImageSampleExplicitLod = 88.
         assert(op_counts.contains(90) && op_counts.at(90) == 1);

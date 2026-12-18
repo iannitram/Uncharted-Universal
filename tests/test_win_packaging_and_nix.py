@@ -257,11 +257,19 @@ class PortableTestHelpersTests(unittest.TestCase):
         self.assertIn("bb_mkdir(game)", text)
         self.assertNotRegex(text, r"(?<!bb_)(?<!_)mkdir\(")
 
-    def test_settings_default_has_win32_putenv_helper(self) -> None:
-        text = TEST_SETTINGS_DEFAULT_CPP.read_text(encoding="utf-8")
-        self.assertIn("#ifdef _WIN32", text)
-        self.assertIn("_putenv_s(key, value)", text)
+    def test_portable_h_has_win32_putenv_helpers(self) -> None:
+        text = PORTABLE_H.read_text(encoding="utf-8")
+        self.assertIn("bb_test_setenv", text)
+        self.assertIn("bb_test_unsetenv", text)
+        self.assertIn('_putenv_s(key, value ? value : "")', text)
         self.assertIn('_putenv_s(key, "")', text)
+
+    def test_settings_default_uses_portable_env_helpers(self) -> None:
+        text = TEST_SETTINGS_DEFAULT_CPP.read_text(encoding="utf-8")
+        self.assertIn('#include "portable.h"', text)
+        self.assertIn("bb_test_setenv(", text)
+        self.assertIn("bb_test_unsetenv(", text)
+        self.assertNotRegex(text, r"(?<!bb_test_)(?<!_)\b(?:set|unset)env\(")
 
 
 if __name__ == "__main__":
