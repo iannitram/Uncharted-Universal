@@ -36,18 +36,39 @@ VertexRange IndexedRange(std::span<const Index, Extent> indices, int32_t base_ve
     return {uint32_t(int64_t(lo) + base_vertex), hi - lo + 1};
 }
 
-// Vertex shader constant buffers (stride 16) of Bloodborne's G-buffer shaders: the 864-byte
-// scene constants (camera), 416-byte model constants and palettes of 3x4 bone matrices
-// (48 bytes per bone). Characters have 656+ bytes; weapons and props 2-8 bones (96-384).
+// Generic vertex-shader constant-buffer heuristics for object-motion history:
+// Bone palettes are arrays of 3x4 (48 B) or 4x4 (64 B) matrices with 16-byte vector stride.
+// Buffers smaller than two 3x4 matrices (< 96 B), unaligned to 16 bytes, or larger than the
+// 64 KiB palette cap are ignored. Character-scale palettes (>= 640 B) record motion history
+// unconditionally; smaller palettes (96..639 B) are hashed per draw so static props stay on
+// camera motion while animated props record object motion.
 enum class BufferRole { Other, Skeleton, SmallSkeleton };
+
+inline constexpr uint32_t kMinPaletteBytes = 96;
+inline constexpr uint32_t kLargePaletteBytes = 640;
+inline constexpr uint32_t kMaxPaletteBytes = 65536;
+
+inline BufferRole ClassifyConstantBuffer(uint32_t size, uint32_t stride = 16) {
+    if (stride != 16 || size < kMinPaletteBytes || size > kMaxPaletteBytes || (size % 16) != 0) {
+        return BufferRole::Other;
+    }
+    if (size >= kLargePaletteBytes) {
+        return BufferRole::Skeleton;
+    }
+    return BufferRole::SmallSkeleton;
+}
+
+// Legacy compatibility wrapper retained for existing unit tests; production callers use
+// ClassifyConstantBuffer above without game-specific scene/model constant size exclusions.
 inline BufferRole ClassifyBuffer(uint32_t size) {
     if (size == 864 || size > 16384) {
         return BufferRole::Other;
     }
-    if (size >= 640) {
+    if (size >= kLargePaletteBytes) {
         return BufferRole::Skeleton;
     }
-    return size >= 96 && size % 48 == 0 ? BufferRole::SmallSkeleton : BufferRole::Other;
+    return size >= kMinPaletteBytes && size % 48 == 0 ? BufferRole::SmallSkeleton
+                                                      : BufferRole::Other;
 }
 
 // Scanning and hashing the index list of every stored draw each frame took ~10% of the GPU
