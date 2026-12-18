@@ -19,6 +19,7 @@
 #include "ffx_vk_fsr4_v07_assets.h"
 #include "bbport_settings.h"
 #include "video_core/renderer_vulkan/fsr411/fsr411.h"
+#include "video_core/renderer_vulkan/vk_fsr4_common.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 
@@ -112,21 +113,6 @@ bool FileExists(const std::filesystem::path& path) {
     return std::filesystem::is_regular_file(path, error);
 }
 
-FfxFsr4ModelPreset ModelPreset(int preset) {
-    switch (preset) {
-    case 0:
-        return FFX_FSR4_MODEL_PRESET_NATIVE_AA;
-    case 1:
-        return FFX_FSR4_MODEL_PRESET_QUALITY;
-    case 2:
-        return FFX_FSR4_MODEL_PRESET_BALANCED;
-    case 3:
-        return FFX_FSR4_MODEL_PRESET_PERFORMANCE;
-    default:
-        return FFX_FSR4_MODEL_PRESET_ULTRA_PERFORMANCE;
-    }
-}
-
 } // namespace
 
 bool Fsr4Upscaler::AssetsPresent() {
@@ -205,7 +191,7 @@ struct Fsr4Upscaler::Impl {
 
     bool CreateBackend(int preset, u32 ow, u32 oh) {
         FfxFsr4V07AssetSet assets{};
-        if (!ffxFsr4V07BuildAssetSet(ModelPreset(preset), ow, oh, &assets)) {
+        if (!ffxFsr4V07BuildAssetSet(Fsr4Common::ModelPreset(preset), ow, oh, &assets)) {
             Fail("output size is not supported by the v07 model", true);
             return false;
         }
@@ -298,7 +284,7 @@ struct Fsr4Upscaler::Impl {
         out_width = ow;
         out_height = oh;
         std::printf("Upscaler: FSR 4 v07 INT8 %s model, %s tier, output %ux%u\n",
-                    ffxFsr4ModelPresetName(ModelPreset(preset)), assets.tier, ow, oh);
+                    ffxFsr4ModelPresetName(Fsr4Common::ModelPreset(preset)), assets.tier, ow, oh);
         return true;
     }
 

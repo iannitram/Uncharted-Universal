@@ -5,6 +5,7 @@
 // are the ones tools/fsr4cap/extract.py checks against the recorded D3D12 frames.
 
 #include "fsr411.h"
+#include "../vk_fsr4_common.h"
 
 #include <algorithm>
 #include <array>
@@ -35,27 +36,6 @@ constexpr uint32_t kPostLevel[13] = {1, 1, 1, 2, 2, 2, 3, 3, 3, 2, 2, 1, 1};
 
 uint32_t CeilDiv(uint32_t a, uint32_t b) {
     return (a + b - 1) / b;
-}
-
-uint16_t FloatToHalf(float f) {
-    uint32_t x;
-    std::memcpy(&x, &f, 4);
-    const uint32_t sign = (x >> 16) & 0x8000u;
-    int32_t exp = int32_t((x >> 23) & 0xffu) - 127 + 15;
-    uint32_t mant = x & 0x7fffffu;
-    if (exp <= 0) {
-        return uint16_t(sign);
-    }
-    if (exp >= 31) {
-        return uint16_t(sign | 0x7c00u);
-    }
-    // Round to nearest even.
-    uint32_t h = sign | (uint32_t(exp) << 10) | (mant >> 13);
-    const uint32_t rest = mant & 0x1fffu;
-    if (rest > 0x1000u || (rest == 0x1000u && (h & 1u))) {
-        ++h;
-    }
-    return uint16_t(h);
 }
 
 std::string PathForLog(const std::filesystem::path& path) {
@@ -371,21 +351,7 @@ struct Upscaler::Impl {
     }
 
     uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags flags) const {
-        for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
-            const VkMemoryPropertyFlags props = memory.memoryTypes[i].propertyFlags;
-            if ((props & VK_MEMORY_PROPERTY_PROTECTED_BIT) &&
-                !(flags & VK_MEMORY_PROPERTY_PROTECTED_BIT)) {
-                continue;
-            }
-            if ((props & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) &&
-                !(flags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD)) {
-                continue;
-            }
-            if ((bits & (1u << i)) && (props & flags) == flags) {
-                return i;
-            }
-        }
-        return UINT32_MAX;
+        return Fsr4Common::MemoryType(memory, bits, flags);
     }
 
     bool Allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& out) {
@@ -740,7 +706,8 @@ struct Upscaler::Impl {
         const float amount = std::clamp(f.sharpness, 0.0f, 1.0f);
         const float linear = std::exp2(-(2.0f - 2.0f * amount));
         std::memcpy(&rcas.config[0], &linear, 4);
-        rcas.config[1] = uint32_t(FloatToHalf(linear)) | (uint32_t(FloatToHalf(linear)) << 16);
+        rcas.config[1] = uint32_t(Fsr4Common::FloatToHalf(linear)) |
+                         (uint32_t(Fsr4Common::FloatToHalf(linear)) << 16);
         rcas.pre_exposure = pre_exposure;
         std::memcpy(base + 2 * ubo_align, &rcas, sizeof(rcas));
         previous_pre_exposure = pre_exposure;
