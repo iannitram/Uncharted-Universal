@@ -42,28 +42,42 @@ std::filesystem::path ExecutableDirectory() {
 #endif
 }
 
-std::string ResolveAssetDir(const char* env_var, const char* folder_name) {
-    if (const char* dir = std::getenv(env_var); dir && dir[0]) {
-        return dir;
+std::string PathForLog(const std::filesystem::path& path) {
+    const auto u8 = path.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
+std::filesystem::path ResolveAssetDir([[maybe_unused]] const char* env_var,
+                                      [[maybe_unused]] const wchar_t* wenv_var,
+                                      const char* folder_name) {
+#ifdef _WIN32
+    if (const wchar_t* dir = _wgetenv(wenv_var); dir && dir[0]) {
+        return std::filesystem::path{dir};
     }
+#else
+    if (const char* dir = std::getenv(env_var); dir && dir[0]) {
+        return std::filesystem::path{dir};
+    }
+#endif
     std::error_code error;
-    if (std::filesystem::is_directory(folder_name, error)) {
-        return folder_name;
+    const std::filesystem::path rel{folder_name};
+    if (std::filesystem::is_directory(rel, error)) {
+        return rel;
     }
     const auto exe_dir = ExecutableDirectory();
     for (const auto& candidate : {exe_dir / folder_name, exe_dir.parent_path() / folder_name}) {
         if (std::filesystem::is_directory(candidate, error)) {
-            return candidate.string();
+            return candidate;
         }
     }
-    return folder_name;
+    return rel;
 }
 
-std::string AssetDir() {
-    return ResolveAssetDir("BB_FSR4_DIR", "fsr4_shaders");
+std::filesystem::path AssetDir() {
+    return ResolveAssetDir("BB_FSR4_DIR", L"BB_FSR4_DIR", "fsr4_shaders");
 }
 
-bool ReadFile(const std::string& path, std::vector<u8>& data) {
+bool ReadFile(const std::filesystem::path& path, std::vector<u8>& data) {
     data.clear();
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec) || ec) {
@@ -93,7 +107,7 @@ bool ReadFile(const std::string& path, std::vector<u8>& data) {
     return true;
 }
 
-bool FileExists(const std::string& path) {
+bool FileExists(const std::filesystem::path& path) {
     std::error_code error;
     return std::filesystem::is_regular_file(path, error);
 }
@@ -118,15 +132,15 @@ FfxFsr4ModelPreset ModelPreset(int preset) {
 bool Fsr4Upscaler::AssetsPresent() {
     // Shared post/auto-exposure passes and the native model's manifest + weights: a partial set
     // for a specific preset or tier still falls back cleanly in Record.
-    const std::string dir = AssetDir() + "/";
+    const std::filesystem::path dir = AssetDir();
     std::error_code error;
-    return FileExists(dir + "fsr4_model_v07_i8_native_shader_manifest.json") &&
-           FileExists(dir + "rcas.spv") &&
-           FileExists(dir + "spd_auto_exposure.spv") &&
-           std::filesystem::file_size(dir + "fsr4_model_v07_i8_native_initializers.bin", error) ==
+    return FileExists(dir / "fsr4_model_v07_i8_native_shader_manifest.json") &&
+           FileExists(dir / "rcas.spv") &&
+           FileExists(dir / "spd_auto_exposure.spv") &&
+           std::filesystem::file_size(dir / "fsr4_model_v07_i8_native_initializers.bin", error) ==
                FFX_FSR4_V07_INITIALIZER_BYTES &&
            !error &&
-           std::filesystem::file_size(dir + "fsr4_model_v07_i8_native_pre_weights.bin", error) ==
+           std::filesystem::file_size(dir / "fsr4_model_v07_i8_native_pre_weights.bin", error) ==
                FFX_FSR4_V07_PRE_PASS_WEIGHTS_BYTES &&
            !error;
 }
@@ -195,7 +209,7 @@ struct Fsr4Upscaler::Impl {
             Fail("output size is not supported by the v07 model", true);
             return false;
         }
-        const std::string dir = AssetDir() + "/";
+        const std::filesystem::path dir = AssetDir();
         std::array<std::vector<u8>, FFX_FSR4_VK_PASS_COUNT> code;
         std::vector<u8> initializer, weights;
         // bbport: tools/fsr4_optimize.sh puts fixed or faster passes into opt/ (post through
@@ -204,14 +218,14 @@ struct Fsr4Upscaler::Impl {
         const bool use_opt = !(opt_env && opt_env[0] == '0');
         u32 optimized = 0;
         const auto load = [&](const char* name, std::vector<u8>& data) {
-            if (use_opt && ReadFile(dir + "opt/" + name, data)) {
+            if (use_opt && ReadFile(dir / "opt" / name, data)) {
                 ++optimized;
                 return true;
             }
-            if (ReadFile(dir + name, data)) {
+            if (ReadFile(dir / name, data)) {
                 return true;
             }
-            Fail("missing " + dir + name + " (run tools/fetch_fsr4_assets.sh)", true);
+            Fail("missing " + PathForLog(dir / name) + " (run tools/fetch_fsr4_assets.sh)", true);
             return false;
         };
         if (!load(assets.pre, code[0])) return false;
@@ -229,7 +243,8 @@ struct Fsr4Upscaler::Impl {
             return false;
         }
         if (optimized) {
-            std::printf("Upscaler: FSR 4, %u passes from %sopt/\n", optimized, dir.c_str());
+            std::printf("Upscaler: FSR 4, %u passes from %s\n", optimized,
+                        PathForLog(dir / "opt").c_str());
         }
         static const std::array<std::string, FFX_FSR4_VK_PASS_COUNT> entries = [] {
             std::array<std::string, FFX_FSR4_VK_PASS_COUNT> names;
@@ -315,9 +330,9 @@ struct Fsr4Upscaler::Impl {
             return false;
         }
         if (!fsr411) {
-            fsr411 = std::make_unique<Fsr411::Upscaler>(instance.GetPhysicalDevice(),
-                                                        instance.GetDevice(),
-                                                        ResolveAssetDir("BB_FSR411_DIR", "fsr4_411"));
+            fsr411 = std::make_unique<Fsr411::Upscaler>(
+                instance.GetPhysicalDevice(), instance.GetDevice(),
+                ResolveAssetDir("BB_FSR411_DIR", L"BB_FSR411_DIR", "fsr4_411"));
         }
         // Its constant ring holds kFramesInFlight frames: the oldest must be done.
         while (fsr411_ticks.size() >= Fsr411::kFramesInFlight) {
@@ -340,8 +355,10 @@ struct Fsr4Upscaler::Impl {
         g.reset = f.reset;
         g.auto_exposure = f.auto_exposure;
         if (!fsr411->Record(g)) {
-            // Missing assets are permanent for this session; the menu shows the reason.
-            Fail("FSR 4.1.1: " + fsr411->Error(), fsr411->Error().starts_with("missing"));
+            // Permanent asset, capability, or shader failures latch fatal so TemporalUpscaler
+            // falls back to FSR 3.1 instead of retrying 29 shader compilations every frame.
+            Fail("FSR 4.1.1: " + fsr411->Error(),
+                 fsr411->Fatal() || fsr411->Error().starts_with("missing"));
             return false;
         }
         fsr411_ticks.push_back(scheduler.CurrentTick());
@@ -354,11 +371,11 @@ struct Fsr4Upscaler::Impl {
     }
 
     bool Record(const Frame& f) {
-        if (BbSettings::Get().upscaler == BbSettings::UpscalerFsr411) {
-            return Record411(f);
-        }
         if (fatal) {
             return false;
+        }
+        if (BbSettings::Get().upscaler == BbSettings::UpscalerFsr411) {
+            return Record411(f);
         }
         if (!instance.IsFsr4Int8Supported()) {
             Fail("the GPU lacks INT8 dot product / compute derivative support", true);

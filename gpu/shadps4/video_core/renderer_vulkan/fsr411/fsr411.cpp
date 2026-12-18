@@ -58,9 +58,14 @@ uint16_t FloatToHalf(float f) {
     return uint16_t(h);
 }
 
+std::string PathForLog(const std::filesystem::path& path) {
+    const auto u8 = path.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+}
+
 } // namespace
 
-bool ReadFile(const std::string& path, std::vector<uint8_t>& data) {
+bool ReadFile(const std::filesystem::path& path, std::vector<uint8_t>& data) {
     data.clear();
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec) || ec) {
@@ -265,8 +270,9 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
 struct Upscaler::Impl {
     VkPhysicalDevice physical;
     VkDevice device;
-    std::string dir;
+    std::filesystem::path dir;
     std::string error;
+    bool fatal = false;
     VkPhysicalDeviceMemoryProperties memory{};
     VkDeviceSize ubo_align = 256;
     PFN_vkCmdPushDescriptorSetKHR push_descriptors = nullptr;
@@ -310,7 +316,7 @@ struct Upscaler::Impl {
     std::array<double, kPassCount> profile_ms{};
     uint64_t profile_frames = 0;
 
-    Impl(VkPhysicalDevice p, VkDevice d, std::string dir_)
+    Impl(VkPhysicalDevice p, VkDevice d, std::filesystem::path dir_)
         : physical{p}, device{d}, dir{std::move(dir_)} {
         vkGetPhysicalDeviceMemoryProperties(physical, &memory);
         VkPhysicalDeviceProperties props;
@@ -492,16 +498,17 @@ struct Upscaler::Impl {
 
     bool LoadPass(uint32_t index) {
         std::vector<uint8_t> bytes;
-        const std::string path = dir + "/" + set + "/" + kPasses[index] + ".spv";
+        const std::filesystem::path path = dir / set / (std::string(kPasses[index]) + ".spv");
         if (!ReadFile(path, bytes) || bytes.size() % 4) {
-            error = "missing " + path + " (tools/fsr4cap: capture and extract the FSR 4.1.1 assets)";
+            error = "missing " + PathForLog(path) +
+                    " (tools/fsr4cap: capture and extract the FSR 4.1.1 assets)";
             return false;
         }
         std::vector<uint32_t> words(bytes.size() / 4);
         std::memcpy(words.data(), bytes.data(), bytes.size());
         Pass& p = passes[index];
         if (!Reflect(words, p.refl, error)) {
-            error = path + ": " + error;
+            error = PathForLog(path) + ": " + error;
             return false;
         }
         std::vector<VkDescriptorSetLayoutBinding> bindings;
@@ -530,7 +537,7 @@ struct Upscaler::Impl {
         if (vkCreateDescriptorSetLayout(device, &sci, nullptr, &p.set_layout) != VK_SUCCESS ||
             vkCreatePipelineLayout(device, &lci, nullptr, &p.layout) != VK_SUCCESS ||
             vkCreateShaderModule(device, &mci, nullptr, &module) != VK_SUCCESS) {
-            error = path + ": layout or module creation failed";
+            error = PathForLog(path) + ": layout or module creation failed";
             return false;
         }
         VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -542,7 +549,7 @@ struct Upscaler::Impl {
         const VkResult r = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pci, nullptr, &p.pipeline);
         vkDestroyShaderModule(device, module, nullptr);
         if (r != VK_SUCCESS) {
-            error = path + ": pipeline creation failed (" + std::to_string(int(r)) + ")";
+            error = PathForLog(path) + ": pipeline creation failed (" + std::to_string(int(r)) + ")";
             return false;
         }
         return true;
@@ -571,9 +578,9 @@ struct Upscaler::Impl {
                 return false;
             }
         }
-        if (!ReadFile(dir + "/" + set + "/initializer.bin", initializer_data) ||
-            initializer_data.size() != 131072) {
-            error = "missing or wrong " + dir + "/" + set + "/initializer.bin";
+        const std::filesystem::path init_path = dir / set / "initializer.bin";
+        if (!ReadFile(init_path, initializer_data) || initializer_data.size() != 131072) {
+            error = "missing or wrong " + PathForLog(init_path);
             return false;
         }
         const VkDeviceSize scratch_size = tier2160 ? 83232256u : 20880256u;
@@ -643,6 +650,9 @@ struct Upscaler::Impl {
     }
 
     bool Record(const Frame& f) {
+        if (fatal) {
+            return false;
+        }
         error.clear();
         const uint32_t ow = f.output.width, oh = f.output.height;
         const uint32_t rw = f.render_width, rh = f.render_height;
@@ -657,6 +667,7 @@ struct Upscaler::Impl {
         if (!ready || wanted != set || ow != out_w || oh != out_h) {
             if (!Create(wanted, ow, oh, tier2160)) {
                 Destroy();
+                fatal = true;
                 return false;
             }
         }
@@ -789,6 +800,7 @@ struct Upscaler::Impl {
                 else if (n == "CsTensorSizes") buffer(tensor_ubo.buffer, 0, 272);
                 else {
                     error = name + ": unknown resource " + n;
+                    fatal = true;
                     return false;
                 }
                 writes.push_back(w);
@@ -838,13 +850,17 @@ struct Upscaler::Impl {
     }
 };
 
-Upscaler::Upscaler(VkPhysicalDevice physical, VkDevice device, std::string dir)
+Upscaler::Upscaler(VkPhysicalDevice physical, VkDevice device, std::filesystem::path dir)
     : impl{std::make_unique<Impl>(physical, device, std::move(dir))} {}
 
 Upscaler::~Upscaler() = default;
 
 bool Upscaler::Record(const Frame& frame) {
     return impl->Record(frame);
+}
+
+bool Upscaler::Fatal() const noexcept {
+    return impl->fatal;
 }
 
 const std::string& Upscaler::Error() const noexcept {

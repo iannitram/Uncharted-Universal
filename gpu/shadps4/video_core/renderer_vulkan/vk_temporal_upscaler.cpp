@@ -397,8 +397,8 @@ vk::Format LdrFormat(vk::Format format) {
     switch (format) {
     case vk::Format::eR8G8B8A8Srgb:
         return vk::Format::eR8G8B8A8Unorm;
-    case vk::Format::eB8G8R8A8Srgb:
-        return vk::Format::eB8G8R8A8Unorm;
+    case vk::Format::eB8G8B8A8Srgb:
+        return vk::Format::eB8G8B8A8Unorm;
     default:
         return format;
     }
@@ -1976,7 +1976,7 @@ void TemporalUpscaler::RunScaled() {
                         vk::ImageLayout::eShaderReadOnlyOptimal,
                         vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead);
                 if (!fsr1_created) {
-                    fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2);
+                    fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2, &scheduler);
                     fsr1_created = true;
                 }
                 fsr1_pass.Render(cmdbuf, *output_view, {tw, th}, {ow, oh},
@@ -2258,7 +2258,7 @@ void TemporalUpscaler::UpscaleToUi(VideoCore::ImageId source) {
         };
         if (fsr1) {
             if (!fsr1_created) {
-                fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2);
+                fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2, &scheduler);
                 fsr1_created = true;
             }
             // EASU on the game's sRGB-encoded values (FSR 1's intended space), into a float
