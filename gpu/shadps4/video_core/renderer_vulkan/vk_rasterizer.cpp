@@ -344,52 +344,101 @@ bool IsKnownFormat(AmdGpu::DataFormat data_fmt, AmdGpu::NumberFormat num_fmt) {
     const u32 d = static_cast<u32>(data_fmt), n = static_cast<u32>(num_fmt);
     return d < 256 && n < 256 && tables.first[d] && tables.second[n];
 }
-} // namespace
 
-bool Rasterizer::FilterDraw() {
-    const auto& regs = Regs();
-    if (regs.color_control.mode == AmdGpu::ColorControl::OperationMode::EliminateFastClear) {
-        // Clears the render target if FCE is launched before any draws
-        EliminateFastClear();
-        return false;
-    }
-    if (regs.color_control.mode == AmdGpu::ColorControl::OperationMode::FmaskDecompress) {
-        // TODO: check for a valid MRT1 to promote the draw to the resolve pass.
-        LOG_TRACE(Render_Vulkan, "FMask decompression pass skipped");
-        ScopedMarkerInsert("FmaskDecompress");
-        return false;
-    }
-    if (regs.color_control.mode == AmdGpu::ColorControl::OperationMode::Resolve) {
-        LOG_TRACE(Render_Vulkan, "Resolve pass");
-        Resolve();
-        return false;
+enum class DrawFilterAction {
+    Pass,
+    EliminateFastClear,
+    FmaskDecompress,
+    Resolve,
+    SkipPrimitiveNone,
+    DepthStencilCopy,
+};
+
+struct DrawFilterDecision {
+    DrawFilterAction action{DrawFilterAction::Pass};
+    bool depth_copy{false};
+    bool stencil_copy{false};
+};
+
+DrawFilterDecision ClassifyDrawFilter(const AmdGpu::Regs& regs) {
+    using Mode = AmdGpu::ColorControl::OperationMode;
+    switch (regs.color_control.mode) {
+    case Mode::EliminateFastClear:
+        return {DrawFilterAction::EliminateFastClear};
+    case Mode::FmaskDecompress:
+        return {DrawFilterAction::FmaskDecompress};
+    case Mode::Resolve:
+        return {DrawFilterAction::Resolve};
+    default:
+        break;
     }
     if (regs.primitive_type == AmdGpu::PrimitiveType::None) {
-        LOG_TRACE(Render_Vulkan, "Primitive type 'None' skipped");
-        ScopedMarkerInsert("PrimitiveTypeNone");
-        return false;
+        return {DrawFilterAction::SkipPrimitiveNone};
     }
-
-    const bool cb_disabled =
-        regs.color_control.mode == AmdGpu::ColorControl::OperationMode::Disable;
-    const auto depth_copy =
+    const bool cb_disabled = regs.color_control.mode == Mode::Disable;
+    const bool depth_copy =
         regs.depth_render_override.force_z_dirty && regs.depth_render_override.force_z_valid &&
         regs.depth_buffer.DepthValid() && regs.depth_buffer.DepthWriteValid() &&
         regs.depth_buffer.DepthAddress() != regs.depth_buffer.DepthWriteAddress();
-    const auto stencil_copy =
+    const bool stencil_copy =
         regs.depth_render_override.force_stencil_dirty &&
         regs.depth_render_override.force_stencil_valid && regs.depth_buffer.StencilValid() &&
         regs.depth_buffer.StencilWriteValid() &&
         regs.depth_buffer.StencilAddress() != regs.depth_buffer.StencilWriteAddress();
     if (cb_disabled && (depth_copy || stencil_copy)) {
+        return {DrawFilterAction::DepthStencilCopy, depth_copy, stencil_copy};
+    }
+    return {DrawFilterAction::Pass};
+}
+
+/// Returns the scheduler's BindState when BindStateCache dedup is enabled, or invalidates it and
+/// returns nullptr when disabled so callers always emit the bind command.
+BindState* ActiveBindState(Scheduler& scheduler) {
+    auto& bind_state = scheduler.GetBindState();
+    if (BbToggle::Disabled2(BbToggle::BindStateCache)) {
+        bind_state.Invalidate();
+        return nullptr;
+    }
+    return &bind_state;
+}
+
+bool ShouldBindPipeline(Scheduler& scheduler, vk::PipelineBindPoint bind_point,
+                        vk::Pipeline handle) {
+    auto* bind_state = ActiveBindState(scheduler);
+    return !bind_state || bind_state->ShouldBindPipeline(bind_point, handle);
+}
+} // namespace
+
+bool Rasterizer::FilterDraw() {
+    const auto decision = ClassifyDrawFilter(Regs());
+    switch (decision.action) {
+    case DrawFilterAction::EliminateFastClear:
+        // Clears the render target if FCE is launched before any draws
+        EliminateFastClear();
+        return false;
+    case DrawFilterAction::FmaskDecompress:
+        // TODO: check for a valid MRT1 to promote the draw to the resolve pass.
+        LOG_TRACE(Render_Vulkan, "FMask decompression pass skipped");
+        ScopedMarkerInsert("FmaskDecompress");
+        return false;
+    case DrawFilterAction::Resolve:
+        LOG_TRACE(Render_Vulkan, "Resolve pass");
+        Resolve();
+        return false;
+    case DrawFilterAction::SkipPrimitiveNone:
+        LOG_TRACE(Render_Vulkan, "Primitive type 'None' skipped");
+        ScopedMarkerInsert("PrimitiveTypeNone");
+        return false;
+    case DrawFilterAction::DepthStencilCopy:
         // Games may disable color buffer and enable force depth/stencil dirty and valid to
         // do a copy from one depth-stencil surface to another, without a pixel shader.
         // We need to detect this case and perform the copy, otherwise it will have no effect.
         LOG_TRACE(Render_Vulkan, "Performing depth-stencil override copy");
-        DepthStencilCopy(depth_copy, stencil_copy);
+        DepthStencilCopy(decision.depth_copy, decision.stencil_copy);
         return false;
+    case DrawFilterAction::Pass:
+        return true;
     }
-
     return true;
 }
 
@@ -1261,23 +1310,7 @@ void Rasterizer::PrintPipeStats() {
 bool Rasterizer::FilterDrawPasses() const {
     // FilterDraw's checks without its side effects: false when it would skip the draw or run
     // a pass of its own (fast clear elimination, resolve, depth/stencil copy).
-    const auto& regs = Regs();
-    using Mode = AmdGpu::ColorControl::OperationMode;
-    const auto mode = regs.color_control.mode;
-    if (mode == Mode::EliminateFastClear || mode == Mode::FmaskDecompress ||
-        mode == Mode::Resolve || regs.primitive_type == AmdGpu::PrimitiveType::None) {
-        return false;
-    }
-    const bool depth_copy =
-        regs.depth_render_override.force_z_dirty && regs.depth_render_override.force_z_valid &&
-        regs.depth_buffer.DepthValid() && regs.depth_buffer.DepthWriteValid() &&
-        regs.depth_buffer.DepthAddress() != regs.depth_buffer.DepthWriteAddress();
-    const bool stencil_copy =
-        regs.depth_render_override.force_stencil_dirty &&
-        regs.depth_render_override.force_stencil_valid && regs.depth_buffer.StencilValid() &&
-        regs.depth_buffer.StencilWriteValid() &&
-        regs.depth_buffer.StencilAddress() != regs.depth_buffer.StencilWriteAddress();
-    return !(mode == Mode::Disable && (depth_copy || stencil_copy));
+    return ClassifyDrawFilter(Regs()).action == DrawFilterAction::Pass;
 }
 
 void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* prepared) {
@@ -1978,13 +2011,8 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         checkpoint = NoteCheckpoint("draw", vs_info.pgm_hash, ps ? ps->pgm_hash : 0, num_indices,
                                     num_instances, 0, 0);
     }
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
     const bool bind_pipeline =
-        !dedup || bind_state.ShouldBindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        ShouldBindPipeline(scheduler, vk::PipelineBindPoint::eGraphics, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             BeginCheckpoint(cmdbuf, checkpoint);
@@ -2155,13 +2183,8 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
                                     ps ? ps->pgm_hash : 0, max_count, stride,
                                     count_address != 0, indirect.args);
     }
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
     const bool bind_pipeline =
-        !dedup || bind_state.ShouldBindPipeline(vk::PipelineBindPoint::eGraphics, handle);
+        ShouldBindPipeline(scheduler, vk::PipelineBindPoint::eGraphics, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             BeginCheckpoint(cmdbuf, checkpoint);
@@ -2380,26 +2403,16 @@ struct ChainScope {
 } // namespace
 
 bool Rasterizer::NoteCopy64Readback(const Shader::Info& stage) {
-    if (stage.pgm_hash != Copy64ShaderHash || !Copy64EopReadback() || stage.buffers.size() != 2) {
+    if (!Copy64EopReadback()) {
         return false;
     }
-    const auto ud = stage.UserData();
-    if (ud.size() <= 6) {
-        return false;
-    }
-    // dst[i] = src[i] for i < min(groups * 64, ud[6]); writes past dst's records are dropped.
-    const auto dst = stage.buffers[1].GetSharp(stage);
-    if (dst.GetStride() != 4 || !dst.base_address) {
-        return false;
-    }
-    const u64 count = std::min<u64>({u64(CsRegs().dim_x) * 64, u64(ud[6]), u64(dst.num_records)});
-    const u64 size = count * 4;
-    if (size == 0 || size > Copy64ReadbackMax) {
+    const auto copy = RaycasterCopyRange(stage, CsRegs());
+    if (!copy || copy->size == 0 || copy->size > Copy64ReadbackMax) {
         return false;
     }
     std::scoped_lock lk{small_written_mutex};
     for (const auto& [address, bytes] : copy64_readbacks) {
-        if (address == dst.base_address && bytes == size) {
+        if (address == copy->dst && bytes == copy->size) {
             return true;
         }
     }
@@ -2411,7 +2424,7 @@ bool Rasterizer::NoteCopy64Readback(const Shader::Info& stage) {
         }
         return false;
     }
-    copy64_readbacks.emplace_back(dst.base_address, static_cast<u32>(size));
+    copy64_readbacks.emplace_back(copy->dst, static_cast<u32>(copy->size));
     return Copy64Gated();
 }
 
@@ -2944,13 +2957,8 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         return env ? std::atoi(env) : 0;
     }();
     const void* checkpoint = NoteCheckpoint("dispatch", cs.pgm_hash, 0, dim_x, dim_y, dim_z, 0);
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
     const bool bind_pipeline =
-        !dedup || bind_state.ShouldBindPipeline(vk::PipelineBindPoint::eCompute, handle);
+        ShouldBindPipeline(scheduler, vk::PipelineBindPoint::eCompute, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         const vk::MemoryBarrier2 barrier = {
             .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
