@@ -328,9 +328,10 @@ fn hubs(found: uncharted_core::Result<Vec<hub::Found>>, os: Os) -> Event {
 /// Ask Steam to quit and wait until it has.
 fn close_steam(os: Os) -> Result<(), String> {
     let command = setup::steam_command(os, true).ok_or("This device has no Steam.")?;
-    std::process::Command::new(&command.program)
-        .args(&command.args)
-        .status()
+    let mut cmd = std::process::Command::new(&command.program);
+    cmd.args(&command.args);
+    crate::no_console_window(&mut cmd);
+    cmd.status()
         .map_err(|e| format!("Could not ask Steam to close: {e}"))?;
     let start = std::time::Instant::now();
     while setup::steam_running() {
@@ -345,9 +346,10 @@ fn close_steam(os: Os) -> Result<(), String> {
 /// Start Steam again after it was closed for the shortcut. Best effort.
 pub fn start_steam(os: Os) {
     if let Some(command) = setup::steam_command(os, false) {
-        let _ = std::process::Command::new(&command.program)
-            .args(&command.args)
-            .spawn();
+        let mut cmd = std::process::Command::new(&command.program);
+        cmd.args(&command.args);
+        crate::no_console_window(&mut cmd);
+        let _ = cmd.spawn();
     }
 }
 
@@ -358,11 +360,23 @@ fn dump(cx: &Context) -> Option<PathBuf> {
         .find_map(|game| setup::dump_folder(game, cx.env, Some(&cx.dirs)))
 }
 
+/// The program the Steam shortcut starts: inside a Linux AppImage the AppImage file itself
+/// (`APPIMAGE`, set by its runtime; `current_exe()` is inside a mount that disappears when the
+/// launcher exits), else `current_exe()`.
+fn shortcut_target(cx: &Context) -> Result<PathBuf, String> {
+    if cx.os == Os::Linux {
+        if let Some(appimage) = (cx.env)("APPIMAGE").filter(|v| !v.is_empty()) {
+            return Ok(PathBuf::from(appimage));
+        }
+    }
+    std::env::current_exe().map_err(|e| format!("Cannot find this program: {e}"))
+}
+
 /// Add this program to Steam, in a sentence.
 fn add_to_steam(cx: &Context) -> Result<String, String> {
     let userdata = setup::userdata(cx.os, &cx.vars)
         .ok_or("Steam is not installed for this user: there is no Steam userdata folder.")?;
-    let exe = std::env::current_exe().map_err(|e| format!("Cannot find this program: {e}"))?;
+    let exe = shortcut_target(cx)?;
     let images = setup::launcher_images(dump(cx).as_deref());
     let added = setup::add_to_steam(&userdata, &exe, &images, &setup::steam_running)
         .map_err(|e| message(&e))?;
@@ -950,5 +964,40 @@ mod tests {
             other => panic!("unexpected serve_hub event: {other:?}"),
         }
         assert!(cx.dirs.config.join(setup::FLEET_FILE).is_file());
+    }
+
+    #[test]
+    fn shortcut_target_uses_appimage_on_linux_only() {
+        let temp = Temp::new();
+        let mut cx = context(temp.path());
+        fn appimage_env(k: &str) -> Option<String> {
+            (k == "APPIMAGE").then(|| "/opt/Uncharted-Universal.AppImage".to_owned())
+        }
+        fn empty_appimage_env(k: &str) -> Option<String> {
+            (k == "APPIMAGE").then(String::new)
+        }
+
+        // Linux with non-empty APPIMAGE resolves to the AppImage file.
+        cx.os = Os::Linux;
+        cx.env = appimage_env;
+        assert_eq!(
+            shortcut_target(&cx).unwrap(),
+            PathBuf::from("/opt/Uncharted-Universal.AppImage")
+        );
+
+        // Linux with empty APPIMAGE falls back to current_exe().
+        cx.env = empty_appimage_env;
+        assert_eq!(
+            shortcut_target(&cx).unwrap(),
+            std::env::current_exe().unwrap()
+        );
+
+        // Non-Linux ignores APPIMAGE even when set.
+        cx.os = Os::Windows;
+        cx.env = appimage_env;
+        assert_eq!(
+            shortcut_target(&cx).unwrap(),
+            std::env::current_exe().unwrap()
+        );
     }
 }
