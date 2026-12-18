@@ -154,12 +154,9 @@ bool LoadShaderMeta(Serialization::Archive& ar, Shader::Info& info,
         return false;
     }
 
-    if (!meta.CanRead(sizeof(Shader::StageSpecialization::bitset) +
-                      sizeof(Shader::StageSpecialization::runtime_info))) {
+    if (!spec.Deserialize(ar) || !info.Deserialize(ar)) {
         return false;
     }
-    spec.Deserialize(ar);
-    info.Deserialize(ar);
 
     fetch_shader_data = spec.fetch_shader_data;
     return true;
@@ -427,7 +424,9 @@ void PipelineCache::WarmUpThread() {
         Serialization::Archive ar{std::move(data)};
         Serialization::Reader pldata{ar};
         u32 version{};
-        pldata.Read(version);
+        if (!pldata.TryRead(version)) {
+            return;
+        }
         if (version != Serialization::PipelineKeyVersion) {
             // A key of an older cache layout can never load again: drop it.
             std::error_code ec;
@@ -435,15 +434,19 @@ void PipelineCache::WarmUpThread() {
             return;
         }
         u32 is_compute{};
-        pldata.Read(is_compute);
+        if (!pldata.TryRead(is_compute)) {
+            return;
+        }
         auto& entry = stored[i];
         entry.compute = is_compute != 0;
         if (entry.compute) {
-            entry.ckey.Deserialize(ar);
-            entry.csdata.Deserialize(ar);
+            if (!entry.ckey.Deserialize(ar) || !entry.csdata.Deserialize(ar)) {
+                return;
+            }
         } else {
-            entry.gkey.Deserialize(ar);
-            entry.gsdata.Deserialize(ar);
+            if (!entry.gkey.Deserialize(ar) || !entry.gsdata.Deserialize(ar)) {
+                return;
+            }
         }
         entry.parsed = true;
     });
@@ -707,15 +710,16 @@ void Info::Serialize(Serialization::Archive& ar) const {
 bool Info::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader info{ar};
 
-    info.Read(this, sizeof(Shader::InfoPersistent));
-    info.Read(flattened_ud_buf);
+    if (!info.TryRead(this, sizeof(Shader::InfoPersistent)) || !info.TryRead(flattened_ud_buf)) {
+        return false;
+    }
 
     return srt_info.Deserialize(ar);
 }
 
 void Gcn::FetchShaderData::Serialize(Serialization::Archive& ar) const {
     Serialization::Writer fetch{ar};
-    ar.Grow(6 + attributes.size() * sizeof(VertexAttribute));
+    ar.Grow(6 + sizeof(size_t) + attributes.size() * sizeof(VertexAttribute));
 
     fetch.Write(size);
     fetch.Write(vertex_offset_sgpr);
@@ -726,12 +730,8 @@ void Gcn::FetchShaderData::Serialize(Serialization::Archive& ar) const {
 bool Gcn::FetchShaderData::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader fetch{ar};
 
-    fetch.Read(size);
-    fetch.Read(vertex_offset_sgpr);
-    fetch.Read(instance_offset_sgpr);
-    fetch.Read(attributes);
-
-    return true;
+    return fetch.TryRead(size) && fetch.TryRead(vertex_offset_sgpr) &&
+           fetch.TryRead(instance_offset_sgpr) && fetch.TryRead(attributes);
 }
 
 void PersistentSrtInfo::Serialize(Serialization::Archive& ar) const {
@@ -749,16 +749,18 @@ bool PersistentSrtInfo::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader srt{ar};
 
     walker_func = nullptr;
-    srt.Read(flattened_bufsize_dw);
-    srt.Read(walker_func_size);
+    if (!srt.TryRead(flattened_bufsize_dw) || !srt.TryRead(walker_func_size)) {
+        return false;
+    }
 
     if (walker_func_size) {
+        if (!srt.CanRead(walker_func_size)) {
+            return false;
+        }
         walker_func = RegisterWalkerCode(ar.CurrPtr(), walker_func_size);
         ar.Advance(walker_func_size);
     }
-    srt.Read(portable_ops);
-
-    return true;
+    return srt.TryRead(portable_ops);
 }
 
 void StageSpecialization::Serialize(Serialization::Archive& ar) const {
@@ -786,29 +788,37 @@ void StageSpecialization::Serialize(Serialization::Archive& ar) const {
 bool StageSpecialization::Deserialize(Serialization::Archive& ar) {
     Serialization::Reader spec{ar};
 
-    spec.Read(start);
-    spec.Read(runtime_info);
+    if (!spec.TryRead(start) || !spec.TryRead(runtime_info)) {
+        return false;
+    }
 
     std::string bits{};
-    spec.Read(bits);
+    if (!spec.TryRead(bits) || bits.size() != MaxStageResources) {
+        return false;
+    }
+    for (const char ch : bits) {
+        if (ch != '0' && ch != '1') {
+            return false;
+        }
+    }
     bitset = std::bitset<MaxStageResources>(bits);
 
     u64 fetch_data_size{};
-    spec.Read(fetch_data_size);
-
-    if (fetch_data_size) {
-        Gcn::FetchShaderData fetch_data;
-        fetch_data.Deserialize(ar);
-        fetch_shader_data = fetch_data;
+    if (!spec.TryRead(fetch_data_size)) {
+        return false;
     }
 
-    spec.Read(vs_attribs);
-    spec.Read(buffers);
-    spec.Read(images);
-    spec.Read(fmasks);
-    spec.Read(samplers);
+    fetch_shader_data.reset();
+    if (fetch_data_size) {
+        Gcn::FetchShaderData fetch_data;
+        if (!fetch_data.Deserialize(ar)) {
+            return false;
+        }
+        fetch_shader_data = std::move(fetch_data);
+    }
 
-    return true;
+    return spec.TryRead(vs_attribs) && spec.TryRead(buffers) && spec.TryRead(images) &&
+           spec.TryRead(fmasks) && spec.TryRead(samplers);
 }
 
 } // namespace Shader

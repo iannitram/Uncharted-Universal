@@ -73,13 +73,13 @@ int PS4_SYSV_ABI sceNpMatching2CreateJoinRoom(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmCreateJoinRoom(ctxId, reqId, *request);
@@ -99,13 +99,13 @@ int PS4_SYSV_ABI sceNpMatching2JoinRoom(OrbisNpMatching2ContextId ctxId,
         LOG_ERROR(Lib_NpMatching2, "request or requestId null");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmJoinRoom(ctxId, reqId, *request);
@@ -127,13 +127,13 @@ int PS4_SYSV_ABI sceNpMatching2CreateJoinRoomA(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmCreateJoinRoomA(ctxId, reqId, *request);
@@ -161,14 +161,17 @@ int PS4_SYSV_ABI sceNpMatching2RegisterLobbyEventCallback(
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    ctx->lobby_event_callback = callback;
-    ctx->lobby_event_callback_arg = userdata;
+    {
+        std::lock_guard lock(ctx->mutex);
+        ctx->lobby_event_callback = callback;
+        ctx->lobby_event_callback_arg = userdata;
+    }
     return ORBIS_OK;
 }
 
@@ -181,14 +184,17 @@ int PS4_SYSV_ABI sceNpMatching2RegisterRoomEventCallback(OrbisNpMatching2Context
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    ctx->room_event_callback = callback;
-    ctx->room_event_callback_arg = userdata;
+    {
+        std::lock_guard lock(ctx->mutex);
+        ctx->room_event_callback = callback;
+        ctx->room_event_callback_arg = userdata;
+    }
     return ORBIS_OK;
 }
 
@@ -201,14 +207,17 @@ int PS4_SYSV_ABI sceNpMatching2RegisterSignalingCallback(OrbisNpMatching2Context
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    ctx->signaling_callback = callback;
-    ctx->signaling_callback_arg = userdata;
+    {
+        std::lock_guard lock(ctx->mutex);
+        ctx->signaling_callback = callback;
+        ctx->signaling_callback_arg = userdata;
+    }
     return ORBIS_OK;
 }
 
@@ -312,14 +321,17 @@ int PS4_SYSV_ABI sceNpMatching2SetDefaultRequestOptParam(
         LOG_ERROR(Lib_NpMatching2, "requestOpt null");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    ctx->default_request_callback = requestOpt->callback;
-    ctx->default_request_callback_arg = requestOpt->arg;
+    {
+        std::lock_guard lock(ctx->mutex);
+        ctx->default_request_callback = requestOpt->callback;
+        ctx->default_request_callback_arg = requestOpt->arg;
+    }
 
     return ORBIS_OK;
 }
@@ -358,13 +370,13 @@ int PS4_SYSV_ABI sceNpMatching2GetWorldInfoList(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmGetWorldInfoList(ctxId, reqId, *request);
@@ -394,13 +406,13 @@ int PS4_SYSV_ABI sceNpMatching2LeaveRoom(OrbisNpMatching2ContextId ctxId,
 #endif
     Core::Bloodborne::TraceMatching2LeaveRoom(return_address, request->roomId);
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmLeaveRoom(ctxId, reqId, *request);
@@ -422,16 +434,21 @@ int PS4_SYSV_ABI sceNpMatching2SearchRoom(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
-    MmSearchRoom(ctxId, reqId, *request, ctx->a_variant);
+    bool a_variant = false;
+    {
+        std::lock_guard lock(ctx->mutex);
+        a_variant = ctx->a_variant;
+    }
+    MmSearchRoom(ctxId, reqId, *request, a_variant);
     return ORBIS_OK;
 }
 
@@ -450,13 +467,13 @@ int PS4_SYSV_ABI sceNpMatching2SetUserInfo(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmSetUserInfo(ctxId, reqId, *request);
@@ -477,13 +494,13 @@ int PS4_SYSV_ABI sceNpMatching2SendRoomMessage(OrbisNpMatching2ContextId ctxId, 
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     return MmSendRoomMessage(ctxId, reqId,
@@ -504,13 +521,13 @@ int PS4_SYSV_ABI sceNpMatching2SetRoomDataExternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmSetRoomDataExternal(ctxId, reqId, *request);
@@ -531,13 +548,13 @@ int PS4_SYSV_ABI sceNpMatching2SetRoomDataInternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmSetRoomDataInternal(ctxId, reqId, *request);
@@ -557,7 +574,7 @@ s32 PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionStatus(OrbisNpMatching2Cont
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
@@ -566,6 +583,7 @@ s32 PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionStatus(OrbisNpMatching2Cont
     constexpr s32 kInactive = 0;
     constexpr s32 kPending = 1;
     constexpr s32 kActive = 2;
+    std::lock_guard lock(ctx->mutex);
     const auto room_it = ctx->room_cache.find(roomId);
     const bool in_room = room_it != ctx->room_cache.end() &&
                          room_it->second.members.find(memberId) != room_it->second.members.end();
@@ -636,14 +654,17 @@ int PS4_SYSV_ABI sceNpMatching2RegisterLobbyMessageCallback(
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    ctx->lobby_message_callback = callback;
-    ctx->lobby_message_callback_arg = userdata;
+    {
+        std::lock_guard lock(ctx->mutex);
+        ctx->lobby_message_callback = callback;
+        ctx->lobby_message_callback_arg = userdata;
+    }
     return ORBIS_OK;
 }
 
@@ -655,14 +676,17 @@ int PS4_SYSV_ABI sceNpMatching2RegisterRoomMessageCallback(
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    ctx->room_message_callback = callback;
-    ctx->room_message_callback_arg = userdata;
+    {
+        std::lock_guard lock(ctx->mutex);
+        ctx->room_message_callback = callback;
+        ctx->room_message_callback_arg = userdata;
+    }
     return ORBIS_OK;
 }
 
@@ -720,16 +744,21 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomDataExternalList(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
-    MmGetRoomDataExternalList(ctxId, reqId, *request, ctx->a_variant);
+    bool a_variant = false;
+    {
+        std::lock_guard lock(ctx->mutex);
+        a_variant = ctx->a_variant;
+    }
+    MmGetRoomDataExternalList(ctxId, reqId, *request, a_variant);
     return ORBIS_OK;
 }
 
@@ -747,17 +776,19 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomDataInternal(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
 
-    void* request_data = BuildGetRoomDataInternalPayload(*ctx, request->roomId);
+    auto request_payload_owner = std::make_shared<CallbackPayload>();
+    void* request_data =
+        BuildGetRoomDataInternalPayload(*ctx, *request_payload_owner, request->roomId);
 
     PendingEvent ev{};
     ev.type = PendingEvent::REQUEST_CB;
@@ -766,10 +797,11 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomDataInternal(
     ev.req_id = reqId;
     ev.req_event = ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_DATA_INTERNAL;
     ev.error_code = 0;
-    const RequestCallbackInfo request_cb = ConsumeRequestCallback(ctx);
+    const RequestCallbackInfo request_cb = ConsumeRequestCallback(*ctx);
     ev.request_cb = request_cb.callback;
     ev.request_cb_arg = request_cb.arg;
     ev.request_data = request_data;
+    ev.request_payload_owner = std::move(request_payload_owner);
     ScheduleEvent(std::move(ev));
     return ORBIS_OK;
 }
@@ -788,16 +820,21 @@ int PS4_SYSV_ABI sceNpMatching2GetRoomMemberDataExternalList(
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
-    MmGetRoomMemberDataExternalList(ctxId, reqId, *request, ctx->a_variant);
+    bool a_variant = false;
+    {
+        std::lock_guard lock(ctx->mutex);
+        a_variant = ctx->a_variant;
+    }
+    MmGetRoomMemberDataExternalList(ctxId, reqId, *request, a_variant);
     return ORBIS_OK;
 }
 
@@ -821,13 +858,13 @@ int PS4_SYSV_ABI sceNpMatching2GetUserInfoListA(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmGetUserInfoList(ctxId, reqId, *request, true);
@@ -849,16 +886,21 @@ int PS4_SYSV_ABI sceNpMatching2GetUserInfoList(OrbisNpMatching2ContextId ctxId,
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
-    MmGetUserInfoList(ctxId, reqId, *request, ctx->a_variant);
+    bool a_variant = false;
+    {
+        std::lock_guard lock(ctx->mutex);
+        a_variant = ctx->a_variant;
+    }
+    MmGetUserInfoList(ctxId, reqId, *request, a_variant);
     return ORBIS_OK;
 }
 
@@ -887,13 +929,13 @@ int PS4_SYSV_ABI sceNpMatching2JoinRoomA(OrbisNpMatching2ContextId ctxId,
         LOG_ERROR(Lib_NpMatching2, "request or requestId null");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmJoinRoomA(ctxId, reqId, *request);
@@ -915,13 +957,13 @@ int PS4_SYSV_ABI sceNpMatching2KickoutRoomMember(OrbisNpMatching2ContextId ctxId
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    StoreRequestCallback(ctx, requestOpt);
+    StoreRequestCallback(*ctx, requestOpt);
     const OrbisNpMatching2RequestId reqId = AllocRequestId();
     *requestId = reqId;
     MmKickoutRoomMember(ctxId, reqId, *request);
@@ -977,21 +1019,20 @@ int PS4_SYSV_ABI sceNpMatching2SignalingGetPingInfo(OrbisNpMatching2ContextId ct
         return ORBIS_NP_MATCHING2_ERROR_INVALID_ARGUMENT;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
     const auto* request = static_cast<const OrbisNpMatching2SignalingGetPingInfoRequest*>(reqParam);
-    StoreRequestCallback(ctx, static_cast<const OrbisNpMatching2RequestOptParam*>(optParam));
+    StoreRequestCallback(*ctx, static_cast<const OrbisNpMatching2RequestOptParam*>(optParam));
     const OrbisNpMatching2RequestId request_id = AllocRequestId();
     *reqId = request_id;
 
     auto request_payload_owner = std::make_shared<CallbackPayload>();
-    ctx->request_payload_override = request_payload_owner.get();
-    void* request_data = BuildSignalingGetPingInfoPayload(*ctx, request->roomId);
-    ctx->request_payload_override = nullptr;
+    void* request_data =
+        BuildSignalingGetPingInfoPayload(*ctx, *request_payload_owner, request->roomId);
 
     PendingEvent ev{};
     ev.type = PendingEvent::REQUEST_CB;
@@ -1000,7 +1041,7 @@ int PS4_SYSV_ABI sceNpMatching2SignalingGetPingInfo(OrbisNpMatching2ContextId ct
     ev.req_id = request_id;
     ev.req_event = ORBIS_NP_MATCHING2_REQUEST_EVENT_SIGNALING_GET_PING_INFO;
     ev.error_code = ORBIS_OK;
-    const RequestCallbackInfo request_cb = ConsumeRequestCallback(ctx);
+    const RequestCallbackInfo request_cb = ConsumeRequestCallback(*ctx);
     ev.request_cb = request_cb.callback;
     ev.request_cb_arg = request_cb.arg;
     ev.request_data = request_data;
@@ -1024,7 +1065,7 @@ int PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionInfoA(OrbisNpMatching2Conte
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
@@ -1043,7 +1084,7 @@ int PS4_SYSV_ABI sceNpMatching2SignalingGetConnectionInfo(OrbisNpMatching2Contex
         LOG_ERROR(Lib_NpMatching2, "not initialized");
         return ORBIS_NP_MATCHING2_ERROR_NOT_INITIALIZED;
     }
-    ContextObject* ctx = ContextManager::Instance().Get(ctxId);
+    auto ctx = ContextManager::Instance().Get(ctxId);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "invalid context id");
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
