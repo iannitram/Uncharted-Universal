@@ -18,11 +18,15 @@
 //! authored synthetic code (`tests/recomp/`).
 //!
 //! On every other target the crate is empty, so Linux, Windows and Android builds do not see it.
-#![cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
-
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub mod c_flags;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod guard;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod pipeline;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod tools;
 
 /// The `BB_RECOMP_API_VERSION` of the vendored bbcpu and generator (`build.rs` checks it).
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
 pub const API_VERSION: u32 = 4;

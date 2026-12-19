@@ -39,6 +39,8 @@ case "$build" in
 esac
 case "$version" in *[!a-zA-Z0-9._-]*) fail "version has odd characters: $version" ;; esac
 
+python3 -I "$here/check_games_json.py" >&2
+
 sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path)
 
 say "building the runtime staticlib for $rust_target"

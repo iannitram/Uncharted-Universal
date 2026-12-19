@@ -19,7 +19,7 @@
 //!
 //! Exit status: 0 done; 1 failed; 2 bad arguments.
 
-#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod apple {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
@@ -224,13 +224,13 @@ mod apple {
     }
 }
 
-#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn main() -> std::process::ExitCode {
     apple::main()
 }
 
-#[cfg(not(all(target_vendor = "apple", target_arch = "aarch64")))]
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 fn main() -> std::process::ExitCode {
-    eprintln!("uu-recomp: the AOT recompiler runs on Apple arm64 hosts only");
+    eprintln!("uu-recomp: the AOT recompiler runs on macOS arm64 hosts only");
     std::process::ExitCode::from(3)
 }

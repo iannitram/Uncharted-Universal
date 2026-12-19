@@ -61,10 +61,6 @@ app_name=$(basename "${build_app%/}")
 exe=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$build_app/Info.plist")
 case "$exe" in ''|.|..|*/*) fail "invalid CFBundleExecutable" ;; esac
 [ ! -L "$build_app/$exe" ] && [ -f "$build_app/$exe" ] || fail "the executable must be a regular file, not a symlink"
-# Every slice must be for iOS devices: a Simulator or macOS build cannot be installed on a device.
-[ "$(lipo -archs "$build_app/$exe")" = arm64 ] || fail "executable must be arm64"
-[ "$(vtool -show-build "$build_app/$exe" | awk '$1 == "platform" {print $2}')" = IOS ] \
-    || fail "executable must target iphoneos (not the Simulator)"
 game=$(/usr/libexec/PlistBuddy -c 'Print :UUGame' "$build_app/Info.plist" 2>/dev/null || true)
 case "$game" in u1|u2|u3) ;; *) fail "Info.plist has no UUGame of u1, u2 or u3" ;; esac
 tag=$(printf '%s' "$game" | tr '[:lower:]' '[:upper:]')

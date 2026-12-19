@@ -4,7 +4,7 @@
 //!
 //! End to end on authored synthetic code (tests/recomp/fixture.rs): scan, generate, compile,
 //! then run the library under bbcpu and against the interpreter alone. No game file is read.
-#![cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 mod common;
 #[path = "../../../tests/recomp/fixture.rs"]

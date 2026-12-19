@@ -374,18 +374,7 @@ pub fn run_with_render_patch(
                 ));
                 let result = run_tool(
                     Command::new("clang")
-                        .args([
-                            "-std=gnu11",
-                            "-O2",
-                            "-ffp-contract=off",
-                            "-fno-strict-aliasing",
-                        ])
-                        .args([
-                            "-fvisibility=hidden",
-                            "-Wno-unused-label",
-                            "-Wno-unused-variable",
-                        ])
-                        .args(["-DZYDIS_STATIC_BUILD", "-DZYCORE_STATIC_BUILD"])
+                        .args(crate::c_flags::clang_c_args("-O2", true))
                         .args(includes.iter().map(|dir| format!("-I{}", dir.display())))
                         .arg("-c")
                         .arg(source)
