@@ -529,7 +529,8 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
     };
 
     // Build list of ranges covering the requested buffers
-    VertexInputs<BufferRange> ranges{};
+    VertexInputs<AddressRange> ranges{};
+    VertexInputs<AddressRange> raw_merged{};
     VertexInputs<BufferRange> ranges_merged{};
     if (ready) {
         for (u32 i = 0; i < ready->num_ranges; ++i) {
@@ -541,21 +542,9 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
                 ranges.emplace_back(buffer.base_address, buffer.base_address + buffer.GetSize());
             }
         }
-    }
-
-    // Merge connecting ranges together
-    if (!ranges.empty()) {
-        std::ranges::sort(ranges, [](const BufferRange& lhv, const BufferRange& rhv) {
-            return lhv.base_address < rhv.base_address;
-        });
-        ranges_merged.emplace_back(ranges[0]);
-        for (auto range : ranges) {
-            auto& prev_range = ranges_merged.back();
-            if (prev_range.end_address < range.base_address) {
-                ranges_merged.emplace_back(range);
-            } else {
-                prev_range.end_address = std::max(prev_range.end_address, range.end_address);
-            }
+        MergeAddressRanges(ranges, raw_merged);
+        for (const auto& range : raw_merged) {
+            ranges_merged.emplace_back(range.base, range.end);
         }
     }
 

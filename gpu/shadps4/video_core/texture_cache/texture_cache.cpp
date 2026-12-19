@@ -71,7 +71,7 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     critical_gc_memory = static_cast<u64>(
         std::max<u64>(std::min(device_local_memory - min_vacancy_critical, min_spacing_critical),
                       DEFAULT_CRITICAL_GC_MEMORY));
-    // bbport (from the Bloodborne port): below 8 GB the pressure mark was 40% of the budget
+    // bbport: below 8 GB the pressure mark was 40% of the budget
     // (2.5 GB on an 8 GB laptop card), under what the game holds outside textures: such cards
     // were under pressure all session, evicting textures unused for 5 s and uploading them
     // again. 60% (BB_GC_PRESSURE_PERCENT) leaves the textures of an area room first.
@@ -125,7 +125,7 @@ void TextureCache::ProcessDownloadImages(bool flush_tiny) {
 // writes are now copied back after each use without waiting. BB_TINY_READBACK=0: off.
 bool TextureCache::TinyReadback(const Image& image) {
     static const bool env_enabled = [] {
-        // On for Uncharted 2 (run.py): its aim blur; elsewhere it costs ~13% (U3 square).
+        // On for Uncharted 2 profile: its aim blur; elsewhere it costs ~13% (U3 square).
         const char* env = std::getenv("BB_TINY_READBACK");
         return env && env[0] == '1';
     }();

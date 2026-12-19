@@ -1216,7 +1216,6 @@ void Rasterizer::RunDrawPacket(void* context, const u8* data, u32 size) {
     self.pipe_db_extent = packet.db_extent;
     if (packet.kind == PacketKind::Special) {
         // A draw FilterDraw handles (fast clear elimination, resolve, depth copy, skip).
-        FrameCapture::Poll();
         self.scheduler.PopPendingOperations();
         self.FilterDraw();
     } else if (cs) {
@@ -1328,7 +1327,6 @@ void Rasterizer::Draw(bool is_indexed, u32 index_offset, const PreparedDraw* pre
     }
     if (!pipelined || !FilterDrawPasses()) {
         DrainDrawPipe(DrawPipe::ReasonDraw);
-        FrameCapture::Poll();
         scheduler.PopPendingOperations();
         if (!FilterDraw()) {
             return;
@@ -1584,7 +1582,7 @@ LiveShaderDebug& LiveDebug() {
 }
 } // namespace
 
-// bbport: BB_JITTER_PS=<pixel shader hash>,... (run.py, Uncharted): full-screen passes that
+// bbport: BB_JITTER_PS=<pixel shader hash>,... (Uncharted profile): full-screen passes that
 // rebuild positions from the scene depth through an interpolated texture coordinate, jittered
 // like the scene geometry. Unjittered, they reconstructed each pixel from depth that was
 // rendered half a pixel away: the sun shadow pass (f614041e) moved against the geometry with
@@ -1659,7 +1657,6 @@ void Rasterizer::DrawRecord(const GraphicsPipeline* pipeline, const PreparedDraw
         scheduler.CloseChain(Vulkan::Scheduler::ChainCloseDraw);
     }
     if (DrawPipe::OnStageB()) {
-        FrameCapture::Poll();
         scheduler.PopPendingOperations();
     }
     if (const auto* skip_ps = pipeline->GetStages()[u32(Shader::SwStage::Fragment)];
@@ -2112,7 +2109,6 @@ void Rasterizer::DrawIndirectRecord(const GraphicsPipeline* pipeline, bool is_in
         scheduler.CloseChain(Vulkan::Scheduler::ChainCloseDraw);
     }
     if (DrawPipe::OnStageB()) {
-        FrameCapture::Poll();
         scheduler.PopPendingOperations();
     }
     const VAddr count_address = indirect.count;
@@ -2253,7 +2249,7 @@ void Rasterizer::NoteSmallWrittenBuffers(const Shader::Info& stage) {
 }
 
 namespace {
-/// BB_COPY64_EOP_READBACK=1 (run.py: on in Uncharted 3), from drakolordx7's community build, based
+/// BB_COPY64_EOP_READBACK=1 (on in Uncharted 3 profile), from drakolordx7's community build, based
 /// on BilalReloaded's GOW3_COPY64_EOP_READBACK. The 64-dword copy shader 6a6422a9 (the scalar copy
 /// HLE, vk_shader_hle.cpp) moves the mesh raycaster results into the record arrays the game's CPU
 /// code reads. Where its source holds GPU-written bytes it runs on the GPU only unless
@@ -2736,7 +2732,6 @@ void Rasterizer::ScaleMotionBlur(const Shader::Info& cs) {
 }
 
 void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
-    FrameCapture::Poll();
     gbuffer_draw = false;
 
     scheduler.PopPendingOperations();

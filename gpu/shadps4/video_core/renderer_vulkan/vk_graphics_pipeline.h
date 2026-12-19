@@ -116,7 +116,7 @@ public:
                          u32 step_rate_1) const;
 
 private:
-    void BuildDescSetLayout(bool preloading);
+    void BuildDescSetLayout();
 
 private:
     GraphicsPipelineKey key;

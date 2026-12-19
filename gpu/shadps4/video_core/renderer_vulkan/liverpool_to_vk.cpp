@@ -893,7 +893,6 @@ vk::ClearValue ColorBufferClearValue(const AmdGpu::ColorBuffer& color_buffer) {
         case AmdGpu::NumberFormat::Srgb: // Should we handle gamma correction here?
             color.float32[0] = NumberUtils::U8ToUnorm(c0 & 0xff);
             break;
-            break;
         case AmdGpu::NumberFormat::Snorm:
         case AmdGpu::NumberFormat::SnormNz:
             color.float32[0] = NumberUtils::S8ToSnorm(c0 & 0xff);

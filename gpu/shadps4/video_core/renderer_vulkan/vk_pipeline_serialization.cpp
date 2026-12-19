@@ -586,7 +586,7 @@ void PipelineCache::WarmUpThread() {
             }
             auto pipeline = std::make_unique<ComputePipeline>(
                 instance, scheduler, desc_heap, profile, *pipeline_cache, entry.ckey,
-                *it->second->owner->info_template, it->second->module, entry.csdata, true);
+                *it->second->owner->info_template, it->second->module, entry.csdata);
             // bbport: a cached pipeline the driver cannot create (a new driver, or one saved by
             // a build that stopped on it) is compiled again when the game uses it.
             if (!pipeline->IsValid()) {
