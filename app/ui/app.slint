@@ -155,19 +155,33 @@ component FocusButton inherits Rectangle {
     in property <string> label;
     in property <string> hint;
     in property <bool> focused;
-    in property <length> unit;
+    in property <length> unit: 16px;
+    in property <bool> wrap: false;
+    in property <float> height-scale: 2.6;
+    in property <float> width-pad: 2.0;
+    in property <float> font-scale: 1.0;
+    in property <float> radius-scale: 0.4;
     callback clicked();
 
-    min-height: self.unit * 2.6;
-    min-width: label-text.preferred-width + self.unit * 2;
-    border-radius: self.unit * 0.4;
+    min-height: root.wrap
+        ? max(self.unit * root.height-scale, label-text.preferred-height + self.unit * 1.0)
+        : self.unit * root.height-scale;
+    min-width: root.wrap ? 0px : label-text.preferred-width + self.unit * root.width-pad;
+    border-radius: self.unit * root.radius-scale;
     border-width: self.focused ? 3px : 1px;
     border-color: self.focused ? Theme.accent : Theme.edge;
     background: self.focused ? Theme.button-focused : Theme.button;
+    accessible-role: button;
+    accessible-label: root.hint == "" ? root.label : root.hint + " " + root.label;
     label-text := Text {
         text: root.hint == "" ? root.label : root.hint + "  " + root.label;
         color: Theme.text;
-        font-size: root.unit;
+        font-size: root.unit * root.font-scale;
+        wrap: root.wrap ? word-wrap : no-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        x: root.wrap ? root.unit * 0.75 : (parent.width - self.width) / 2;
+        width: root.wrap ? parent.width - root.unit * 1.5 : self.preferred-width;
     }
     TouchArea {
         clicked => {
@@ -201,6 +215,10 @@ component CardText inherits VerticalLayout {
 // A prompt over the screen: a dimmed page that takes every click, and a centred box.
 component Prompt inherits Rectangle {
     in property <length> unit;
+    x: 0;
+    y: 0;
+    width: parent.width;
+    height: parent.height;
     background: #000000b0;
     TouchArea { }
     VerticalLayout {
@@ -239,27 +257,108 @@ component Hint inherits Text {
     font-size: self.unit * 0.9;
 }
 
-component LauncherButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> focused;
-    in property <length> unit: 16px;
-    callback activated();
+component GameStrip inherits HorizontalLayout {
+    in property <[string]> games;
+    in property <int> current;
+    in property <string> prev-hint;
+    in property <string> next-hint;
+    in property <length> unit;
+    callback select(int);
 
-    min-height: self.unit * 3.0;
-    min-width: label-text.preferred-width + self.unit * 2.2;
-    border-radius: self.unit * 0.45;
-    border-width: focused ? 3px : 1px;
-    border-color: focused ? Theme.accent : Theme.edge;
-    background: focused ? Theme.button-focused : Theme.button;
-    accessible-role: button;
-    accessible-label: root.label;
-    label-text := Text {
-        text: root.label;
-        color: Theme.text;
-        font-size: root.unit * 1.1;
+    spacing: root.unit * 0.6;
+    Hint {
+        unit: root.unit;
+        text: root.prev-hint;
+        vertical-alignment: center;
     }
-    TouchArea {
-        clicked => { root.activated(); }
+    for name[i] in root.games: Rectangle {
+        horizontal-stretch: 1;
+        min-height: root.unit * 2;
+        border-radius: root.unit * 0.3;
+        background: i == root.current ? Theme.button-focused : transparent;
+        // The chosen game is not a focus stop (LB / RB change it), so its ring is
+        // the plain edge colour: the accent ring is only ever on the focused control.
+        border-width: i == root.current ? 2px : 0px;
+        border-color: Theme.edge;
+        accessible-role: button;
+        accessible-label: name;
+        Text {
+            text: name;
+            color: i == root.current ? Theme.text : Theme.dim;
+            font-size: root.unit * 1.1;
+            font-weight: i == root.current ? 700 : 400;
+        }
+        TouchArea {
+            clicked => {
+                root.select(i);
+            }
+        }
+    }
+    Hint {
+        unit: root.unit;
+        text: root.next-hint;
+        vertical-alignment: center;
+    }
+}
+
+component SavesRow inherits Rectangle {
+    in property <string> title;
+    in property <string> mark;
+    in property <string> detail;
+    in property <[string]> buttons;
+    in property <bool> row-selected;
+    in property <bool> allow-focus;
+    in property <int> focused-col;
+    in property <bool> bold-title: true;
+    in property <float> row-height-scale: 3.0;
+    in property <float> mark-font-scale: 0.9;
+    in property <float> header-spacing-scale: 0.6;
+    in property <length> unit;
+    callback button-clicked(int);
+
+    height: root.unit * root.row-height-scale;
+    border-radius: root.unit * 0.3;
+    background: Theme.panel;
+    border-width: root.row-selected ? 2px : 0px;
+    border-color: Theme.edge;
+    HorizontalLayout {
+        padding: root.unit * 0.3;
+        spacing: root.unit * 0.6;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            HorizontalLayout {
+                spacing: root.unit * root.header-spacing-scale;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: root.unit;
+                    font-weight: root.bold-title ? 700 : 400;
+                    overflow: elide;
+                }
+                if root.mark != "": Text {
+                    text: root.mark;
+                    color: Theme.accent;
+                    font-size: root.unit * root.mark-font-scale;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                text: root.detail;
+                color: Theme.dim;
+                font-size: root.unit * 0.85;
+                overflow: elide;
+            }
+        }
+        for label[c] in root.buttons: FocusButton {
+            label: label;
+            unit: root.unit * 0.85;
+            focused: root.allow-focus && root.row-selected && c == root.focused-col;
+            clicked => {
+                root.button-clicked(c);
+            }
+        }
     }
 }
 
@@ -353,35 +452,6 @@ component Licences inherits VerticalLayout {
     }
 }
 
-// A button whose label may wrap (the after-crash screen's are sentences).
-component MenuButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> focused;
-    in property <length> unit: 16px;
-    callback activated();
-
-    min-height: max(self.unit * 2.8, btn-text.preferred-height + self.unit * 1.0);
-    border-radius: self.unit * 0.45;
-    border-width: focused ? 3px : 1px;
-    border-color: focused ? Theme.accent : Theme.edge;
-    background: focused ? Theme.button-focused : Theme.button;
-    accessible-role: button;
-    accessible-label: root.label;
-    btn-text := Text {
-        text: root.label;
-        color: Theme.text;
-        font-size: root.unit * 1.05;
-        wrap: word-wrap;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        x: root.unit * 0.75;
-        width: parent.width - root.unit * 1.5;
-    }
-    TouchArea {
-        clicked => { root.activated(); }
-    }
-}
-
 // The after-crash screen (roadmap 2.07): the game, the chapter, a plain sentence, what the
 // game said, and the buttons src/vm/after_crash.rs chose. Its texts come from Rust
 // (app/lang/) in the interface language.
@@ -464,11 +534,15 @@ component AfterCrashPage inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
-            for label[index] in root.buttons: MenuButton {
+            for label[index] in root.buttons: FocusButton {
                 label: label;
                 unit: root.unit;
+                wrap: true;
+                height-scale: 2.8;
+                font-scale: 1.05;
+                radius-scale: 0.45;
                 focused: root.focused-index == index;
-                activated => { root.activate(index); }
+                clicked => { root.activate(index); }
             }
             Text {
                 text: root.note;
@@ -575,11 +649,15 @@ component AboutPage inherits Rectangle {
         HorizontalLayout {
             spacing: root.unit;
             alignment: space-between;
-            LauncherButton {
+            FocusButton {
                 unit: root.unit;
                 label: @tr("Back");
+                height-scale: 3.0;
+                width-pad: 2.2;
+                font-scale: 1.1;
+                radius-scale: 0.45;
                 focused: root.focused-index == 0;
-                activated => { root.clicked(0); }
+                clicked => { root.clicked(0); }
             }
             Body {
                 unit: root.unit;
@@ -889,39 +967,13 @@ export component AppWindow inherits Window {
             visible: root.page == 0;
 
             // The game strip: LB / RB change game.
-            HorizontalLayout {
-                spacing: root.unit * 0.6;
-                Hint {
-                    unit: root.unit;
-                    text: root.prompt-hints.prev;
-                    vertical-alignment: center;
-                }
-                for name[i] in root.games: Rectangle {
-                    horizontal-stretch: 1;
-                    min-height: root.unit * 2;
-                    border-radius: root.unit * 0.3;
-                    background: i == root.current-game ? Theme.button-focused : transparent;
-                    // The chosen game is not a focus stop (LB / RB change it), so its ring is
-                    // the plain edge colour: the accent ring is only ever on the focused control.
-                    border-width: i == root.current-game ? 2px : 0px;
-                    border-color: Theme.edge;
-                    Text {
-                        text: name;
-                        color: i == root.current-game ? Theme.text : Theme.dim;
-                        font-size: root.unit * 1.1;
-                        font-weight: i == root.current-game ? 700 : 400;
-                    }
-                    TouchArea {
-                        clicked => {
-                            root.clicked(2, i);
-                        }
-                    }
-                }
-                Hint {
-                    unit: root.unit;
-                    text: root.prompt-hints.next;
-                    vertical-alignment: center;
-                }
+            GameStrip {
+                games: root.games;
+                current: root.current-game;
+                prev-hint: root.prompt-hints.prev;
+                next-hint: root.prompt-hints.next;
+                unit: root.unit;
+                select(i) => { root.clicked(2, i); }
             }
 
             // The save card: picture left of the text, or above it in a narrow window.
@@ -1036,38 +1088,13 @@ export component AppWindow inherits Window {
                 }
 
                 // Saves: the game strip, as on the Continue screen.
-                if root.page == 1: HorizontalLayout {
-                    spacing: root.unit * 0.6;
-                    Hint {
-                        unit: root.unit;
-                        text: root.prompt-hints.prev;
-                        vertical-alignment: center;
-                    }
-                    for name[i] in root.page-games: Rectangle {
-                        horizontal-stretch: 1;
-                        min-height: root.unit * 2;
-                        border-radius: root.unit * 0.3;
-                        background: i == root.page-game ? Theme.button-focused : transparent;
-                        // Not a focus stop either: edge colour, as on the Continue screen.
-                        border-width: i == root.page-game ? 2px : 0px;
-                        border-color: Theme.edge;
-                        Text {
-                            text: name;
-                            color: i == root.page-game ? Theme.text : Theme.dim;
-                            font-size: root.unit * 1.1;
-                            font-weight: i == root.page-game ? 700 : 400;
-                        }
-                        TouchArea {
-                            clicked => {
-                                root.page-clicked(-1, i);
-                            }
-                        }
-                    }
-                    Hint {
-                        unit: root.unit;
-                        text: root.prompt-hints.next;
-                        vertical-alignment: center;
-                    }
+                if root.page == 1: GameStrip {
+                    games: root.page-games;
+                    current: root.page-game;
+                    prev-hint: root.prompt-hints.prev;
+                    next-hint: root.prompt-hints.next;
+                    unit: root.unit;
+                    select(i) => { root.page-clicked(-1, i); }
                 }
 
                 list := FocusList {
@@ -1083,49 +1110,17 @@ export component AppWindow inherits Window {
                         width: list.width;
                         visible: root.page == 1;
                         spacing: root.unit * 0.4;
-                        for row[r] in root.save-slots: Rectangle {
-                            height: root.unit * 3;
-                            border-radius: root.unit * 0.3;
-                            background: Theme.panel;
-                            border-width: r == root.page-row ? 2px : 0px;
-                            border-color: Theme.edge;
-                            HorizontalLayout {
-                                padding: root.unit * 0.3;
-                                spacing: root.unit * 0.6;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    HorizontalLayout {
-                                        spacing: root.unit * 0.6;
-                                        Text {
-                                            text: row.title;
-                                            color: Theme.text;
-                                            font-size: root.unit;
-                                            font-weight: 700;
-                                            overflow: elide;
-                                        }
-                                        if row.mark != "": Text {
-                                            text: row.mark;
-                                            color: Theme.accent;
-                                            font-size: root.unit * 0.9;
-                                            font-weight: 700;
-                                        }
-                                    }
-                                    Text {
-                                        text: row.detail;
-                                        color: Theme.dim;
-                                        font-size: root.unit * 0.85;
-                                        overflow: elide;
-                                    }
-                                }
-                                for label[c] in row.buttons: FocusButton {
-                                    label: label;
-                                    unit: root.unit * 0.85;
-                                    focused: root.saves-confirm == "" && r == root.page-row && c == root.page-col;
-                                    clicked => {
-                                        root.page-clicked(r, c);
-                                    }
-                                }
+                        for row[r] in root.save-slots: SavesRow {
+                            title: row.title;
+                            mark: row.mark;
+                            detail: row.detail;
+                            buttons: row.buttons;
+                            row-selected: r == root.page-row;
+                            allow-focus: root.saves-confirm == "";
+                            focused-col: root.page-col;
+                            unit: root.unit;
+                            button-clicked(c) => {
+                                root.page-clicked(r, c);
                             }
                         }
                         backups-heading := Text {
@@ -1135,85 +1130,34 @@ export component AppWindow inherits Window {
                             font-size: root.unit * 1.1;
                             font-weight: 700;
                         }
-                        for row[b] in root.save-backups: Rectangle {
-                            height: root.unit * 3;
-                            border-radius: root.unit * 0.3;
-                            background: Theme.panel;
-                            border-width: root.save-slots.length + b == root.page-row ? 2px : 0px;
-                            border-color: Theme.edge;
-                            HorizontalLayout {
-                                padding: root.unit * 0.3;
-                                spacing: root.unit * 0.6;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    Text {
-                                        text: row.title;
-                                        color: Theme.text;
-                                        font-size: root.unit;
-                                        overflow: elide;
-                                    }
-                                    Text {
-                                        text: row.detail;
-                                        color: Theme.dim;
-                                        font-size: root.unit * 0.85;
-                                        overflow: elide;
-                                    }
-                                }
-                                for label[c] in row.buttons: FocusButton {
-                                    label: label;
-                                    unit: root.unit * 0.85;
-                                    focused: root.saves-confirm == "" && root.save-slots.length + b == root.page-row && c == root.page-col;
-                                    clicked => {
-                                        root.page-clicked(root.save-slots.length + b, c);
-                                    }
-                                }
+                        for row[b] in root.save-backups: SavesRow {
+                            title: row.title;
+                            mark: "";
+                            detail: row.detail;
+                            buttons: row.buttons;
+                            bold-title: false;
+                            row-selected: root.save-slots.length + b == root.page-row;
+                            allow-focus: root.saves-confirm == "";
+                            focused-col: root.page-col;
+                            unit: root.unit;
+                            button-clicked(c) => {
+                                root.page-clicked(root.save-slots.length + b, c);
                             }
                         }
-                        if root.save-sync.title != "": Rectangle {
-                            height: root.unit * 3.2;
-                            border-radius: root.unit * 0.3;
-                            background: Theme.panel;
-                            border-width: root.save-slots.length + root.save-backups.length == root.page-row ? 2px : 0px;
-                            border-color: Theme.edge;
-                            HorizontalLayout {
-                                padding: root.unit * 0.3;
-                                spacing: root.unit * 0.6;
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    HorizontalLayout {
-                                        spacing: root.unit * 0.5;
-                                        Text {
-                                            text: root.save-sync.title;
-                                            color: Theme.text;
-                                            font-size: root.unit;
-                                            font-weight: 700;
-                                            overflow: elide;
-                                        }
-                                        if root.save-sync.mark != "": Text {
-                                            text: root.save-sync.mark;
-                                            color: Theme.accent;
-                                            font-size: root.unit * 0.85;
-                                            font-weight: 700;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                    Text {
-                                        text: root.save-sync.detail;
-                                        color: Theme.dim;
-                                        font-size: root.unit * 0.85;
-                                        overflow: elide;
-                                    }
-                                }
-                                for label[c] in root.save-sync.buttons: FocusButton {
-                                    label: label;
-                                    unit: root.unit * 0.85;
-                                    focused: root.saves-confirm == "" && root.save-slots.length + root.save-backups.length == root.page-row && c == root.page-col;
-                                    clicked => {
-                                        root.page-clicked(root.save-slots.length + root.save-backups.length, c);
-                                    }
-                                }
+                        if root.save-sync.title != "": SavesRow {
+                            title: root.save-sync.title;
+                            mark: root.save-sync.mark;
+                            detail: root.save-sync.detail;
+                            buttons: root.save-sync.buttons;
+                            row-height-scale: 3.2;
+                            mark-font-scale: 0.85;
+                            header-spacing-scale: 0.5;
+                            row-selected: root.save-slots.length + root.save-backups.length == root.page-row;
+                            allow-focus: root.saves-confirm == "";
+                            focused-col: root.page-col;
+                            unit: root.unit;
+                            button-clicked(c) => {
+                                root.page-clicked(root.save-slots.length + root.save-backups.length, c);
                             }
                         }
                     }
@@ -1387,10 +1331,6 @@ export component AppWindow inherits Window {
 
             // Delete a slot? It is backed up first.
             if root.page == 1 && root.saves-confirm != "": Prompt {
-                x: 0;
-                y: 0;
-                width: root.width;
-                height: root.height;
                 unit: root.unit;
                 Text {
                     text: root.saves-confirm;
@@ -1423,10 +1363,6 @@ export component AppWindow inherits Window {
 
         // Quit the launcher?
         if root.overlay == 1: Prompt {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
             unit: root.unit;
             Text {
                 text: @tr("Quit the launcher?");
@@ -1458,10 +1394,6 @@ export component AppWindow inherits Window {
 
         // Other saves: one row per save, newest first.
         if root.overlay == 2: Prompt {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
             unit: root.unit;
             Text {
                 text: root.overlay-title;
@@ -1556,10 +1488,6 @@ export component AppWindow inherits Window {
 
         // The sync conflict: this device's save on the left, the synced one on the right.
         if root.overlay == 3: Prompt {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
             unit: root.unit;
             Text {
                 text: root.overlay-title;
@@ -1639,10 +1567,6 @@ export component AppWindow inherits Window {
 
         // The build warning before Continue.
         if root.overlay == 4: Prompt {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
             unit: root.unit;
             Text {
                 text: root.overlay-text;
@@ -1674,10 +1598,6 @@ export component AppWindow inherits Window {
 
         // The game is starting or running.
         if root.overlay == 5: Prompt {
-            x: 0;
-            y: 0;
-            width: root.width;
-            height: root.height;
             unit: root.unit;
             Text {
                 text: root.overlay-text;
@@ -1801,8 +1721,6 @@ export component AppWindow inherits Window {
             }
 
             if root.fr-editor-open: Prompt {
-                width: parent.width;
-                height: parent.height;
                 unit: root.unit;
                 Text {
                     text: root.fr-field;
@@ -1936,17 +1854,25 @@ export component AppWindow inherits Window {
             HorizontalLayout {
                 alignment: start;
                 spacing: root.unit * 0.75;
-                LauncherButton {
+                FocusButton {
                     unit: root.unit;
                     label: root.prompt-hints.back + "  " + @tr("Back");
+                    height-scale: 3.0;
+                    width-pad: 2.2;
+                    font-scale: 1.1;
+                    radius-scale: 0.45;
                     focused: root.fleet-focus == root.fleet-back-index;
-                    activated => { root.clicked(8, root.fleet-back-index); }
+                    clicked => { root.clicked(8, root.fleet-back-index); }
                 }
-                LauncherButton {
+                FocusButton {
                     unit: root.unit;
                     label: @tr("Serve as Build Hub");
+                    height-scale: 3.0;
+                    width-pad: 2.2;
+                    font-scale: 1.1;
+                    radius-scale: 0.45;
                     focused: root.fleet-focus == root.fleet-serve-hub-index;
-                    activated => { root.clicked(8, root.fleet-serve-hub-index); }
+                    clicked => { root.clicked(8, root.fleet-serve-hub-index); }
                 }
             }
         }
@@ -1992,37 +1918,13 @@ export component AppWindow inherits Window {
                 }
 
                 // The game strip: LB / RB change game, marked with Theme.edge like Continue and Saves.
-                HorizontalLayout {
-                    spacing: root.unit * 0.6;
-                    Hint {
-                        unit: root.unit;
-                        text: root.prompt-hints.prev;
-                        vertical-alignment: center;
-                    }
-                    for name[i] in root.trophy-games: Rectangle {
-                        horizontal-stretch: 1;
-                        min-height: root.unit * 2;
-                        border-radius: root.unit * 0.3;
-                        background: i == root.trophy-current ? Theme.button-focused : transparent;
-                        border-width: i == root.trophy-current ? 2px : 0px;
-                        border-color: Theme.edge;
-                        accessible-role: button;
-                        accessible-label: name;
-                        Text {
-                            text: name;
-                            color: i == root.trophy-current ? Theme.text : Theme.dim;
-                            font-size: root.unit * 1.1;
-                            font-weight: i == root.trophy-current ? 700 : 400;
-                        }
-                        TouchArea {
-                            clicked => { root.page-clicked(-1, i); }
-                        }
-                    }
-                    Hint {
-                        unit: root.unit;
-                        text: root.prompt-hints.next;
-                        vertical-alignment: center;
-                    }
+                GameStrip {
+                    games: root.trophy-games;
+                    current: root.trophy-current;
+                    prev-hint: root.prompt-hints.prev;
+                    next-hint: root.prompt-hints.next;
+                    unit: root.unit;
+                    select(i) => { root.page-clicked(-1, i); }
                 }
 
                 if root.trophy-summary != "": Text {
@@ -2104,11 +2006,15 @@ export component AppWindow inherits Window {
 
                 HorizontalLayout {
                     alignment: start;
-                    LauncherButton {
+                    FocusButton {
                         unit: root.unit;
                         label: root.prompt-hints.back + "  " + @tr("Back");
+                        height-scale: 3.0;
+                        width-pad: 2.2;
+                        font-scale: 1.1;
+                        radius-scale: 0.45;
                         focused: root.trophy-focus == root.trophy-back-index;
-                        activated => { root.page-clicked(-3, 0); }
+                        clicked => { root.page-clicked(-3, 0); }
                     }
                 }
             }
