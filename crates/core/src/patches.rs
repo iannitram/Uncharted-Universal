@@ -424,9 +424,8 @@ fn patch_error(message: impl Into<String>) -> Error {
 
 /// The patches that may be written to this dump: the file lists no title ids or lists
 /// `target.title_id`, and `executable` and `app_ver` match. A scoped patch is skipped whenever
-/// the target title id is unknown; a missing identity never authorizes a guess. The final
-/// argument remains for API compatibility; scoped patches always require an exact title id.
-pub fn applicable<'a>(patches: &'a [Patch], target: &Target, _fail_closed: bool) -> Vec<&'a Patch> {
+/// the target title id is unknown; a missing identity never authorizes a guess.
+pub fn applicable<'a>(patches: &'a [Patch], target: &Target) -> Vec<&'a Patch> {
     // An unknown executable or revision matches nothing: a missing identity never authorizes a guess.
     if target.executable.is_empty() || target.app_ver.is_empty() {
         return Vec::new();
@@ -643,7 +642,7 @@ pub fn about_list(patches: &[Patch], target: &Target, selection: &Selection) -> 
     patches
         .iter()
         .map(|patch| {
-            let identity_matches = applicable(std::slice::from_ref(patch), target, true).len() == 1;
+            let identity_matches = applicable(std::slice::from_ref(patch), target).len() == 1;
             let has_writes = !patch.writes.is_empty();
             let available = identity_matches
                 && has_writes
@@ -922,21 +921,20 @@ mod tests {
     fn selection_and_target_require_exact_identity() {
         let patches = parse("community.xml", XML).unwrap();
         let target = target();
-        assert_eq!(applicable(&patches, &target, true).len(), 1);
+        assert_eq!(applicable(&patches, &target).len(), 1);
         let mut wrong = target.clone();
         wrong.title_id = "CUSA00000".into();
-        assert!(applicable(&patches, &wrong, true).is_empty());
+        assert!(applicable(&patches, &wrong).is_empty());
         wrong = target.clone();
         wrong.executable = "big2-ps4_Shipping.elf".into();
-        assert!(applicable(&patches, &wrong, true).is_empty());
+        assert!(applicable(&patches, &wrong).is_empty());
         wrong = target.clone();
         wrong.app_ver = "01.00".into();
-        assert!(applicable(&patches, &wrong, true).is_empty());
+        assert!(applicable(&patches, &wrong).is_empty());
         wrong = target.clone();
         wrong.title_id.clear();
-        assert!(applicable(&patches, &wrong, true).is_empty());
-        assert!(applicable(&patches, &wrong, false).is_empty());
-        let found = applicable(&patches, &target, true);
+        assert!(applicable(&patches, &wrong).is_empty());
+        let found = applicable(&patches, &target);
         assert_eq!(
             select(
                 &found,
@@ -1269,14 +1267,13 @@ mod tests {
             executable: "eboot.bin".into(),
             app_ver: String::new(),
         };
-        assert!(applicable(&unversioned, &unknown_revision, true).is_empty());
+        assert!(applicable(&unversioned, &unknown_revision).is_empty());
         assert!(applicable(
             &unversioned,
             &Target {
                 app_ver: String::new(),
                 ..target()
             },
-            true
         )
         .is_empty());
     }
@@ -1288,14 +1285,13 @@ mod tests {
             "<Patches><Metadata Name=\"U\" AppVer=\"01.02\"><Line Type=\"bytes\" Address=\"0x401000\" Value=\"90\"/></Metadata></Patches>",
         )
         .unwrap();
-        assert_eq!(applicable(&unscoped, &target(), true).len(), 1);
+        assert_eq!(applicable(&unscoped, &target()).len(), 1);
         assert!(applicable(
             &unscoped,
             &Target {
                 executable: "big2-ps4_Shipping.elf".into(),
                 ..target()
             },
-            true
         )
         .is_empty());
     }

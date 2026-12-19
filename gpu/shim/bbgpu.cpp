@@ -6,6 +6,7 @@
 #include "bbport_overlay.h"
 #include "bbport_display_refresh.h"
 #include "bbport_resize.h"
+#include "bbport_render_size.h"
 #include "bbport_overlay_layout.h"
 #include "bbport_settings.h"
 #include "bbport_copy.h"
@@ -211,8 +212,7 @@ BbDisplayRefresh::Cache g_display_refresh_cache;
 BbRenderSize ParseEnvExtent(const char* name) {
     if (const char* res = std::getenv(name)) {
         u32 w = 0, h = 0;
-        if (std::sscanf(res, "%ux%u", &w, &h) == 2 && w > 0 && h > 0 && w <= 16384 &&
-            h <= 16384) {
+        if (BbRenderSizeParse::ParseResolution(res, BbRenderSizeParse::ParseMode::Extent, w, h)) {
             return {w, h};
         }
     }
@@ -225,8 +225,8 @@ BbRenderSize ActiveRenderSize() {
     }
     if (const char* res = std::getenv("BB_GAME_RES")) {
         u32 w = 0, h = 0;
-        if (std::sscanf(res, "%ux%u", &w, &h) == 2 && w >= 640 && h >= 360 && w <= 7680 &&
-            h <= 4320) {
+        if (BbRenderSizeParse::ParseResolution(res, BbRenderSizeParse::ParseMode::RenderBounds, w,
+                                               h)) {
             return {w & ~1u, h & ~1u};
         }
     }
@@ -377,10 +377,11 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
     // bbport: BB_WINDOW_SIZE=WxH: the window's size (the game's frame is scaled to it, with
     // FSR 1 when BB_FSR1=1). Fullscreen uses the desktop's size.
     if (const char* size = std::getenv("BB_WINDOW_SIZE")) {
-        int w = 0, h = 0;
-        if (std::sscanf(size, "%dx%d", &w, &h) == 2 && w >= 640 && h >= 360 && w <= 7680 && h <= 4320) {
-            width = w;
-            height = h;
+        u32 w = 0, h = 0;
+        if (BbRenderSizeParse::ParseResolution(size, BbRenderSizeParse::ParseMode::RenderBounds, w,
+                                               h)) {
+            width = static_cast<s32>(w);
+            height = static_cast<s32>(h);
             follow_display = false;
         }
     }

@@ -6,7 +6,7 @@
 //! [`super`] (moving `src/probe.c`'s patching helpers into Rust for 3.17).
 
 use super::{convoy_sink_enabled, find_pattern, Segment, CONVOY_SINK_PATCH, CONVOY_SINK_PATTERN};
-use crate::patch_util::{host, write_code};
+use crate::patch_util::{self, write_code};
 use iced_x86::{Code, Decoder, DecoderOptions, MemorySize, Mnemonic, OpKind, Register};
 use std::ffi::CStr;
 use std::sync::atomic::Ordering;
@@ -15,24 +15,7 @@ use std::sync::atomic::Ordering;
 pub fn near_image_memory(image_base: u64, image_size: u64, size: usize) -> Option<u64> {
     let page_mask = 0xfffu64;
     let end_of_image = (image_size.max(1) + page_mask) & !page_mask;
-    let base = (image_base + end_of_image + (32u64 << 20) + 0xffff) & !0xffffu64;
-    let max_step = 1900u64 << 20;
-    let mut step = 0u64;
-    while step < max_step {
-        if let Some(addr) = host::map(base + step, size, true) {
-            return Some(addr);
-        }
-        if image_base > step + (2u64 << 20) {
-            let below = (image_base - step - (2u64 << 20)) & !0xffffu64;
-            if below != 0 {
-                if let Some(addr) = host::map(below, size, true) {
-                    return Some(addr);
-                }
-            }
-        }
-        step += 1u64 << 16;
-    }
-    None
+    patch_util::alloc_near_image(image_base, end_of_image, size, true, 32u64 << 20)
 }
 
 /// Rewrites `mov rax, gs:[0]` (`65 48 8b 04 25 00 00 00 00`) in executable segments to read
