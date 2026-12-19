@@ -313,7 +313,6 @@ final class Relay {
                 "org.uncharted.universal.u1.saverelay.token",
                 "org.uncharted.universal.u2.saverelay.token",
                 "org.uncharted.universal.u3.saverelay.token",
-                "io.github.acnhrecomp.saverelay.token",
         };
         for (String auth : peerAuthorities) {
             if (selfAuthority.equals(auth)) continue;

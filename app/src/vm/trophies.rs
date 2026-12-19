@@ -8,6 +8,7 @@
 
 use crate::card::{self, Clock};
 use crate::focus::{FocusRing, Nav};
+use crate::input::Input;
 use crate::load::GameTrophies;
 use std::fs;
 use uncharted_core::games::Game;
@@ -125,10 +126,31 @@ impl TrophiesVm {
         }
     }
 
-    pub fn click(&mut self, row: i32, col: usize) -> TrophiesCommand {
-        if row == -3 {
-            return TrophiesCommand::Back;
+    pub fn handle(&mut self, input: Input) -> TrophiesCommand {
+        match input {
+            Input::Move(nav) => {
+                self.on_nav(nav);
+                TrophiesCommand::None
+            }
+            Input::Tab { back } => {
+                self.on_nav(if back { Nav::Up } else { Nav::Down });
+                TrophiesCommand::None
+            }
+            Input::PrevGame => {
+                self.prev_game();
+                TrophiesCommand::None
+            }
+            Input::NextGame => {
+                self.next_game();
+                TrophiesCommand::None
+            }
+            Input::Activate => self.activate(),
+            Input::Back => TrophiesCommand::Back,
+            _ => TrophiesCommand::None,
         }
+    }
+
+    pub fn click(&mut self, row: i32, col: usize) -> TrophiesCommand {
         if row == -1 {
             self.select_game(col);
             return TrophiesCommand::None;
@@ -308,10 +330,10 @@ mod tests {
         assert_eq!(vm.page().rows[0].name, "Trophy 5");
         assert_eq!(vm.page().rows[0].when, "today 21:14");
 
-        // Navigating to Back and activating returns Back.
+        // Navigating to Back and activating or pressing Back returns Back.
         vm.on_nav(Nav::Down);
         assert_eq!(vm.focused(), vm.back_index());
         assert_eq!(vm.activate(), TrophiesCommand::Back);
-        assert_eq!(vm.click(-3, 0), TrophiesCommand::Back);
+        assert_eq!(vm.handle(Input::Back), TrophiesCommand::Back);
     }
 }

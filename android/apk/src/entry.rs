@@ -899,25 +899,17 @@ mod tests {
 
     #[test]
     fn all_three_per_game_manifests_have_distinct_ids_labels_and_stage_7_03_contract() {
-        let manifests = [
-            (
-                AndroidGame::U1,
-                include_str!("../manifests/u1/AndroidManifest.xml"),
-            ),
-            (
-                AndroidGame::U2,
-                include_str!("../manifests/u2/AndroidManifest.xml"),
-            ),
-            (
-                AndroidGame::U3,
-                include_str!("../manifests/u3/AndroidManifest.xml"),
-            ),
-        ];
+        let template = include_str!("../AndroidManifest.xml.in");
+        let games = [AndroidGame::U1, AndroidGame::U2, AndroidGame::U3];
 
         let mut seen_ids = HashSet::new();
         let mut seen_labels = HashSet::new();
 
-        for (game, manifest) in manifests {
+        for game in games {
+            let manifest = template
+                .replace("@PACKAGE_NAME@", game.application_id())
+                .replace("@APP_LABEL@", game.app_label())
+                .replace("@GAME_ID@", game.key());
             assert!(seen_ids.insert(game.application_id()));
             assert!(seen_labels.insert(game.app_label()));
             assert!(manifest.contains(&format!("package=\"{}\"", game.application_id())));
@@ -930,6 +922,10 @@ mod tests {
             assert!(manifest.contains("android.hardware.gamepad"));
             assert!(manifest.contains("uncharted_android_apk"));
             assert!(manifest.contains("screenSize"));
+            assert!(!manifest.contains("@PACKAGE_NAME@"));
+            assert!(!manifest.contains("@APP_LABEL@"));
+            assert!(!manifest.contains("@GAME_ID@"));
+            assert!(!manifest.contains("io.github.acnhrecomp"));
         }
 
         assert_eq!(seen_ids.len(), 3);

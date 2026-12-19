@@ -518,14 +518,39 @@ verify_apk_m9() {
     verify_apk_zip_entries "$apk_path"
 }
 
+render_manifest() {
+    local game="$1"
+    local out_manifest="$2"
+    local template="$REPO_ROOT/android/apk/AndroidManifest.xml.in"
+    if [[ ! -f "$template" ]]; then
+        echo "Missing manifest template: $template" >&2
+        exit 2
+    fi
+    local pkg="org.uncharted.universal.$game"
+    local label
+    case "$game" in
+        u1) label="Uncharted 1" ;;
+        u2) label="Uncharted 2" ;;
+        u3) label="Uncharted 3" ;;
+        *) echo "Unsupported game key: $game" >&2; exit 2 ;;
+    esac
+    mkdir -p "$(dirname "$out_manifest")"
+    sed \
+        -e "s/@PACKAGE_NAME@/$pkg/g" \
+        -e "s/@APP_LABEL@/$label/g" \
+        -e "s/@GAME_ID@/$game/g" \
+        "$template" > "$out_manifest"
+    if grep -qE '@[A-Z_]+@' "$out_manifest"; then
+        echo "Unexpanded placeholder remaining in rendered manifest: $out_manifest" >&2
+        exit 1
+    fi
+}
+
 IFS=',' read -ra GAMES <<<"$GAMES_CSV"
 for game in "${GAMES[@]}"; do
     game="${game// /}"
-    manifest="$REPO_ROOT/android/apk/manifests/$game/AndroidManifest.xml"
-    if [[ ! -f "$manifest" ]]; then
-        echo "Missing manifest for game '$game': $manifest" >&2
-        exit 2
-    fi
+    manifest="$WORK/stage/$game/AndroidManifest.xml"
+    render_manifest "$game" "$manifest"
 
     echo "== Building uncharted_android_apk ($game, $PROFILE, aarch64-linux-android)"
     cargo build --manifest-path "$REPO_ROOT/android/apk/Cargo.toml" \

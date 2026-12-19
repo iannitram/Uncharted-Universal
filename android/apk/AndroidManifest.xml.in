@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.uncharted.universal.u1"
+    package="@PACKAGE_NAME@"
     android:versionCode="1"
     android:versionName="0.3.15">
 
@@ -38,7 +38,6 @@
         <package android:name="org.uncharted.universal.u1" />
         <package android:name="org.uncharted.universal.u2" />
         <package android:name="org.uncharted.universal.u3" />
-        <package android:name="io.github.acnhrecomp" />
         <package android:name="com.android.chrome" />
     </queries>
 
@@ -53,13 +52,13 @@
         android:extractNativeLibs="true"
         android:hasCode="true"
         android:isGame="true"
-        android:label="Uncharted 1"
+        android:label="@APP_LABEL@"
         android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config">
 
         <meta-data
             android:name="org.uncharted.game_id"
-            android:value="u1" />
+            android:value="@GAME_ID@" />
 
         <activity
             android:name="org.uncharted.universal.Home"
@@ -80,7 +79,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:host="signed-in"
-                    android:scheme="uncharted-u1" />
+                    android:scheme="uncharted-@GAME_ID@" />
             </intent-filter>
         </activity>
 
@@ -96,7 +95,7 @@
 
         <provider
             android:name="org.uncharted.universal.SharedTokenProvider"
-            android:authorities="org.uncharted.universal.u1.saverelay.token"
+            android:authorities="@PACKAGE_NAME@.saverelay.token"
             android:exported="true"
             android:permission="org.uncharted.universal.permission.READ_SHARED_TOKEN" />
 

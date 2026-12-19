@@ -1,5 +1,5 @@
 // Teaching guide — What it does: NativeActivity subclass triggering non-blocking Save Relay `pushSaves` when a game session exits (`#1032`).
-// How it fits: Declared in android/apk/manifests/{u1,u2,u3}/AndroidManifest.xml and launched from Home.java.
+// How it fits: Declared in android/apk/AndroidManifest.xml.in and launched from Home.java.
 // What to read next: android/apk/java/org/uncharted/universal/Home.java and Relay.java.
 package org.uncharted.universal;
 

@@ -9,7 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MANIFESTS_DIR = REPO_ROOT / "android" / "apk" / "manifests"
+MANIFEST_TEMPLATE = REPO_ROOT / "android" / "apk" / "AndroidManifest.xml.in"
 JAVA_DIR = REPO_ROOT / "android" / "apk" / "java" / "org" / "uncharted" / "universal"
 
 SHARED_TOKEN_PROVIDER = JAVA_DIR / "SharedTokenProvider.java"
@@ -20,6 +20,7 @@ HOME = JAVA_DIR / "Home.java"
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 CANONICAL_PERM = "org.uncharted.universal.permission.READ_SHARED_TOKEN"
 GAMES = ("u1", "u2", "u3")
+APP_LABELS = {"u1": "Uncharted 1", "u2": "Uncharted 2", "u3": "Uncharted 3"}
 
 
 def _strip_java_comments_and_strings(src: str) -> str:
@@ -111,8 +112,13 @@ class Wave19KeystoreProviderPushTests(unittest.TestCase):
         cls.relay_src = RELAY.read_text(encoding="utf-8")
         cls.game_activity_src = GAME_ACTIVITY.read_text(encoding="utf-8")
         cls.home_src = HOME.read_text(encoding="utf-8")
+        template = MANIFEST_TEMPLATE.read_text(encoding="utf-8")
         cls.manifests = {
-            game: ET.parse(MANIFESTS_DIR / game / "AndroidManifest.xml").getroot()
+            game: ET.fromstring(
+                template.replace("@PACKAGE_NAME@", f"org.uncharted.universal.{game}")
+                .replace("@APP_LABEL@", APP_LABELS[game])
+                .replace("@GAME_ID@", game)
+            )
             for game in GAMES
         }
 
