@@ -311,51 +311,6 @@ fn find_functions(image: &Image, segments: &[RedZoneSegment]) -> Vec<Function> {
     functions
 }
 
-/// rel32 reach: every byte of `[at, at+length)` within 2 GiB (less a margin) of every byte of
-/// the image.
-fn in_reach(base: u64, size: u64, at: u64, length: u64) -> bool {
-    const REACH: u64 = 0x7ff0_0000;
-    if at >= base {
-        return at + length - base < REACH;
-    }
-    at >= 0x10000 && base + size - at < REACH
-}
-
-/// First free range of `length` in reach: above the image (from 64 MiB past its end, as before,
-/// then right after it), then below it. Reserved only when `commit` is false.
-fn find_near(base: u64, size: u64, length: usize, commit: bool) -> Option<u64> {
-    let len = length as u64;
-    let starts = [
-        (base + size + (64 << 20) + 0xffff) & !0xffff,
-        (base + size + 0xffff) & !0xffff,
-    ];
-    for (s, &first) in starts.iter().enumerate() {
-        let mut at = first;
-        while in_reach(base, size, at, len) {
-            if s == 1 && at >= starts[0] {
-                break;
-            }
-            if let Some(p) = host::map(at, length, commit) {
-                return Some(p);
-            }
-            at += 1 << 16;
-        }
-    }
-    if base >= len + 0x10000 {
-        let mut at = (base - len) & !0xffff;
-        while in_reach(base, size, at, len) {
-            if let Some(p) = host::map(at, length, commit) {
-                return Some(p);
-            }
-            if at < (1 << 16) + 0x10000 {
-                break;
-            }
-            at -= 1 << 16;
-        }
-    }
-    None
-}
-
 /// Right after the image is mapped, before the GPU starts: reserves thunk memory within rel32
 /// reach of the image while the address space around it is still empty. Started after the GPU,
 /// the search found no free 1 MiB block in some boots (the driver's allocations had taken the
@@ -373,7 +328,8 @@ pub unsafe extern "C" fn red_zone_reserve(image: *mut u8, image_size: u64) {
     if st.reserved != 0 {
         return;
     }
-    match find_near(image as usize as u64, image_size, RESERVE, false) {
+    match patch_util::alloc_near_image(image as usize as u64, image_size, RESERVE, false, 64 << 20)
+    {
         Some(p) => {
             st.reserved = p;
             st.reserved_used = 0;
@@ -398,7 +354,7 @@ fn near_image(st: &mut State, image: &Image, size: usize) -> Option<u64> {
             return Some(at);
         }
     }
-    let p = find_near(image.addr(), image.size(), size, true)?;
+    let p = patch_util::alloc_near_image(image.addr(), image.size(), size, true, 64 << 20)?;
     st.chunks_outside += 1;
     Some(p)
 }
@@ -809,30 +765,7 @@ impl Patcher<'_> {
     /// does not decode, else skip it. A jump out of the image (another patch) may come back after
     /// the nops or breakpoints that pad it.
     fn branch_targets(&self, start: u64, end: u64, stop: bool, targets: &mut Bits) {
-        let size = self.image.size();
-        let mut at = start;
-        while at < end {
-            let Some(d) = patch_util::decode(&self.image, at, end) else {
-                if stop {
-                    return;
-                }
-                at += 1;
-                continue;
-            };
-            if let Some(target) = patch_util::direct_branch(&d.ins) {
-                let target = target.wrapping_sub(self.image.addr());
-                if target < size {
-                    targets.set(target);
-                } else if d.ins.mnemonic() == Mnemonic::Jmp {
-                    let mut after = at + d.len() as u64;
-                    while after < end && matches!(self.image.byte(after), Some(0x90 | 0xcc)) {
-                        after += 1;
-                    }
-                    targets.set(after);
-                }
-            }
-            at += d.len() as u64;
-        }
+        patch_util::collect_branch_targets(&self.image, start, end, stop, targets);
     }
 }
 
