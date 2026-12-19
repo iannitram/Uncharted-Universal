@@ -332,6 +332,21 @@ pub fn bytes_text(bytes: u64) -> String {
     }
 }
 
+/// Bytes as binary GiB with one decimal (`"12.5 GiB"`).
+pub fn gib_text(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
+}
+
+/// Decimal free-space text for a drive: one decimal of GB from 1 GB up, whole MB below.
+pub fn free_space_text(bytes: u64) -> String {
+    const GB: u64 = 1_000_000_000;
+    if bytes >= GB {
+        format!("{:.1} GB free", bytes as f64 / GB as f64)
+    } else {
+        format!("{} MB free", bytes / 1_000_000)
+    }
+}
+
 /// The client half of the first run (feature `hub`): pair with a hub and pull its games.
 #[cfg(feature = "hub")]
 pub mod client {
