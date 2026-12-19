@@ -5,6 +5,7 @@
 
 #include <span>
 #include "common/assert.h"
+#include "core/libraries/videoout/buffer.h"
 #include "video_core/amdgpu/pixel_format.h"
 #include "video_core/amdgpu/regs_color.h"
 #include "video_core/amdgpu/regs_depth.h"
@@ -116,6 +117,42 @@ static inline vk::Format PromoteFormatToDepth(vk::Format fmt) {
         return vk::Format::eD16Unorm;
     }
     UNREACHABLE_MSG("Unexpected depth format {}", vk::to_string(fmt));
+}
+
+static inline vk::ImageType ConvertImageType(AmdGpu::ImageType type) noexcept {
+    switch (type) {
+    case AmdGpu::ImageType::Color1D:
+    case AmdGpu::ImageType::Color1DArray:
+        return vk::ImageType::e1D;
+    case AmdGpu::ImageType::Color2D:
+    case AmdGpu::ImageType::Color2DMsaa:
+    case AmdGpu::ImageType::Color2DArray:
+        return vk::ImageType::e2D;
+    case AmdGpu::ImageType::Color3D:
+        return vk::ImageType::e3D;
+    default:
+        UNREACHABLE_MSG("Unexpected image type {}", u32(type));
+    }
+}
+
+static inline vk::Format VideoOutPixelFormat(const Libraries::VideoOut::PixelFormat format,
+                                             bool for_frame_view) {
+    switch (format) {
+    case Libraries::VideoOut::PixelFormat::A8B8G8R8Srgb:
+        return vk::Format::eR8G8B8A8Srgb;
+    case Libraries::VideoOut::PixelFormat::A8R8G8B8Srgb:
+        // Internal images stay RGBA for consistency; frame views swap to BGRA.
+        return for_frame_view ? vk::Format::eB8G8B8A8Srgb : vk::Format::eR8G8B8A8Srgb;
+    case Libraries::VideoOut::PixelFormat::A2R10G10B10:
+    case Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb:
+    case Libraries::VideoOut::PixelFormat::A2R10G10B10Bt2020Pq:
+        return for_frame_view ? vk::Format::eA2R10G10B10UnormPack32
+                              : vk::Format::eA2B10G10R10UnormPack32;
+    default:
+        break;
+    }
+    UNREACHABLE_MSG("Unknown format={}", static_cast<u32>(format));
+    return {};
 }
 
 } // namespace Vulkan::LiverpoolToVK
