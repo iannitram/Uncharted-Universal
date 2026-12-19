@@ -176,6 +176,35 @@ fn is_steamos(os_release: &str) -> bool {
     })
 }
 
+/// Extract the first `model name` value from `/proc/cpuinfo`-formatted text.
+pub fn parse_cpu_model(cpuinfo: &str) -> Option<String> {
+    cpuinfo
+        .lines()
+        .find(|line| line.starts_with("model name"))
+        .and_then(|line| line.split_once(':'))
+        .map(|(_, model)| model.trim().to_owned())
+}
+
+/// Read `/proc/cpuinfo` "model name" and `/etc/os-release` on Linux; empty strings elsewhere.
+pub fn host_device_strings(os: Os) -> (String, String) {
+    if os != Os::Linux || !cfg!(target_os = "linux") {
+        return (String::new(), String::new());
+    }
+    let cpu = std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|text| parse_cpu_model(&text))
+        .unwrap_or_default();
+    let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    (cpu, release)
+}
+
+/// Detect the device profile for the running host, reading `/proc/cpuinfo` and
+/// `/etc/os-release` on Linux and falling back to the OS default elsewhere.
+pub fn detect_host(os: Os) -> &'static DeviceProfile {
+    let (cpu, release) = host_device_strings(os);
+    detect_with_os_release(os, &cpu, &release)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

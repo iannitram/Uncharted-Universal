@@ -89,19 +89,6 @@ pub fn back_up(
     Ok(stamp)
 }
 
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-    if from.is_dir() {
-        fs::create_dir_all(to)?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
-        }
-        Ok(())
-    } else {
-        fs::copy(from, to).map(|_| ())
-    }
-}
-
 /// Copy a backup's save entries into the empty slot `to`. A slot with saves is never written:
 /// a restore, like a copy, never replaces saves.
 pub fn restore(
@@ -125,7 +112,8 @@ pub fn restore(
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.file_name().to_string_lossy().starts_with(prefix) {
-            copy_tree(&entry.path(), &target.join(entry.file_name())).map_err(|e| e.to_string())?;
+            core_saves::copy_tree(&entry.path(), &target.join(entry.file_name()))
+                .map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -277,20 +265,7 @@ pub fn save_cache(config: &Path, probe: &str) -> io::Result<()> {
 /// This device's profile: on Linux from the CPU model (`/proc/cpuinfo`) and `/etc/os-release`,
 /// elsewhere from the OS.
 pub fn detected_profile(os: Os) -> &'static DeviceProfile {
-    if os != Os::Linux {
-        return profile::detect(os, "");
-    }
-    let cpu = fs::read_to_string("/proc/cpuinfo")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find(|l| l.starts_with("model name"))
-                .and_then(|l| l.split_once(':'))
-                .map(|(_, model)| model.trim().to_owned())
-        })
-        .unwrap_or_default();
-    let release = fs::read_to_string("/etc/os-release").unwrap_or_default();
-    profile::detect_with_os_release(os, &cpu, &release)
+    profile::detect_host(os)
 }
 
 #[cfg(test)]

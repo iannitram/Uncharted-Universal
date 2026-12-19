@@ -35,14 +35,7 @@ pub fn load(config: &Path) -> Stored {
     let map = read(config);
     let display = uncharted_core::launch_settings::Display::from_json(&Value::Object(map.clone()));
     Stored {
-        device_profile: display.device_profile,
-        frame_rate: display.frame_rate,
-        render_resolution: display.render_resolution,
-        anti_aliasing: display.anti_aliasing,
-        upscale_preset: display.upscale_preset,
-        frame_generation: display.frame_generation,
-        frame_gen_multiplier: display.frame_gen_multiplier,
-        stereo_mode: display.stereo_mode,
+        display,
         button_prompts: prompts::Choice::from_id(
             map.get("button_prompts")
                 .and_then(Value::as_str)
@@ -56,25 +49,7 @@ pub fn load(config: &Path) -> Stored {
 /// then renamed over the old one, so a crash never leaves half a file.
 pub fn save(config: &Path, stored: &Stored) -> io::Result<()> {
     let mut map = read(config);
-    for (key, value) in [
-        ("device_profile", &stored.device_profile),
-        ("frame_rate", &stored.frame_rate),
-        ("render_resolution", &stored.render_resolution),
-        ("anti_aliasing", &stored.anti_aliasing),
-        ("upscale_preset", &stored.upscale_preset),
-        ("frame_generation", &stored.frame_generation),
-        ("stereo_mode", &stored.stereo_mode),
-    ] {
-        map.insert(key.to_owned(), Value::from(value.as_str()));
-    }
-    match stored.frame_gen_multiplier.filter(|m| (2..=4).contains(m)) {
-        Some(mult) => {
-            map.insert("frame_gen_multiplier".to_owned(), Value::from(mult));
-        }
-        None => {
-            map.remove("frame_gen_multiplier");
-        }
-    }
+    stored.display.write_to_map(&mut map);
     write(config, map)
 }
 
@@ -115,12 +90,15 @@ mod tests {
         // A number where a string belongs is not set.
         assert_eq!(load(&temp.0).frame_rate, "");
         let stored = Stored {
-            device_profile: "auto".into(),
-            frame_rate: "60".into(),
-            render_resolution: "2560x1440".into(),
-            anti_aliasing: "fsr3".into(),
-            upscale_preset: "balanced".into(),
-            frame_generation: "off".into(),
+            display: uncharted_core::launch_settings::Display {
+                device_profile: "auto".into(),
+                frame_rate: "60".into(),
+                render_resolution: "2560x1440".into(),
+                anti_aliasing: "fsr3".into(),
+                upscale_preset: "balanced".into(),
+                frame_generation: "off".into(),
+                ..Default::default()
+            },
             ..Stored::default()
         };
         save(&temp.0, &stored).unwrap();
@@ -140,9 +118,12 @@ mod tests {
         assert_eq!(load(&temp.0).frame_gen_multiplier, Some(3));
 
         let stored = Stored {
-            device_profile: "desktop".into(),
-            frame_generation: "dlss".into(),
-            frame_gen_multiplier: Some(4),
+            display: uncharted_core::launch_settings::Display {
+                device_profile: "desktop".into(),
+                frame_generation: "dlss".into(),
+                frame_gen_multiplier: Some(4),
+                ..Default::default()
+            },
             ..Stored::default()
         };
         save(&temp.0, &stored).unwrap();
@@ -151,7 +132,10 @@ mod tests {
         assert_eq!(value["frame_gen_multiplier"], 4);
 
         let cleared = Stored {
-            frame_gen_multiplier: None,
+            display: uncharted_core::launch_settings::Display {
+                frame_gen_multiplier: None,
+                ..stored.display.clone()
+            },
             ..stored
         };
         save(&temp.0, &cleared).unwrap();
@@ -191,7 +175,10 @@ mod tests {
         fs::write(temp.0.join(FILE), "not json").unwrap();
         assert_eq!(load(&temp.0), Stored::default());
         let stored = Stored {
-            frame_rate: "30".into(),
+            display: uncharted_core::launch_settings::Display {
+                frame_rate: "30".into(),
+                ..Default::default()
+            },
             ..Stored::default()
         };
         save(&temp.0, &stored).unwrap();

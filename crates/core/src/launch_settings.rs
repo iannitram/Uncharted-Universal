@@ -56,6 +56,38 @@ impl Display {
         }
     }
 
+    /// Write all display fields into a JSON object map, preserving unrelated keys.
+    pub fn write_to_map(&self, map: &mut serde_json::Map<String, Value>) {
+        for (key, value) in [
+            ("device_profile", &self.device_profile),
+            ("frame_rate", &self.frame_rate),
+            ("render_resolution", &self.render_resolution),
+            ("anti_aliasing", &self.anti_aliasing),
+            ("upscale_preset", &self.upscale_preset),
+            ("frame_generation", &self.frame_generation),
+            ("stereo_mode", &self.stereo_mode),
+        ] {
+            map.insert(key.to_owned(), Value::from(value.as_str()));
+        }
+        match self.frame_gen_multiplier.filter(|m| (2..=4).contains(m)) {
+            Some(mult) => {
+                map.insert("frame_gen_multiplier".to_owned(), Value::from(mult));
+            }
+            None => {
+                map.remove("frame_gen_multiplier");
+            }
+        }
+    }
+
+    /// Normalize display values before launch policy resolution (`"auto"` resolution becomes empty).
+    pub fn for_launch(&self) -> Self {
+        let mut copy = self.clone();
+        if copy.render_resolution == "auto" {
+            copy.render_resolution.clear();
+        }
+        copy
+    }
+
     fn has_display_values(&self) -> bool {
         [
             &self.frame_rate,
@@ -71,6 +103,17 @@ impl Display {
                 .is_some_and(|m| (2..=4).contains(&m))
             || (!self.stereo_mode.is_empty() && self.stereo_mode != "off")
     }
+}
+
+/// Allowed fixed `button_prompts` values in `settings.json` (excluding `"automatic"`).
+pub const BUTTON_PROMPT_CHOICES: [&str; 4] = ["xbox", "playstation", "nintendo", "keyboard"];
+
+/// Parse a persisted `"button_prompts"` value; returns `None` for `"automatic"`, missing, or unknown.
+pub fn parse_button_prompts(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .filter(|choice| BUTTON_PROMPT_CHOICES.contains(choice))
+        .map(str::to_owned)
 }
 
 /// Optional packaged upscaler payloads found alongside the launcher/runtime (`#867`).
@@ -207,6 +250,7 @@ pub fn run_settings(stored: &Display, profile: &DeviceProfile) -> run_env::Setti
 pub struct Resolved {
     pub profile: &'static DeviceProfile,
     pub settings: run_env::Settings,
+    pub button_prompts: Option<String>,
 }
 
 /// Read the file afresh; invalid/missing data retains detected profile and launch defaults.
@@ -217,6 +261,7 @@ pub fn load_for_launch(settings_file: &Path, detected: &'static DeviceProfile) -
         .filter(Value::is_object)
         .unwrap_or(Value::Null);
     let display = Display::from_json(&json);
+    let button_prompts = parse_button_prompts(json.get("button_prompts"));
     let profile = profile::by_id(&display.device_profile).unwrap_or(detected);
     let mut settings = if display.has_display_values() {
         run_settings(&display, profile)
@@ -250,7 +295,11 @@ pub fn load_for_launch(settings_file: &Path, detected: &'static DeviceProfile) -
             }
         }));
     }
-    Resolved { profile, settings }
+    Resolved {
+        profile,
+        settings,
+        button_prompts,
+    }
 }
 
 #[cfg(test)]
