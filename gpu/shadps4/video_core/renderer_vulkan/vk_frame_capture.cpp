@@ -14,6 +14,7 @@
 #include <vulkan/vulkan_format_traits.hpp>
 #include <xxhash.h>
 
+#include "video_core/renderer_vulkan/vk_image_readback.h"
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_runtime.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -203,54 +204,19 @@ void WriteTexture(const std::string& path, u32 dxgi, u32 width, u32 height, cons
 bool SaveImage(Runtime& runtime, VideoCore::Image& image, u64 size, const std::string& path) {
     const vk::Format format = image.info.pixel_format;
     const u32 width = image.info.size.width, height = image.info.size.height;
-    const Instance& instance = runtime.GetInstance();
-    const VkBufferCreateInfo buffer_ci{
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = size,
-        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-    };
-    const VmaAllocationCreateInfo alloc_ci{
-        .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
-    };
-    VkBuffer buffer{};
-    VmaAllocation allocation{};
-    VmaAllocationInfo allocation_info{};
-    if (vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &alloc_ci, &buffer, &allocation,
-                        &allocation_info) != VK_SUCCESS) {
-        return false;
-    }
-
+    const u32 dxgi = DxgiFormat(format);
     Scheduler& scheduler = runtime.GetScheduler();
     scheduler.EndRendering();
     if (runtime.Transit(&image, vk::ImageLayout::eTransferSrcOptimal,
                         vk::PipelineStageFlagBits2::eCopy, vk::AccessFlagBits2::eTransferRead)) {
         runtime.FlushBarriers();
     }
-    const vk::BufferImageCopy region{
-        .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
-        .imageExtent = {width, height, 1},
-    };
-    scheduler.Record([src = image.GetImage(), dst = vk::Buffer(buffer),
-                      region](vk::CommandBuffer cmdbuf) {
-        cmdbuf.copyImageToBuffer(src, vk::ImageLayout::eTransferSrcOptimal, dst, region);
-        const vk::MemoryBarrier2 to_host{
-            .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
-            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-            .dstStageMask = vk::PipelineStageFlagBits2::eHost,
-            .dstAccessMask = vk::AccessFlagBits2::eHostRead,
-        };
-        cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &to_host});
-    });
-
-    const u32 dxgi = DxgiFormat(format);
-    scheduler.DeferPriorityOperation([allocator = instance.GetAllocator(), buffer, allocation,
-                                      allocation_info, size, dxgi, width, height, path] {
-        vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
-        WriteTexture(path, dxgi, width, height, allocation_info.pMappedData, size);
-        vmaDestroyBuffer(allocator, buffer, allocation);
-    });
-    return true;
+    return ReadbackImageToHost(
+        runtime.GetInstance(), scheduler, nullptr, image.GetImage(),
+        vk::ImageLayout::eTransferSrcOptimal, width, height, size,
+        [dxgi, width, height, path](const void* data, u64 read_size) {
+            WriteTexture(path, dxgi, width, height, data, read_size);
+        });
 }
 
 void Write(VAddr presented) {
@@ -299,6 +265,60 @@ void Write(VAddr presented) {
 
 } // namespace
 
+bool ReadbackImageToHost(const Instance& instance, Scheduler& scheduler, vk::CommandBuffer cmdbuf,
+                         vk::Image image, vk::ImageLayout src_layout, u32 width, u32 height,
+                         u64 size, std::function<void(const void* data, u64 size)> on_complete) {
+    if (size == 0 || width == 0 || height == 0 || !on_complete) {
+        return false;
+    }
+    const VkBufferCreateInfo buffer_ci{
+        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+        .size = size,
+        .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    };
+    const VmaAllocationCreateInfo alloc_ci{
+        .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
+    };
+    VkBuffer buffer{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo allocation_info{};
+    if (vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &alloc_ci, &buffer, &allocation,
+                        &allocation_info) != VK_SUCCESS) {
+        return false;
+    }
+
+    const auto record_copy = [src = image, src_layout, dst = vk::Buffer(buffer), width,
+                              height](vk::CommandBuffer cb) {
+        const vk::BufferImageCopy region{
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageExtent = {width, height, 1},
+        };
+        cb.copyImageToBuffer(src, src_layout, dst, region);
+        const vk::MemoryBarrier2 to_host{
+            .srcStageMask = vk::PipelineStageFlagBits2::eCopy,
+            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+            .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+            .dstAccessMask = vk::AccessFlagBits2::eHostRead,
+        };
+        cb.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &to_host});
+    };
+    if (cmdbuf) {
+        record_copy(cmdbuf);
+    } else {
+        scheduler.Record(record_copy);
+    }
+
+    scheduler.DeferPriorityOperation([allocator = instance.GetAllocator(), buffer, allocation,
+                                      allocation_info, size,
+                                      callback = std::move(on_complete)]() mutable {
+        vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
+        callback(allocation_info.pMappedData, size);
+        vmaDestroyBuffer(allocator, buffer, allocation);
+    });
+    return true;
+}
+
 void FrameCapture::OnFlip(VAddr presented_address) {
     last_presented.store(presented_address, std::memory_order_relaxed);
     flips.fetch_add(1, std::memory_order_release);
@@ -311,8 +331,6 @@ void FrameCapture::OnFlip(VAddr presented_address) {
         std::printf("Frame capture: armed\n");
     }
 }
-
-void FrameCapture::Poll() {}
 
 bool FrameCapture::IsDisplayBuffer(VAddr address) {
     const u32 count = display_count.load(std::memory_order_acquire);

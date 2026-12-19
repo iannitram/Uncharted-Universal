@@ -31,6 +31,7 @@
 
 #include "common/types.h"
 #include "video_core/amdgpu/regs.h"
+#include "video_core/renderer_vulkan/vk_address_range.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 
 namespace Vulkan {
@@ -68,9 +69,7 @@ inline u64 ImageDescHash(const AmdGpu::Image& sharp, const Shader::ImageResource
 /// Vertex inputs of a draw (the dynamic vertex input path): the attribute and binding
 /// descriptions, the V# of each stream, and the stream memory merged into ranges.
 struct PreparedVertexInputs {
-    struct Range {
-        VAddr base, end;
-    };
+    using Range = AddressRange;
     const vk::VertexInputAttributeDescription2EXT* attributes;
     const vk::VertexInputBindingDescription2EXT* bindings;
     const AmdGpu::Buffer* buffers;

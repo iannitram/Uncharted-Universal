@@ -411,6 +411,14 @@ private:
     }
     void AcquireClaim(u64 id);
     void ReleaseClaim(u64 id);
+    const GraphicsPipeline* CreateAndRegisterGraphicsPipeline(
+        PipelineSelection& target_sel,
+        const std::array<const Shader::Info*, MaxShaderStages>* rebind_infos, bool is_worker);
+    const ComputePipeline* CreateAndRegisterComputePipeline(const ComputePipelineKey& key,
+                                                            const Shader::Info& info,
+                                                            vk::ShaderModule module,
+                                                            const Shader::Info* rebind_info,
+                                                            bool is_worker);
     const Shader::RuntimeInfo& BuildRuntimeInfo(PipelineSelection& sel, Shader::HwStage stage,
                                                 Shader::SwStage l_stage);
 
