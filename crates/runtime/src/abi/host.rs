@@ -287,11 +287,14 @@ pub(crate) fn quit(code: c_int) -> ! {
     unsafe { _exit(code) }
 }
 
-/// `fflush(NULL)`: every C output stream.
+/// Flushes Rust stdout/stderr and every C output stream (`fflush(NULL)`).
 pub(crate) fn flush() {
+    use std::io::Write;
     extern "C" {
         fn fflush(stream: *mut File) -> c_int;
     }
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
     // SAFETY: a null stream flushes every C stream; no Rust state is involved.
     unsafe { fflush(std::ptr::null_mut()) };
 }

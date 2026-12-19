@@ -12,7 +12,6 @@
 use super::{fault, hooks, image, patches, ProbeFormat};
 use super::{BootImage, BootOptions, ContentProfile};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -226,15 +225,7 @@ pub fn restart_plan(var: Option<&str>, windows: bool) -> RestartPlan {
 }
 
 fn flush_all_streams() {
-    extern "C" {
-        fn fflush(stream: *mut c_void) -> c_int;
-    }
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
-    // SAFETY: `fflush(NULL)` flushes all open C stdio output streams.
-    unsafe {
-        fflush(std::ptr::null_mut());
-    }
+    crate::abi::host::flush();
 }
 
 fn prepare_quit_once(quitting: &AtomicBool, gpu_on: bool, prepare_exit: impl FnOnce()) -> bool {
@@ -288,11 +279,6 @@ pub fn runtime_quit(code: i32) -> ! {
     {
         std::process::exit(code);
     }
-}
-
-/// Compatibility alias for [`runtime_quit`].
-pub fn quit_process(code: i32) -> ! {
-    runtime_quit(code)
 }
 
 /// Restarts the game: when supervised by the launcher (`BB_RESTART_EXIT=102`), exits cleanly via
@@ -756,16 +742,7 @@ mod runtime_boot {
     }
 
     fn host_page_size() -> usize {
-        #[cfg(target_os = "linux")]
-        {
-            // SAFETY: standard POSIX sysconf query.
-            let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            usize::try_from(ps).ok().filter(|&n| n > 0).unwrap_or(4096)
-        }
-        #[cfg(windows)]
-        {
-            4096
-        }
+        crate::os::page_size() as usize
     }
 
     fn host_exe_base() -> u64 {
@@ -1228,18 +1205,7 @@ pub fn run_boot(opts: &BootOptions) -> i32 {
             return 1;
         }
     };
-    let page_size = {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        {
-            // SAFETY: standard POSIX sysconf query.
-            let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            u64::try_from(ps).ok().filter(|&n| n > 0).unwrap_or(4096)
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        {
-            4096u64
-        }
-    };
+    let page_size = crate::os::page_size();
     let boot = match BootImage::parse(&bytes, page_size) {
         Ok(img) => img,
         Err(e) => {

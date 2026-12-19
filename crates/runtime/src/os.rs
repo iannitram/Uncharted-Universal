@@ -237,6 +237,20 @@ pub fn random_bytes(buffer: &mut [u8]) -> io::Result<()> {
     getrandom::fill(buffer).map_err(|_| io::Error::other("the OS random source failed"))
 }
 
+/// The host's memory page size in bytes (`sysconf(_SC_PAGESIZE)` on Unix, 4096 elsewhere).
+pub fn page_size() -> u64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: standard POSIX sysconf query.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        u64::try_from(page).ok().filter(|&n| n > 0).unwrap_or(4096)
+    }
+    #[cfg(not(unix))]
+    {
+        4096
+    }
+}
+
 /// Removes `path` and everything under it, as the C shim's `compat_remove_tree` did. A path that
 /// does not exist is success. Each entry is attempted even after a failure, so as much as
 /// possible is removed; the first error is returned. Symbolic links and Windows reparse points

@@ -1361,13 +1361,8 @@ pub fn lseek(fd: c_int, offset: i64, whence: c_int) -> Result<i64> {
     Ok(file.description.seek(to)? as i64)
 }
 
-/// The FreeBSD `struct timespec`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GuestTimespec {
-    pub sec: i64,
-    pub nsec: i64,
-}
+/// The FreeBSD `struct timespec` (shared with `crate::time`).
+pub use crate::time::GuestTimespec;
 
 /// The FreeBSD `struct stat` the guest reads (120 bytes).
 #[repr(C)]
@@ -1407,7 +1402,10 @@ impl GuestStat {
     #[cfg(unix)]
     fn from_metadata(metadata: &Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
-        let time = |sec: i64, nsec: i64| GuestTimespec { sec, nsec };
+        let time = |seconds: i64, nanoseconds: i64| GuestTimespec {
+            seconds,
+            nanoseconds,
+        };
         let ctime = time(metadata.ctime(), metadata.ctime_nsec());
         Self {
             dev: metadata.dev() as u32,
@@ -1438,7 +1436,10 @@ impl GuestStat {
                 },
                 Err(_) => 0,
             };
-            GuestTimespec { sec, nsec: 0 }
+            GuestTimespec {
+                seconds: sec,
+                nanoseconds: 0,
+            }
         };
         let size = metadata.len() as i64;
         let ctime = seconds(metadata.created());

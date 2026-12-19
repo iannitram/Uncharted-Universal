@@ -22,8 +22,10 @@ const ERR_INVALID_HOUR: i32 = 0x80B5_000B_u32 as i32;
 const ERR_INVALID_MINUTE: i32 = 0x80B5_000C_u32 as i32;
 const ERR_INVALID_SECOND: i32 = 0x80B5_000D_u32 as i32;
 const ERR_INVALID_MICROSECOND: i32 = 0x80B5_000E_u32 as i32;
-/// The tick of 1970-01-01 00:00 UTC.
-const UNIX_EPOCH_TICKS: u64 = 0xdc_bffe_ff2b_c000;
+/// Days from 0001-01-01 to 1970-01-01.
+pub(crate) const UNIX_EPOCH_DAYS: i64 = 719_162;
+/// The tick of 1970-01-01 00:00 UTC (62,135,596,800,000,000 microseconds).
+pub const UNIX_EPOCH_TICKS: u64 = 0xdc_bffe_ff2b_c000;
 const TICKS_PER_SECOND: u64 = 1_000_000;
 const TICKS_PER_DAY: u64 = 86_400 * TICKS_PER_SECOND;
 
@@ -58,7 +60,7 @@ fn days_in_month(year: i32, month: i32) -> i32 {
 }
 
 /// Days since 0001-01-01 (H. Hinnant's `days_from_civil`, epoch shifted so 0001-01-01 is 0).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = year - i64::from(month <= 2);
     let era = if year >= 0 { year } else { year - 399 } / 400;
     let yoe = year - era * 400;
@@ -68,7 +70,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The (year, month, day) of day `days` since 0001-01-01.
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let z = days + 306;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
