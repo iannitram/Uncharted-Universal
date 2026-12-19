@@ -13,8 +13,7 @@ use crate::screen::Input;
 use gilrs::{Axis, Button, Event, EventType, Gamepad, Gilrs};
 use std::collections::HashMap;
 
-/// Stick deflection that counts as a push.
-const STICK_THRESHOLD: f32 = 0.6;
+use uncharted_core::launcher_input::STICK_THRESHOLD;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PadInput {
@@ -125,47 +124,7 @@ fn gamepad_style(gamepad: &Gamepad<'_>) -> Style {
 }
 
 fn pad_style(vendor: Option<u16>, mapped_name: &str, os_name: &str) -> Style {
-    match vendor {
-        Some(0x054c) => return Style::PlayStation,
-        Some(0x057e) => return Style::Nintendo,
-        Some(0x045e) => return Style::Xbox,
-        _ => {}
-    }
-    // Some backends omit hardware IDs. The mapping and operating system names may differ.
-    for name in [mapped_name, os_name] {
-        let name = name.to_ascii_lowercase();
-        let trimmed = name.trim();
-        if ["xbox", "x-box", "xinput"]
-            .iter()
-            .any(|part| trimmed.contains(part))
-        {
-            return Style::Xbox;
-        }
-        if [
-            "playstation",
-            "dualshock",
-            "dualsense",
-            "sixaxis",
-            "ps3 controller",
-            "ps4 controller",
-            "ps5 controller",
-            "sony",
-        ]
-        .iter()
-        .any(|part| trimmed.contains(part))
-        {
-            return Style::PlayStation;
-        }
-        if ["nintendo", "joy-con", "joycon", "switch pro"]
-            .iter()
-            .any(|part| trimmed.contains(part))
-            || trimmed == "pro controller"
-            || trimmed.ends_with(" pro controller")
-        {
-            return Style::Nintendo;
-        }
-    }
-    Style::Xbox
+    Style::classify(vendor, mapped_name, os_name)
 }
 
 /// A stick movement: a direction when the stick crosses the threshold, then nothing until it
