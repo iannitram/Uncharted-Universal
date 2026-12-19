@@ -258,6 +258,8 @@ impl Host for AppHost<'_> {
     }
 
     fn play(&mut self, _game: Game) -> Result<(), String> {
+        // Intentional no-op: the caller handles `Pressed::Playing` by routing through
+        // `Screen::request_start` so unresolved save conflicts ask first (#688).
         Ok(())
     }
 
@@ -1169,27 +1171,7 @@ impl Ui {
             Shown::Continue => Cmd::Screen(self.screen.borrow_mut().handle(input)),
             Shown::Saves(vm) => Cmd::Saves(vm.handle(input)),
             Shown::Settings(vm) => Cmd::Settings(vm.handle(input)),
-            Shown::Trophies(vm) => match input {
-                Input::Move(nav) => {
-                    vm.on_nav(nav);
-                    Cmd::Trophies(TrophiesCommand::None)
-                }
-                Input::Tab { back } => {
-                    vm.on_nav(if back { Nav::Up } else { Nav::Down });
-                    Cmd::Trophies(TrophiesCommand::None)
-                }
-                Input::PrevGame => {
-                    vm.prev_game();
-                    Cmd::Trophies(TrophiesCommand::None)
-                }
-                Input::NextGame => {
-                    vm.next_game();
-                    Cmd::Trophies(TrophiesCommand::None)
-                }
-                Input::Activate => Cmd::Trophies(vm.activate()),
-                Input::Back => Cmd::Trophies(TrophiesCommand::Back),
-                _ => Cmd::Trophies(TrophiesCommand::None),
-            },
+            Shown::Trophies(vm) => Cmd::Trophies(vm.handle(input)),
         };
         let command = self.opened(command);
         self.after(&command);
@@ -1612,18 +1594,6 @@ fn keep_result_status(
     }
 }
 
-/// The status of a page not in this build yet: Fleet and About (Saves and Settings open their
-/// pages, roadmap 2.06).
-fn page_status(page: Page) -> String {
-    let piece = match page {
-        Page::Saves | Page::Settings => "2.06",
-        Page::Fleet => "2.08",
-        Page::About => "2.09",
-        Page::Trophies => "after-1.0",
-    };
-    format!("{} comes in a later build (roadmap {piece}).", page.label())
-}
-
 /// What the Saves page shows of every game: from disk where the game has a place, else empty.
 fn saves_data(places: &[Place], backups: &std::path::Path) -> Vec<GameSaves> {
     Game::ALL
@@ -1914,9 +1884,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     .collect();
                 ui.show(Shown::Trophies(TrophiesVm::new(games, current, &clock)));
             }
-            Cmd::Screen(Command::Open(page)) => {
-                ui.screen.borrow_mut().set_status(&page_status(page));
-                ui.redraw();
+            Cmd::Screen(Command::Open(Page::About | Page::Fleet)) => {
+                // Intercepted in `Ui::opened`.
             }
             Cmd::Screen(Command::SetUp(game)) => {
                 if cx.is_some() {
@@ -3369,10 +3338,6 @@ mod tests {
     fn status_after_a_run() {
         assert!(run_status(Game::U1, &Err(std::io::Error::other("missing")))
             .starts_with("Could not start "));
-        assert_eq!(
-            page_status(Page::Fleet),
-            "Fleet comes in a later build (roadmap 2.08)."
-        );
         assert_eq!(
             keep_status(Game::U3, Keep::Local),
             "Keeping this device's save of Uncharted 3."
