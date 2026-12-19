@@ -53,7 +53,7 @@ pub const TROPHY_DATA_SIZE: usize = 24;
 const CLEAR_LIMIT: u64 = 4096;
 
 /// Microseconds from 0001-01-01 to the Unix epoch (`SceRtcTick`).
-const RTC_UNIX_EPOCH_US: u64 = 62_135_596_800_000_000;
+use crate::rtc::UNIX_EPOCH_TICKS as RTC_UNIX_EPOCH_US;
 /// A `trophies.txt`, unlock log or icon this large or larger is not read.
 const MAX_FILE: u64 = 64 << 20;
 /// The C buffers the set's id, title and detail were copied into (with their NUL).
