@@ -108,35 +108,79 @@ pub fn apply_checked(image: &[u8], writes: &[CheckedWrite]) -> Result<Vec<u8>> {
     Ok(patched)
 }
 
+/// Bounds mode for [`parse_resolution`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseMode {
+    /// Positive extent within `1..=16384` (e.g. `BB_OUTPUT_RES`, `BB_SCENE_SIZE`).
+    Extent,
+    /// Render/window size within `MIN_SIZE..=MAX_SIZE` (`640x360..=7680x4320`).
+    RenderBounds,
+    /// Aligned render size: within `MIN_SIZE..=MAX_SIZE`, width multiple of 8, height multiple of 4.
+    AlignedRender,
+}
+
+fn trim_ascii_whitespace(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b')
+}
+
+fn parse_resolution_pair(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.split(['x', 'X', '\u{00d7}']);
+    let w_part = trim_ascii_whitespace(parts.next()?);
+    let h_part = trim_ascii_whitespace(parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    if w_part.is_empty()
+        || h_part.is_empty()
+        || !w_part.bytes().all(|b| b.is_ascii_digit())
+        || !h_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((w_part.parse::<u32>().ok()?, h_part.parse::<u32>().ok()?))
+}
+
+/// Parses `WIDTHxHEIGHT` using exact ASCII whitespace trimming (`' '`, `'\t'`, `'\n'`, `'\r'`,
+/// `'\f'`, `'\v'`), rejecting Unicode NBSP (`\u{00A0}`), accepting `'x'`, `'X'`, or `'×'`
+/// (`\u{00D7}`) as separator, requiring pure ASCII digits, and rejecting `u32` overflow.
+pub fn parse_resolution(text: &str, mode: ParseMode) -> Option<(u32, u32)> {
+    let (width, height) = parse_resolution_pair(text)?;
+    let ok = match mode {
+        ParseMode::Extent => width > 0 && height > 0 && width <= 16_384 && height <= 16_384,
+        ParseMode::RenderBounds => {
+            width >= MIN_SIZE.0
+                && height >= MIN_SIZE.1
+                && width <= MAX_SIZE.0
+                && height <= MAX_SIZE.1
+        }
+        ParseMode::AlignedRender => {
+            width >= MIN_SIZE.0
+                && height >= MIN_SIZE.1
+                && width <= MAX_SIZE.0
+                && height <= MAX_SIZE.1
+                && width % 8 == 0
+                && height % 4 == 0
+        }
+    };
+    ok.then_some((width, height))
+}
+
 /// Parse "WxH" (case-insensitive). Width must be a multiple of 8 and height of 4, within
 /// `MIN_SIZE` .. `MAX_SIZE`; anything else is `Error::RenderSize("<w>x<h> is not supported ...")`.
 pub fn parse_size(text: &str) -> Result<(u32, u32)> {
-    let lower = text.to_lowercase();
-    let parts: Vec<&str> = lower.split('x').collect();
-    let numbers: Option<Vec<i64>> = if parts.len() == 2 {
-        parts
-            .iter()
-            .map(|part| part.trim().parse::<i64>().ok())
-            .collect()
-    } else {
-        None
-    };
-    let Some(numbers) = numbers else {
+    if let Some(size) = parse_resolution(text, ParseMode::AlignedRender) {
+        return Ok(size);
+    }
+    let Some((width, height)) = parse_resolution_pair(text) else {
         return Err(refuse(format!(
             "Render resolution: '{text}' is not WIDTHxHEIGHT"
         )));
     };
-    let (width, height) = (numbers[0], numbers[1]);
-    let in_range = (i64::from(MIN_SIZE.0)..=i64::from(MAX_SIZE.0)).contains(&width)
-        && (i64::from(MIN_SIZE.1)..=i64::from(MAX_SIZE.1)).contains(&height);
-    if !in_range || width % 8 != 0 || height % 4 != 0 {
-        return Err(refuse(format!(
-            "Render resolution: {width}x{height} is not supported (width a multiple of 8, \
-             height of 4, {}x{} .. {}x{})",
-            MIN_SIZE.0, MIN_SIZE.1, MAX_SIZE.0, MAX_SIZE.1
-        )));
-    }
-    Ok((width as u32, height as u32))
+    Err(refuse(format!(
+        "Render resolution: {width}x{height} is not supported (width a multiple of 8, \
+         height of 4, {}x{} .. {}x{})",
+        MIN_SIZE.0, MIN_SIZE.1, MAX_SIZE.0, MAX_SIZE.1
+    )))
 }
 
 const MIB: i128 = 1 << 20;
@@ -745,32 +789,12 @@ pub fn automatic_size(
 /// variables `BB_GAME_RT_MB`, `BB_GAME_RT2_MB`, `BB_GAME_FREE_MB`, `BB_GAME_MOVIE_MB` and, when
 /// the pool needs it, `BB_DMEM_MB`. A heap variable the player set to digits keeps its value.
 pub fn game_res_env(player_env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    // Get BB_GAME_RES from player_env, lowercase it and replace multiplication sign with 'x'
-    let res_text = match player_env.get("BB_GAME_RES") {
-        Some(text) => text.to_lowercase().replace('\u{d7}', "x"),
-        None => return BTreeMap::new(),
-    };
-
-    // Split into width and height
-    let parts: Vec<&str> = res_text.split('x').collect();
-    if parts.len() != 2 {
+    let Some((width, height)) = player_env
+        .get("BB_GAME_RES")
+        .and_then(|text| parse_resolution(text, ParseMode::RenderBounds))
+    else {
         return BTreeMap::new();
-    }
-
-    // Parse width and height as integers
-    let width = match parts[0].parse::<u32>() {
-        Ok(w) => w,
-        Err(_) => return BTreeMap::new(),
     };
-    let height = match parts[1].parse::<u32>() {
-        Ok(h) => h,
-        Err(_) => return BTreeMap::new(),
-    };
-
-    // Check if the size is within bounds
-    if width < MIN_SIZE.0 || width > MAX_SIZE.0 || height < MIN_SIZE.1 || height > MAX_SIZE.1 {
-        return BTreeMap::new();
-    }
 
     let mut result = BTreeMap::from([("BB_GAME_RES".to_string(), format!("{width}x{height}"))]);
     if (width, height) == OUTPUT_SIZE {
