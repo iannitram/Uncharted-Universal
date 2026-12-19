@@ -75,14 +75,6 @@ fn c_signed(text: &[u8]) -> i64 {
     crate::c_int_parse::parse_c_i64_saturating(text, 10)
 }
 
-/// `sscanf(res, "%ux%u")` (each number truncated to 32 bits, as C's `unsigned`).
-fn parse_size(text: &[u8]) -> Option<(u32, u32)> {
-    let (width, end) = c_unsigned(text, 10)?;
-    let rest = text.get(end..)?.strip_prefix(b"x")?;
-    let (height, _) = c_unsigned(rest, 10)?;
-    Some((width as u32, height as u32))
-}
-
 /// A memory amount in MiB (`BB_GAME_*_MB`), 0 when unset or empty.
 fn env_mb(var: &dyn Fn(&str) -> Option<String>, name: &str) -> i64 {
     var(name).map_or(0, |value| c_signed(value.as_bytes()))
@@ -665,10 +657,12 @@ fn automatic_patch(
 /// loaded executable `image`; each `Display:` line goes to `log`. Nothing changes without a
 /// size of 640x360 to 7680x4320 other than 1920x1080; odd sizes are made even.
 pub fn patch(image: &mut [u8], var: &dyn Fn(&str) -> Option<String>, log: &mut dyn FnMut(&str)) {
-    let Some((w, h)) = var("BB_GAME_RES").and_then(|res| parse_size(res.as_bytes())) else {
+    let Some((w, h)) = var("BB_GAME_RES")
+        .and_then(|res| render_size::parse_resolution(&res, render_size::ParseMode::RenderBounds))
+    else {
         return;
     };
-    if w < 640 || h < 360 || w > 7680 || h > 4320 || (w == 1920 && h == 1080) {
+    if (w, h) == render_size::OUTPUT_SIZE {
         return;
     }
     let (w, h) = (w & !1, h & !1);
@@ -1635,9 +1629,18 @@ mod tests {
         assert_eq!(c_signed(b"99999999999999999999"), i64::MAX);
         assert_eq!(c_signed(b"-99999999999999999999"), i64::MIN);
         assert_eq!(c_signed(b"-9223372036854775808"), i64::MIN);
-        assert_eq!(parse_size(b"2560x1440"), Some((2560, 1440)));
-        assert_eq!(parse_size(b"4294968576x720"), Some((1280, 720)));
-        assert_eq!(parse_size(b"1280*720"), None);
+        assert_eq!(
+            render_size::parse_resolution("2560x1440", render_size::ParseMode::RenderBounds),
+            Some((2560, 1440))
+        );
+        assert_eq!(
+            render_size::parse_resolution("4294968576x720", render_size::ParseMode::RenderBounds),
+            None
+        );
+        assert_eq!(
+            render_size::parse_resolution("1280*720", render_size::ParseMode::RenderBounds),
+            None
+        );
         assert_eq!(offset(0), "0");
         assert_eq!(offset(0x1040), "0x1040");
     }
