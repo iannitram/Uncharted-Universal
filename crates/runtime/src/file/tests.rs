@@ -713,7 +713,7 @@ fn the_guest_stat_is_freebsd_s_layout() {
     assert!(file.nlink >= 1);
     assert!(file.blocks >= 2);
     assert!(file.blksize > 0);
-    assert!(file.mtime.sec > 1_600_000_000);
+    assert!(file.mtime.seconds > 1_600_000_000);
     assert_eq!(file.birthtime, file.ctime);
     assert_eq!(
         (file.uid, file.gid, file.rdev, file.flags, file.gen),
