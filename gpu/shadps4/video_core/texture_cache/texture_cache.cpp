@@ -1380,20 +1380,25 @@ void TextureCache::GarbageCollectImages() {
         // gone as far as the decisions below go; counting them evicted more and more.
         const u64 pending = pending_free_bytes.load(std::memory_order_relaxed);
         total_used_memory = total_used_memory > pending ? total_used_memory - pending : 0;
+        const auto compute_room_marks = [](u64 budget, u64 total_used, u64 live_images) {
+            const u64 images = std::min(live_images, total_used);
+            const u64 others = total_used - images;
+            const u64 limit = budget / 100 * 90;
+            u64 room = limit > others ? limit - others : 0;
+            room = std::max<u64>(room, std::max<u64>(512_MB, budget / 5));
+            return std::array<u64, 3>{others + room / 100 * 70, others + room / 100 * 85,
+                                      others + room};
+        };
         if (tight_budget) {
             // Small cards: marks relative to what everything else (buffer arenas, upscaler,
             // swapchain) leaves for images, under the driver's current budget.
             const u64 budget = forced_budget ? forced_budget : budget_now;
             const u64 live_images = Vulkan::Vram::image_bytes.load(std::memory_order_relaxed);
-            const u64 images = std::min(live_images > pending ? live_images - pending : 0,
-                                        total_used_memory);
-            const u64 others = total_used_memory - images;
-            const u64 limit = budget / 100 * 90;
-            u64 room = limit > others ? limit - others : 0;
-            room = std::max<u64>(room, std::max<u64>(512_MB, budget / 5));
-            trigger_gc_memory = others + room / 100 * 70;
-            pressure_gc_memory = others + room / 100 * 85;
-            critical_gc_memory = others + room;
+            const auto [trigger, pressure, critical] = compute_room_marks(
+                budget, total_used_memory, live_images > pending ? live_images - pending : 0);
+            trigger_gc_memory = trigger;
+            pressure_gc_memory = pressure;
+            critical_gc_memory = critical;
         } else if (!instance.IsIntegrated() && budget_now >= 8_GB && LiveMarksOnBigCards()) {
             // bbport: cards of 8 GB and up. The startup marks keep 60% of up to 8 GB free and
             // compare with everything the process holds, and buffers backing guest memory alone
@@ -1403,16 +1408,12 @@ void TextureCache::GarbageCollectImages() {
             // Underground (fork #6). The marks now never give images less room than the small-card
             // rule does under the live budget; the startup marks stay the floor.
             // BB_GC_LIVE_MARKS=0: the startup marks only (A/B).
-            const u64 budget = budget_now;
             const u64 live_images = Vulkan::Vram::image_bytes.load(std::memory_order_relaxed);
-            const u64 images = std::min(live_images, total_used_memory);
-            const u64 others = total_used_memory - images;
-            const u64 limit = budget / 100 * 90;
-            u64 room = limit > others ? limit - others : 0;
-            room = std::max<u64>(room, std::max<u64>(512_MB, budget / 5));
-            trigger_gc_memory = std::max<u64>(base_trigger_gc_memory, others + room / 100 * 70);
-            pressure_gc_memory = std::max<u64>(base_pressure_gc_memory, others + room / 100 * 85);
-            critical_gc_memory = std::max<u64>(base_critical_gc_memory, others + room);
+            const auto [trigger, pressure, critical] =
+                compute_room_marks(budget_now, total_used_memory, live_images);
+            trigger_gc_memory = std::max<u64>(base_trigger_gc_memory, trigger);
+            pressure_gc_memory = std::max<u64>(base_pressure_gc_memory, pressure);
+            critical_gc_memory = std::max<u64>(base_critical_gc_memory, critical);
         }
         // bbport: on integrated GPUs (Steam Deck, Apple Silicon) the usage covers system-memory
         // heaps holding much more than images (buffers backing guest memory), and the startup
