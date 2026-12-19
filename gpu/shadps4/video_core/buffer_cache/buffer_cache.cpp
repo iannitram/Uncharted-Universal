@@ -663,7 +663,7 @@ bool GuardLogNow() {
 bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part, bool gated) {
     static const bool enabled = [] {
         const char* env = std::getenv("BB_SCALAR_COPY64_DEFER");
-        return env && env[0] == '1'; // run.py: on for Uncharted 2
+        return env && env[0] == '1'; // on for Uncharted 2 profile
     }();
     // The raycaster copies (guest_part) are opt-in; the small GPU results the guest reads in place
     // (ReadBackSmallWrittenBuffers, guest_part false) always land on the landing thread:
