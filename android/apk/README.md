@@ -3,10 +3,11 @@
 This directory holds the Stage 7.03 Android thin-APK shell, split into three separate per-game
 apps (Uncharted 1, Uncharted 2, Uncharted 3) with **no bundled game assets (M9)**:
 
-- `manifests/u1/AndroidManifest.xml`: `org.uncharted.universal.u1` (`Uncharted 1`, `game_id=u1`).
-- `manifests/u2/AndroidManifest.xml`: `org.uncharted.universal.u2` (`Uncharted 2`, `game_id=u2`).
-- `manifests/u3/AndroidManifest.xml`: `org.uncharted.universal.u3` (`Uncharted 3`, `game_id=u3`).
-- `AndroidManifest.xml`: shared base manifest template targeting Android API 33–35 (`arm64-v8a`), requiring Vulkan 1.1+, declaring optional `android.hardware.gamepad`, handling foldable/orientation config changes (`configChanges`), and setting `android:extractNativeLibs="true"` (`useLegacyPackaging=true`) as required by `android/driver_loader.cpp`.
+- `AndroidManifest.xml.in`: single shared manifest template instantiated per game by `android/scripts/build_apks.sh` (`@PACKAGE_NAME@`, `@APP_LABEL@`, `@GAME_ID@`):
+  - `u1`: `org.uncharted.universal.u1` (`Uncharted 1`, `game_id=u1`).
+  - `u2`: `org.uncharted.universal.u2` (`Uncharted 2`, `game_id=u2`).
+  - `u3`: `org.uncharted.universal.u3` (`Uncharted 3`, `game_id=u3`).
+  Targets Android API 33–35 (`arm64-v8a`), requires Vulkan 1.1+, declares optional `android.hardware.gamepad`, handles foldable/orientation config changes (`configChanges`), enforces the `#1032` signature permission for cross-APK Save Relay token sharing, and sets `android:extractNativeLibs="true"` (`useLegacyPackaging=true`) as required by `android/driver_loader.cpp`.
 - `src/game.rs`: `AndroidGame` (`U1`, `U2`, `U3`), M9 no-bundled-assets enforcement, and the Stage 7.04 first-boot prompt state machine (`"Would you like to download the rest of the game files?"`) with gamepad navigation.
 - `src/driver.rs`: Rust-side explicit fail-closed Turnip / system Vulkan driver selection and identity validation mirroring `android/driver_loader.h` (`BbAndroidDriverMode`, `BbAndroidDriverConfig`). Never silently falls back to stock Adreno when a custom or bundled Turnip driver is selected.
 - `src/gamepad.rs`: Android `KeyEvent` (`AKEYCODE_*`) and `MotionEvent` (`AMOTION_EVENT_AXIS_*`) adapter mapping controller D-pad, left stick (with Android's inverted Y axis), face buttons, and L1/R1 bumpers into the Slint launcher's `Input::from_code` codes (`0..=10`) and prompt styles (`Xbox`, `PlayStation`, `Nintendo`).
