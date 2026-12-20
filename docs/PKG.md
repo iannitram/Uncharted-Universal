@@ -1,16 +1,12 @@
 # PS4 .pkg files
 
-The launcher can unpack a `.pkg` into a plain game folder. This page says exactly what that
-covers, because the difference between "a `.pkg`" and "a usable dump" is where most of the
-confusion sits.
+`crates/core::pkg` (`crates/core/src/pkg.rs`) handles `.pkg` container analysis and bounded safe extraction into a plain game folder. This page says exactly what that covers, because the difference between "a `.pkg`" and "a usable dump" is where most of the confusion sits.
 
 ## What it does
 
-A `.pkg` is a container: a header, an entry table, and a blob of file names. `crates/core::pkg`
-reads the header, walks the entry table, resolves each name, and writes the files out.
+A `.pkg` is a container: a header, an entry table, and a blob of file names. `crates/core::pkg` reads the header, walks the entry table, resolves each name, and writes the files out.
 
-The format is awkward in two ways worth knowing, because both are silent-corruption traps if
-you get them wrong:
+The format is awkward in two ways worth knowing, because both are silent-corruption traps if you get them wrong:
 
 - **Everything is big-endian** — the magic is the raw bytes `7F 43 4E 54`, and both the header
   fields and the 32-byte entry table are big-endian. This was verified against a real retail
@@ -44,7 +40,7 @@ your own base rather than merge diffs. This tool declines rather than half-apply
 because a partial merge yields a folder that passes every check and then crashes.
 
 **Cumulative patches extract normally.** For those, and for ordinary base packages, extracting
-several packages into the same `--out` folder in order leaves the newest file at each path.
+several packages into the same output folder in order leaves the newest file at each path.
 
 ## Mods still do not merge
 

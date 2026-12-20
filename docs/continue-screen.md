@@ -1,6 +1,6 @@
 # The Continue screen brief: Uncharted 1, 2 and 3
 
-Roadmap 2.01 (#288), for Must M10. Status: **draft, waiting for the owner's 'approved' on #288**. Piece 2.04 builds the screen from this brief; nothing here is code. The shape is totk-native's (its SPEC.md M10: one controller-first Continue screen, the latest save's picture, device, time and play time, one button to sync and play, a conflict shown as two saves side by side). This brief keeps that shape and adds what a collection of three games needs: a game strip, one card per game, and a conflict per game.
+Roadmap 2.01 (#288), for Must M10. Status: **implemented in the Slint app (`app/`, 2.04–2.06; #293, #369, #393)**. This brief originated the design; the screen now lives in `app/src/screen.rs` and `app/ui/app.slint`, with the guided first run (2.05, `app/src/firstrun.rs`) and Saves & Settings pages (2.06, `app/src/vm/{saves,settings}.rs`, `app/src/pages_io.rs`, `app/src/settings_store.rs`, `app/src/input_settings.rs`) built alongside it. Remaining follow-ups include real-pad device checks (#293, #369) and moving Continue screen strings into `app/lang/`. The shape is totk-native's (its SPEC.md M10: one controller-first Continue screen, the latest save's picture, device, time and play time, one button to sync and play, a conflict shown as two saves side by side). This brief keeps that shape and adds what a collection of three games needs: a game strip, one card per game, and a conflict per game.
 
 ## What the screen is for
 
@@ -12,7 +12,8 @@ checkbox that defaults to off, and **Aim sensitivity (raw mouse)**, from 0.10 to
 arrows change sensitivity in steps of 0.01. Both controls also accept mouse clicks. Changes
 save immediately to `<data>/input.ini` as `mouse_raw=0|1` and
 `mouse_aim_sensitivity=<x.xx>`, creating the file if needed and preserving all other keys,
-lines and comments written by the Python launcher. Opening Settings reads the file again.
+lines and comments already in the file (including bindings written by the Rust/Slint launcher
+or an earlier Python launcher config). Opening Settings reads the file again.
 The runtime reads these values when the game starts; raw aiming and cover require U1/U2
 US 1.02. These two labels follow the selected interface language in English, Spanish,
 Portuguese, French, German, Italian and Japanese.
@@ -77,7 +78,7 @@ While Continue or Play runs, the action row is replaced by one line, "Checking s
 | D-pad, left stick | arrow keys, Tab | move focus along the action row, down to the page row and back |
 | Y (Triangle) | O | Other saves, when shown |
 
-On opening, and after each game change, focus is on the **default button**: Continue when the game has a save, else Play. So the one-press path is: open, A. The screen opens on the game whose newest save is the newest of the three; with no save at all, on the game last started; on the very first open, on Uncharted 1. `app/src/input.rs` today maps the D-pad, the stick and South (A); 2.04 adds East (B), North (Y), LB and RB, and the keys above.
+On opening, and after each game change, focus is on the **default button**: Continue when the game has a save, else Play. So the one-press path is: open, A. The screen opens on the game whose newest save is the newest of the three; with no save at all, on the game last started; on the very first open, on Uncharted 1. `app/src/input.rs` maps the D-pad, left stick, A (South), B (East), Y (North), and LB / RB via gilrs (2.04), alongside keyboard navigation and `Focus` / `Grid` focus helpers in `app/src/focus.rs`.
 
 The screen pulls when it opens and again on Continue or Play, so a save made on another device shows up here, and a conflict appears before the player presses anything. A pull that brings a newer card replaces the card in place and keeps focus.
 
