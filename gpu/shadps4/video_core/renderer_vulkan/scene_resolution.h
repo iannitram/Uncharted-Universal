@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+// bbport: local helper header added for scene-resolution presets and proxy/native coherence (Refs #843).
 #pragma once
 #include <algorithm>
 #include <array>
