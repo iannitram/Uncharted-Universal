@@ -34,7 +34,8 @@ def build_from_source(cache, source_dir=None):
     )
 
 
-def bundle(stage, cache, from_source=None, source_dir=None):
+def bundle(stage, cache, from_source=None, source_dir=None, game="all"):
+    manifest_numbers = save_relay_common.manifest_numbers_for_game(game)
     source = save_relay_common.resolve_desktop_binary(
         LOCK,
         cache,
@@ -46,7 +47,12 @@ def bundle(stage, cache, from_source=None, source_dir=None):
     )
     stage = Path(stage)
     save_relay_common.stage_file_atomic(source, stage / "save-relay", executable=True)
-    save_relay_common.stage_support_files(stage, LOCK, ASSETS)
+    save_relay_common.stage_support_files(
+        stage,
+        LOCK,
+        ASSETS,
+        manifest_numbers=manifest_numbers,
+    )
 
 
 def main(argv=None):
@@ -54,8 +60,15 @@ def main(argv=None):
     parser.add_argument("stage", type=Path)
     parser.add_argument("cache", type=Path)
     save_relay_common.add_desktop_source_args(parser)
+    save_relay_common.add_desktop_game_arg(parser)
     args = parser.parse_args(argv)
-    bundle(args.stage, args.cache, from_source=args.from_source, source_dir=args.source_dir)
+    bundle(
+        args.stage,
+        args.cache,
+        from_source=args.from_source,
+        source_dir=args.source_dir,
+        game=args.game,
+    )
 
 
 if __name__ == "__main__":
