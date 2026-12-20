@@ -3,7 +3,8 @@
 This directory holds the pinned Android dependency lock, patch series,
 dependency build orchestration, thin per-game APK packaging, native bridges, and
 synthetic smoke harnesses for Uncharted Universal (issues `#207`, `#208`,
-`#209`, `#210`, `#247`, `#250`, `#819`, `#917`, `#1148`).
+`#209`, `#210`, `#247`, `#250`, `#819`, `#851`, `#854`, `#855`, `#917`,
+`#1148`).
 
 ## Contents
 
@@ -15,9 +16,11 @@ synthetic smoke harnesses for Uncharted Universal (issues `#207`, `#208`,
   along with target host/NDK/SDK requirements (`linux-x86_64`, NDK `r30`,
   SDK platform `35`, build-tools `35.0.1`, Android API `33`, ABI `arm64-v8a`).
 - `apk/` — Thin per-game Android APK templates and sources for Uncharted 1, 2,
-  and 3 (`AndroidManifest.xml.in`, `Cargo.toml`, `README.md`, `java/`,
-  `native/`, `res/`, `src/`), paired with
-  `packaging/save-relay/uncharted-{1..3}.json`.
+  and 3 (`u1`, `u2`, `u3`: `AndroidManifest.xml.in`, `Cargo.toml`, `README.md`,
+  `java/`, `native/`, `res/`, `src/`), paired with
+  `packaging/save-relay/uncharted-{1..3}.json`. There is no unified legacy
+  `android/apk/AndroidManifest.xml`; each per-game APK renders
+  `apk/AndroidManifest.xml.in`.
 - `patches/` — Ordered patch series for FEX (`patches/fex/`, 3 patches) and
   Mesa Turnip KGSL (`patches/mesa/`, 23 patches). See `patches/README.md`.
 - `LICENSES.md` — Upstream license notices and donor-reference boundaries.
@@ -31,7 +34,19 @@ synthetic smoke harnesses for Uncharted Universal (issues `#207`, `#208`,
   at `upstream_commit` `a6ce1ee9`) when no prebuilt `libsave_relay.a` asset is
   published.
 - `scripts/stage_dropbox_game.sh` — Stages a game directory from Dropbox into
-  the Android layout expected by the per-game APKs.
+  the Android layout expected by the per-game APKs, gated on `--prepared-dir`
+  (`install.json`, `boot-linked.bin`, `content.bin`, `patches.bin`) with an
+  explicit `--allow-raw-dump` override (`#854` Finding 2).
+- `scripts/export_apks.sh` — Local-only atomic `.partial` → final exporter for
+  `uncharted-u[123]-*.apk` to
+  `${UU_ANDROID_EXPORT:-$HOME/Dropbox/_transfers/Uncharted-Universal/android}`
+  (mirrors `apple/export_ipas.sh`; refuses to run in CI).
+- `scripts/run_host_cpp_tests.sh` — Host C++17 runner compiling and executing
+  `tests/test_android_vulkan_loader.cpp`, `android/test_save_relay_bridge.cpp`,
+  and optional `android/test_save_relay_real.cpp` (`#855`).
+- `scripts/check_apk_release_naming.sh` — Validates canonical release APK
+  filenames (`^uncharted-(u1|u2|u3)-[0-9A-Za-z._-]+\.apk$`) and optional
+  64-hex-char `.sha256` sidecars (`#854`).
 - `scripts/verify_fex_smoke.sh` — Builds and runs the C++20 synthetic FEX
   guest smoke harness on host, cross-builds for Android `arm64-v8a` when `NDK`
   is configured, and executes on-device when `adb` has a connected target.
@@ -120,7 +135,7 @@ bash android/scripts/build_dependencies.sh
 If an Android device is attached over `adb`, `build_dependencies.sh` also pushes
 and runs the synthetic smoke binaries under `/data/local/tmp/uncharted-android-smoke`.
 
-## 5. Synthetic FEX Smoke & Script Self-Tests
+## 5. Synthetic FEX Smoke, Host C++ Tests & Script Self-Tests
 
 Run the synthetic FEX smoke verification (host C++20 unconditionally; Android
 `arm64-v8a` cross-build + `adb` execution when `NDK` / device are present):
@@ -135,6 +150,12 @@ Inside `craft-build`:
 distrobox enter craft-build -- bash -c "cd '$PWD' && bash android/scripts/verify_fex_smoke.sh"
 ```
 
+Run the host C++17 unit tests (Vulkan driver loader and `save-relay` native bridge):
+
+```bash
+bash android/scripts/run_host_cpp_tests.sh
+```
+
 Run the offline script self-tests (lock/patch negative cases, preflight
 diagnostics, `--dry-run`, and idempotency):
 
@@ -142,10 +163,11 @@ diagnostics, `--dry-run`, and idempotency):
 bash android/scripts/test_preflight_and_setup.sh
 ```
 
-## 6. Per-Game APKs, `save-relay` Pin & Native Bridges
+## 6. Per-Game APKs (`u1`, `u2`, `u3`), `save-relay` Pin & Native Bridges
 
-The Android launcher ships as three thin per-game APKs (Uncharted 1, 2, and 3)
-templated from `android/apk/AndroidManifest.xml.in` and configured by
+The Android launcher ships as three thin per-game APKs (Uncharted 1, 2, and 3:
+`u1`, `u2`, `u3`) templated from `android/apk/AndroidManifest.xml.in` (there is
+no unified `android/apk/AndroidManifest.xml`) and configured by
 `packaging/save-relay/uncharted-{1..3}.json`.
 
 - **Build APKs (`build_apks.sh`):** invokes the per-game APK build; because no
@@ -159,8 +181,16 @@ templated from `android/apk/AndroidManifest.xml.in` and configured by
 
   against `upstream_commit` `a6ce1ee948a9e9f5a61065b1f1ed95fdb0eeee50` (or
   `SAVE_RELAY_SOURCE_DIR` when building offline).
-- **Stage game files (`stage_dropbox_game.sh`):** stages per-game files from
-  Dropbox into the Android app layout.
+- **Stage game files (`stage_dropbox_game.sh`):** stages prepared per-game
+  files (`--prepared-dir <dir>` containing `install.json`, `boot-linked.bin`,
+  `content.bin`, `patches.bin`, with `--allow-raw-dump` override) from Dropbox
+  into the Android app layout.
+- **Scan & verify APKs:** run `python3 tools/check_apk_no_game_data.py <apk>`
+  to reject forbidden game data, unexpected ELF/SELF headers, and zip-slip
+  entries, and run `bash android/scripts/check_apk_release_naming.sh --require-sha256 <dir>`
+  to validate canonical release filenames and checksum sidecars.
+- **Export APKs locally (`export_apks.sh`):** atomically exports finished
+  `uncharted-u[123]-*.apk` files to the local Dropbox transfer folder (never CI).
 - **Native bridge status:** `android/apk/native/save_relay_jni.c` is the active
   JNI bridge; `android/save_relay_bridge.{h,cpp}` is currently uncompiled and
   pending retirement per `#917`. `android/driver_loader.{h,cpp}` and
