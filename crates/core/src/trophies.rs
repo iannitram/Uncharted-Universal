@@ -3,7 +3,8 @@
 //! What to read next: crates/core/src/lib.rs and docs/code-map.md.
 //!
 //! Trophy data read for the runtime: the game's `.trp` files, names and grades, and the unlock
-//! log. Reading only; showing trophies in the launcher is after 1.0 (SPEC.md Won'ts). Replaces
+//! log. Reading only; launcher trophies (`#12`, PR `#563`) are wired into `crates/cli` `prepare`,
+//! `launch::ChildRunner` (`--trophies`), and `app/` `Page::Trophies`. Replaces
 //! `scripts/trophies.py` (its AES-128, the `.trp` reader, the `trophies.txt` cache the runtime
 //! reads, the unlock log and the progress count).
 //!
@@ -19,8 +20,8 @@
 //! ([`TrophyKey::from_file`]). [`TrophyKey`] and [`Aes128`] print as `TrophyKey(..)` and
 //! `Aes128(..)`, and no error message holds a key or a decrypted byte.
 //!
-//! The cache (`<out>/trophies.txt` and the icons) is what `src/runtime_trophy.c` reads today;
-//! its format is the Python's `FORMAT` 2, line for line. Unlocks are kept in
+//! The cache (`<out>/trophies.txt` and the icons) is what `crates/runtime/src/trophy.rs` reads
+//! today; its format is the Python's `FORMAT` 2, line for line. Unlocks are kept in
 //! `<user dir>/trophy/<NPWR id>.log`, one `id unix-time` per line.
 //!
 //! The AES-128 here is the plain FIPS-197 cipher (byte state, table-free rounds); the S-box is

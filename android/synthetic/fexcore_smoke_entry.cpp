@@ -5,7 +5,7 @@
 // Self-contained FEXCore guest smoke probe for Android NDK/bionic execution against the
 // pinned FEXCore revision (f2b679f6028ce1c38875233aecfcf5d3f8ebecec).
 // Adapted from zenithblue-oss/shadps4-arm64 (be6bc2e9c60799e071dd2fafa6216e8d80ec619c)
-// for dynamic Android page sizes (4 KiB / 16 KiB) and W^X-safe guest code mappings.
+// for 4 KiB Android page size (FEXCore requirement; fails closed on 16 KiB) and W^X-safe guest code mappings.
 
 #include "Common/Config.h"
 #include "Common/HostFeatures.h"
@@ -65,7 +65,7 @@ void FlushICache(void* addr, size_t len) {
 
 size_t QueryPageSize() {
     const long ps = sysconf(_SC_PAGESIZE);
-    if (ps < 4096) {
+    if (ps != 4096) {
         return 0;
     }
     const size_t size = static_cast<size_t>(ps);
