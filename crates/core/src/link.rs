@@ -19,7 +19,8 @@
 //! image. The imports of all modules share one import table, so the host runtime can override
 //! any function and otherwise binds the native export. Imports of `libSceLibcInternal` are
 //! served by `libc.prx`'s same-NID export when there is exactly one. It writes
-//! `boot-linked.bin` (`BBPROBE5`, read by `src/probe.c`) and `link.json` (the report).
+//! `boot-linked.bin` (`BBPROBE5`, read by `crates/runtime::loader` and legacy `src/probe.c`)
+//! and `link.json` (the report).
 
 use crate::error::{Error, Result};
 use crate::prepare::{load_image, ProgramHeader, BOOT_MAGIC, MAX_IMAGE_BYTES};
@@ -47,9 +48,7 @@ pub const LIBC_REPORT: &str = "libc-link.json";
 /// What a link produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Linked {
-    /// The linked boot image written under `out`.
     pub image: PathBuf,
-    /// The modules that were linked in, by file name.
     pub modules: Vec<String>,
 }
 
@@ -203,8 +202,8 @@ const R_X86_64_JUMP_SLOT: u32 = 7;
 const R_X86_64_RELATIVE: u32 = 8;
 const R_X86_64_DTPMOD64: u32 = 16;
 
-/// Relocation kinds in the boot images (`src/probe.c`): 0 a plain address, 1 a function import
-/// (a call trap), 2 a data import (a data trap page).
+/// Relocation kinds in the boot images (`crates/runtime::loader` and legacy `src/probe.c`):
+/// 0 a plain address, 1 a function import (a call trap), 2 a data import (a data trap page).
 const KIND_ADDRESS: u64 = 0;
 const KIND_FUNCTION: u64 = 1;
 const KIND_DATA: u64 = 2;

@@ -25,7 +25,8 @@ pub const PATCHES_MAGIC: [u8; 8] = *b"BBPATCH2";
 const MAX_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_XML_DEPTH: usize = 64;
 const MAX_XML_NODES: u32 = 100_000;
-/// `apply_patches` in `src/probe.c` reads a fixed 4096-byte entry buffer.
+/// `crates/runtime::loader` (`crates/runtime/src/loader/patches.rs`, `MAX_PATCH_BYTES = 4096`)
+/// and legacy `apply_patches` in `src/probe.c` read a fixed 4096-byte entry buffer.
 const MAX_PATCH_WRITE_BYTES: usize = 4096;
 
 /// One byte write, at an offset into the executable's memory image (`address - EBOOT_BASE`).
