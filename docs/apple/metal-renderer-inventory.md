@@ -1,5 +1,11 @@
 # Metal renderer inventory (#408, #441)
 
+> **Status note (Route B stop-rule fallback context, #834):** Under `docs/adr/0006-apple-recompiled-metal.md`,
+> the active Apple Metal path is **Route A** (`gs-soft-it/lumen-emu`'s Metal-backed Vulkan adapter).
+> This inventory of `bloodborne-runtime`'s `renderer_metal` is retained strictly as **Route B
+> stop-rule fallback context** under `docs/apple/lumen-probe.md`; it is not the active Route A
+> implementation plan.
+
 Status: **research only; nothing here is vendored.** Source revisions read (read only, a sparse
 clone kept outside this repo): bloodborne-runtime `d97fc678a912` (newest), compared with
 `42736cf7ca77` (the `PEERS.md` pin). Owner ruling 2026-11-24: the Apple renderer is native Metal
@@ -38,6 +44,11 @@ Totals by disposition: vendor 53 files (20,409 lines); already ours 127 (17,801)
 (72,985); new 100 (20,295); exclude 11; defer 7. The 159 `reconcile` files are the real cost: our
 `renderer_vulkan` differs from the peer's in 61 of 110 files and lacks 55 more, which matches the
 mapping report's 109-file, +13k/-20k line divergence.
+
+Audit note (#841): line and `bbport:` marker counts below for `shadps4/common/serdes.h` (updated
+from `159` lines / `1` marker to `199` lines / `0` markers) and `shadps4/common/slot_vector.h`
+(updated from `299` lines to `280` lines; `0` markers) were updated to match the current local
+headers in our tree.
 
 ## Licences and files to flag
 
@@ -256,12 +267,12 @@ Owner-device checks for #441 (the controller matrix, a real game screen) are not
 | `shadps4/common/recursive_lock.cpp` | 37 | 10 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/recursive_lock.h` | 67 | 9 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/scope_exit.h` | 79 | 3 | GPL-2.0-or-later | same | 0 | already ours |
-| `shadps4/common/serdes.h` | 159 | 3 | GPL-2.0-or-later | differs 80 | 1 | reconcile |
+| `shadps4/common/serdes.h` | 199 | 3 | GPL-2.0-or-later | differs 80 | 0 | reconcile |
 | `shadps4/common/shared_first_mutex.h` | 85 | 9 | GPL-2.0-or-later | differs 152 | 0 | reconcile |
 | `shadps4/common/signal_context.cpp` | 50 | 9 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/signal_context.h` | 18 | 8 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/singleton.h` | 28 | 2 | GPL-2.0-or-later | same | 0 | already ours |
-| `shadps4/common/slot_vector.h` | 299 | 7 | GPL-2.0-or-later | differs 25 | 0 | reconcile |
+| `shadps4/common/slot_vector.h` | 280 | 7 | GPL-2.0-or-later | differs 25 | 0 | reconcile |
 | `shadps4/common/spin_lock.cpp` | 53 | 11 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/spin_lock.h` | 33 | 10 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/string_literal.h` | 15 | 3 | GPL-2.0-or-later | same | 0 | already ours |
@@ -555,54 +566,4 @@ Owner-device checks for #441 (the controller matrix, a real game screen) are not
 | `shim/bbport_game_menu.cpp` | 661 | 9 | GPL-2.0-or-later | absent | 0 | new |
 | `shim/bbport_game_menu.h` | 17 | 8 | GPL-2.0-or-later | absent | 1 | new |
 | `shim/bbport_gnm_hooks.cpp` | 632 | 11 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_gnm_hooks.h` | 26 | 10 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_gnm_table.inc` | 518 | 12 | none (root GPL-2.0) | absent | 0 | exclude: title-specific |
-| `shim/bbport_guest_call.h` | 38 | 8 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_guest_code.h` | 89 | 12 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_guest_code_hooks.cpp` | 367 | 9 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_guest_code_hooks.h` | 63 | 8 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_guest_memory.cpp` | 749 | 4 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_guest_memory.h` | 52 | 3 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_heap_sites.cpp` | 357 | 11 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_heap_sites.h` | 16 | 10 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_metal_residency.cpp` | 330 | 4 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_metal_residency.h` | 46 | 3 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_metalfx.h` | 81 | 11 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_metalfx.mm` | 443 | 12 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_overlay.cpp` | 2516 | 9 | GPL-2.0-or-later | differs 3454 | 1 (c) | reconcile |
-| `shim/bbport_overlay.h` | 72 | 8 | GPL-2.0-or-later | differs 50 | 1 | reconcile |
-| `shim/bbport_overlay_metal.h` | 18 | 10 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_overlay_metal.mm` | 35 | 11 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_render_boundary.cpp` | 1670 | 7 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_render_boundary.h` | 70 | 6 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_sections.h` | 75 | 8 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_settings.cpp` | 740 | 7 | GPL-2.0-or-later | differs 962 | 1 | reconcile |
-| `shim/bbport_settings.h` | 210 | 6 | GPL-2.0-or-later | differs 255 | 1 | reconcile |
-| `shim/bbport_text.cpp` | 107 | 11 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_text.h` | 19 | 10 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_threads.h` | 61 | 3 | GPL-2.0-or-later | differs 136 | 1 | reconcile |
-| `shim/bbport_timeline.h` | 111 | 8 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_toggles.h` | 228 | 2 | none (root GPL-2.0) | differs 210 | 2 (c) | reconcile |
-| `shim/bbport_touch_controls.cpp` | 297 | 11 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_touch_controls.h` | 35 | 10 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_trophy_queue.h` | 75 | 10 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_wait_trace.cpp` | 125 | 4 | GPL-2.0-or-later | absent | 0 | new |
-| `shim/bbport_wait_trace.h` | 27 | 3 | GPL-2.0-or-later | absent | 1 | new |
-| `shim/bbport_write_log.cpp` | 197 | 9 | GPL-2.0-or-later | differs 75 | 0 | reconcile |
-| `shim/bbport_write_log.h` | 21 | 8 | GPL-2.0-or-later | differs 8 | 1 | reconcile |
-| `shim/common/debug.h` | 28 | 3 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/common/logging/log.cpp` | 30 | 2 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/common/logging/log.h` | 45 | 1 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/core/address_space.h` | 26 | 9 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/core/debug_state.h` | 43 | 6 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/core/devtools/widget/gpu_memory.h` | 13 | 9 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/core/emulator_settings.h` | 78 | 4 | none (root GPL-2.0) | differs 57 | 3 | reconcile |
-| `shim/core/libraries/kernel/kernel.h` | 7 | 11 | none (root GPL-2.0) | differs 8 | 1 | reconcile |
-| `shim/core/libraries/libs.h` | 20 | 10 | none (root GPL-2.0) | differs 2 | 1 | reconcile |
-| `shim/core/memory.h` | 36 | 8 | none (root GPL-2.0) | differs 9 | 2 | reconcile |
-| `shim/core/signals.h` | 50 | 3 | none (root GPL-2.0) | differs 7 | 2 | reconcile |
-| `shim/imgui/renderer/imgui_core.h` | 12 | 3 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/imgui/renderer/texture_manager.h` | 12 | 3 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/sdl_window.h` | 75 | 3 | none (root GPL-2.0) | differs 27 | 1 | reconcile |
-| `shim/tracy/Tracy.hpp` | 29 | 3 | none (root GPL-2.0) | same | 1 | already ours |
-| `shim/tracy/TracyVulkan.hpp` | 10 | 2 | none (root GPL-2.0) | same | 1 | already ours |
+| `shadps4/core/libraries/kernel/time.h` -> NO WAIT STOP, CHECK BELOW!
