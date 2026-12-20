@@ -1,16 +1,16 @@
 # Wave Trains Status (Companion Codemap & Roadmap Sync)
 
-> **Purpose:** Authoritative companion codemap and roadmap sync ledger for **Wave Trains 1–15** (`#1149`–`#1162` and stacked Train 15 `swarm/wave45-roadmap-build-train`).
+> **Purpose:** Authoritative companion codemap and roadmap sync ledger for **Wave Trains 1–16** (`#1149`–`#1163` and stacked Train 16 `swarm/wave46-roadmap-build-train`).
 >
 > **Why a companion file?** `ROADMAP.md`, `docs/code-map.md`, `PEERS.md`, and `SPEC.md` are intentionally preserved untouched in automated swarm trains due to their large commit histories and high merge-conflict risk across stacked PRs. Note that `docs/ROADMAP.md` is a redirect pointer to root `ROADMAP.md` (per PR `#292`).
 >
-> **Refs:** `#847`, `#850`, `#851`, `#854`, `#855`, `#930`, `#933`, `#937`, `#938`, `#941`, `#943`, `#827`, `#830`, `#858`, `#882`, `#942`, `#953`, `#940`, `#915`, `#959`, `#872`, `#931`, `#925`, `#1014`, `#1000`, `#963`, `#946`, `#944`, `#909`, `#860`, `#967`, `#895`, `#929`, `#928`, `#639`, `#641`, `#916`, `#852`, `#880`, `#878`, `#874`, `#873`, `#917`, `#695`, `#671`, `#626`, `#628`, `#952`, `#841`, `#842`, `#843`, `#845`
+> **Refs:** `#847`, `#850`, `#851`, `#854`, `#855`, `#930`, `#933`, `#937`, `#938`, `#941`, `#943`, `#827`, `#830`, `#858`, `#882`, `#942`, `#953`, `#940`, `#915`, `#959`, `#872`, `#931`, `#925`, `#1014`, `#1000`, `#963`, `#946`, `#944`, `#909`, `#860`, `#967`, `#895`, `#929`, `#928`, `#639`, `#641`, `#916`, `#852`, `#880`, `#878`, `#874`, `#873`, `#917`, `#695`, `#671`, `#626`, `#628`, `#952`, `#619`, `#877`, `#911`, `#410`, `#441`, `#620`, `#853`, `#536`, `#592`, `#675`, `#823`, `#841`, `#842`, `#843`, `#845`
 
 ---
 
-## 1. Live Stacked PR Train Index (Trains 1–15)
+## 1. Live Stacked PR Train Index (Trains 1–16)
 
-> **Live CI & Merge Status (Run `50594260110` on PR `#1162`):** **0 green PRs / 0 merged** across open stacked PRs `#1149`–`#1162`. On `#1162`: `apple-nojit-synthetic` passed; `rust (linux)`, `rust (windows)`, and `rust (macos)` failed in 6–14s on `check.yml`'s Python runtime-file check over build-time `apple/check_games_json.py` + 4 `android/test_wave*.py` files; `android` and `ios` failed in 18s/30s on `E0433` `render_size` gated to `x86_64`/`test` in `crates/runtime/src/display.rs` (from `#1143`); `native-windows` and `build.yml / windows` failed in 34s on `pacman -S` without `-Sy` against stale `windows-latest` MSYS2 sync DBs. **Wave Train 15 ships the byte-verified `crates/runtime/src/display.rs` cross-arch fix directly (`Refs #952`) and documents the byte-verified `.github/workflows/check.yml` + `build.yml` patch in `docs/ci-workflows-unblock-patch.md` (`Refs #626, #628, #695`; MCP tokens lack `workflows: write` OAuth scope).**
+> **Live CI & Merge Status (Run `50594260110` on PR `#1162`):** **0 green PRs / 0 merged** across open stacked PRs `#1149`–`#1163`. On `#1162`: `apple-nojit-synthetic` passed; `rust (linux)`, `rust (windows)`, and `rust (macos)` failed in 6–14s on `check.yml`'s Python runtime-file check over build-time `apple/check_games_json.py` + 4 `android/test_wave*.py` files; `android` and `ios` failed in 18s/30s on `E0433` `render_size` gated to `x86_64`/`test` in `crates/runtime/src/display.rs` (from `#1143`); `native-windows` and `build.yml / windows` failed in 34s on `pacman -S` without `-Sy` against stale `windows-latest` MSYS2 sync DBs. **Wave Train 15 (`#1163`) ships the byte-verified `crates/runtime/src/display.rs` cross-arch fix directly (`Refs #952`) and documents the byte-verified `.github/workflows/check.yml` + `build.yml` patch in `docs/ci-workflows-unblock-patch.md` (`Refs #626, #628, #695`; MCP tokens lack `workflows: write` OAuth scope).**
 
 | Train | PR | Head Branch | Head SHA | Base Branch | Issues (`Closes` / `Refs`) | Summary |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -28,19 +28,20 @@
 | 12 | [`#1160`](https://github.com/iannitram/Uncharted-Universal/pull/1160) | `swarm/wave42-roadmap-build-train` | `954505655a46f6d7ffbddb6e2fdff24c12b1928f` | `swarm/wave41-roadmap-build-train` | `Refs #940, #915, #959, #872, #931, #925` | M21 display/`ResizeMonitor` & Android drift auditor, runtime intra-crate `extern "C"` FFI & `AppContent` boundary auditor, M19 save-preserving updater wiring auditor & plan, CLI/app duplication auditor, status ledger & tests (`tools/check_display_resize_parity.py`, `tools/check_runtime_intra_ffi.py`, `tools/check_m19_updater_wiring.py`, `tools/check_cli_app_duplication.py`, `docs/m19-updater-wiring-plan.md`, `docs/wave-trains-status.md`, `tests/test_wave42_*.py`) |
 | 13 | [`#1161`](https://github.com/iannitram/Uncharted-Universal/pull/1161) | `swarm/wave43-roadmap-build-train` | `03878ddf93643eecd1bfb563334c6ec06eaa4b4a` | `swarm/wave42-roadmap-build-train` | `Refs #1014, #1000, #963, #946, #944, #909, #860` | `src/probe.c` retirement & duplication auditor and Stage 3.17e cutover plan, `bbport_settings` & `bbnet` build-graph divergence auditor, `crates/recomp` build/CLI reuse & iOS `BB_NO_JIT` auditor, PGO unmatched-function & skipped GPU C++ test-target auditor, status ledger & tests (`tools/check_probe_retirement.py`, `docs/probe-retirement-plan.md`, `tools/check_shim_settings_and_bbnet.py`, `tools/check_recomp_build_and_cli.py`, `tools/check_pgo_and_gpu_tests.py`, `docs/wave-trains-status.md`, `tests/test_wave43_*.py`) |
 | 14 | [`#1162`](https://github.com/iannitram/Uncharted-Universal/pull/1162) | `swarm/wave44-roadmap-build-train` | `7e235c32bc45474b8aefe98392a3812db1858083` | `swarm/wave43-roadmap-build-train` (`03878ddf93643eecd1bfb563334c6ec06eaa4b4a`) | `Refs #967, #895, #929, #928, #639, #641, #916, #852` | 10 files: GPU BufferCache SideQueue & Wave64 subgroup auditor, Apple vendored `bbcpu`/`bloodborne-recomp` auditor, Windows packaging runtime & target-triple auditor + CLANG64/`gnullvm` plan, Android triple-stack downloader & dead `JobService` auditor, status ledger & tests (`tools/check_gpu_sidequeue_and_wave64.py`, `tools/check_apple_vendor_recomp.py`, `tools/check_windows_packaging.py`, `docs/windows-packaging-runtime-plan.md`, `tools/check_android_downloader_drift.py`, `docs/wave-trains-status.md`, `tests/test_wave44_*.py`) |
+| 15 | [`#1163`](https://github.com/iannitram/Uncharted-Universal/pull/1163) | `swarm/wave45-roadmap-build-train` | `f382527ad73d85075ee1968aabdd60dccdb54a03` | `swarm/wave44-roadmap-build-train` (`7e235c32bc45474b8aefe98392a3812db1858083`) | `Refs #952, #626, #628, #695, #880, #878, #874, #873, #917, #671` | 12 files: cross-arch `crates/runtime/src/display.rs` compile fix (`#952`), companion `docs/ci-workflows-unblock-patch.md` (`#626`/`#628`/`#695`), `docs/wave-trains-status.md`, `tools/check_non_x86_hle_and_apple_abi.py`, `docs/apple-recomp-ios-static-plan.md`, `tools/check_recomp_ios_and_prepare_gates.py`, `tools/check_android_save_relay_wiring.py`, `tools/check_ci_workflows_and_text_drift.py`, and `tests/test_wave45_*.py` |
 
-**Train 15 (current):** `swarm/wave45-roadmap-build-train` stacked on `swarm/wave44-roadmap-build-train` @ `7e235c32bc45474b8aefe98392a3812db1858083` (PR `#1162`) — **12 files** across CI Unblock (`crates/runtime/src/display.rs`, `docs/ci-workflows-unblock-patch.md`) + Waves 1–5 (`Refs #880, #878, #874, #873, #917, #695, #671, #626, #628, #952`).
+**Train 16 (current):** `swarm/wave46-roadmap-build-train` stacked on `swarm/wave45-roadmap-build-train` @ `f382527ad73d85075ee1968aabdd60dccdb54a03` (PR `#1163`) — **11 files** across Waves 1–5 (`docs/wave-trains-status.md`, `docs/stage-317e-win32-cbindgen-plan.md`, `tools/check_stage317e_and_win32_cbindgen.py`, `tests/test_wave46_stage317e_and_win32_cbindgen.py`, `tools/check_apple_gamecontroller_and_prompts.py`, `tests/test_wave46_apple_gamecontroller_and_prompts.py`, `docs/android-709-full-boot-and-706-plan.md`, `tools/check_android_boot_and_controller_709.py`, `tests/test_wave46_android_boot_and_controller_709.py`, `tools/check_gpu_flip_race_and_docstrings.py`, `tests/test_wave46_gpu_flip_race_and_docstrings.py`; `Refs #619, #877, #911, #410, #441, #620, #853, #536, #592, #675, #823`).
 
 ---
 
-## 1.1 CI Check-Run Audit Across Open Stacked PRs `#1149`–`#1162` (Run `50594260110` on `#1162`)
+## 1.1 CI Check-Run Audit Across Open Stacked PRs `#1149`–`#1163` (Run `50594260110` on `#1162`)
 
-- **Overall Stack Health:** `0` green PRs / `0` merged across `#1149`–`#1162`.
+- **Overall Stack Health:** `0` green PRs / `0` merged across `#1149`–`#1163`.
 - **`apple-nojit-synthetic`:** Passed on `#1162`.
 - **`rust (linux)`, `rust (windows)` & `rust (macos)` (failed in 6s–14s):** Triggered by `.github/workflows/check.yml`'s `Enforce no Python runtime files (roadmap 2.11)` check flagging build-time `apple/check_games_json.py` plus 4 `android/test_wave*.py` files.
 - **`android` & `ios` (failed in 18s / 30s, plus `build.yml / android` & `build.yml / macos`):** `E0433` unresolved import `render_size` in `crates/runtime/src/display.rs` (introduced in `#1143`) because `uncharted_core::render_size` was gated to `#[cfg(any(target_arch = "x86_64", test))]`.
 - **`native-windows` & `build.yml / windows` (failed in 34s):** `pacman -S` without `-Sy` hit HTTP 404 against stale `windows-latest` MSYS2 sync databases.
-- **Wave Train 15 CI-Unblock Deliverables:**
+- **Wave Train 15 (`#1163`) CI-Unblock Deliverables:**
   1. `crates/runtime/src/display.rs` (`62,521` bytes from `62,503`-byte baseline, shipped directly): imports `uncharted_core::render_size` unconditionally while keeping `BTreeMap` and `Game` gated to `#[cfg(any(target_arch = "x86_64", test))]` (`Refs #952`).
   2. `docs/ci-workflows-unblock-patch.md` (companion patch for `workflows: write` scope): records the byte-verified `.github/workflows/check.yml` (`12,605` → `12,703` bytes) and `.github/workflows/build.yml` unified diffs excluding build-time `./apple/check_games_json.py` and `./android/test_wave*.py`, refreshing MSYS2 sync DB (`pacman -Sy --needed --noconfirm`), and setting `CARGO_BUILD_JOBS=2` on `cargo test --workspace --target x86_64-pc-windows-gnullvm` (mitigating `#626` `rustc` OOM at high job counts, distinct from the roadmap 2.11 Python runtime-file gate; `#628` tracks the separate `packaging/windows/package.sh` `rayon` dylib `std` stub race).
 
@@ -48,7 +49,7 @@
 
 ## 2. Code Map Delta (`docs/code-map.md` Sync)
 
-File-by-file module mapping for new or substantially updated files across Trains 1–15:
+File-by-file module mapping for new or substantially updated files across Trains 1–16:
 
 | Module / Area | File Path | Train | Change | Purpose |
 | --- | --- | --- | --- | --- |
@@ -74,10 +75,10 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `crates::runtime` | `crates/runtime/src/pad/hooks.rs` | 2 (`#1150`) | Updated | Controller input hooks |
 | `crates::runtime` | `crates/runtime/src/pad/u2sniper.rs` | 2 (`#1150`) | Updated | Uncharted 2 sniper input handling |
 | `crates::runtime` | `crates/runtime/src/benchmark.rs` | 3 (`#1151`) | Updated | Runtime benchmarking |
-| `crates/runtime` | `crates/runtime/src/memory/linux.rs` | 5 (`#1153`) | Updated | Linux memory management |
+| `crates::runtime` | `crates/runtime/src/memory/linux.rs` | 5 (`#1153`) | Updated | Linux memory management |
 | `crates::runtime` | `crates/runtime/c/uncharted_run_main.c` | 7 (`#1155`) | Updated | C host runner entry point |
-| `crates::runtime` | `crates/runtime/src/display.rs` | 15 (CI Unblock) | Modified | Unconditionally imports `uncharted_core::render_size` to fix `E0433` on non-`x86_64` Android/iOS/macOS builds (`#952`) |
-| `docs` | `docs/ci-workflows-unblock-patch.md` | 15 (CI Unblock) | New | Byte-verified `.github/workflows/check.yml` & `build.yml` unified diff for tokens with `workflows: write` scope (`#626`, `#628`, `#695`) |
+| `crates::runtime` | `crates/runtime/src/display.rs` | 15 (`#1163`) | Modified | Unconditionally imports `uncharted_core::render_size` to fix `E0433` on non-`x86_64` Android/iOS/macOS builds (`#952`) |
+| `docs` | `docs/ci-workflows-unblock-patch.md` | 15 (`#1163`) | New | Byte-verified `.github/workflows/check.yml` & `build.yml` unified diff for tokens with `workflows: write` scope (`#626`, `#628`, `#695`) |
 | `crates::cli` | `crates/cli/src/setup.rs` | 3 (`#1151`) | Updated | CLI setup workflow |
 | `crates::cli` | `crates/cli/src/commands/hub.rs` | 7 (`#1155`) | Updated | CLI hub command |
 | `crates::cli::tests` | `crates/cli/tests/common/mod.rs` | 3 (`#1151`) | Updated | Shared CLI test harness |
@@ -108,10 +109,14 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `tools` | `tools/check_apple_vendor_recomp.py` | 14 (`#1162`) | New | Apple vendored `bbcpu` / `bloodborne-recomp` auditor (`#929`, `#928`) |
 | `tools` | `tools/check_windows_packaging.py` | 14 (`#1162`) | New | Windows packaging runtime & target-triple auditor (`#639`, `#641`) |
 | `tools` | `tools/check_android_downloader_drift.py` | 14 (`#1162`) | New | Android triple-stack downloader & dead `JobService` auditor (`#916`, `#852`) |
-| `tools` | `tools/check_non_x86_hle_and_apple_abi.py` | 15 (Wave 2) | New | Non-`x86_64` HLE resolver, cross-arch `guest!` macro, & Apple `bbcpu`/runtime bridge auditor (`#880`, `#878`) |
-| `tools` | `tools/check_recomp_ios_and_prepare_gates.py` | 15 (Wave 3) | New | Apple recomp iOS static archive (`.a`) & `prepare`/`uu-recomp` gate parity auditor (`#874`, `#873`) |
-| `tools` | `tools/check_android_save_relay_wiring.py` | 15 (Wave 4) | New | Android Save Relay wiring auditor (`#917`) |
-| `tools` | `tools/check_ci_workflows_and_text_drift.py` | 15 (Wave 5) | New | CI workflows & docs/text drift auditor (`#695`, `#671`, `#626`, `#628`) |
+| `tools` | `tools/check_non_x86_hle_and_apple_abi.py` | 15 (`#1163`) | New | Non-`x86_64` HLE resolver, cross-arch `guest!` macro, & Apple `bbcpu`/runtime bridge auditor (`#880`, `#878`) |
+| `tools` | `tools/check_recomp_ios_and_prepare_gates.py` | 15 (`#1163`) | New | Apple recomp iOS static archive (`.a`) & `prepare`/`uu-recomp` gate parity auditor (`#874`, `#873`) |
+| `tools` | `tools/check_android_save_relay_wiring.py` | 15 (`#1163`) | New | Android Save Relay wiring auditor (`#917`) |
+| `tools` | `tools/check_ci_workflows_and_text_drift.py` | 15 (`#1163`) | New | CI workflows & docs/text drift auditor (`#695`, `#671`, `#626`, `#628`) |
+| `tools` | `tools/check_stage317e_and_win32_cbindgen.py` | 16 (Wave 2) | New | Stage 3.17e C retirement, `uncharted_run_main.c` M20 boundary, & `cbindgen.toml` `_WIN32` guard auditor (`#619`, `#877`, `#911`) |
+| `tools` | `tools/check_apple_gamecontroller_and_prompts.py` | 16 (Wave 3) | New | Apple Stage 8.06 & 8.12 `GameController` mapping, touch auto-hide, & button-prompt family auditor (`#410`, `#441`) |
+| `tools` | `tools/check_android_boot_and_controller_709.py` | 16 (Wave 4) | New | Android 7.09 full boot & 7.06 controller/driver readiness auditor (`#620`, `#853`, `#536`) |
+| `tools` | `tools/check_gpu_flip_race_and_docstrings.py` | 16 (Wave 5) | New | GPU flip landing race & docstring hygiene auditor (`#592`, `#675`) |
 | `docs` | `docs/shadps4-core-delta.md` | 3 (`#1151`) | Updated | Core delta notes against upstream shadPS4 |
 | `docs` | `docs/shadps4-triage.md` | 4 (`#1152`) | Updated | shadPS4 triage log |
 | `docs` | `docs/apple/metal-peers.md` | 4 (`#1152`) | Updated | Apple Metal peer comparison |
@@ -126,8 +131,10 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `docs` | `docs/m19-updater-wiring-plan.md` | 12 (`#1160`) | New | M19 save-preserving updater wiring & consolidation plan (`#872`) |
 | `docs` | `docs/probe-retirement-plan.md` | 13 (`#1161`) | New | Stage 3.17e `src/probe.c` retirement & Rust cutover plan (`#1014`) |
 | `docs` | `docs/windows-packaging-runtime-plan.md` | 14 (`#1162`) | New | Windows CLANG64 runtime packaging & `gnullvm` target plan (`#639`, `#641`) |
-| `docs` | `docs/apple-recomp-ios-static-plan.md` | 15 (Wave 3) | New | Apple recomp iOS static archive (`.a`) & `prepare`/`uu-recomp` gate parity blueprint (`#874`, `#873`) |
-| `docs` | `docs/wave-trains-status.md` | 8 (`#1156`), 9 (`#1157`), 10 (`#1158`), 11 (`#1159`), 12 (`#1160`), 13 (`#1161`), 14 (`#1162`), 15 | Modified | Companion codemap & roadmap sync ledger updated through Train 14 PR `#1162`, CI Run `50594260110` audit, and Train 15 (12 files) |
+| `docs` | `docs/apple-recomp-ios-static-plan.md` | 15 (`#1163`) | New | Apple recomp iOS static archive (`.a`) & `prepare`/`uu-recomp` gate parity blueprint (`#874`, `#873`) |
+| `docs` | `docs/stage-317e-win32-cbindgen-plan.md` | 16 (Wave 2) | New | Stage 3.17e C retirement & Windows `uncharted_run_main.c` / `cbindgen.toml` `_WIN32` boundary blueprint (`#619`, `#877`, `#911`) |
+| `docs` | `docs/android-709-full-boot-and-706-plan.md` | 16 (Wave 4) | New | Android 7.09 full boot & 7.06 controller/driver integration plan (`#620`, `#853`, `#536`) |
+| `docs` | `docs/wave-trains-status.md` | 8 (`#1156`), 9 (`#1157`), 10 (`#1158`), 11 (`#1159`), 12 (`#1160`), 13 (`#1161`), 14 (`#1162`), 15 (`#1163`), 16 | Modified | Companion codemap & roadmap sync ledger updated through Train 15 PR `#1163`, `#823` `docs/code-map.md` delta, and Train 16 (11 files) |
 | `tests` | `tests/test_wave38_stage_dropbox_game.py` | 8 (`#1156`) | New | Unit tests for `android/scripts/stage_dropbox_game.sh` prepared-dir gate |
 | `tests` | `tests/test_wave38_export_apks.py` | 8 (`#1156`) | New | Unit tests for `android/scripts/export_apks.sh` CI guard & atomic export |
 | `tests` | `tests/test_wave38_parity_guards.py` | 8 (`#1156`) | New | Parity guard unit tests for Train 8 |
@@ -154,16 +161,28 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `tests` | `tests/test_wave44_apple_vendor_recomp.py` | 14 (`#1162`) | New | Unit tests for Apple vendor recomp auditor (`#929`, `#928`) |
 | `tests` | `tests/test_wave44_windows_packaging.py` | 14 (`#1162`) | New | Unit tests for Windows packaging auditor & plan (`#639`, `#641`) |
 | `tests` | `tests/test_wave44_android_downloader_drift.py` | 14 (`#1162`) | New | Unit tests for Android downloader drift auditor (`#916`, `#852`) |
-| `tests` | `tests/test_wave45_non_x86_hle_and_apple_abi.py` | 15 (Wave 2) | New | Unit tests for non-`x86_64` HLE & Apple ABI auditor (`#880`, `#878`) |
-| `tests` | `tests/test_wave45_recomp_ios_and_prepare_gates.py` | 15 (Wave 3) | New | Unit tests for Apple recomp iOS static plan & `prepare`/`uu-recomp` gates auditor (`#874`, `#873`) |
-| `tests` | `tests/test_wave45_android_save_relay_wiring.py` | 15 (Wave 4) | New | Unit tests for Android Save Relay wiring auditor (`#917`) |
-| `tests` | `tests/test_wave45_ci_workflows_and_text_drift.py` | 15 (Wave 5) | New | Unit tests for CI workflows & text drift auditor (`#695`, `#671`, `#626`, `#628`) |
+| `tests` | `tests/test_wave45_non_x86_hle_and_apple_abi.py` | 15 (`#1163`) | New | Unit tests for non-`x86_64` HLE & Apple ABI auditor (`#880`, `#878`) |
+| `tests` | `tests/test_wave45_recomp_ios_and_prepare_gates.py` | 15 (`#1163`) | New | Unit tests for Apple recomp iOS static plan & `prepare`/`uu-recomp` gates auditor (`#874`, `#873`) |
+| `tests` | `tests/test_wave45_android_save_relay_wiring.py` | 15 (`#1163`) | New | Unit tests for Android Save Relay wiring auditor (`#917`) |
+| `tests` | `tests/test_wave45_ci_workflows_and_text_drift.py` | 15 (`#1163`) | New | Unit tests for CI workflows & text drift auditor (`#695`, `#671`, `#626`, `#628`) |
+| `tests` | `tests/test_wave46_stage317e_and_win32_cbindgen.py` | 16 (Wave 2) | New | Unit tests for Stage 3.17e C retirement & Windows `cbindgen.toml` `_WIN32` auditor & plan (`#619`, `#877`, `#911`) |
+| `tests` | `tests/test_wave46_apple_gamecontroller_and_prompts.py` | 16 (Wave 3) | New | Unit tests for Apple Stage 8.06 & 8.12 `GameController` & button-prompt family auditor (`#410`, `#441`) |
+| `tests` | `tests/test_wave46_android_boot_and_controller_709.py` | 16 (Wave 4) | New | Unit tests for Android 7.09 full boot & 7.06 controller/driver auditor (`#620`, `#853`, `#536`) |
+| `tests` | `tests/test_wave46_gpu_flip_race_and_docstrings.py` | 16 (Wave 5) | New | Unit tests for GPU flip landing race & docstring hygiene auditor (`#592`, `#675`) |
+
+### Pending `docs/code-map.md` Delta (`#823`)
+
+Recorded without mutating `docs/code-map.md` directly during stacked trains:
+
+1. **`crates/core/tests/hub_discover.rs`:** Register alongside `hub_bundle.rs` and `hub_service.rs` in the `crates/core/tests` rows.
+2. **`crates/core/src/launch.rs`:** Update one-line description to reflect `"Relay and Runner traits"`.
+3. **`crates/cli/src/main.rs`:** Document the `playtest` subcommand header doc in the `crates/cli` row.
 
 ---
 
 ## 3. Roadmap & Issue Status Delta (`ROADMAP.md` Sync)
 
-### In Review Across Stacked Trains 1–15
+### In Review Across Stacked Trains 1–16
 
 - **Train 1 (`#1149`):** `Closes #819` (in review); `Refs #1148, #249, #250, #251, #252, #917, #1022`.
 - **Train 2 (`#1150`):** `Closes #824, #829` (in review); `Refs #820, #851`.
@@ -179,12 +198,14 @@ File-by-file module mapping for new or substantially updated files across Trains
 - **Train 12 (`#1160`):** `Refs #940, #915, #959, #872, #931, #925` — adds M21 display/`ResizeMonitor` & Android drift auditor (`tools/check_display_resize_parity.py`), runtime intra-crate `extern "C"` FFI & `AppContent` boundary auditor (`tools/check_runtime_intra_ffi.py`), M19 save-preserving updater wiring auditor & plan (`tools/check_m19_updater_wiring.py`, `docs/m19-updater-wiring-plan.md`), CLI/app duplication auditor (`tools/check_cli_app_duplication.py`), and `tests/test_wave42_*.py`.
 - **Train 13 (`#1161`):** `Refs #1014, #1000, #963, #946, #944, #909, #860` — adds `src/probe.c` retirement & duplication auditor and Stage 3.17e cutover plan (`tools/check_probe_retirement.py`, `docs/probe-retirement-plan.md`), `bbport_settings` & `bbnet` build-graph divergence auditor (`tools/check_shim_settings_and_bbnet.py`), `crates/recomp` build/CLI reuse & iOS `BB_NO_JIT` auditor (`tools/check_recomp_build_and_cli.py`), PGO unmatched-function guard & skipped GPU C++ test-target auditor (`tools/check_pgo_and_gpu_tests.py`), and `tests/test_wave43_*.py`.
 - **Train 14 (`#1162`):** `Refs #967, #895, #929, #928, #639, #641, #916, #852` — open PR stacked on `#1161` (10 files): GPU BufferCache SideQueue & Wave64 subgroup auditor (`tools/check_gpu_sidequeue_and_wave64.py`), Apple vendored `bbcpu` / `bloodborne-recomp` auditor (`tools/check_apple_vendor_recomp.py`), Windows packaging runtime & target-triple auditor and CLANG64/`gnullvm` plan (`tools/check_windows_packaging.py`, `docs/windows-packaging-runtime-plan.md`), Android triple-stack downloader & dead `JobService` auditor (`tools/check_android_downloader_drift.py`), and `tests/test_wave44_*.py`.
-- **Train 15 (`swarm/wave45-roadmap-build-train`):** `Refs #880, #878, #874, #873, #917, #695, #671, #626, #628, #952` — stacked on `#1162` @ `7e235c32bc45474b8aefe98392a3812db1858083` (**12 files**): byte-verified cross-arch `crates/runtime/src/display.rs` fix (`#952`), companion workflow patch `docs/ci-workflows-unblock-patch.md` (`#626`, `#628`, `#695`), updated companion ledger (`docs/wave-trains-status.md`), non-`x86_64` HLE & Apple ABI auditor (`tools/check_non_x86_hle_and_apple_abi.py`, `tests/test_wave45_non_x86_hle_and_apple_abi.py`), Apple recomp iOS static archive plan & `prepare`/`uu-recomp` gates auditor (`docs/apple-recomp-ios-static-plan.md`, `tools/check_recomp_ios_and_prepare_gates.py`, `tests/test_wave45_recomp_ios_and_prepare_gates.py`), Android Save Relay wiring auditor (`tools/check_android_save_relay_wiring.py`, `tests/test_wave45_android_save_relay_wiring.py`), and CI workflows/text drift auditor (`tools/check_ci_workflows_and_text_drift.py`, `tests/test_wave45_ci_workflows_and_text_drift.py`).
+- **Train 15 (`#1163`):** `Refs #952, #626, #628, #695, #880, #878, #874, #873, #917, #671` — open PR stacked on `#1162` @ `7e235c32bc45474b8aefe98392a3812db1858083` (**12 files**): byte-verified cross-arch `crates/runtime/src/display.rs` fix (`#952`), companion workflow patch `docs/ci-workflows-unblock-patch.md` (`#626`, `#628`, `#695`), updated companion ledger (`docs/wave-trains-status.md`), non-`x86_64` HLE & Apple ABI auditor (`tools/check_non_x86_hle_and_apple_abi.py`, `tests/test_wave45_non_x86_hle_and_apple_abi.py`), Apple recomp iOS static archive plan & `prepare`/`uu-recomp` gates auditor (`docs/apple-recomp-ios-static-plan.md`, `tools/check_recomp_ios_and_prepare_gates.py`, `tests/test_wave45_recomp_ios_and_prepare_gates.py`), Android Save Relay wiring auditor (`tools/check_android_save_relay_wiring.py`, `tests/test_wave45_android_save_relay_wiring.py`), and CI workflows/text drift auditor (`tools/check_ci_workflows_and_text_drift.py`, `tests/test_wave45_ci_workflows_and_text_drift.py`).
+- **Train 16 (`swarm/wave46-roadmap-build-train`, current):** `Refs #619, #877, #911, #410, #441, #620, #853, #536, #592, #675, #823` — stacked on `#1163` @ `f382527ad73d85075ee1968aabdd60dccdb54a03` (**11 files** across Waves 1–5): companion ledger (`docs/wave-trains-status.md`), Stage 3.17e C retirement & Windows `uncharted_run_main.c`/`cbindgen.toml` `_WIN32` boundary plan & auditor (`docs/stage-317e-win32-cbindgen-plan.md`, `tools/check_stage317e_and_win32_cbindgen.py`, `tests/test_wave46_stage317e_and_win32_cbindgen.py`), Apple Stage 8.06 & 8.12 `GameController` mapping, touch auto-hide & button-prompt family auditor (`tools/check_apple_gamecontroller_and_prompts.py`, `tests/test_wave46_apple_gamecontroller_and_prompts.py`), Android 7.09 full boot & 7.06 controller/driver plan & auditor (`docs/android-709-full-boot-and-706-plan.md`, `tools/check_android_boot_and_controller_709.py`, `tests/test_wave46_android_boot_and_controller_709.py`), and GPU flip landing race & docstring hygiene auditor (`tools/check_gpu_flip_race_and_docstrings.py`, `tests/test_wave46_gpu_flip_race_and_docstrings.py`).
 
 ### Already Landed on `main` (prior to Train 8)
 
 - `#821`, `#839`, `#840`, `#844`, `#848`
-- `#877` Finding 2 (`crates/runtime/cbindgen.toml`)
+- `#877` Finding 2 (`crates/runtime/cbindgen.toml` `"target_os = windows" = "_WIN32"` and `crates/runtime/include/uncharted_runtime.h` `_WIN32` guards; leaves `_WIN32` test coverage in `crates/runtime/tests/header.rs` and `crates/runtime/c/uncharted_run_main.c` M20 boundary open)
+- Trains 6–7 (`#1154`/`#1155`, already in stack): `#853` Finding 2 fail-closed 4096-byte page-size guards (`android/synthetic/fex_smoke.cpp`, `android/synthetic/fexcore_smoke_entry.cpp`, `android/apk/native/android_bridge.cpp`, `android/apk/src/entry.rs`)
 
 ---
 
@@ -254,8 +275,12 @@ Pending spec deltas recorded from issue `#850` (without mutating `SPEC.md` direc
 - **Apple vendored `bbcpu` / `bloodborne-recomp` audit (`#929`, `#928`):** Train 14 (`#1162`) Wave 3 adds `tools/check_apple_vendor_recomp.py` and `tests/test_wave44_apple_vendor_recomp.py`.
 - **Windows packaging runtime & target-triple audit (`#639`, `#641`):** Train 14 (`#1162`) Wave 4 adds `tools/check_windows_packaging.py`, `docs/windows-packaging-runtime-plan.md`, and `tests/test_wave44_windows_packaging.py`.
 - **Android triple-stack downloader & dead `JobService` audit (`#916`, `#852`):** Train 14 (`#1162`) Wave 5 adds `tools/check_android_downloader_drift.py` and `tests/test_wave44_android_downloader_drift.py`.
-- **CI unblock fixes (`#952`, `#626`, `#628`, `#695`):** Train 15 ships byte-verified `crates/runtime/src/display.rs` (unconditional `uncharted_core::render_size` import) directly and documents the byte-verified `.github/workflows/check.yml` + `build.yml` unified diffs in `docs/ci-workflows-unblock-patch.md` (roadmap 2.11 build-script exclusions, `pacman -Sy`, `CARGO_BUILD_JOBS=2` on `gnullvm` mitigating `#626` OOM — distinct from the Python runtime-file gate — while `#628` tracks the separate `rayon` dylib `std` stub race).
-- **Non-`x86_64` HLE resolvers, cross-arch `guest!` ABI & Apple runtime/`bbcpu` bridge (`#880`, `#878`):** Train 15 Wave 2 adds `tools/check_non_x86_hle_and_apple_abi.py` and `tests/test_wave45_non_x86_hle_and_apple_abi.py`.
-- **Apple recomp iOS static archive plan & `prepare`/`uu-recomp` gate parity (`#874`, `#873`):** Train 15 Wave 3 adds `docs/apple-recomp-ios-static-plan.md`, `tools/check_recomp_ios_and_prepare_gates.py`, and `tests/test_wave45_recomp_ios_and_prepare_gates.py`.
-- **Android Save Relay wiring audit (`#917`):** Train 15 Wave 4 adds `tools/check_android_save_relay_wiring.py` and `tests/test_wave45_android_save_relay_wiring.py`. Note: PR `#1086` (merged `2026-12-17`) already resolved 2 of 4 `#917` items (`android/components.lock.json` updated to `v1.0.0-rc.3` with `build_from_source: true`, and `android/scripts/build_apks.sh` updated to build `libsave_relay.a` from source when no prebuilt Android asset is published).
-- **CI workflows & text drift audit (`#695`, `#671`, `#626`, `#628`):** Train 15 Wave 5 adds `tools/check_ci_workflows_and_text_drift.py` and `tests/test_wave45_ci_workflows_and_text_drift.py`.
+- **CI unblock fixes (`#952`, `#626`, `#628`, `#695`):** Train 15 (`#1163`) ships byte-verified `crates/runtime/src/display.rs` (unconditional `uncharted_core::render_size` import) directly and documents the byte-verified `.github/workflows/check.yml` + `build.yml` unified diffs in `docs/ci-workflows-unblock-patch.md` (roadmap 2.11 build-script exclusions, `pacman -Sy`, `CARGO_BUILD_JOBS=2` on `gnullvm` mitigating `#626` OOM — distinct from the Python runtime-file gate — while `#628` tracks the separate `rayon` dylib `std` stub race).
+- **Non-`x86_64` HLE resolvers, cross-arch `guest!` ABI & Apple runtime/`bbcpu` bridge (`#880`, `#878`):** Train 15 (`#1163`) Wave 2 adds `tools/check_non_x86_hle_and_apple_abi.py` and `tests/test_wave45_non_x86_hle_and_apple_abi.py`.
+- **Apple recomp iOS static archive plan & `prepare`/`uu-recomp` gate parity (`#874`, `#873`):** Train 15 (`#1163`) Wave 3 adds `docs/apple-recomp-ios-static-plan.md`, `tools/check_recomp_ios_and_prepare_gates.py`, and `tests/test_wave45_recomp_ios_and_prepare_gates.py`.
+- **Android Save Relay wiring audit (`#917`):** Train 15 (`#1163`) Wave 4 adds `tools/check_android_save_relay_wiring.py` and `tests/test_wave45_android_save_relay_wiring.py`. Note: PR `#1086` (merged `2026-12-17`) already resolved 2 of 4 `#917` items (`android/components.lock.json` updated to `v1.0.0-rc.3` with `build_from_source: true`, and `android/scripts/build_apks.sh` updated to build `libsave_relay.a` from source when no prebuilt Android asset is published).
+- **CI workflows & text drift audit (`#695`, `#671`, `#626`, `#628`):** Train 15 (`#1163`) Wave 5 adds `tools/check_ci_workflows_and_text_drift.py` and `tests/test_wave45_ci_workflows_and_text_drift.py`.
+- **Stage 3.17e C retirement & Windows `uncharted_run_main.c` / `cbindgen.toml` `_WIN32` boundary (`#619`, `#877`, `#911`):** Train 16 Wave 2 adds `docs/stage-317e-win32-cbindgen-plan.md`, `tools/check_stage317e_and_win32_cbindgen.py`, and `tests/test_wave46_stage317e_and_win32_cbindgen.py`.
+- **Apple Stage 8.06 & 8.12 `GameController` mapping, touch auto-hide & button-prompt families (`#410`, `#441`):** Train 16 Wave 3 adds `tools/check_apple_gamecontroller_and_prompts.py` and `tests/test_wave46_apple_gamecontroller_and_prompts.py`.
+- **Android 7.09 full boot & 7.06 controller/driver readiness (`#620`, `#853`, `#536`):** Train 16 Wave 4 adds `docs/android-709-full-boot-and-706-plan.md`, `tools/check_android_boot_and_controller_709.py`, and `tests/test_wave46_android_boot_and_controller_709.py`.
+- **GPU flip landing race & docstring hygiene (`#592`, `#675`):** Train 16 Wave 5 adds `tools/check_gpu_flip_race_and_docstrings.py` and `tests/test_wave46_gpu_flip_race_and_docstrings.py`.
