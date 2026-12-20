@@ -1373,6 +1373,18 @@ void android_main(struct android_app* app) {
         return;
     }
 
+    // SPEC.md M9 / #853: FEXCore requires 4096-byte OS memory pages; fail closed on 16 KB kernels.
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size != 4096) {
+        LOGE("Failing closed on startup: unsupported OS page size %ld bytes (4096 bytes required "
+             "for FEXCore)",
+             page_size);
+        if (app->activity) {
+            ANativeActivity_finish(app->activity);
+        }
+        return;
+    }
+
     ApkRuntimeState state;
     state.meta = QueryAppMetadataViaJni(app->activity);
     LOGI("Booting thin APK: game_id=%s package=%s m9_bundled_assets=false game_files_present=%d",

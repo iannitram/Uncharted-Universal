@@ -356,12 +356,18 @@ pub struct PairPlan {
     pub peers: PathBuf,
 }
 
-pub fn pair_plan(args: &[String], ctx: &Ctx) -> std::result::Result<PairPlan, Outcome> {
-    let p = parsed("hub", args, &["hub", "name"], 1)?;
-    let typed = p
-        .positional
-        .first()
-        .ok_or_else(|| Outcome::usage("hub", "give the pairing code the hub shows"))?;
+#[cfg(feature = "hub")]
+fn parse_pairing_code(typed: &str) -> std::result::Result<String, Outcome> {
+    uncharted_core::hub::parse_pairing_code(typed).map_err(|_| {
+        Outcome::usage(
+            "hub",
+            &format!("the pairing code is six digits, not '{typed}'"),
+        )
+    })
+}
+
+#[cfg(not(feature = "hub"))]
+fn parse_pairing_code(typed: &str) -> std::result::Result<String, Outcome> {
     let code: String = typed
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
@@ -372,6 +378,16 @@ pub fn pair_plan(args: &[String], ctx: &Ctx) -> std::result::Result<PairPlan, Ou
             &format!("the pairing code is six digits, not '{typed}'"),
         ));
     }
+    Ok(code)
+}
+
+pub fn pair_plan(args: &[String], ctx: &Ctx) -> std::result::Result<PairPlan, Outcome> {
+    let p = parsed("hub", args, &["hub", "name"], 1)?;
+    let typed = p
+        .positional
+        .first()
+        .ok_or_else(|| Outcome::usage("hub", "give the pairing code the hub shows"))?;
+    let code = parse_pairing_code(typed)?;
     Ok(PairPlan {
         code,
         hub: hub_flag(&p)?,

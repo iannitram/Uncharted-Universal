@@ -22,6 +22,8 @@ use std::path::Path;
 pub const DEFAULT_PACKAGE_NAME: &str = AndroidGame::U1.application_id();
 pub const MIN_SUPPORTED_ANDROID_API: u32 = 33;
 pub const TARGET_ANDROID_API: u32 = 35;
+/// Required OS memory page size in bytes for FEXCore guest execution (`#853`, Finding 2).
+pub const REQUIRED_PAGE_SIZE_BYTES: i64 = 4096;
 
 /// Launch parameters supplied by Android `NativeActivity` / app preferences.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +32,8 @@ pub struct AndroidLaunchConfig {
     pub package_name: String,
     pub min_sdk_version: u32,
     pub target_sdk_version: u32,
+    /// Detected OS memory page size in bytes (must equal [`REQUIRED_PAGE_SIZE_BYTES`]).
+    pub page_size_bytes: i64,
     /// M9 invariant: thin APKs must never bundle game assets.
     pub bundled_game_assets: bool,
     /// Whether prepared per-game files are already present on device storage.
@@ -50,6 +54,7 @@ impl AndroidLaunchConfig {
             package_name: game.application_id().to_owned(),
             min_sdk_version: MIN_SUPPORTED_ANDROID_API,
             target_sdk_version: TARGET_ANDROID_API,
+            page_size_bytes: REQUIRED_PAGE_SIZE_BYTES,
             bundled_game_assets: false,
             game_files_present: false,
             display: DisplayMetrics::default(),
@@ -67,11 +72,17 @@ impl AndroidLaunchConfig {
             package_name: game.application_id().to_owned(),
             min_sdk_version: MIN_SUPPORTED_ANDROID_API,
             target_sdk_version: TARGET_ANDROID_API,
+            page_size_bytes: REQUIRED_PAGE_SIZE_BYTES,
             bundled_game_assets: false,
             game_files_present: false,
             display: DisplayMetrics::default(),
             driver: TurnipDriverConfig::system_mali(),
         }
+    }
+
+    pub fn with_page_size_bytes(mut self, page_size_bytes: i64) -> Self {
+        self.page_size_bytes = page_size_bytes;
+        self
     }
 
     pub fn with_display(mut self, width: u32, height: u32) -> Self {
@@ -103,6 +114,10 @@ impl AndroidLaunchConfig {
 /// Errors that prevent launching the Slint Android APK UI or Vulkan runtime.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootstrapError {
+    UnsupportedPageSize {
+        detected: i64,
+        required: i64,
+    },
     MissingPackageName,
     PackageGameMismatch {
         game: AndroidGame,
@@ -137,6 +152,10 @@ impl From<DriverValidationError> for BootstrapError {
 impl fmt::Display for BootstrapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UnsupportedPageSize { detected, required } => write!(
+                f,
+                "unsupported OS page size {detected} bytes ({required} bytes required for FEXCore)"
+            ),
             Self::MissingPackageName => write!(f, "Android package name must be non-empty"),
             Self::PackageGameMismatch {
                 game,
@@ -168,6 +187,20 @@ impl fmt::Display for BootstrapError {
 }
 
 impl std::error::Error for BootstrapError {}
+
+/// Validates that the detected OS memory page size equals [`REQUIRED_PAGE_SIZE_BYTES`] (4096).
+///
+/// Rejects 16 KB kernels, other non-4K sizes, and invalid (`<= 0`) `sysconf(_SC_PAGESIZE)` results.
+pub const fn validate_page_size(page_size: i64) -> Result<(), BootstrapError> {
+    if page_size == REQUIRED_PAGE_SIZE_BYTES {
+        Ok(())
+    } else {
+        Err(BootstrapError::UnsupportedPageSize {
+            detected: page_size,
+            required: REQUIRED_PAGE_SIZE_BYTES,
+        })
+    }
+}
 
 /// Bootstrapped Android APK session holding the validated Vulkan driver handle, gamepad router,
 /// Stage 7.04 first-boot download hook, and Stage 7.07 M21 display adaptation state.
@@ -271,6 +304,7 @@ pub fn bootstrap_session<P: DriverLoaderProbe>(
     config: &AndroidLaunchConfig,
     probe: &mut P,
 ) -> Result<AndroidApkSession<P::Handle>, BootstrapError> {
+    validate_page_size(config.page_size_bytes)?;
     if config.package_name.trim().is_empty() {
         return Err(BootstrapError::MissingPackageName);
     }
@@ -667,6 +701,47 @@ mod tests {
         fn close_handle(&mut self, _handle: Self::Handle) {
             self.closed += 1;
         }
+    }
+
+    #[test]
+    fn validate_page_size_accepts_only_4096() {
+        assert_eq!(validate_page_size(4096), Ok(()));
+
+        for bad in [16384, 0, -1, 8192, 65536] {
+            let err = validate_page_size(bad).unwrap_err();
+            assert_eq!(
+                err,
+                BootstrapError::UnsupportedPageSize {
+                    detected: bad,
+                    required: 4096,
+                }
+            );
+            let msg = err.to_string();
+            assert!(msg.contains(&bad.to_string()));
+            assert!(msg.contains("4096"));
+        }
+    }
+
+    #[test]
+    fn bootstrap_fails_closed_on_unsupported_page_size() {
+        let cfg = AndroidLaunchConfig::for_game_with_bundled_turnip(
+            AndroidGame::U1,
+            "/data/app/org.uncharted.universal.u1/lib/arm64",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
+        )
+        .with_page_size_bytes(16384);
+        let mut probe = TestProbe {
+            reported: Ok("Mesa Turnip 26.2.5".to_owned()),
+            closed: 0,
+        };
+        assert_eq!(
+            bootstrap_session(&cfg, &mut probe).err(),
+            Some(BootstrapError::UnsupportedPageSize {
+                detected: 16384,
+                required: 4096,
+            })
+        );
     }
 
     #[test]
@@ -1154,7 +1229,10 @@ mod tests {
                     1080,
                     false,
                 );
-                assert!(incomplete.is_null(), "expected fail-closed when missing cap bit {bit:#x}");
+                assert!(
+                    incomplete.is_null(),
+                    "expected fail-closed when missing cap bit {bit:#x}"
+                );
             }
 
             // Unknown GPU vendor must fail closed.
