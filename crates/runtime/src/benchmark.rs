@@ -216,8 +216,10 @@ fn parse_dimension(value: &str) -> Option<u32> {
     value.parse().ok()
 }
 
-/// The game for `BB_EXE` as `run.py` sets it: `u1`, `u2`, `u3`, or the executable's file name
-/// (`eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`), with or without a folder.
+/// Resolve the [`uncharted_core::games::Game`] for `BB_EXE` as the Rust launcher passes it:
+/// a game key (`u1`, `u2`, `u3`, case-insensitive) or executable file name (`eboot.bin`,
+/// `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`, case-insensitive), with or without a
+/// leading directory path.
 pub fn game_from_executable(name: &str) -> Option<Game> {
     let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
     Game::from_key(file).or_else(|| {
