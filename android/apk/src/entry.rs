@@ -1154,7 +1154,10 @@ mod tests {
                     1080,
                     false,
                 );
-                assert!(incomplete.is_null(), "expected fail-closed when missing cap bit {bit:#x}");
+                assert!(
+                    incomplete.is_null(),
+                    "expected fail-closed when missing cap bit {bit:#x}"
+                );
             }
 
             // Unknown GPU vendor must fail closed.

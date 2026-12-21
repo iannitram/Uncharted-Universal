@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Teaching guide — What it does: Builds the macOS app bundle, out/stage/Uncharted Universal.app, and dist/uncharted-macos.zip (roadmap 2.10).
-# How it fits: Called by .github/workflows/build.yml; coordinates with standard library / OS primitives.
-# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
 # Builds the macOS app bundle, out/stage/Uncharted Universal.app, and dist/uncharted-macos.zip
 # (roadmap 2.10). It is the Mac 1.0 app, arm64 only (Apple silicon), and the release job of
 # build.yml publishes the zip. It is signed ad hoc: docs/apple/signing.md says why and what
@@ -41,7 +38,8 @@ for candidate in "$faces_dir"/build/uncharted_recomp-*/out/tools; do
 done
 [[ -n "$recomp_tools_dir" ]] || { echo "Missing uu-scan / uu-bbrecomp under $faces_dir/build/" >&2; exit 1; }
 cp "$recomp_tools_dir/uu-scan" "$recomp_tools_dir/uu-bbrecomp" "$app/Contents/MacOS/"
-mkdir -p "$app/Contents/Resources/recomp/vendor/bbcpu"          "$app/Contents/Resources/recomp/vendor/zydis/dependencies/zycore"
+mkdir -p "$app/Contents/Resources/recomp/vendor/bbcpu" \
+         "$app/Contents/Resources/recomp/vendor/zydis/dependencies/zycore"
 cp -R apple/vendor/bbcpu/src "$app/Contents/Resources/recomp/vendor/bbcpu/"
 cp -R apple/vendor/zydis/include "$app/Contents/Resources/recomp/vendor/zydis/"
 cp -R apple/vendor/zydis/dependencies/zycore/include "$app/Contents/Resources/recomp/vendor/zydis/dependencies/zycore/"
@@ -72,10 +70,13 @@ if command -v sips >/dev/null && command -v iconutil >/dev/null; then
     rm -rf -- "$iconset"
 fi
 # An ad-hoc signature over the bundle, after everything is copied in (Apple silicon runs nothing
-# unsigned); no Developer ID for 1.0 (docs/apple/signing.md). Not --deep: the helpers already carry
-# the linker's ad-hoc signature, and re-signing them would change the pinned Save Relay bytes that
-# components.lock.json checksums. Then verify the bundle and every nested binary.
+# unsigned); no Developer ID for 1.0 (docs/apple/signing.md). Sign our own executables
+# individually before sealing the bundle, but do not re-sign save-relay: re-signing it would
+# change the pinned bytes that components.lock.json checksums.
 if command -v codesign >/dev/null; then
+    for exe in "${faces[@]}" uu-scan uu-bbrecomp; do
+        codesign --force --sign - "$app/Contents/MacOS/$exe"
+    done
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
 fi

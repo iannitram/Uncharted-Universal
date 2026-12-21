@@ -527,9 +527,8 @@ fn notes_document_supported_aspects_and_bar_fallback() {
 fn stereo_mode_defaults_off_cycles_and_maps_to_bb_stereo_mode_for_u3_only() {
     let mut vm = SettingsVm::new(Stored::default(), desktop(), None);
     assert_eq!(vm.stored().stereo_mode, "off");
-    assert!(!launch_settings::run_settings(&vm.stored().display.for_launch(), desktop())
-        .extra
-        .contains_key("BB_STEREO_MODE"));
+    let init_run = launch_settings::run_settings(&vm.stored().display.for_launch(), desktop());
+    assert!(!init_run.extra.contains_key("BB_STEREO_MODE"));
 
     let row = FIRST_CHOICE
         + Choice::ALL
@@ -616,7 +615,8 @@ fn one_card_in_use_when_balanced_and_max_are_the_same() {
 fn resolution_defaults_to_auto_and_offers_ultrawide_without_pinning_1080p() {
     let mut vm = SettingsVm::new(Stored::default(), desktop(), None);
     assert_eq!(vm.stored().render_resolution, "auto");
-    assert_eq!(launch_settings::run_settings(&vm.stored().display.for_launch(), desktop()).resolution, None);
+    let init_run = launch_settings::run_settings(&vm.stored().display.for_launch(), desktop());
+    assert_eq!(init_run.resolution, None);
 
     let options = vm.options(Choice::Resolution);
     assert_eq!(options.first(), Some(&("auto".into(), "Auto".into())));
@@ -635,7 +635,8 @@ fn resolution_defaults_to_auto_and_offers_ultrawide_without_pinning_1080p() {
     };
     assert_eq!(saved.frame_rate, "30");
     assert_eq!(saved.render_resolution, "auto");
-    assert_eq!(launch_settings::run_settings(&saved.display.for_launch(), desktop()).resolution, None);
+    let saved_run = launch_settings::run_settings(&saved.display.for_launch(), desktop());
+    assert_eq!(saved_run.resolution, None);
 
     // Low-VRAM GPUs (< 6 GB) still offer "auto" and <= 1080p, excluding 2560x1080 and 3440x1440.
     let small = probe("amd", "rdna2", "Synthetic RDNA 2", 4_096, 60);
@@ -822,7 +823,8 @@ fn frame_gen_multiplier_is_gated_by_dlss_multipliers_and_profile() {
     );
     assert!(vm_handheld.options(Choice::FrameGenMultiplier).is_empty());
     assert_eq!(vm_handheld.stored().frame_gen_multiplier, None);
-    assert!(!env_of(vm_handheld.stored(), handheld()).contains_key("BB_FRAME_GEN_MULTIPLIER"));
+    let handheld_env = env_of(vm_handheld.stored(), handheld());
+    assert!(!handheld_env.contains_key("BB_FRAME_GEN_MULTIPLIER"));
 }
 
 #[test]

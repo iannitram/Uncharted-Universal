@@ -295,6 +295,7 @@ done
 
 CLANGXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang++"
 CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android33-clang"
+LLVM_AR="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
 LLVM_STRIP="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 GLUE_DIR="$NDK/sources/android/native_app_glue"
 LIBCXX_SHARED="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
@@ -308,6 +309,13 @@ for path_req in "$CLANGXX" "$CLANG" "$GLUE_DIR/android_native_app_glue.c" "$ANDR
         exit 2
     fi
 done
+
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER:-$CLANG}"
+export CC_aarch64_linux_android="${CC_aarch64_linux_android:-$CLANG}"
+export CXX_aarch64_linux_android="${CXX_aarch64_linux_android:-$CLANGXX}"
+if [[ -x "$LLVM_AR" ]]; then
+    export AR_aarch64_linux_android="${AR_aarch64_linux_android:-$LLVM_AR}"
+fi
 
 mkdir -p "$OUT_DIR" "$WORK/obj" "$WORK/stage"
 
@@ -549,8 +557,6 @@ render_manifest() {
 IFS=',' read -ra GAMES <<<"$GAMES_CSV"
 for game in "${GAMES[@]}"; do
     game="${game// /}"
-    manifest="$WORK/stage/$game/AndroidManifest.xml"
-    render_manifest "$game" "$manifest"
 
     echo "== Building uncharted_android_apk ($game, $PROFILE, aarch64-linux-android)"
     cargo build --manifest-path "$REPO_ROOT/android/apk/Cargo.toml" \
@@ -560,6 +566,8 @@ for game in "${GAMES[@]}"; do
     STAGE="$WORK/stage/$game"
     rm -rf "$STAGE"
     mkdir -p "$STAGE/lib/arm64-v8a"
+    manifest="$STAGE/AndroidManifest.xml"
+    render_manifest "$game" "$manifest"
 
     SO_OUT="$STAGE/lib/arm64-v8a/libuncharted_android_apk.so"
     "$CLANGXX" -shared -Wl,-soname,libuncharted_android_apk.so \
