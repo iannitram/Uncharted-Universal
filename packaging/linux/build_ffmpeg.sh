@@ -58,7 +58,12 @@ src=$work/ffmpeg-$version
 jobs=${BB_JOBS:-$(nproc 2>/dev/null || echo 4)}
 (cd "$src" && ./configure --prefix="$prefix" "${config[@]}" && make -j"$jobs" && make install)
 # Fail here, not only in package.sh, when the build is not LGPL-2.1.
-mapfile -t built_libs < <(find "$prefix/lib" -maxdepth 1 -type f -name 'lib*.so*' | sort)
+built_libs=()
+while IFS= read -r lib; do
+    [[ -n "$lib" ]] && built_libs+=("$lib")
+done <<EOF
+$(find "$prefix/lib" -maxdepth 1 -type f -name 'lib*.so*' | sort)
+EOF
 [[ ${#built_libs[@]} -gt 0 ]] || { echo "No FFmpeg shared libraries produced in $prefix/lib" >&2; exit 1; }
 "$python" -I packaging/licence_check.py ffmpeg "${built_libs[@]}"
 cp "$src/COPYING.LGPLv2.1" "$prefix/COPYING.LGPLv2.1"

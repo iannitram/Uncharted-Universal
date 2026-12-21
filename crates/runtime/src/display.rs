@@ -26,7 +26,8 @@
 #[cfg(any(target_arch = "x86_64", test))]
 use std::collections::BTreeMap;
 #[cfg(any(target_arch = "x86_64", test))]
-use uncharted_core::{games::Game, render_size};
+use uncharted_core::games::Game;
+use uncharted_core::render_size;
 
 /// The 16:9 aspect the games store, `1.7777778f32`.
 const ASPECT_16_9: u32 = 0x3fe3_8e39;
