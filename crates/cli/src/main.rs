@@ -483,12 +483,12 @@ pub(crate) mod tests {
     fn report_flag_alias_runs_report_command() {
         let help = run(&args(&["--report", "--help"]), &ctx());
         assert_eq!(help.code, OK, "{}", help.stderr);
-        assert!(help.stdout.starts_with("usage: uncharted-universal report "));
+        assert!(help
+            .stdout
+            .starts_with("usage: uncharted-universal report "));
 
-        let dir = std::env::temp_dir().join(format!(
-            "uncharted-cli-report-flag-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("uncharted-cli-report-flag-{}", std::process::id()));
         let out_dir = dir.join("out");
         let mut c = ctx();
         let home = dir.to_string_lossy().into_owned();

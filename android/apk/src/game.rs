@@ -86,7 +86,8 @@ impl AndroidGame {
 
     /// Canonical manifest path (`<app_storage_dir>/games/{u1,u2,u3}/manifest.json`).
     pub fn manifest_path(self, app_storage_dir: &Path) -> PathBuf {
-        self.game_dir(app_storage_dir).join(GAME_FILES_MANIFEST_NAME)
+        self.game_dir(app_storage_dir)
+            .join(GAME_FILES_MANIFEST_NAME)
     }
 
     /// Canonical install completion marker (`<app_storage_dir>/games/{u1,u2,u3}/.installed`).

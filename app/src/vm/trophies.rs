@@ -8,8 +8,8 @@
 
 use crate::card::{self, Clock};
 use crate::focus::{FocusRing, Nav};
-use crate::input::Input;
 use crate::load::GameTrophies;
+use crate::screen::Input;
 use std::fs;
 use uncharted_core::games::Game;
 

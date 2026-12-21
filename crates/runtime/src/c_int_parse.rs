@@ -172,8 +172,14 @@ mod tests {
         assert_eq!(parse_c_i64_saturating(b"+7", 10), 7);
         assert_eq!(parse_c_i64_saturating(b"9223372036854775807", 10), i64::MAX);
         assert_eq!(parse_c_i64_saturating(b"9223372036854775808", 10), i64::MAX);
-        assert_eq!(parse_c_i64_saturating(b"-9223372036854775808", 10), i64::MIN);
-        assert_eq!(parse_c_i64_saturating(b"-9223372036854775809", 10), i64::MIN);
+        assert_eq!(
+            parse_c_i64_saturating(b"-9223372036854775808", 10),
+            i64::MIN
+        );
+        assert_eq!(
+            parse_c_i64_saturating(b"-9223372036854775809", 10),
+            i64::MIN
+        );
         assert_eq!(
             parse_c_i64_saturating(b"99999999999999999999", 10),
             i64::MAX

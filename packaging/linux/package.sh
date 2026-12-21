@@ -84,6 +84,9 @@ if [[ -n ${SAVE_RELAY_BIN:-} && -f ${SAVE_RELAY_BIN} ]]; then
 else
     "$python" packaging/linux/bundle_relay.py "$dest" out/component-cache
 fi
+for license in gpu/third_party/httplib/LICENSE:cpp-httplib packaging/save-relay/LICENSE:save-relay; do
+    if [[ -f ${license%%:*} ]]; then cp "${license%%:*}" "$dest/licenses/${license##*:}-LICENSE.txt"; fi
+done
 # FFmpeg (LGPL-2.1): the licence, the notice and where its source is (#896).
 mkdir -p "$dest/licenses/ffmpeg"
 cp "$ffmpeg/COPYING.LGPLv2.1" "$dest/licenses/ffmpeg/COPYING.LGPLv2.1"

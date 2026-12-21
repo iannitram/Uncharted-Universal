@@ -574,7 +574,8 @@ mod tests {
 
     #[test]
     fn callback_thunk_calls_host_and_returns() {
-        let code_mem = host::map(0x2_0000_0000, 4096, true).expect("map test code");
+        let code_mem =
+            crate::patch_util::host::map(0x2_0000_0000, 4096, true).expect("map test code");
         // Function at code_mem: `mov rax, rdi; add rax, 1; ret` (8 bytes: 48 89 f8 48 83 c0 01 c3)
         let func = [0x48u8, 0x89, 0xf8, 0x48, 0x83, 0xc0, 0x01, 0xc3];
         write_code(code_mem, &func);
@@ -604,7 +605,8 @@ mod tests {
 
     #[test]
     fn callback_thunk_preserves_red_zone_and_rejects_out_of_range_rel32() {
-        let code_mem = host::map(0x2_0100_0000, 4096, true).expect("map test code");
+        let code_mem =
+            crate::patch_util::host::map(0x2_0100_0000, 4096, true).expect("map test code");
         // Write 0xdeadbeef_cafebabe into `[rsp - 8]` (SysV red zone), then add/ret:
         //   48 b8 be ba fe ca ef be ad de  movabs rax, 0xdeadbeefcafebabe
         //   48 89 44 24 f8                 mov [rsp - 8], rax  (5 bytes -> hooked here)
