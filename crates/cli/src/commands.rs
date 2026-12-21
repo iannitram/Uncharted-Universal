@@ -1389,7 +1389,7 @@ fn playtest(args: &[String]) -> Done {
 
 fn report(args: &[String], ctx: &Ctx) -> Done {
     let p = parsed("report", args, &["output"], 1)?;
-    if p.positional.first().is_some() && p.flag("output").is_some() {
+    if !p.positional.is_empty() && p.flag("output").is_some() {
         return Err(Outcome::usage(
             "report",
             "give either an output folder or --output, not both",

@@ -951,7 +951,7 @@ fn locate_uses_the_eboot_of_a_game_dumped_on_its_own() {
     fs::remove_dir(collection.join("u1data")).unwrap();
     write(
         &collection.join("sce_sys/param.sfo"),
-        &param_sfo(&[("TITLE_ID", Value::Text("CUSA99999"))]),
+        &param_sfo(&[("TITLE_ID", Value::Text(crate::games::TITLE_IDS[0]))]),
     );
     assert_eq!(locate(Game::U2, &env).unwrap().1, "big2-ps4_Shipping.elf");
     // The shared folder never swaps in eboot.bin: there it is Uncharted 1.
