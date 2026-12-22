@@ -7,6 +7,7 @@
 #include "video_core/host_shaders/fsr_rcas_comp.h"
 #include "video_core/renderer_vulkan/host_passes/fsr_pass.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 
 #define A_CPU
@@ -26,8 +27,11 @@ struct FSRConstants {
 
 namespace Vulkan::HostPasses {
 
-void FsrPass::Create(vk::Device device, VmaAllocator allocator, u32 num_images) {
+void FsrPass::Create(vk::Device device, VmaAllocator allocator, u32 num_images,
+                     Scheduler* scheduler) {
     this->device = device;
+    this->allocator = allocator;
+    this->scheduler = scheduler;
     this->num_images = num_images;
 
     sampler = Check<"create upscaling sampler">(device.createSamplerUnique(vk::SamplerCreateInfo{
@@ -416,12 +420,39 @@ void FsrPass::ResizeAndInvalidate(u32 width, u32 height) {
 void FsrPass::CreateImages(Img& img) const {
     img.dirty = false;
 
-    // Destroy previous resources before re-creating at new size.
-    // Views first, then images (views reference the images).
-    img.intermediary_image_view.reset();
-    img.output_image_view.reset();
-    img.intermediary_image.Destroy();
-    img.output_image.Destroy();
+    // Defer destruction of replaced resources until the GPU finishes any in-flight work.
+    // Capture images before views so reverse-order destruction also destroys views first.
+    auto old_intermediary_image = std::move(img.intermediary_image);
+    auto old_output_image = std::move(img.output_image);
+    auto old_intermediary_view = std::move(img.intermediary_image_view);
+    auto old_output_view = std::move(img.output_image_view);
+
+    // Re-arm moved-from UniqueImage wrappers with device/allocator before re-creating.
+    img.intermediary_image = VideoCore::UniqueImage(device, allocator);
+    img.output_image = VideoCore::UniqueImage(device, allocator);
+
+    const bool has_old = static_cast<vk::Image>(old_intermediary_image) ||
+                         static_cast<vk::Image>(old_output_image) ||
+                         static_cast<bool>(old_intermediary_view) ||
+                         static_cast<bool>(old_output_view);
+    if (has_old) {
+        if (scheduler) {
+            scheduler->DeferOperation([intermediary = std::move(old_intermediary_image),
+                                       output = std::move(old_output_image),
+                                       intermediary_view = std::move(old_intermediary_view),
+                                       output_view = std::move(old_output_view)]() mutable {
+                intermediary_view.reset();
+                output_view.reset();
+                intermediary.Destroy();
+                output.Destroy();
+            });
+        } else {
+            old_intermediary_view.reset();
+            old_output_view.reset();
+            old_intermediary_image.Destroy();
+            old_output_image.Destroy();
+        }
+    }
 
     vk::ImageCreateInfo image_create_info{
         .imageType = vk::ImageType::e2D,

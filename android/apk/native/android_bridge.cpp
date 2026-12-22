@@ -23,10 +23,14 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
 
@@ -43,8 +47,11 @@ AndroidApkFfiSession* uncharted_apk_session_create(const char* game_id,
                                                    const char* package_name,
                                                    const char* native_lib_dir,
                                                    const char* app_storage_dir,
+                                                   const char* turnip_driver_so,
                                                    uint32_t gpu_vendor_id,
                                                    const char* gpu_driver_name,
+                                                   uint32_t vk_api_version,
+                                                   uint32_t vk_caps_flags,
                                                    uint32_t display_width,
                                                    uint32_t display_height,
                                                    bool game_files_present);
@@ -81,12 +88,25 @@ struct AppJniMetadata {
     bool game_files_present = false;
 };
 
+constexpr uint32_t kVkCapDynamicRendering = 1u << 0;
+constexpr uint32_t kVkCapSynchronization2 = 1u << 1;
+constexpr uint32_t kVkCapTimelineSemaphore = 1u << 2;
+constexpr uint32_t kVkCapBufferDeviceAddress = 1u << 3;
+constexpr uint32_t kVkCapSwapchainExt = 1u << 4;
+
 struct ApkRuntimeState {
     AndroidApkFfiSession* session = nullptr;
+    bool session_failed = false;
     AppJniMetadata meta;
     uint32_t gpu_vendor_id = 0;
     std::string gpu_driver_name = "unknown-vulkan";
     std::string vk_api_str = "0.0.0";
+    uint32_t vk_api_version = 0;
+    uint32_t vk_caps_flags = 0;
+    void* driver_handle = nullptr;
+    std::string turnip_driver_so;
+    std::string driver_error;
+    bool driver_ready = false;
     int driver_family = 0;
     int driver_rc = -1;
     uint32_t driver_mode = 0;
@@ -99,58 +119,134 @@ struct ApkRuntimeState {
     uint64_t timestamp_ms = 0;
 };
 
+std::mutex g_ui_mutex;
 ANativeActivity* g_ui_activity = nullptr;
+JavaVM* g_ui_vm = nullptr;
+jobject g_ui_activity_ref = nullptr;
+void (*g_prev_on_destroy)(ANativeActivity*) = nullptr;
 int g_ui_pipe[2] = {-1, -1};
-int32_t g_last_smallest_dp = 0;
+std::atomic<int> g_asked_orientation{-1};
+std::atomic<int32_t> g_last_smallest_dp{0};
+
+bool ClearJniException(JNIEnv* env) {
+    if (env && env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return true;
+    }
+    return false;
+}
 
 void HideSystemBars(JNIEnv* env, jobject activity) {
     if (!env || !activity) {
         return;
     }
     jclass act = env->GetObjectClass(activity);
-    jmethodID get_win = act ? env->GetMethodID(act, "getWindow", "()Landroid/view/Window;") : nullptr;
-    jobject window = get_win ? env->CallObjectMethod(activity, get_win) : nullptr;
-    if (env->ExceptionCheck() || !window) {
-        env->ExceptionClear();
+    if (ClearJniException(env) || !act) {
         if (act) env->DeleteLocalRef(act);
         return;
     }
+    jmethodID get_win = env->GetMethodID(act, "getWindow", "()Landroid/view/Window;");
+    if (ClearJniException(env) || !get_win) {
+        env->DeleteLocalRef(act);
+        return;
+    }
+    jobject window = env->CallObjectMethod(activity, get_win);
+    if (ClearJniException(env) || !window) {
+        if (window) env->DeleteLocalRef(window);
+        env->DeleteLocalRef(act);
+        return;
+    }
     jclass winc = env->GetObjectClass(window);
+    if (ClearJniException(env)) {
+        if (winc) {
+            env->DeleteLocalRef(winc);
+            winc = nullptr;
+        }
+    }
     jmethodID get_ctl =
         winc ? env->GetMethodID(winc, "getInsetsController", "()Landroid/view/WindowInsetsController;")
              : nullptr;
-    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (ClearJniException(env)) {
+        get_ctl = nullptr;
+    }
     jobject ctl = get_ctl ? env->CallObjectMethod(window, get_ctl) : nullptr;
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-        ctl = nullptr;
+    if (ClearJniException(env)) {
+        if (ctl) {
+            env->DeleteLocalRef(ctl);
+            ctl = nullptr;
+        }
     }
     if (ctl) {
         jclass cc = env->GetObjectClass(ctl);
+        if (ClearJniException(env)) {
+            if (cc) {
+                env->DeleteLocalRef(cc);
+                cc = nullptr;
+            }
+        }
         jclass types = env->FindClass("android/view/WindowInsets$Type");
+        if (ClearJniException(env)) {
+            if (types) {
+                env->DeleteLocalRef(types);
+                types = nullptr;
+            }
+        }
         jmethodID sys_bars =
             types ? env->GetStaticMethodID(types, "systemBars", "()I") : nullptr;
+        if (ClearJniException(env)) {
+            sys_bars = nullptr;
+        }
         jint bars = sys_bars ? env->CallStaticIntMethod(types, sys_bars) : 0;
+        if (ClearJniException(env)) {
+            bars = 0;
+        }
         jmethodID set_beh =
             cc ? env->GetMethodID(cc, "setSystemBarsBehavior", "(I)V") : nullptr;
+        if (ClearJniException(env)) {
+            set_beh = nullptr;
+        }
         jmethodID hide_m = cc ? env->GetMethodID(cc, "hide", "(I)V") : nullptr;
-        if (set_beh) env->CallVoidMethod(ctl, set_beh, 2); // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (hide_m && bars != 0) env->CallVoidMethod(ctl, hide_m, bars);
+        if (ClearJniException(env)) {
+            hide_m = nullptr;
+        }
+        if (set_beh) {
+            env->CallVoidMethod(ctl, set_beh, 2); // BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ClearJniException(env);
+        }
+        if (hide_m && bars != 0) {
+            env->CallVoidMethod(ctl, hide_m, bars);
+            ClearJniException(env);
+        }
         if (types) env->DeleteLocalRef(types);
         if (cc) env->DeleteLocalRef(cc);
         env->DeleteLocalRef(ctl);
     } else if (winc) {
         jmethodID get_decor = env->GetMethodID(winc, "getDecorView", "()Landroid/view/View;");
+        if (ClearJniException(env)) {
+            get_decor = nullptr;
+        }
         jobject decor = get_decor ? env->CallObjectMethod(window, get_decor) : nullptr;
+        if (ClearJniException(env)) {
+            if (decor) {
+                env->DeleteLocalRef(decor);
+                decor = nullptr;
+            }
+        }
         if (decor) {
             jclass dc = env->GetObjectClass(decor);
-            jmethodID set_vis = dc ? env->GetMethodID(dc, "setSystemUiVisibility", "(I)V") : nullptr;
-            if (set_vis) env->CallVoidMethod(decor, set_vis, 0x1706);
-            if (dc) env->DeleteLocalRef(dc);
+            if (!ClearJniException(env) && dc) {
+                jmethodID set_vis = env->GetMethodID(dc, "setSystemUiVisibility", "(I)V");
+                if (!ClearJniException(env) && set_vis) {
+                    env->CallVoidMethod(decor, set_vis, 0x1706);
+                    ClearJniException(env);
+                }
+                env->DeleteLocalRef(dc);
+            } else if (dc) {
+                env->DeleteLocalRef(dc);
+            }
             env->DeleteLocalRef(decor);
         }
     }
-    if (env->ExceptionCheck()) env->ExceptionClear();
     if (winc) env->DeleteLocalRef(winc);
     env->DeleteLocalRef(window);
     env->DeleteLocalRef(act);
@@ -165,67 +261,177 @@ void ApplyPixelFoldOrientation(JNIEnv* env, jobject activity) {
     }
     int32_t sw = -1;
     jclass ac = env->GetObjectClass(activity);
-    jmethodID get_res =
-        ac ? env->GetMethodID(ac, "getResources", "()Landroid/content/res/Resources;") : nullptr;
+    if (ClearJniException(env) || !ac) {
+        if (ac) env->DeleteLocalRef(ac);
+        return;
+    }
+    jmethodID get_res = env->GetMethodID(ac, "getResources", "()Landroid/content/res/Resources;");
+    if (ClearJniException(env)) {
+        get_res = nullptr;
+    }
     jobject res = get_res ? env->CallObjectMethod(activity, get_res) : nullptr;
+    if (ClearJniException(env)) {
+        if (res) {
+            env->DeleteLocalRef(res);
+            res = nullptr;
+        }
+    }
     if (res) {
         jclass rc = env->GetObjectClass(res);
-        jmethodID get_cfg =
-            rc ? env->GetMethodID(rc, "getConfiguration", "()Landroid/content/res/Configuration;")
-               : nullptr;
-        jobject cfg = get_cfg ? env->CallObjectMethod(res, get_cfg) : nullptr;
-        if (cfg) {
-            jclass cc = env->GetObjectClass(cfg);
-            jfieldID f = cc ? env->GetFieldID(cc, "smallestScreenWidthDp", "I") : nullptr;
-            if (f) sw = env->GetIntField(cfg, f);
-            if (cc) env->DeleteLocalRef(cc);
-            env->DeleteLocalRef(cfg);
+        if (!ClearJniException(env) && rc) {
+            jmethodID get_cfg =
+                env->GetMethodID(rc, "getConfiguration", "()Landroid/content/res/Configuration;");
+            if (!ClearJniException(env) && get_cfg) {
+                jobject cfg = env->CallObjectMethod(res, get_cfg);
+                if (ClearJniException(env)) {
+                    if (cfg) env->DeleteLocalRef(cfg);
+                } else if (cfg) {
+                    jclass cc = env->GetObjectClass(cfg);
+                    if (!ClearJniException(env) && cc) {
+                        jfieldID f = env->GetFieldID(cc, "smallestScreenWidthDp", "I");
+                        if (!ClearJniException(env) && f) {
+                            const jint val = env->GetIntField(cfg, f);
+                            if (!ClearJniException(env)) {
+                                sw = val;
+                            }
+                        }
+                        env->DeleteLocalRef(cc);
+                    } else if (cc) {
+                        env->DeleteLocalRef(cc);
+                    }
+                    env->DeleteLocalRef(cfg);
+                }
+            }
+            env->DeleteLocalRef(rc);
+        } else if (rc) {
+            env->DeleteLocalRef(rc);
         }
-        if (rc) env->DeleteLocalRef(rc);
         env->DeleteLocalRef(res);
     }
-    if (env->ExceptionCheck()) env->ExceptionClear();
-    if (sw > 0) g_last_smallest_dp = sw;
+    if (sw > 0) g_last_smallest_dp.store(sw, std::memory_order_relaxed);
     const int want = sw >= 600 ? 13 : 6;
-    static int asked = -1;
-    if (want != asked) {
-        jmethodID m = ac ? env->GetMethodID(ac, "setRequestedOrientation", "(I)V") : nullptr;
-        if (m) env->CallVoidMethod(activity, m, want);
-        if (env->ExceptionCheck()) env->ExceptionClear();
-        asked = want;
+    if (want != g_asked_orientation.load(std::memory_order_relaxed)) {
+        jmethodID m = env->GetMethodID(ac, "setRequestedOrientation", "(I)V");
+        if (!ClearJniException(env) && m) {
+            env->CallVoidMethod(activity, m, want);
+            ClearJniException(env);
+        }
+        g_asked_orientation.store(want, std::memory_order_relaxed);
         LOGI("android: smallest side %d dp: orientation %s", sw,
              want == 13 ? "any (large screen)" : "landscape");
     }
-    if (ac) env->DeleteLocalRef(ac);
+    env->DeleteLocalRef(ac);
 }
 
 int OnUiThreadRequest(int fd, int, void*) {
     char buf[16];
-    while (::read(fd, buf, sizeof(buf)) > 0) {
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n > 0) continue;
+        if (n < 0 && errno == EINTR) continue;
+        break;
     }
-    if (!g_ui_activity) {
+    JNIEnv* env = nullptr;
+    jobject local_activity = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_ui_mutex);
+        if (!g_ui_vm || !g_ui_activity_ref) {
+            return 1;
+        }
+        if (g_ui_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) {
+            return 1;
+        }
+        local_activity = env->NewLocalRef(g_ui_activity_ref);
+        if (ClearJniException(env)) {
+            if (local_activity) {
+                env->DeleteLocalRef(local_activity);
+            }
+            return 1;
+        }
+    }
+    if (!local_activity) {
         return 1;
     }
-    HideSystemBars(g_ui_activity->env, g_ui_activity->clazz);
-    ApplyPixelFoldOrientation(g_ui_activity->env, g_ui_activity->clazz);
+    HideSystemBars(env, local_activity);
+    ApplyPixelFoldOrientation(env, local_activity);
+    env->DeleteLocalRef(local_activity);
     return 1;
 }
 
 void RequestUiBarsAndOrientation() {
+    std::lock_guard<std::mutex> lock(g_ui_mutex);
     if (g_ui_pipe[1] >= 0) {
         const char b = 1;
         (void)::write(g_ui_pipe[1], &b, 1);
     }
 }
 
+void OnNativeActivityDestroy(ANativeActivity* activity) {
+    void (*prev_destroy)(ANativeActivity*) = nullptr;
+    jobject old_ref = nullptr;
+    JavaVM* old_vm = nullptr;
+    int read_fd = -1;
+    int write_fd = -1;
+
+    {
+        std::lock_guard<std::mutex> lock(g_ui_mutex);
+        prev_destroy = g_prev_on_destroy;
+        if (g_ui_activity == activity) {
+            g_ui_activity = nullptr;
+            old_vm = g_ui_vm;
+            g_ui_vm = nullptr;
+            old_ref = g_ui_activity_ref;
+            g_ui_activity_ref = nullptr;
+            g_asked_orientation.store(-1, std::memory_order_relaxed);
+            read_fd = g_ui_pipe[0];
+            write_fd = g_ui_pipe[1];
+            g_ui_pipe[0] = -1;
+            g_ui_pipe[1] = -1;
+        }
+    }
+
+    if (read_fd >= 0) {
+        if (ALooper* looper = ALooper_forThread()) {
+            ALooper_removeFd(looper, read_fd);
+        }
+        ::close(read_fd);
+    }
+    if (write_fd >= 0) {
+        ::close(write_fd);
+    }
+    if (old_ref) {
+        JNIEnv* env = (activity && activity->env) ? activity->env : nullptr;
+        if (!env && old_vm) {
+            if (old_vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
+                env = nullptr;
+            }
+        }
+        if (env) {
+            env->DeleteGlobalRef(old_ref);
+        }
+    }
+    if (prev_destroy) {
+        prev_destroy(activity);
+    }
+}
+
 std::string JStringToStd(JNIEnv* env, jstring jstr) {
-    if (!jstr) {
+    if (!env || !jstr) {
         return {};
     }
     const char* utf = env->GetStringUTFChars(jstr, nullptr);
+    if (ClearJniException(env)) {
+        if (utf) {
+            env->ReleaseStringUTFChars(jstr, utf);
+            ClearJniException(env);
+        }
+        env->DeleteLocalRef(jstr);
+        return {};
+    }
     std::string out = utf ? utf : "";
     if (utf) {
         env->ReleaseStringUTFChars(jstr, utf);
+        ClearJniException(env);
     }
     env->DeleteLocalRef(jstr);
     return out;
@@ -233,12 +439,18 @@ std::string JStringToStd(JNIEnv* env, jstring jstr) {
 
 bool FileExists(const std::string& path) {
     struct stat st {};
-    return ::stat(path.c_str(), &st) == 0;
+    return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+bool IsSymlink(const std::string& path) {
+    struct stat st {};
+    return ::lstat(path.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
 }
 
 AppJniMetadata QueryAppMetadataViaJni(ANativeActivity* activity) {
     AppJniMetadata meta;
-    meta.game_id = uncharted_apk_compiled_game_key();
+    const char* compiled_key = uncharted_apk_compiled_game_key();
+    meta.game_id = compiled_key ? compiled_key : "";
     if (activity && activity->internalDataPath) {
         meta.app_storage_dir = activity->internalDataPath;
     }
@@ -260,27 +472,41 @@ AppJniMetadata QueryAppMetadataViaJni(ANativeActivity* activity) {
     }
 
     jclass activity_cls = env->GetObjectClass(activity->clazz);
-    if (activity_cls) {
+    if (!ClearJniException(env) && activity_cls) {
         jmethodID get_pkg = env->GetMethodID(activity_cls, "getPackageName", "()Ljava/lang/String;");
-        if (get_pkg) {
+        if (!ClearJniException(env) && get_pkg) {
             auto pkg_jstr = static_cast<jstring>(env->CallObjectMethod(activity->clazz, get_pkg));
-            meta.package_name = JStringToStd(env, pkg_jstr);
+            if (ClearJniException(env)) {
+                if (pkg_jstr) env->DeleteLocalRef(pkg_jstr);
+            } else if (pkg_jstr) {
+                meta.package_name = JStringToStd(env, pkg_jstr);
+            }
         }
 
         jmethodID get_app_info =
             env->GetMethodID(activity_cls, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
-        if (get_app_info) {
+        if (!ClearJniException(env) && get_app_info) {
             jobject app_info = env->CallObjectMethod(activity->clazz, get_app_info);
-            if (app_info) {
+            if (ClearJniException(env)) {
+                if (app_info) env->DeleteLocalRef(app_info);
+            } else if (app_info) {
                 jclass app_info_cls = env->GetObjectClass(app_info);
-                jfieldID native_lib_fid =
-                    env->GetFieldID(app_info_cls, "nativeLibraryDir", "Ljava/lang/String;");
-                if (native_lib_fid) {
-                    auto lib_jstr =
-                        static_cast<jstring>(env->GetObjectField(app_info, native_lib_fid));
-                    meta.native_lib_dir = JStringToStd(env, lib_jstr);
+                if (!ClearJniException(env) && app_info_cls) {
+                    jfieldID native_lib_fid =
+                        env->GetFieldID(app_info_cls, "nativeLibraryDir", "Ljava/lang/String;");
+                    if (!ClearJniException(env) && native_lib_fid) {
+                        auto lib_jstr =
+                            static_cast<jstring>(env->GetObjectField(app_info, native_lib_fid));
+                        if (ClearJniException(env)) {
+                            if (lib_jstr) env->DeleteLocalRef(lib_jstr);
+                        } else if (lib_jstr) {
+                            meta.native_lib_dir = JStringToStd(env, lib_jstr);
+                        }
+                    }
+                    env->DeleteLocalRef(app_info_cls);
+                } else if (app_info_cls) {
+                    env->DeleteLocalRef(app_info_cls);
                 }
-                env->DeleteLocalRef(app_info_cls);
                 env->DeleteLocalRef(app_info);
             }
         }
@@ -288,54 +514,84 @@ AppJniMetadata QueryAppMetadataViaJni(ANativeActivity* activity) {
         // Read <meta-data android:name="org.uncharted.game_id" ... /> from PackageManager.
         jmethodID get_pm = env->GetMethodID(activity_cls, "getPackageManager",
                                             "()Landroid/content/pm/PackageManager;");
-        if (get_pm && !meta.package_name.empty()) {
+        if (!ClearJniException(env) && get_pm && !meta.package_name.empty()) {
             jobject pm = env->CallObjectMethod(activity->clazz, get_pm);
-            if (pm) {
+            if (ClearJniException(env)) {
+                if (pm) env->DeleteLocalRef(pm);
+            } else if (pm) {
                 jclass pm_cls = env->GetObjectClass(pm);
-                jmethodID get_pm_app_info = env->GetMethodID(
-                    pm_cls, "getApplicationInfo",
-                    "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;");
-                if (get_pm_app_info) {
-                    jstring pkg_arg = env->NewStringUTF(meta.package_name.c_str());
-                    constexpr jint kGetMetaData = 128;
-                    jobject pm_app_info =
-                        env->CallObjectMethod(pm, get_pm_app_info, pkg_arg, kGetMetaData);
-                    env->DeleteLocalRef(pkg_arg);
-                    if (env->ExceptionCheck()) {
-                        env->ExceptionClear();
-                    } else if (pm_app_info) {
-                        jclass pm_info_cls = env->GetObjectClass(pm_app_info);
-                        jfieldID meta_fid =
-                            env->GetFieldID(pm_info_cls, "metaData", "Landroid/os/Bundle;");
-                        if (meta_fid) {
-                            jobject bundle = env->GetObjectField(pm_app_info, meta_fid);
-                            if (bundle) {
-                                jclass bundle_cls = env->GetObjectClass(bundle);
-                                jmethodID get_str = env->GetMethodID(
-                                    bundle_cls, "getString",
-                                    "(Ljava/lang/String;)Ljava/lang/String;");
-                                if (get_str) {
-                                    jstring key = env->NewStringUTF("org.uncharted.game_id");
-                                    auto val = static_cast<jstring>(
-                                        env->CallObjectMethod(bundle, get_str, key));
-                                    env->DeleteLocalRef(key);
-                                    std::string from_manifest = JStringToStd(env, val);
-                                    if (!from_manifest.empty()) {
-                                        meta.game_id = from_manifest;
+                if (!ClearJniException(env) && pm_cls) {
+                    jmethodID get_pm_app_info = env->GetMethodID(
+                        pm_cls, "getApplicationInfo",
+                        "(Ljava/lang/String;I)Landroid/content/pm/ApplicationInfo;");
+                    if (!ClearJniException(env) && get_pm_app_info) {
+                        jstring pkg_arg = env->NewStringUTF(meta.package_name.c_str());
+                        if (!ClearJniException(env) && pkg_arg) {
+                            constexpr jint kGetMetaData = 128;
+                            jobject pm_app_info =
+                                env->CallObjectMethod(pm, get_pm_app_info, pkg_arg, kGetMetaData);
+                            env->DeleteLocalRef(pkg_arg);
+                            if (ClearJniException(env)) {
+                                if (pm_app_info) env->DeleteLocalRef(pm_app_info);
+                            } else if (pm_app_info) {
+                                jclass pm_info_cls = env->GetObjectClass(pm_app_info);
+                                if (!ClearJniException(env) && pm_info_cls) {
+                                    jfieldID meta_fid =
+                                        env->GetFieldID(pm_info_cls, "metaData", "Landroid/os/Bundle;");
+                                    if (!ClearJniException(env) && meta_fid) {
+                                        jobject bundle = env->GetObjectField(pm_app_info, meta_fid);
+                                        if (ClearJniException(env)) {
+                                            if (bundle) env->DeleteLocalRef(bundle);
+                                        } else if (bundle) {
+                                            jclass bundle_cls = env->GetObjectClass(bundle);
+                                            if (!ClearJniException(env) && bundle_cls) {
+                                                jmethodID get_str = env->GetMethodID(
+                                                    bundle_cls, "getString",
+                                                    "(Ljava/lang/String;)Ljava/lang/String;");
+                                                if (!ClearJniException(env) && get_str) {
+                                                    jstring key = env->NewStringUTF("org.uncharted.game_id");
+                                                    if (!ClearJniException(env) && key) {
+                                                        auto val = static_cast<jstring>(
+                                                            env->CallObjectMethod(bundle, get_str, key));
+                                                        env->DeleteLocalRef(key);
+                                                        if (ClearJniException(env)) {
+                                                            if (val) env->DeleteLocalRef(val);
+                                                        } else if (val) {
+                                                            std::string from_manifest = JStringToStd(env, val);
+                                                            if (!from_manifest.empty()) {
+                                                                meta.game_id = from_manifest;
+                                                            }
+                                                        }
+                                                    } else if (key) {
+                                                        env->DeleteLocalRef(key);
+                                                    }
+                                                }
+                                                env->DeleteLocalRef(bundle_cls);
+                                            } else if (bundle_cls) {
+                                                env->DeleteLocalRef(bundle_cls);
+                                            }
+                                            env->DeleteLocalRef(bundle);
+                                        }
                                     }
+                                    env->DeleteLocalRef(pm_info_cls);
+                                } else if (pm_info_cls) {
+                                    env->DeleteLocalRef(pm_info_cls);
                                 }
-                                env->DeleteLocalRef(bundle_cls);
-                                env->DeleteLocalRef(bundle);
+                                env->DeleteLocalRef(pm_app_info);
                             }
+                        } else if (pkg_arg) {
+                            env->DeleteLocalRef(pkg_arg);
                         }
-                        env->DeleteLocalRef(pm_info_cls);
-                        env->DeleteLocalRef(pm_app_info);
                     }
+                    env->DeleteLocalRef(pm_cls);
+                } else if (pm_cls) {
+                    env->DeleteLocalRef(pm_cls);
                 }
-                env->DeleteLocalRef(pm_cls);
                 env->DeleteLocalRef(pm);
             }
         }
+        env->DeleteLocalRef(activity_cls);
+    } else if (activity_cls) {
         env->DeleteLocalRef(activity_cls);
     }
 
@@ -343,21 +599,208 @@ AppJniMetadata QueryAppMetadataViaJni(ANativeActivity* activity) {
         activity->vm->DetachCurrentThread();
     }
 
-    // M9 thin APK: check if Stage 7.04 downloaded game files already exist in internal storage.
+    // M9 thin APK: check if Stage 7.04 downloaded game files already exist in internal storage
+    // (`<filesDir>/games/{u1,u2,u3}/manifest.json` + `.installed`, matching GameInfo.java/game.rs).
     if (!meta.app_storage_dir.empty() && !meta.game_id.empty()) {
-        const std::string marker = meta.app_storage_dir + "/games/" + meta.game_id + "/.installed";
-        meta.game_files_present = FileExists(marker);
+        const std::string game_dir = meta.app_storage_dir + "/games/" + meta.game_id;
+        const std::string marker = game_dir + "/.installed";
+        const std::string manifest = game_dir + "/manifest.json";
+        meta.game_files_present = FileExists(marker) && FileExists(manifest);
     }
     return meta;
+}
+
+std::string StripTrailingSlashes(const std::string& path) {
+    std::string out = path;
+    while (!out.empty() && out.back() == '/') {
+        out.pop_back();
+    }
+    return out;
+}
+
+bool EnsureDirExists(const std::string& path) {
+    if (path.empty()) {
+        return false;
+    }
+    struct stat lst {};
+    if (::lstat(path.c_str(), &lst) == 0) {
+        return S_ISDIR(lst.st_mode);
+    }
+    if (::mkdir(path.c_str(), 0755) == 0) {
+        return true;
+    }
+    if (errno == EEXIST) {
+        return ::lstat(path.c_str(), &lst) == 0 && S_ISDIR(lst.st_mode);
+    }
+    return false;
+}
+
+bool CopyFileAtomic(const std::string& src, const std::string& dst) {
+    const int in_fd = ::open(src.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in_fd < 0) {
+        return false;
+    }
+    struct stat in_st {};
+    if (::fstat(in_fd, &in_st) != 0 || !S_ISREG(in_st.st_mode) || in_st.st_size <= 0) {
+        ::close(in_fd);
+        return false;
+    }
+    const std::string tmp = dst + ".tmp";
+    ::unlink(tmp.c_str());
+    const int out_fd =
+        ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0755);
+    if (out_fd < 0) {
+        ::close(in_fd);
+        return false;
+    }
+    char buf[65536];
+    bool ok = true;
+    for (;;) {
+        const ssize_t n = ::read(in_fd, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        if (n == 0) {
+            break;
+        }
+        ssize_t written = 0;
+        while (written < n) {
+            const ssize_t w = ::write(out_fd, buf + written, static_cast<size_t>(n - written));
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                ok = false;
+                break;
+            }
+            written += w;
+        }
+        if (!ok) {
+            break;
+        }
+    }
+    ::close(in_fd);
+    if (ok && ::fchmod(out_fd, 0755) != 0) {
+        ok = false;
+    }
+    if (::close(out_fd) != 0) {
+        ok = false;
+    }
+    if (ok && IsSymlink(dst)) {
+        ::unlink(dst.c_str());
+    }
+    if (!ok || ::rename(tmp.c_str(), dst.c_str()) != 0) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    return true;
+}
+
+uint32_t PackVulkanCapsFlags(const BbAndroidVulkanCaps& caps) {
+    uint32_t flags = 0;
+    if (caps.has_dynamic_rendering) flags |= kVkCapDynamicRendering;
+    if (caps.has_synchronization2) flags |= kVkCapSynchronization2;
+    if (caps.has_timeline_semaphore) flags |= kVkCapTimelineSemaphore;
+    if (caps.has_buffer_device_address) flags |= kVkCapBufferDeviceAddress;
+    if (caps.has_swapchain_ext) flags |= kVkCapSwapchainExt;
+    return flags;
+}
+
+// Resolves the packaged or user-supplied Turnip Vulkan driver inside `app_storage_dir`
+// (`<app_storage_dir>/drivers/libvulkan_freedreno.so`) so `bb_android_open_vulkan_driver`
+// can load it through `libadrenotools` while respecting the strict app-storage boundary.
+std::string ResolveAndStageTurnipDriverSo(const AppJniMetadata& meta,
+                                          uint32_t& out_mode,
+                                          std::string& out_err) {
+    out_mode = BB_ANDROID_DRIVER_BUNDLED;
+    const std::string storage = StripTrailingSlashes(meta.app_storage_dir);
+    if (storage.empty()) {
+        out_err = "app_storage_dir is empty; cannot stage Turnip driver";
+        return {};
+    }
+
+    const std::string tmp_dir = storage + "/adrenotools_tmp";
+    if (!EnsureDirExists(tmp_dir)) {
+        out_err = "failed to create adrenotools_tmp directory inside app_storage_dir";
+        return {};
+    }
+
+    if (const char* env_so = std::getenv("UNCHARTED_TURNIP_SO")) {
+        if (env_so[0] != '\0') {
+            out_mode = BB_ANDROID_DRIVER_CUSTOM;
+            const std::string custom_path(env_so);
+            if (IsSymlink(custom_path) || !FileExists(custom_path)) {
+                out_err = "UNCHARTED_TURNIP_SO must be a readable regular file: " + custom_path;
+                return {};
+            }
+            return custom_path;
+        }
+    }
+
+    const std::string drivers_dir = storage + "/drivers";
+    if (!EnsureDirExists(drivers_dir)) {
+        out_err = "failed to create drivers directory inside app_storage_dir";
+        return {};
+    }
+    const std::string staged_so = drivers_dir + "/libvulkan_freedreno.so";
+    if (IsSymlink(staged_so)) {
+        ::unlink(staged_so.c_str());
+    }
+
+    const std::string native_dir = StripTrailingSlashes(meta.native_lib_dir);
+    if (!native_dir.empty()) {
+        const std::string packaged_so = native_dir + "/libvulkan_freedreno.so";
+        struct stat pkg_st {};
+        if (::stat(packaged_so.c_str(), &pkg_st) == 0 && S_ISREG(pkg_st.st_mode) &&
+            pkg_st.st_size > 0) {
+            struct stat staged_st {};
+            const bool staged_valid =
+                !IsSymlink(staged_so) && ::stat(staged_so.c_str(), &staged_st) == 0 &&
+                S_ISREG(staged_st.st_mode) && staged_st.st_size == pkg_st.st_size &&
+                staged_st.st_mtime >= pkg_st.st_mtime;
+            if (staged_valid) {
+                return staged_so;
+            }
+            if (CopyFileAtomic(packaged_so, staged_so)) {
+                LOGI("Staged packaged Turnip driver: %s -> %s", packaged_so.c_str(),
+                     staged_so.c_str());
+                return staged_so;
+            }
+            out_err = "failed to stage packaged Turnip driver into app storage";
+            return {};
+        }
+    }
+
+    struct stat staged_st {};
+    if (!IsSymlink(staged_so) && ::stat(staged_so.c_str(), &staged_st) == 0 &&
+        S_ISREG(staged_st.st_mode) && staged_st.st_size > 0) {
+        return staged_so;
+    }
+
+    out_err = "packaged libvulkan_freedreno.so not found in nativeLibraryDir or app_storage_dir/drivers";
+    return {};
 }
 
 void ProbeVulkanGpuAndDriver(const AppJniMetadata& meta, ApkRuntimeState& state) {
     state.gpu_vendor_id = 0;
     state.gpu_driver_name = "unknown-vulkan";
     state.vk_api_str = "0.0.0";
+    state.vk_api_version = 0;
+    state.vk_caps_flags = 0;
+    state.driver_ready = false;
+    state.driver_rc = -1;
+    state.driver_error.clear();
+    state.turnip_driver_so.clear();
+    if (state.driver_handle) {
+        dlclose(state.driver_handle);
+        state.driver_handle = nullptr;
+    }
 
     void* vk_lib = dlopen("libvulkan.so", RTLD_NOW);
     if (!vk_lib) {
+        state.driver_rc = -2;
+        state.driver_error = "dlopen(libvulkan.so) failed";
+        state.session_failed = true;
         LOGE("dlopen(libvulkan.so) failed: %s", dlerror());
         return;
     }
@@ -394,6 +837,7 @@ void ProbeVulkanGpuAndDriver(const AppJniMetadata& meta, ApkRuntimeState& state)
                     vk_get_props(gpu, &props);
                     state.gpu_vendor_id = props.vendorID;
                     state.gpu_driver_name = props.deviceName;
+                    state.vk_api_version = props.apiVersion;
                     char api_buf[32];
                     std::snprintf(api_buf, sizeof(api_buf), "%u.%u.%u",
                                   VK_API_VERSION_MAJOR(props.apiVersion),
@@ -413,24 +857,109 @@ void ProbeVulkanGpuAndDriver(const AppJniMetadata& meta, ApkRuntimeState& state)
 
     const BbAndroidGpuFamily family =
         bb_android_classify_gpu(state.gpu_vendor_id, state.gpu_driver_name.c_str());
+    state.driver_family = static_cast<int>(family);
+
+    std::string stage_err;
+    uint32_t turnip_mode = BB_ANDROID_DRIVER_BUNDLED;
+    if (family == BB_ANDROID_GPU_ADRENO) {
+        state.turnip_driver_so = ResolveAndStageTurnipDriverSo(meta, turnip_mode, stage_err);
+    }
+
     BbAndroidDriverConfig turnip_cfg{};
-    turnip_cfg.mode = BB_ANDROID_DRIVER_BUNDLED;
+    turnip_cfg.mode = turnip_mode;
     turnip_cfg.use_legacy_packaging = 1;
     turnip_cfg.native_library_dir = meta.native_lib_dir.c_str();
     turnip_cfg.app_storage_dir = meta.app_storage_dir.c_str();
-    turnip_cfg.custom_driver_so = "";
+    turnip_cfg.custom_driver_so = state.turnip_driver_so.c_str();
     turnip_cfg.expected_driver_name = "Turnip";
 
     BbAndroidDriverConfig selected{};
     char err_buf[256] = {};
+    const BbAndroidDriverConfig* turnip_ptr =
+        state.turnip_driver_so.empty() ? nullptr : &turnip_cfg;
     const int sel_rc = bb_android_select_driver_for_gpu(
-        state.gpu_vendor_id, state.gpu_driver_name.c_str(), &turnip_cfg, &selected, err_buf,
+        state.gpu_vendor_id, state.gpu_driver_name.c_str(), turnip_ptr, &selected, err_buf,
         sizeof(err_buf));
-    state.driver_family = static_cast<int>(family);
     state.driver_rc = sel_rc;
     state.driver_mode = selected.mode;
-    LOGI("Driver selector: family=%d rc=%d mode=%u msg=\"%s\"", state.driver_family, sel_rc,
-         selected.mode, err_buf);
+    if (sel_rc < 0) {
+        state.driver_error = err_buf[0] != '\0' ? err_buf : stage_err;
+        state.driver_ready = false;
+        state.session_failed = true;
+        LOGE("Driver selection failed fail-closed: family=%d rc=%d msg=\"%s\" stage_err=\"%s\"",
+             state.driver_family, sel_rc, state.driver_error.c_str(), stage_err.c_str());
+        return;
+    }
+
+    void* driver_handle = nullptr;
+    err_buf[0] = '\0';
+    const int open_rc =
+        bb_android_open_vulkan_driver(&selected, nullptr, &driver_handle, err_buf, sizeof(err_buf));
+    if (open_rc < 0 || !driver_handle) {
+        state.driver_rc = open_rc < 0 ? open_rc : -2;
+        state.driver_error =
+            err_buf[0] != '\0' ? err_buf : "bb_android_open_vulkan_driver failed";
+        state.driver_ready = false;
+        state.session_failed = true;
+        LOGE("bb_android_open_vulkan_driver failed fail-closed: family=%d rc=%d mode=%u msg=\"%s\"",
+             state.driver_family, state.driver_rc, selected.mode, state.driver_error.c_str());
+        return;
+    }
+
+    BbAndroidVulkanCaps probed_caps{};
+    char caps_err[256] = {};
+    if (bb_android_probe_vulkan_caps_from_handle(driver_handle, &probed_caps, caps_err,
+                                                 sizeof(caps_err)) < 0) {
+        dlclose(driver_handle);
+        state.driver_rc = -3;
+        state.driver_error =
+            caps_err[0] != '\0' ? caps_err : "failed to probe validated Vulkan driver caps";
+        state.driver_ready = false;
+        state.session_failed = true;
+        LOGE("Validated Vulkan driver caps probe failed fail-closed: msg=\"%s\"",
+             state.driver_error.c_str());
+        return;
+    }
+
+    if (selected.mode == BB_ANDROID_DRIVER_SYSTEM ||
+        bb_android_classify_gpu(probed_caps.vendor_id, probed_caps.driver_name) ==
+            BB_ANDROID_GPU_MALI) {
+        caps_err[0] = '\0';
+        if (bb_android_validate_mali_caps(&probed_caps, caps_err, sizeof(caps_err)) < 0) {
+            dlclose(driver_handle);
+            state.driver_rc = -3;
+            state.driver_error =
+                caps_err[0] != '\0' ? caps_err : "Tensor/Mali Vulkan 1.3 capability check failed";
+            state.driver_ready = false;
+            state.session_failed = true;
+            LOGE("Tensor/Mali Vulkan 1.3 capability validation failed fail-closed: msg=\"%s\"",
+                 state.driver_error.c_str());
+            return;
+        }
+    }
+
+    if (probed_caps.vendor_id != 0) {
+        state.gpu_vendor_id = probed_caps.vendor_id;
+    }
+    if (probed_caps.driver_name[0] != '\0') {
+        state.gpu_driver_name = probed_caps.driver_name;
+    }
+    state.vk_api_version = probed_caps.api_version;
+    state.vk_caps_flags = PackVulkanCapsFlags(probed_caps);
+    char api_buf[32];
+    std::snprintf(api_buf, sizeof(api_buf), "%u.%u.%u",
+                  VK_API_VERSION_MAJOR(probed_caps.api_version),
+                  VK_API_VERSION_MINOR(probed_caps.api_version),
+                  VK_API_VERSION_PATCH(probed_caps.api_version));
+    state.vk_api_str = api_buf;
+
+    state.driver_handle = driver_handle;
+    state.driver_rc = 0;
+    state.driver_mode = selected.mode;
+    state.driver_ready = true;
+    LOGI("Vulkan driver validated & opened: family=%d mode=%u driver=\"%s\" api=%s caps=0x%x",
+         state.driver_family, state.driver_mode, state.gpu_driver_name.c_str(),
+         state.vk_api_str.c_str(), state.vk_caps_flags);
 }
 
 void VerifyFexRuntimeBridge(ApkRuntimeState& state) {
@@ -588,8 +1117,9 @@ void RenderSurfaceFrame(ANativeWindow* window, const ApkRuntimeState& s) {
     DrawText(buf, lx, ly, scale, text_col, line);
     ly += line_h;
 
-    std::snprintf(line, sizeof(line), "DISPLAY: %dx%d  SW: %d DP (%s)", w, h, g_last_smallest_dp,
-                  g_last_smallest_dp >= 600 ? "UNFOLDED / FULL USER" : "COVER / LANDSCAPE");
+    const int32_t smallest_dp = g_last_smallest_dp.load(std::memory_order_relaxed);
+    std::snprintf(line, sizeof(line), "DISPLAY: %dx%d  SW: %d DP (%s)", w, h, smallest_dp,
+                  smallest_dp >= 600 ? "UNFOLDED / FULL USER" : "COVER / LANDSCAPE");
     DrawText(buf, lx, ly, scale, text_col, line);
     ly += line_h;
 
@@ -623,9 +1153,58 @@ void RenderSurfaceFrame(ANativeWindow* window, const ApkRuntimeState& s) {
     LOGI("Surface frame rendered (%dx%d)", w, h);
 }
 
+bool EnsureSessionInitialized(struct android_app* app, ApkRuntimeState* state,
+                              int32_t w, int32_t h) {
+    if (!app || !state || state->session_failed) {
+        return false;
+    }
+    if (!state->driver_ready) {
+        state->session_failed = true;
+        LOGE("Refusing session init without validated Vulkan driver: rc=%d msg=\"%s\"",
+             state->driver_rc, state->driver_error.c_str());
+        if (app->activity) {
+            ANativeActivity_finish(app->activity);
+        }
+        return false;
+    }
+    if (state->session) {
+        return true;
+    }
+
+    const uint32_t init_w = (w > 0 && h > 0) ? static_cast<uint32_t>(w) : 1920u;
+    const uint32_t init_h = (w > 0 && h > 0) ? static_cast<uint32_t>(h) : 1080u;
+    state->session = uncharted_apk_session_create(
+        state->meta.game_id.c_str(), state->meta.package_name.c_str(),
+        state->meta.native_lib_dir.c_str(), state->meta.app_storage_dir.c_str(),
+        state->turnip_driver_so.c_str(), state->gpu_vendor_id, state->gpu_driver_name.c_str(),
+        state->vk_api_version, state->vk_caps_flags, init_w, init_h,
+        state->meta.game_files_present);
+
+    if (!state->session) {
+        state->session_failed = true;
+        LOGE("uncharted_apk_session_create failed fail-closed for game_id=%s package=%s",
+             state->meta.game_id.c_str(), state->meta.package_name.c_str());
+        if (app->activity) {
+            ANativeActivity_finish(app->activity);
+        }
+        return false;
+    }
+
+    state->display_w = static_cast<int32_t>(init_w);
+    state->display_h = static_cast<int32_t>(init_h);
+    const int32_t decision = uncharted_apk_session_first_boot_decision(state->session);
+    const char* prompt = uncharted_apk_first_boot_prompt_text();
+    LOGI("Stage 7.04 handoff ready (%ux%u): decision=%d prompt=\"%s\"", init_w, init_h, decision,
+         prompt ? prompt : "");
+    return true;
+}
+
 int32_t HandleInputEvent(struct android_app* app, AInputEvent* event) {
+    if (!app || !event) {
+        return 0;
+    }
     auto* state = static_cast<ApkRuntimeState*>(app->userData);
-    if (!state || !state->session || !event) {
+    if (!state || !state->session) {
         return 0;
     }
 
@@ -640,7 +1219,9 @@ int32_t HandleInputEvent(struct android_app* app, AInputEvent* event) {
         const bool is_repeat = AKeyEvent_getRepeatCount(event) > 0;
         if (action == AKEY_EVENT_ACTION_UP &&
             (key_code == AKEYCODE_BACK || key_code == AKEYCODE_BUTTON_B)) {
-            ANativeActivity_finish(app->activity);
+            if (app->activity) {
+                ANativeActivity_finish(app->activity);
+            }
             return 1;
         }
         const int32_t slint_code = uncharted_apk_session_on_key_event(
@@ -658,9 +1239,21 @@ int32_t HandleInputEvent(struct android_app* app, AInputEvent* event) {
     } else if (event_type == AINPUT_EVENT_TYPE_MOTION) {
         const int32_t source = AInputEvent_getSource(event);
         const int32_t action = AMotionEvent_getAction(event) & AMOTION_EVENT_ACTION_MASK;
-        if ((source & AINPUT_SOURCE_TOUCHSCREEN) != 0 && action == AMOTION_EVENT_ACTION_UP) {
-            ANativeActivity_finish(app->activity);
-            return 1;
+        if ((source & AINPUT_SOURCE_TOUCHSCREEN) == AINPUT_SOURCE_TOUCHSCREEN) {
+            if (action == AMOTION_EVENT_ACTION_UP) {
+                if (app->activity) {
+                    ANativeActivity_finish(app->activity);
+                }
+                return 1;
+            }
+            return 0;
+        }
+        const bool is_gamepad_source =
+            ((source & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK) ||
+            ((source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD) ||
+            ((source & AINPUT_SOURCE_DPAD) == AINPUT_SOURCE_DPAD);
+        if (!is_gamepad_source) {
+            return 0;
         }
         constexpr int32_t kAxes[] = {
             AMOTION_EVENT_AXIS_X,
@@ -687,8 +1280,11 @@ int32_t HandleInputEvent(struct android_app* app, AInputEvent* event) {
 }
 
 void HandleAppCmd(struct android_app* app, int32_t cmd) {
+    if (!app) {
+        return;
+    }
     auto* state = static_cast<ApkRuntimeState*>(app->userData);
-    if (!state || !state->session) {
+    if (!state || state->session_failed) {
         return;
     }
 
@@ -698,6 +1294,12 @@ void HandleAppCmd(struct android_app* app, int32_t cmd) {
         RequestUiBarsAndOrientation();
         const int32_t w = ANativeWindow_getWidth(app->window);
         const int32_t h = ANativeWindow_getHeight(app->window);
+        if (!state->session) {
+            if (EnsureSessionInitialized(app, state, w, h)) {
+                RenderSurfaceFrame(app->window, *state);
+            }
+            return;
+        }
         if (w > 0 && h > 0) {
             state->display_w = w;
             state->display_h = h;
@@ -718,22 +1320,68 @@ extern "C" void glue_ANativeActivity_onCreate(ANativeActivity* activity, void* s
 extern "C" JNIEXPORT void ANativeActivity_onCreate(ANativeActivity* activity,
                                                    void* saved_state,
                                                    size_t saved_state_size) {
-    g_ui_activity = activity;
-    if (g_ui_pipe[0] < 0 && ::pipe(g_ui_pipe) == 0) {
-        ::fcntl(g_ui_pipe[0], F_SETFL, O_NONBLOCK);
-        ::fcntl(g_ui_pipe[1], F_SETFL, O_NONBLOCK);
-        if (ALooper* looper = ALooper_forThread()) {
-            ALooper_addFd(looper, g_ui_pipe[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT,
-                          OnUiThreadRequest, nullptr);
+    if (!activity) {
+        return;
+    }
+    jobject stale_ref = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_ui_mutex);
+        stale_ref = g_ui_activity_ref;
+        g_ui_activity_ref = nullptr;
+        g_ui_activity = activity;
+        g_ui_vm = activity->vm;
+        g_asked_orientation.store(-1, std::memory_order_relaxed);
+        if (activity->env && activity->clazz) {
+            jobject ref = activity->env->NewGlobalRef(activity->clazz);
+            if (!ClearJniException(activity->env)) {
+                g_ui_activity_ref = ref;
+            } else if (ref) {
+                activity->env->DeleteGlobalRef(ref);
+            }
+        }
+        if (g_ui_pipe[0] < 0 && ::pipe(g_ui_pipe) == 0) {
+            ::fcntl(g_ui_pipe[0], F_SETFL, O_NONBLOCK);
+            ::fcntl(g_ui_pipe[1], F_SETFL, O_NONBLOCK);
+            ALooper* looper = ALooper_forThread();
+            if (!looper ||
+                ALooper_addFd(looper, g_ui_pipe[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT,
+                              OnUiThreadRequest, nullptr) < 0) {
+                ::close(g_ui_pipe[0]);
+                ::close(g_ui_pipe[1]);
+                g_ui_pipe[0] = -1;
+                g_ui_pipe[1] = -1;
+            }
         }
     }
+    if (stale_ref && activity->env) {
+        activity->env->DeleteGlobalRef(stale_ref);
+    }
+
     HideSystemBars(activity->env, activity->clazz);
     ApplyPixelFoldOrientation(activity->env, activity->clazz);
     glue_ANativeActivity_onCreate(activity, saved_state, saved_state_size);
+
+    if (activity->callbacks && activity->callbacks->onDestroy != OnNativeActivityDestroy) {
+        std::lock_guard<std::mutex> lock(g_ui_mutex);
+        g_prev_on_destroy = activity->callbacks->onDestroy;
+        activity->callbacks->onDestroy = OnNativeActivityDestroy;
+    }
 }
 
 void android_main(struct android_app* app) {
     if (!app) {
+        return;
+    }
+
+    // SPEC.md M9 / #853: FEXCore requires 4096-byte OS memory pages; fail closed on 16 KB kernels.
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size != 4096) {
+        LOGE("Failing closed on startup: unsupported OS page size %ld bytes (4096 bytes required "
+             "for FEXCore)",
+             page_size);
+        if (app->activity) {
+            ANativeActivity_finish(app->activity);
+        }
         return;
     }
 
@@ -745,26 +1393,25 @@ void android_main(struct android_app* app) {
 
     VerifyFexRuntimeBridge(state);
     ProbeVulkanGpuAndDriver(state.meta, state);
-
-    state.session = uncharted_apk_session_create(
-        state.meta.game_id.c_str(), state.meta.package_name.c_str(),
-        state.meta.native_lib_dir.c_str(), state.meta.app_storage_dir.c_str(),
-        state.gpu_vendor_id, state.gpu_driver_name.c_str(), 1280, 720,
-        state.meta.game_files_present);
-
-    if (!state.session) {
-        LOGE("uncharted_apk_session_create failed fail-closed for game_id=%s package=%s",
-             state.meta.game_id.c_str(), state.meta.package_name.c_str());
-        return;
+    if (!state.driver_ready || state.session_failed) {
+        LOGE("Failing closed on startup: Vulkan driver validation failed (rc=%d, msg=\"%s\")",
+             state.driver_rc, state.driver_error.c_str());
+        if (app->activity) {
+            ANativeActivity_finish(app->activity);
+        }
     }
-
-    const int32_t decision = uncharted_apk_session_first_boot_decision(state.session);
-    LOGI("Stage 7.04 handoff ready: decision=%d prompt=\"%s\"", decision,
-         uncharted_apk_first_boot_prompt_text());
 
     app->userData = &state;
     app->onAppCmd = HandleAppCmd;
     app->onInputEvent = HandleInputEvent;
+
+    if (app->window) {
+        const int32_t w = ANativeWindow_getWidth(app->window);
+        const int32_t h = ANativeWindow_getHeight(app->window);
+        if (EnsureSessionInitialized(app, &state, w, h)) {
+            RenderSurfaceFrame(app->window, state);
+        }
+    }
 
     while (app->destroyRequested == 0) {
         int events = 0;
@@ -775,7 +1422,13 @@ void android_main(struct android_app* app) {
         }
     }
 
-    uncharted_apk_session_destroy(state.session);
-    state.session = nullptr;
+    if (state.session) {
+        uncharted_apk_session_destroy(state.session);
+        state.session = nullptr;
+    }
+    if (state.driver_handle) {
+        dlclose(state.driver_handle);
+        state.driver_handle = nullptr;
+    }
     LOGI("Thin APK exiting cleanly: game_id=%s", state.meta.game_id.c_str());
 }

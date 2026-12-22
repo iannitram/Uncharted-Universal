@@ -30,6 +30,7 @@ final class DropboxAuth {
     private static final String PREFS = "dropbox";
 
     private static ServerSocket waiting;
+    private static String activeUrl;
     private static int generation;
     private static int finished;
     private static String failed;
@@ -87,9 +88,17 @@ final class DropboxAuth {
         return generation;
     }
 
+    static synchronized String activeUrl() {
+        if (waiting != null && !waiting.isClosed() && finished < generation && !cancelled) {
+            return activeUrl;
+        }
+        return null;
+    }
+
     static synchronized void cancel(int gen) {
         if (gen == generation) {
             cancelled = true;
+            activeUrl = null;
             if (waiting != null) {
                 try {
                     waiting.close();
@@ -129,6 +138,7 @@ final class DropboxAuth {
         }
         failed = null;
         cancelled = false;
+        activeUrl = null;
         final int gen = ++generation;
         DropboxAuth.class.notifyAll();
         final Context app = ctx.getApplicationContext();
@@ -148,6 +158,7 @@ final class DropboxAuth {
         server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 4);
         server.setSoTimeout(15 * 60 * 1000);
         waiting = server;
+        activeUrl = url;
         android.util.Log.i("UnchartedAPK", "Dropbox OAuth loopback server listening on 127.0.0.1:" + PORT);
         new Thread(() -> {
             String error;
@@ -163,7 +174,10 @@ final class DropboxAuth {
                 } catch (Exception ignored) {
                 }
                 synchronized (DropboxAuth.class) {
-                    if (waiting == server) waiting = null;
+                    if (waiting == server) {
+                        waiting = null;
+                        activeUrl = null;
+                    }
                 }
             }
             synchronized (DropboxAuth.class) {
@@ -202,6 +216,11 @@ final class DropboxAuth {
                     reply(s.getOutputStream(), 404,
                             page(game.shortLabel, "Not this sign-in. Go back to " + game.shortLabel + "."));
                     continue;
+                }
+                synchronized (DropboxAuth.class) {
+                    if (waiting == server) {
+                        activeUrl = null;
+                    }
                 }
                 if (err != null) {
                     reply(s.getOutputStream(), 200,

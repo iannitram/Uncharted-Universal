@@ -257,7 +257,8 @@ constexpr NumberFormat RemapNumberFormat(const NumberFormat format, const DataFo
 constexpr CompMapping RemapSwizzle(const DataFormat format, const CompMapping swizzle) {
     switch (format) {
     case DataFormat::Format1_5_5_5:
-    case DataFormat::Format11_11_10: {
+    case DataFormat::Format11_11_10:
+    case DataFormat::Format5_6_5: {
         CompMapping result;
         result.r = swizzle.b;
         result.g = swizzle.g;
@@ -280,15 +281,6 @@ constexpr CompMapping RemapSwizzle(const DataFormat format, const CompMapping sw
         result.g = swizzle.b;
         result.b = swizzle.a;
         result.a = swizzle.r;
-        return result;
-    }
-    case DataFormat::Format5_6_5: {
-        // Remap to a more supported component order.
-        CompMapping result;
-        result.r = swizzle.b;
-        result.g = swizzle.g;
-        result.b = swizzle.r;
-        result.a = swizzle.a;
         return result;
     }
     case DataFormat::Format8:
@@ -376,11 +368,6 @@ constexpr NumberClass GetNumberClass(const NumberFormat nfmt) {
     default:
         return NumberClass::Float;
     }
-}
-
-constexpr bool IsRgb(CompSwizzle swizzle) {
-    return swizzle == CompSwizzle::Red || swizzle == CompSwizzle::Green ||
-           swizzle == CompSwizzle::Blue;
 }
 
 constexpr bool IsInteger(const NumberFormat nfmt) {

@@ -9,7 +9,30 @@
  * hands the GPU library's entry points to the Rust runner and gives the GPU library and the C
  * modules that remain the two process-control functions they call, `runtime_quit` and
  * `runtime_restart`, which are Rust (loader/entry.rs) and are not exported under those names so
- * that bb-probe (src/probe.c, which has its own) can link the same library. */
+ * that bb-probe (src/probe.c, which has its own) can link the same library.
+ *
+ * M20 tracking / exception boundary (Refs #877):
+ *   M20 requires the 1.0 runtime to be Rust with no shipped C entry code outside third-party/
+ *   platform C-ABI shims. This file is the sole tracked C entry-point exception for the Windows
+ *   `uncharted-run.exe` executable: it owns no runtime logic, allocates no heap state, and exists
+ *   only to bridge CMake's C++ GPU static library symbols into `libuncharted_runtime.a`. It must
+ *   not grow new behavior; once the GPU link boundary moves behind a Rust-owned target, this shim
+ *   is deleted.
+ *
+ * ABI / header contract (with `../include/uncharted_runtime.h` and `crates/runtime/src/loader/cli.rs`):
+ *   - Calling convention: standard C ABI (x86_64 Windows/System V default); no C++ name mangling
+ *     or unwinding across this boundary.
+ *   - Version gate: `uncharted_runtime_version()` must match `UNCHARTED_RUNTIME_ABI_VERSION` and
+ *     `hooks->version` must match `UNCHARTED_RUN_HOOKS_VERSION` before any hook is invoked.
+ *   - Ownership & pointer lifetime: `hooks` is a stack-allocated, read-only struct owned by `main`
+ *     that remains valid for the entire synchronous duration of `uncharted_run_main(&hooks)`; the
+ *     Rust runtime must not free or retain pointers to `hooks` after returning. Hook function
+ *     pointers refer to statically linked symbols valid for the lifetime of the process.
+ *   - Return code semantics: `uncharted_run_main` returns the process exit code (0 on clean exit,
+ *     non-zero on failure), which `main` forwards unchanged; this shim returns 1 on ABI mismatch.
+ *   - Process-control symbols: `runtime_quit` / `uncharted_run_quit` are `noreturn` and terminate
+ *     the process with `code`; `runtime_restart` / `uncharted_run_restart` are `noreturn` and
+ *     re-exec/restart the runner without returning to the caller. */
 #include <stdint.h>
 #include <stdio.h>
 #include "../include/uncharted_runtime.h"

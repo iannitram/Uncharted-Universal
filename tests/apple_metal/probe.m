@@ -217,7 +217,14 @@ static void test_nocopy(Ctx *c, id<MTLLibrary> lib) {
   NSString *detail = @"newBufferWithBytesNoCopy returned nil";
   if (buf && buf.contents == map) {
     NSError *err = nil;
-    id<MTLComputePipelineState> ps = [c->dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"fill_words"] error:&err];
+    id<MTLFunction> fn = [lib newFunctionWithName:@"fill_words"];
+    id<MTLComputePipelineState> ps = fn ? [c->dev newComputePipelineStateWithFunction:fn error:&err] : nil;
+    if (!fn || !ps) {
+      record(@"nocopy_buffer", NO, err.localizedDescription ?: @"compute pipeline failed", extra);
+      buf = nil;
+      munmap(map, len);
+      return;
+    }
     id<MTLCommandBuffer> cb = [c->q commandBuffer];
     id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
     [e setComputePipelineState:ps];

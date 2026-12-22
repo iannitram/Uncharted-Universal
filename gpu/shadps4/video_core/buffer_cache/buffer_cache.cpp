@@ -663,7 +663,7 @@ bool GuardLogNow() {
 bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part, bool gated) {
     static const bool enabled = [] {
         const char* env = std::getenv("BB_SCALAR_COPY64_DEFER");
-        return env && env[0] == '1'; // run.py: on for Uncharted 2
+        return env && env[0] == '1'; // on for Uncharted 2 profile
     }();
     // The raycaster copies (guest_part) are opt-in; the small GPU results the guest reads in place
     // (ReadBackSmallWrittenBuffers, guest_part false) always land on the landing thread:
@@ -1989,6 +1989,9 @@ void BufferCache::CheckStableBindings() {
 
 std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 size,
                                                         bool is_written, bool is_texel_buffer) {
+    if (size == 0) {
+        return {&stream_buffer, 0};
+    }
     const bool stats = BufferStatsEnabled();
     if (stats) {
         PrintBufferStats();
@@ -2161,34 +2164,86 @@ const Buffer* BufferCache::GetArena(u64 first_block, u64 last_block) {
                 static_cast<unsigned long long>(first_block << block_shift),
                 static_cast<unsigned long long>((last_block + 1) << block_shift));
 
-    const u64 first_addr = first_arena ? first_arena->cpu_addr : (first_page << arena_page_bits);
-    const u64 first_size = first_arena ? first_arena->size_bytes : arena_page_size;
-    const u64 last_size = last_arena ? last_arena->size_bytes : arena_page_size;
+    const auto [migrate_start_page, migrate_end_page] = ComputeArenaMigrationSpan(
+        address_space, first_page, last_page, num_arena_pages, arena_page_bits,
+        instance.GetMaxBufferSize(), first_arena, last_arena);
 
+    const u64 first_addr = migrate_start_page << arena_page_bits;
+    const u64 total_size = (migrate_end_page - migrate_start_page) << arena_page_bits;
     const u64 base_block = first_addr >> block_shift;
-    const u64 total_size = first_size + last_size;
     const u64 end_block = (first_addr + total_size) >> block_shift;
+    const u64 split_block = last_page << blocks_per_arena_page_shift;
+
     auto* new_arena = &arenas.emplace_back(instance, first_addr, total_size, MemoryType::Sparse);
     auto* bind = BindsForArena(new_arena);
+
+    boost::container::small_vector<std::pair<u64, u64>, 8> migrated_pieces;
+    u64 migrated_blocks = 0;
+    const auto queue_old_unbind = [&](const Buffer* old_arena, u64 start, u64 end) {
+        const u64 tick = scheduler.CurrentTick();
+        if (deferred_unbinds.empty() || deferred_unbinds.back().tick != tick) {
+            deferred_unbinds.push_back({.tick = tick});
+        }
+        auto& batch = deferred_unbinds.back();
+        auto it = std::ranges::find(batch.binds, old_arena, &ArenaBinds::arena);
+        (it != batch.binds.end() ? *it : batch.binds.emplace_back(old_arena))
+            .binds.push_back(vk::SparseMemoryBind{
+                .resourceOffset = (start << block_shift) - old_arena->cpu_addr,
+                .size = (end - start) << block_shift,
+            });
+    };
+
     resident_ranges.ForEachInRange(base_block, end_block, [&](const Backing& backing) {
         const u64 start = std::max(base_block, backing.start);
         const u64 end = std::min(end_block, backing.end);
+        if (start >= end) {
+            return;
+        }
         bind->binds.push_back(vk::SparseMemoryBind{
             .resourceOffset = (start - base_block) << block_shift,
             .size = (end - start) << block_shift,
             .memory = backing.memory,
             .memoryOffset = (backing.offset + (start - backing.start)) << block_shift,
         });
+        if (first_arena && start < split_block) {
+            queue_old_unbind(first_arena, start, std::min(end, split_block));
+        }
+        if (last_arena && end > split_block) {
+            queue_old_unbind(last_arena, std::max(start, split_block), end);
+        }
+        migrated_pieces.emplace_back(start, end);
+        migrated_blocks += end - start;
     });
 
-    u64 base_page = first_addr >> arena_page_bits;
-    for (u32 page = 0; page < (first_size >> arena_page_bits); ++page) {
-        address_space[base_page + page] = new_arena;
+    for (u64 page = migrate_start_page; page < migrate_end_page; ++page) {
+        address_space[page] = new_arena;
     }
-    base_page = last_page;
-    for (u32 page = 0; page < (last_size >> arena_page_bits); ++page) {
-        address_space[base_page + page] = new_arena;
+
+    if (migrated_blocks) {
+        boost::container::small_vector<vk::BufferCopy, 8> copies;
+        const auto staging = staging_pool.Request(migrated_blocks * sizeof(vk::DeviceAddress),
+                                                  MemoryType::HostUncached);
+        auto* bda_addrs = reinterpret_cast<vk::DeviceAddress*>(staging.mapped);
+        u64 offset = staging.offset;
+        for (const auto& [start, end] : migrated_pieces) {
+            for (u64 block = start; block < end; ++block) {
+                const u64 window = (block << block_shift) >> ReclaimWindowBits;
+                const bool watched =
+                    !probation.empty() &&
+                    std::ranges::find(probation, window, &ProbationWindow::window) !=
+                        probation.end();
+                *(bda_addrs++) =
+                    (new_arena->BufferDeviceAddress() + ((block - base_block) << block_shift)) |
+                    (watched ? 1u : 0u);
+            }
+            const u64 copy_size = (end - start) * sizeof(vk::DeviceAddress);
+            copies.emplace_back(offset, start * sizeof(vk::DeviceAddress), copy_size);
+            offset += copy_size;
+        }
+        staging.Flush();
+        runtime.CopyBuffer(staging.buffer, bda_pagetable_buffer.get(), copies);
     }
+
     return new_arena;
 }
 
@@ -2580,6 +2635,7 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
 }
 
 bool BufferCache::SyncImageToBuffer(VAddr addr, u32 size) {
+    runtime.BeforeImageAccess();
     if (!texture_cache.FindImageFromRange(addr, size)) {
         return false;
     }
@@ -2588,6 +2644,8 @@ bool BufferCache::SyncImageToBuffer(VAddr addr, u32 size) {
 }
 
 bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_addr, u32 size) {
+    // Join any active texture binding helper before touching TextureCache state.
+    runtime.BeforeImageAccess();
     if (auto type = texture_cache.IsMeta(device_addr)) {
         if (*type == TextureCache::MetaType::HTile) {
             static constexpr u32 ZmaskUncompressed = 0xf;
@@ -2609,9 +2667,6 @@ bool BufferCache::SynchronizeMemoryFromImage(const Buffer* arena, VAddr device_a
         miss = {device_addr, size, generation};
         return false;
     }
-    // bbport: the lookups above only read what the texture binding helper leaves alone; the
-    // copy below changes image state, so the helper finishes first.
-    runtime.BeforeImageAccess();
     Image& image = texture_cache.GetImage(image_id);
     ASSERT_MSG(device_addr == image.info.guest_address,
                "Texel buffer aliases image subresources {:x} : {:x}", device_addr,
@@ -2902,7 +2957,7 @@ u64 BufferCache::ReleaseArenaBlocks(u64 first_block, u64 end_block) {
         const char* env = std::getenv("BB_ARENA_UNBIND_DEFER");
         return !(env && env[0] == '0');
     }();
-    const bool deferred = defer_unbinds;
+    const bool deferred = defer_unbinds || !deferred_unbinds.empty();
     if (deferred) {
         const u64 tick = scheduler.CurrentTick();
         if (deferred_unbinds.empty() || deferred_unbinds.back().tick != tick) {

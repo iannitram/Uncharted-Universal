@@ -25,6 +25,11 @@ for face in "${faces[@]}"; do strip --strip-debug -o "$dest/$face" "$faces_dir/$
 strip --strip-debug -o "$dest/bin/uncharted-run" out/uncharted-run
 strip --strip-debug -o "$dest/bin/bb-probe" out/bb-probe
 strip --strip-debug -o "$dest/bin/gpu/libbbgpu.so" out/gpu/libbbgpu.so
+uncharted_run_dyn=$(readelf -d "$dest/bin/uncharted-run")
+grep -Eq '\(NEEDED\).*\[libbbgpu\.so\]' <<<"$uncharted_run_dyn" || {
+    echo 'bin/uncharted-run does not link libbbgpu.so: rebuild with bash build.sh' >&2
+    exit 1
+}
 # Linux fork: NVIDIA DLSS (DLAA) when packaging/linux/build_dlss.sh has put the bridge and the
 # SDK's DLSS library in out/dlss: next to bb-probe, where vk_dlss.cpp looks for them.
 if [[ -f out/dlss/libbbport_dlss.so ]] && compgen -G 'out/dlss/libnvidia-ngx-dlss.so.*' >/dev/null; then
@@ -51,7 +56,10 @@ ffmpeg=out/ffmpeg-lgpl
 ffmpeg_lib=$ROOT/$ffmpeg/lib
 ffmpeg_libs=()
 non_ffmpeg_bundled=()
+# Use a heredoc rather than `< <(...)`: build.yml runs inside a minimal chroot without /proc (/dev/fd).
+ldd_out=$(LD_LIBRARY_PATH="$ffmpeg_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd out/uncharted-run out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u)
 while read -r name path; do
+    [[ -n "${name:-}" ]] || continue
     # Arch and SteamOS list the loader as /lib64/ld-linux-x86-64.so.2 => ...: match by file name.
     name=$(basename -- "$name")
     # The GPU library is bin/gpu's stripped copy (bb-probe's RUNPATH): an unstripped second
@@ -69,10 +77,26 @@ while read -r name path; do
     else
         non_ffmpeg_bundled+=("$path")
     fi
-done < <(LD_LIBRARY_PATH="$ffmpeg_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd out/uncharted-run out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u)
+done <<EOF
+$ldd_out
+EOF
 [[ ${#ffmpeg_libs[@]} -gt 0 ]] || { echo 'bb-probe / libbbgpu.so links no FFmpeg library: check ldd output' >&2; exit 1; }
 "$python" -I packaging/licence_check.py ffmpeg "${ffmpeg_libs[@]}" ||
     { echo 'Refusing to package: FFmpeg must be an LGPL-2.1 build (no GPL, version 3 or nonfree parts).' >&2; exit 1; }
+# Normalize RPATH/RUNPATH on packaged ELF binaries so neither the tarball nor the AppImage needs
+# LD_LIBRARY_PATH (including transitive deps in bin/lib/) and no build-time path leaks (#803).
+if command -v patchelf >/dev/null 2>&1; then
+    patchelf --set-rpath '$ORIGIN/gpu:$ORIGIN/lib:$ORIGIN' "$dest/bin/uncharted-run" "$dest/bin/bb-probe"
+    patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN' "$dest/bin/gpu/libbbgpu.so"
+    for lib in "$dest"/bin/lib/*.so*; do
+        [[ -f $lib && ! -L $lib ]] || continue
+        readelf -h "$lib" >/dev/null 2>&1 || continue
+        chmod u+w "$lib"
+        patchelf --set-rpath '$ORIGIN' "$lib"
+    done
+else
+    echo 'Note: patchelf not found; keeping link-time $ORIGIN RPATHs on packaged binaries.' >&2
+fi
 cp LICENSE "$dest/"
 cp README.md "$dest/README.md"
 cp crates/core/data/icons/uncharted.ico "$dest/uncharted.ico"
@@ -80,9 +104,6 @@ cp crates/core/data/icons/uncharted.png "$dest/share/icons/hicolor/256x256/apps/
 echo "${LINUX_BUILD:-}" > "$dest/LINUX_BUILD"
 # A custom build that must never update itself to an official release (NO_UPDATE_CHECK=1).
 if [[ ${NO_UPDATE_CHECK:-0} == 1 ]]; then : > "$dest/NO_UPDATE_CHECK"; fi
-for license in gpu/third_party/httplib/LICENSE:cpp-httplib packaging/save-relay/LICENSE:save-relay; do
-    if [[ -f ${license%%:*} ]]; then cp "${license%%:*}" "$dest/licenses/${license##*:}-LICENSE.txt"; fi
-done
 if [[ -n ${SAVE_RELAY_BIN:-} && -f ${SAVE_RELAY_BIN} ]]; then
     cp "$SAVE_RELAY_BIN" "$dest/save-relay"
     chmod +x "$dest/save-relay"
@@ -92,6 +113,9 @@ if [[ -n ${SAVE_RELAY_BIN:-} && -f ${SAVE_RELAY_BIN} ]]; then
 else
     "$python" packaging/linux/bundle_relay.py "$dest" out/component-cache
 fi
+for license in gpu/third_party/httplib/LICENSE:cpp-httplib packaging/save-relay/LICENSE:save-relay; do
+    if [[ -f ${license%%:*} ]]; then cp "${license%%:*}" "$dest/licenses/${license##*:}-LICENSE.txt"; fi
+done
 # FFmpeg (LGPL-2.1): the licence, the notice and where its source is (#896).
 mkdir -p "$dest/licenses/ffmpeg"
 cp "$ffmpeg/COPYING.LGPLv2.1" "$dest/licenses/ffmpeg/COPYING.LGPLv2.1"
@@ -123,6 +147,7 @@ fi
 bash "$ROOT/tools/check_no_game_data.sh" "$dest"
 mkdir -p dist
 tar -C out/stage -czf dist/uncharted-linux.tar.gz uncharted-linux
+bash "$ROOT/tools/check_no_game_data.sh" dist/uncharted-linux.tar.gz
 
 # The AppImage: the same files in one executable. Saves, settings and generated files go to
 # ~/.local/share/uncharted-linux, since the AppImage itself is read-only. AppRun opens

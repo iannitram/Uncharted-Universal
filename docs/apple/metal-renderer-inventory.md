@@ -1,5 +1,11 @@
 # Metal renderer inventory (#408, #441)
 
+> **Status note (Route B stop-rule fallback context, #834):** Under `docs/adr/0006-apple-recompiled-metal.md`,
+> the active Apple Metal path is **Route A** (`gs-soft-it/lumen-emu`'s Metal-backed Vulkan adapter).
+> This inventory of `bloodborne-runtime`'s `renderer_metal` is retained strictly as **Route B
+> stop-rule fallback context** under `docs/apple/lumen-probe.md`; it is not the active Route A
+> implementation plan.
+
 Status: **research only; nothing here is vendored.** Source revisions read (read only, a sparse
 clone kept outside this repo): bloodborne-runtime `d97fc678a912` (newest), compared with
 `42736cf7ca77` (the `PEERS.md` pin). Owner ruling 2026-11-24: the Apple renderer is native Metal
@@ -38,6 +44,11 @@ Totals by disposition: vendor 53 files (20,409 lines); already ours 127 (17,801)
 (72,985); new 100 (20,295); exclude 11; defer 7. The 159 `reconcile` files are the real cost: our
 `renderer_vulkan` differs from the peer's in 61 of 110 files and lacks 55 more, which matches the
 mapping report's 109-file, +13k/-20k line divergence.
+
+Audit note (#841): line and `bbport:` marker counts below for `shadps4/common/serdes.h` (updated
+from `159` lines / `1` marker to `199` lines / `0` markers) and `shadps4/common/slot_vector.h`
+(updated from `299` lines to `280` lines; `0` markers) were updated to match the current local
+headers in our tree.
 
 ## Licences and files to flag
 
@@ -256,12 +267,12 @@ Owner-device checks for #441 (the controller matrix, a real game screen) are not
 | `shadps4/common/recursive_lock.cpp` | 37 | 10 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/recursive_lock.h` | 67 | 9 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/scope_exit.h` | 79 | 3 | GPL-2.0-or-later | same | 0 | already ours |
-| `shadps4/common/serdes.h` | 159 | 3 | GPL-2.0-or-later | differs 80 | 1 | reconcile |
+| `shadps4/common/serdes.h` | 199 | 3 | GPL-2.0-or-later | differs 80 | 0 | reconcile |
 | `shadps4/common/shared_first_mutex.h` | 85 | 9 | GPL-2.0-or-later | differs 152 | 0 | reconcile |
 | `shadps4/common/signal_context.cpp` | 50 | 9 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/signal_context.h` | 18 | 8 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/singleton.h` | 28 | 2 | GPL-2.0-or-later | same | 0 | already ours |
-| `shadps4/common/slot_vector.h` | 299 | 7 | GPL-2.0-or-later | differs 25 | 0 | reconcile |
+| `shadps4/common/slot_vector.h` | 280 | 7 | GPL-2.0-or-later | differs 25 | 0 | reconcile |
 | `shadps4/common/spin_lock.cpp` | 53 | 11 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/spin_lock.h` | 33 | 10 | GPL-2.0-or-later | same | 0 | already ours |
 | `shadps4/common/string_literal.h` | 15 | 3 | GPL-2.0-or-later | same | 0 | already ours |

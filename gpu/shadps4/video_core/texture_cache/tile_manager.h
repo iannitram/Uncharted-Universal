@@ -53,6 +53,16 @@ public:
                                               const ImageInfo& info);
 
 private:
+    struct TilingBuffers {
+        vk::DescriptorBufferInfo params;
+        const Buffer* staging_buffer;
+        u64 staging_offset;
+    };
+
+    TilingBuffers PrepareTiling(const ImageInfo& info, u32 num_mips);
+    void DispatchTiling(const ImageInfo& info, const VideoCore::Buffer* tiled_buffer,
+                        u64 tiled_offset, const TilingBuffers& buffers, bool is_tiler);
+
     void RecordTilingDispatch(vk::Pipeline pipeline, const vk::DescriptorBufferInfo& tiled,
                               const vk::DescriptorBufferInfo& linear,
                               const vk::DescriptorBufferInfo& params, u32 dim_x);

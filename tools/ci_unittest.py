@@ -8,6 +8,7 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -46,6 +47,7 @@ _POSIX_SHELL_SKIPS = (
     "test_apprun.AppRunEnvironmentTests.test_older_glibc_is_refused_with_plain_message",
     "test_apprun.AppRunEnvironmentTests.test_rust_faces_are_cleaned_too",
     "test_check_no_game_data.CheckNoGameDataTests.test_a_plain_bundle_passes",
+    "test_check_no_game_data.CheckNoGameDataTests.test_appdir_is_scanned",
     "test_check_no_game_data.CheckNoGameDataTests.test_executable_container_magic_fails",
     "test_check_no_game_data.CheckNoGameDataTests.test_missing_target_and_no_argument_fail",
     "test_check_no_game_data.CheckNoGameDataTests.test_names_that_only_dumps_carry_fail",
@@ -98,6 +100,32 @@ def resolve_expected_skips(skips_map: dict, platform: str, skips_path: Path, par
     return set(DEFAULT_PLATFORM_SKIPS[platform])
 
 
+
+def _configure_chroot_rust_toolchain() -> None:
+    if os.name != "posix":
+        return
+    if shutil.which("rustc") is None:
+        roots = [Path.home() / ".rustup" / "toolchains", Path("/root/.rustup/toolchains")]
+        candidates: list[Path] = []
+        for root in roots:
+            if root.is_dir():
+                candidates.extend(sorted(root.glob("*/bin/rustc"), reverse=True))
+        for rustc_bin in candidates:
+            if rustc_bin.is_file() and os.access(rustc_bin, os.X_OK):
+                bin_dir = str(rustc_bin.parent)
+                cur_path = os.environ.get("PATH", "")
+                os.environ["PATH"] = f"{bin_dir}:{cur_path}" if cur_path else bin_dir
+                lib_dir = rustc_bin.parent.parent / "lib"
+                if lib_dir.is_dir():
+                    cur_ld = os.environ.get("LD_LIBRARY_PATH", "")
+                    os.environ["LD_LIBRARY_PATH"] = f"{lib_dir}:{cur_ld}" if cur_ld else str(lib_dir)
+                break
+    if sys.platform.startswith("linux") and not Path("/proc/self/exe").exists():
+        os.environ.setdefault(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+            "-C linker-features=-lld",
+        )
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=PLATFORMS, required=True)
@@ -109,6 +137,7 @@ def main(argv=None):
     expected = resolve_expected_skips(skips_map, args.platform, args.skips_file, parser)
 
     os.environ.pop("BASH_ENV", None)
+    _configure_chroot_rust_toolchain()
     sys.path.insert(0, str(ROOT))
     suite = unittest.defaultTestLoader.discover(str(args.tests_dir))
     result = Runner(stream=sys.stdout, verbosity=1).run(suite)

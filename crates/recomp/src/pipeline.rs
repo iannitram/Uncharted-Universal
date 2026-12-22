@@ -18,6 +18,7 @@
 //! reach the generated code.
 
 use crate::tools;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 use uncharted_core::link::RecompInputs;
 use uncharted_core::prepare::nid;
+use uncharted_core::render_size::{self, AotRenderPatch};
 
 /// What to build.
 pub struct Request<'a> {
@@ -184,7 +186,11 @@ fn run_tool(command: &mut Command, what: &str) -> Result<String, String> {
 }
 
 fn reset(dir: &Path) -> Result<(), String> {
-    let _ = fs::remove_dir_all(dir);
+    match fs::remove_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    }
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
@@ -222,8 +228,38 @@ fn seconds(since: Instant) -> f64 {
     (since.elapsed().as_secs_f64() * 100.0).round() / 100.0
 }
 
-/// Run the whole pipeline.
+/// Prepare the normalized ELF bytes for AOT scanning and code generation.
+///
+/// When `mode` is `Some(patch)`, applies the static render-size patch via
+/// [`render_size::patch_elf_for_aot`] before any output folder is claimed or cleared.
+/// When `mode` is `None`, borrows `elf` unchanged.
+pub fn prepare_aot_elf<'a>(
+    elf: &'a [u8],
+    mode: Option<AotRenderPatch>,
+) -> Result<Cow<'a, [u8]>, String> {
+    match mode {
+        None => Ok(Cow::Borrowed(elf)),
+        Some(patch) => render_size::patch_elf_for_aot(elf, patch)
+            .map(|patched| Cow::Owned(patched.elf))
+            .map_err(|err| err.to_string()),
+    }
+}
+
+/// Run the whole pipeline without static AOT render-size pre-patching.
 pub fn run(request: &Request) -> Result<Summary, String> {
+    run_with_render_patch(request, None)
+}
+
+/// Run the whole pipeline, optionally baking an AOT render-size patch into the normalized ELF
+/// before scanning and C generation.
+///
+/// `prepare_aot_elf` runs before `claim_output` and `reset` so a failing patch leaves
+/// `request.out` completely untouched.
+pub fn run_with_render_patch(
+    request: &Request,
+    mode: Option<AotRenderPatch>,
+) -> Result<Summary, String> {
+    let prepared_elf = prepare_aot_elf(request.elf, mode)?;
     let started = Instant::now();
     let out = request.out;
     let scan_dir = out.join("scan");
@@ -237,7 +273,7 @@ pub fn run(request: &Request) -> Result<Summary, String> {
         fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))
     };
     let elf = out.join("image.elf");
-    write(elf.clone(), request.elf)?;
+    write(elf.clone(), prepared_elf.as_ref())?;
 
     let mut pointers = String::new();
     for target in &request.inputs.code_pointers {
@@ -338,18 +374,7 @@ pub fn run(request: &Request) -> Result<Summary, String> {
                 ));
                 let result = run_tool(
                     Command::new("clang")
-                        .args([
-                            "-std=gnu11",
-                            "-O2",
-                            "-ffp-contract=off",
-                            "-fno-strict-aliasing",
-                        ])
-                        .args([
-                            "-fvisibility=hidden",
-                            "-Wno-unused-label",
-                            "-Wno-unused-variable",
-                        ])
-                        .args(["-DZYDIS_STATIC_BUILD", "-DZYCORE_STATIC_BUILD"])
+                        .args(crate::c_flags::clang_c_args("-O2", true))
                         .args(includes.iter().map(|dir| format!("-I{}", dir.display())))
                         .arg("-c")
                         .arg(source)
@@ -457,5 +482,64 @@ mod tests {
         assert!(keys
             .iter()
             .all(|k| !k.contains("offset") && !k.contains("hash") && !k.contains("name")));
+    }
+
+    #[test]
+    fn reset_creates_missing_dir_clears_existing_and_propagates_remove_errors() {
+        let root = std::env::temp_dir().join(format!("uu-recomp-reset-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+
+        let missing = root.join("missing");
+        reset(&missing).unwrap();
+        assert!(missing.is_dir());
+
+        let stale = missing.join("stale.txt");
+        fs::write(&stale, b"old").unwrap();
+        reset(&missing).unwrap();
+        assert!(missing.is_dir());
+        assert!(!stale.exists());
+
+        let file = root.join("not-a-dir");
+        fs::write(&file, b"plain").unwrap();
+        let err = reset(&file).unwrap_err();
+        assert!(err.contains(&file.display().to_string()), "{err}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prepare_aot_elf_borrows_when_none_and_errors_on_invalid_elf() {
+        let bytes = b"raw-elf-bytes";
+        let prepared = prepare_aot_elf(bytes, None).unwrap();
+        assert!(matches!(prepared, Cow::Borrowed(_)));
+        assert_eq!(prepared.as_ref(), bytes);
+
+        let err = prepare_aot_elf(&[0u8; 16], Some(AotRenderPatch::Deck720p)).unwrap_err();
+        assert!(err.contains("64-bit ELF"), "{err}");
+    }
+
+    #[test]
+    fn run_with_render_patch_leaves_out_untouched_when_patch_fails() {
+        let root =
+            std::env::temp_dir().join(format!("uu-recomp-patch-fail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let out = root.join("never-created");
+        let inputs = RecompInputs {
+            has_dynamic: false,
+            import_slots: Vec::new(),
+            code_pointers: Vec::new(),
+        };
+        let req = Request {
+            title: "u1",
+            elf: &[0u8; 16],
+            inputs: &inputs,
+            out: &out,
+            jobs: 1,
+        };
+        let err = run_with_render_patch(&req, Some(AotRenderPatch::Deck720p)).unwrap_err();
+        assert!(err.contains("64-bit ELF"), "{err}");
+        assert!(!out.exists(), "failing patch must not create or touch out");
+        let _ = fs::remove_dir_all(&root);
     }
 }

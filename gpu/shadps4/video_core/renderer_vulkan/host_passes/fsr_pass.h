@@ -7,6 +7,10 @@
 #include "video_core/renderer_vulkan/vk_common.h"
 #include "video_core/texture_cache/image.h"
 
+namespace Vulkan {
+class Scheduler;
+}
+
 namespace Vulkan::HostPasses {
 
 class FsrPass {
@@ -17,7 +21,8 @@ public:
         float rcas_attenuation{0.25f};
     };
 
-    void Create(vk::Device device, VmaAllocator allocator, u32 num_images);
+    void Create(vk::Device device, VmaAllocator allocator, u32 num_images,
+                Scheduler* scheduler = nullptr);
 
     /// input_size is the part read, from the top-left of an input image of input_image_size
     /// (the same when empty). The output (R16G16B16A16Sfloat) is left shader-read-only.
@@ -47,11 +52,11 @@ private:
     void CreateImages(Img& img) const;
 
     vk::Device device{};
+    VmaAllocator allocator{};
+    Scheduler* scheduler{};
     u32 num_images{};
 
     vk::UniqueDescriptorSetLayout descriptor_set_layout{};
-    vk::UniqueDescriptorSet easu_descriptor_set{};
-    vk::UniqueDescriptorSet rcas_descriptor_set{};
     vk::UniqueSampler sampler{};
     vk::UniquePipelineLayout pipeline_layout{};
     vk::UniquePipeline easu_pipeline{};

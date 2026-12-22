@@ -20,6 +20,7 @@ def _find_loader():
 
 
 EXE = _find_loader()
+BB_PROBE_EXE = ROOT / f"out/bb-probe{'.exe' if os.name == 'nt' else ''}"
 
 
 def package(code, relocs=(), names=(), capabilities=None):
@@ -59,11 +60,12 @@ class LoaderTests(unittest.TestCase):
                     self.assertEqual(r.returncode,1,r.stdout+r.stderr)
                     self.assertIn('content profile',r.stderr)
 
-    def run_image(self, data, *options):
+    def run_image(self, data, *options, exe=None):
+        loader = EXE if exe is None else exe
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'boot.bin'
             path.write_bytes(data)
-            return subprocess.run([str(EXE.resolve()), str(path), '--cpu-only', *options],
+            return subprocess.run([str(loader.resolve()), str(path), '--cpu-only', *options],
                                   capture_output=True, text=True, timeout=5)
 
     def test_original_instruction_reaches_named_import(self):
@@ -142,10 +144,15 @@ class LoaderTests(unittest.TestCase):
         # ud2 at 0 becomes two nops (first file); a ud2 written at 2 (second file) then stops it.
         image = package(b'\x0f\x0b')
         only_first = self.run_with_patch_files(image, (0x400000, [(0, b'\x90\x90')]))
-        ill_rc = 3 if os.name == 'nt' and 'uncharted-run' in EXE.name else 132
-        if ill_rc == 132:
+        ill_rc = 3 if os.name == 'nt' else 132
+        if os.name == 'nt':
+            self.assertEqual(only_first.returncode, 3, only_first.stderr)
+            fault_marker = 'kind=fault' if 'uncharted-run' in EXE.name else 'Fault:'
+            self.assertIn(fault_marker, only_first.stderr)
+            self.assertIn('at guest offset 0x2', only_first.stderr)
+        else:
             self.assertNotEqual(only_first.returncode, 132)  # the nops run into zeroes (a fault), not the ud2
-        self.assertIn('signal 11' if os.name != 'nt' else 'at guest offset 0x2', only_first.stderr)
+            self.assertIn('signal 11', only_first.stderr)
         both = self.run_with_patch_files(image, (0x400000, [(0, b'\x90\x90')]), (0, [(2, b'\x0f\x0b')]))
         self.assertEqual(both.returncode, ill_rc, both.stderr)
         self.assertIn('at guest offset 0x2', both.stderr)
@@ -162,7 +169,7 @@ class LoaderTests(unittest.TestCase):
 
     def test_illegal_instruction_reports_guest_offset(self):
         r = self.run_image(package(b'\x0f\x0b'))
-        self.assertEqual(r.returncode, 3 if os.name == 'nt' and 'uncharted-run' in EXE.name else 132)
+        self.assertEqual(r.returncode, 3 if os.name == 'nt' else 132)
         self.assertIn('at guest offset 0x0', r.stderr)
 
     def test_runtime_returns_from_verified_init_env(self):
@@ -182,7 +189,7 @@ class LoaderTests(unittest.TestCase):
         self.assertEqual(r.returncode,20,r.stderr)
         self.assertIn('_init_env=0',r.stdout)
 
-    @unittest.skipIf('uncharted-run' in EXE.name, 'null binding handler guard is bb-probe only')
+    @unittest.skipUnless(BB_PROBE_EXE.exists(), 'null binding handler guard is bb-probe only')
     def test_null_binding_handler_call_sites_are_guarded(self):
         # The shader-binding call site of #391 at image offset 0: the 17-byte head, then the
         # 1.02 tail (mov rdx,r15; call rcx) or the 1.00 tail (lea rdx,[rbp-0x60]; call rcx).
@@ -190,10 +197,10 @@ class LoaderTests(unittest.TestCase):
         head = bytes.fromhex('f6c1017408488b17488b4c11ff0fb67002')
         for name, tail in (('1.02', bytes.fromhex('4c89faffd1')), ('1.00', bytes.fromhex('488d55a0ffd1'))):
             with self.subTest(build=name):
-                r = self.run_image(package(head + tail))
+                r = self.run_image(package(head + tail), exe=BB_PROBE_EXE)
                 self.assertIn('Shader bindings: null handler guard at 0x11', r.stdout, r.stdout + r.stderr)
                 self.assertNotIn('call site not found', r.stdout)
-        r = self.run_image(package(b'\xc3'))
+        r = self.run_image(package(b'\xc3'), exe=BB_PROBE_EXE)
         self.assertIn('Shader bindings: null handler call site not found', r.stdout, r.stdout + r.stderr)
 
     def test_unknown_capabilities_rejected(self):

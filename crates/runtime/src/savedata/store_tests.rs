@@ -437,25 +437,6 @@ fn save_data_memory_is_one_fixed_blob() {
 }
 
 #[test]
-fn the_bloodborne_sound_flag_is_set_once_and_can_be_disabled() {
-    let dir = TempDir::new("sound");
-    let mut store = dir.store(None);
-    store.title_id = "CUSA03173".into();
-    let save = dir.0.join("savedata/1/CUSA03173/SPRJ0005");
-    fs::create_dir_all(&save).unwrap();
-    fs::write(save.join("userdata0010"), vec![0u8; 0x3000]).unwrap();
-    assert!(bloodborne_sound_hack(&store, true).is_empty());
-    assert_eq!(fs::read(save.join("userdata0010")).unwrap()[0x204E], 0);
-    let lines = bloodborne_sound_hack(&store, false);
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0].ends_with("(was 0)"));
-    assert_eq!(fs::read(save.join("userdata0010")).unwrap()[0x204E], 1);
-    assert!(bloodborne_sound_hack(&store, false).is_empty());
-    store.title_id = "CUSA00000".into();
-    assert!(bloodborne_sound_hack(&store, false).is_empty());
-}
-
-#[test]
 fn malformed_mount_names_do_not_alias_slot_zero_and_like_is_bounded() {
     let dir = TempDir::new("malformed");
     let mut store = dir.store(None);

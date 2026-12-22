@@ -51,6 +51,22 @@ pub fn game_saves(game: Game, user_dir: &Path, backups: &Path) -> GameSaves {
     }
 }
 
+/// Pick `base` if `<dir>/<base>` does not exist yet; otherwise `<base>-2`, `<base>-3`, ...
+/// so a quick Back up + Delete (or two backups in the same second) do not collide.
+fn unique_stamp(dir: &Path, base: &str) -> String {
+    if !dir.join(base).exists() {
+        return base.to_owned();
+    }
+    let mut n = 2u32;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !dir.join(&candidate).exists() {
+            return candidate;
+        }
+        n = n.saturating_add(1);
+    }
+}
+
 /// Back the slot's saves up into a new stamped folder, then keep the newest `backup::KEEP`.
 /// Returns the stamp.
 pub fn back_up(
@@ -61,7 +77,7 @@ pub fn back_up(
     now: u64,
 ) -> Result<String, String> {
     let dir = backups_dir(backups, game);
-    let stamp = saves::stamp(now, slot);
+    let stamp = unique_stamp(&dir, &saves::stamp(now, slot));
     backup::backup_saves(
         game,
         &core_saves::slot_dir(user_dir, game, slot),
@@ -71,19 +87,6 @@ pub fn back_up(
     .map_err(|e| e.to_string())?;
     backup::prune(&dir, backup::KEEP).map_err(|e| e.to_string())?;
     Ok(stamp)
-}
-
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-    if from.is_dir() {
-        fs::create_dir_all(to)?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
-        }
-        Ok(())
-    } else {
-        fs::copy(from, to).map(|_| ())
-    }
 }
 
 /// Copy a backup's save entries into the empty slot `to`. A slot with saves is never written:
@@ -109,7 +112,8 @@ pub fn restore(
     for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         if entry.file_name().to_string_lossy().starts_with(prefix) {
-            copy_tree(&entry.path(), &target.join(entry.file_name())).map_err(|e| e.to_string())?;
+            core_saves::copy_tree(&entry.path(), &target.join(entry.file_name()))
+                .map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -173,9 +177,10 @@ pub fn probe_path() -> PathBuf {
 
 /// Run `uncharted-run --probe` and return its report (JSON text), or why not.
 pub fn run_probe() -> Result<String, String> {
-    let out = std::process::Command::new(probe_path())
-        .arg("--probe")
-        .stdin(std::process::Stdio::null())
+    let mut cmd = std::process::Command::new(probe_path());
+    cmd.arg("--probe").stdin(std::process::Stdio::null());
+    crate::no_console_window(&mut cmd);
+    let out = cmd
         .output()
         .map_err(|e| format!("could not start {}: {e}", probe_path().display()))?;
     if !out.status.success() {
@@ -260,20 +265,7 @@ pub fn save_cache(config: &Path, probe: &str) -> io::Result<()> {
 /// This device's profile: on Linux from the CPU model (`/proc/cpuinfo`) and `/etc/os-release`,
 /// elsewhere from the OS.
 pub fn detected_profile(os: Os) -> &'static DeviceProfile {
-    if os != Os::Linux {
-        return profile::detect(os, "");
-    }
-    let cpu = fs::read_to_string("/proc/cpuinfo")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find(|l| l.starts_with("model name"))
-                .and_then(|l| l.split_once(':'))
-                .map(|(_, model)| model.trim().to_owned())
-        })
-        .unwrap_or_default();
-    let release = fs::read_to_string("/etc/os-release").unwrap_or_default();
-    profile::detect_with_os_release(os, &cpu, &release)
+    profile::detect_host(os)
 }
 
 #[cfg(test)]
@@ -365,8 +357,9 @@ mod tests {
             &format!("{}00", core_saves::save_prefix(game)),
         );
         let now = 1_794_519_000;
-        // The stamp's folder is already there: the backup refuses.
-        fs::create_dir_all(backups_dir(&backups, game).join(saves::stamp(now, 3))).unwrap();
+        // A file in place of the game's backup directory makes creating the backup fail.
+        fs::create_dir_all(&backups).unwrap();
+        fs::write(backups_dir(&backups, game), b"not a directory").unwrap();
         let err = run(
             &SavesCommand::Delete { game, slot: 3 },
             &user,
@@ -376,6 +369,45 @@ mod tests {
         .unwrap_err();
         assert!(err.starts_with("Nothing deleted"));
         assert!(core_saves::used(&user, game, 3));
+    }
+
+    #[test]
+    fn rapid_backup_and_delete_disambiguate_colliding_stamps() {
+        let temp = Temp::new();
+        let (user, backups) = (temp.0.join("user"), temp.0.join("backups"));
+        let game = Game::U1;
+        let entry = format!("{}00", core_saves::save_prefix(game));
+        put_save(&user, game, 3, &entry);
+        let now = 1_794_519_000;
+        let base = saves::stamp(now, 3);
+
+        let first = back_up(game, &user, &backups, 3, now).unwrap();
+        let second = back_up(game, &user, &backups, 3, now).unwrap();
+        assert_eq!(first, base);
+        assert_eq!(second, format!("{base}-2"));
+
+        let status = run(
+            &SavesCommand::Delete { game, slot: 3 },
+            &user,
+            &backups,
+            now,
+        )
+        .unwrap();
+        assert!(status.starts_with("Deleted slot 3"));
+        assert!(!core_saves::used(&user, game, 3));
+
+        let list = backup::list(&backups_dir(&backups, game)).unwrap();
+        assert_eq!(
+            list,
+            vec![base.clone(), format!("{base}-2"), format!("{base}-3")]
+        );
+        for stamp in &list {
+            assert!(backups_dir(&backups, game)
+                .join(stamp)
+                .join(&entry)
+                .join("USR-DATA")
+                .is_file());
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -167,7 +168,8 @@ void FaultManager::ProcessFaultBuffer() {
     scheduler.DeferOperation([this, mapped, area = current_area] {
         fault_ranges.Clear();
         const u64* fault_buf = std::bit_cast<const u64*>(mapped);
-        const u32 fault_count = fault_buf[0];
+        const u32 fault_count =
+            static_cast<u32>(std::min<u64>(fault_buf[0], MaxPageFaults - 1));
         // bbport diagnosis: BB_FAULT_LOG=1 prints the pages shaders read through a pointer
         // before they were in the GPU cache (those reads returned zeros).
         static const bool log_faults = [] {

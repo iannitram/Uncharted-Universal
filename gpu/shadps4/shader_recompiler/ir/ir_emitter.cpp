@@ -25,14 +25,6 @@ U1 IREmitter::Imm1(bool value) const {
     return U1{Value{value}};
 }
 
-U8 IREmitter::Imm8(u8 value) const {
-    return U8{Value{value}};
-}
-
-U16 IREmitter::Imm16(u16 value) const {
-    return U16{Value{value}};
-}
-
 U32 IREmitter::Imm32(u32 value) const {
     return U32{Value{value}};
 }
@@ -105,10 +97,6 @@ void IREmitter::Discard(const U1& cond) {
 void IREmitter::Barrier(bool buffers) {
     // bbport (BilalReloaded): buffers also orders storage buffer accesses (EmitBufferBarriers).
     Inst(Opcode::Barrier, Flags{buffers});
-}
-
-void IREmitter::WorkgroupMemoryBarrier() {
-    Inst(Opcode::WorkgroupMemoryBarrier);
 }
 
 void IREmitter::DeviceMemoryBarrier() {
@@ -642,10 +630,6 @@ U32 IREmitter::LaneId() {
     return Inst<U32>(Opcode::LaneId);
 }
 
-U32 IREmitter::WarpId() {
-    return Inst<U32>(Opcode::WarpId);
-}
-
 U32 IREmitter::QuadBroadcast(const U32& value, const U32& index) {
     return Inst<U32>(Opcode::QuadBroadcast, value, index);
 }
@@ -680,10 +664,6 @@ U32 IREmitter::BallotFindLsb(const U64& mask) {
 
 U1 IREmitter::InverseBallot(const U64& mask) {
     return Inst<U1>(Opcode::InverseBallot, mask);
-}
-
-U1 IREmitter::GroupAny(const U1& bit) {
-    return Inst<U1>(Opcode::GroupAny, bit);
 }
 
 F32F64 IREmitter::FPAdd(const F32F64& a, const F32F64& b) {
@@ -794,31 +774,6 @@ Value IREmitter::CompositeExtract(const Value& vector, size_t element) {
         return read(Opcode::CompositeExtractF32x3, 3);
     case Type::F32x4:
         return read(Opcode::CompositeExtractF32x4, 4);
-    default:
-        ThrowInvalidType(vector.Type());
-    }
-}
-
-Value IREmitter::CompositeInsert(const Value& vector, const Value& object, size_t element) {
-    const auto insert{[&](Opcode opcode, size_t limit) {
-        if (element >= limit) {
-            UNREACHABLE_MSG("Out of bounds element {}", element);
-        }
-        return Inst(opcode, vector, object, Value{static_cast<u32>(element)});
-    }};
-    switch (vector.Type()) {
-    case Type::U32x2:
-        return insert(Opcode::CompositeInsertU32x2, 2);
-    case Type::U32x3:
-        return insert(Opcode::CompositeInsertU32x3, 3);
-    case Type::U32x4:
-        return insert(Opcode::CompositeInsertU32x4, 4);
-    case Type::F32x2:
-        return insert(Opcode::CompositeInsertF32x2, 2);
-    case Type::F32x3:
-        return insert(Opcode::CompositeInsertF32x3, 3);
-    case Type::F32x4:
-        return insert(Opcode::CompositeInsertF32x4, 4);
     default:
         ThrowInvalidType(vector.Type());
     }
@@ -1102,17 +1057,6 @@ F32F64 IREmitter::FPNeg(const F32F64& value) {
     }
 }
 
-F32F64 IREmitter::FPAbsNeg(const F32F64& value, bool abs, bool neg) {
-    F32F64 result{value};
-    if (abs) {
-        result = FPAbs(result);
-    }
-    if (neg) {
-        result = FPNeg(result);
-    }
-    return result;
-}
-
 F32 IREmitter::FPCos(const F32& value) {
     return Inst<F32>(Opcode::FPCos, value);
 }
@@ -1384,20 +1328,6 @@ U1 IREmitter::FPCmpClass32(const F32& value, const U32& op) {
     return Inst<U1>(Opcode::FPCmpClass32, value, op);
 }
 
-U1 IREmitter::FPOrdered(const F32F64& lhs, const F32F64& rhs) {
-    if (lhs.Type() != rhs.Type()) {
-        UNREACHABLE_MSG("Mismatching types {} and {}", lhs.Type(), rhs.Type());
-    }
-    return LogicalAnd(LogicalNot(FPIsNan(lhs)), LogicalNot(FPIsNan(rhs)));
-}
-
-U1 IREmitter::FPUnordered(const F32F64& lhs, const F32F64& rhs) {
-    if (lhs.Type() != rhs.Type()) {
-        UNREACHABLE_MSG("Mismatching types {} and {}", lhs.Type(), rhs.Type());
-    }
-    return LogicalOr(FPIsNan(lhs), FPIsNan(rhs));
-}
-
 F32F64 IREmitter::FPMax(const F32F64& lhs, const F32F64& rhs) {
     if (lhs.Type() != rhs.Type()) {
         UNREACHABLE_MSG("Mismatching types {} and {}", lhs.Type(), rhs.Type());
@@ -1448,18 +1378,6 @@ U32U64 IREmitter::IAdd(const U32U64& a, const U32U64& b) {
         return Inst<U32>(Opcode::IAdd32, a, b);
     case Type::U64:
         return Inst<U64>(Opcode::IAdd64, a, b);
-    default:
-        ThrowInvalidType(a.Type());
-    }
-}
-
-Value IREmitter::IAddCarry(const U32& a, const U32& b) {
-    if (a.Type() != b.Type()) {
-        UNREACHABLE_MSG("Mismatching types {} and {}", a.Type(), b.Type());
-    }
-    switch (a.Type()) {
-    case Type::U32:
-        return Inst(Opcode::IAddCarry32, a, b);
     default:
         ThrowInvalidType(a.Type());
     }
@@ -1748,10 +1666,6 @@ U32 IREmitter::SClamp(const U32& value, const U32& min, const U32& max) {
     return Inst<U32>(Opcode::SClamp32, value, min, max);
 }
 
-U32 IREmitter::UClamp(const U32& value, const U32& min, const U32& max) {
-    return Inst<U32>(Opcode::UClamp32, value, min, max);
-}
-
 U1 IREmitter::ILessThan(const U32U64& lhs, const U32U64& rhs, bool is_signed) {
     if (lhs.Type() != rhs.Type()) {
         UNREACHABLE_MSG("Mismatching types {} and {}", lhs.Type(), rhs.Type());
@@ -1933,12 +1847,6 @@ F32F64 IREmitter::ConvertUToF(size_t dest_bitsize, size_t src_bitsize, const Val
         break;
     }
     UNREACHABLE_MSG("Invalid bit size combination dst={} src={}", dest_bitsize, src_bitsize);
-}
-
-F32F64 IREmitter::ConvertIToF(size_t dest_bitsize, size_t src_bitsize, bool is_signed,
-                              const Value& value) {
-    return is_signed ? ConvertSToF(dest_bitsize, src_bitsize, value)
-                     : ConvertUToF(dest_bitsize, src_bitsize, value);
 }
 
 U8U16U32U64 IREmitter::UConvert(size_t result_bitsize, const U8U16U32U64& value) {
@@ -2204,7 +2112,7 @@ void IREmitter::ImageWrite(const Value& handle, const Value& coords, const U32& 
 void IREmitter::DebugPrint(const char* fmt, boost::container::small_vector<Value, 5> format_args) {
     std::array<Value, DEBUGPRINT_NUM_FORMAT_ARGS> args;
 
-    ASSERT_MSG(format_args.size() < DEBUGPRINT_NUM_FORMAT_ARGS,
+    ASSERT_MSG(format_args.size() <= DEBUGPRINT_NUM_FORMAT_ARGS,
                "DebugPrint only supports up to {} format args", DEBUGPRINT_NUM_FORMAT_ARGS);
 
     for (int i = 0; i < format_args.size(); i++) {

@@ -123,4 +123,87 @@ inline bool Reclaim(u64 needed_bytes, bool aggressive = false) {
     return ok;
 }
 
+enum class ImageAllocPath {
+    Direct,
+    Reclaimed,
+    RelaxedBudget,
+    HostFallback,
+    Failed,
+};
+
+struct ImageAllocPolicy {
+    bool check_test_budget = false;
+    bool try_reclaim = false;
+    bool honor_legacy_and_strict = false;
+};
+
+/// Shared allocation / reclaim / relaxed-budget / host-fallback state machine for Vulkan images.
+/// `try_alloc(bool within_budget, bool prefer_host)` attempts one allocation and returns true on
+/// success; `estimate_bytes()` returns the image's byte size lazily when budget/reclaim checks
+/// need it. Updates `failed_allocs`, `urgent`, and `recovered_allocs` (callers account for
+/// `host_fallbacks` after inspecting actual placement when needed).
+template <typename TryAllocFn, typename EstimateFn>
+inline ImageAllocPath AllocateImageWithFallback(const ImageAllocPolicy& policy,
+                                                TryAllocFn&& try_alloc,
+                                                EstimateFn&& estimate_bytes) {
+    u64 estimate = 0;
+    bool have_estimate = false;
+    const auto query_estimate = [&]() -> u64 {
+        if (!have_estimate) {
+            estimate = estimate_bytes();
+            have_estimate = true;
+        }
+        return estimate;
+    };
+
+    bool ok = false;
+    if (!policy.check_test_budget) {
+        ok = try_alloc(/*within_budget=*/true, /*prefer_host=*/false);
+    } else {
+        if (TestLimit()) {
+            query_estimate();
+        }
+        if (Allows(estimate)) {
+            ok = try_alloc(/*within_budget=*/true, /*prefer_host=*/false);
+        }
+    }
+    if (ok) {
+        return ImageAllocPath::Direct;
+    }
+
+    failed_allocs.fetch_add(1, std::memory_order_relaxed);
+    urgent.store(true, std::memory_order_relaxed);
+
+    const u64 needed = (policy.try_reclaim || policy.check_test_budget) ? query_estimate() : 0;
+    if (policy.try_reclaim) {
+        for (const bool aggressive : {false, true}) {
+            if (Reclaim(needed, aggressive) && (!policy.check_test_budget || Allows(needed))) {
+                if (try_alloc(/*within_budget=*/true, /*prefer_host=*/false)) {
+                    recovered_allocs.fetch_add(1, std::memory_order_relaxed);
+                    return ImageAllocPath::Reclaimed;
+                }
+            }
+        }
+    }
+
+    if (policy.honor_legacy_and_strict && ExplicitLegacy()) {
+        return ImageAllocPath::Failed;
+    }
+
+    if (!policy.honor_legacy_and_strict || !Strict() || Allows(needed)) {
+        if (try_alloc(/*within_budget=*/false, /*prefer_host=*/false)) {
+            recovered_allocs.fetch_add(1, std::memory_order_relaxed);
+            return ImageAllocPath::RelaxedBudget;
+        }
+    }
+
+    if (!policy.honor_legacy_and_strict || !Strict() || !TestLimit()) {
+        if (try_alloc(/*within_budget=*/false, /*prefer_host=*/true)) {
+            return ImageAllocPath::HostFallback;
+        }
+    }
+
+    return ImageAllocPath::Failed;
+}
+
 } // namespace Vulkan::Vram

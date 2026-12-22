@@ -35,6 +35,27 @@ struct DecodeStepResult {
     int av_error = 0;
 };
 
+/// Validates the caller-supplied `this_size` field of a picture-info struct before subtracting
+/// `sizeof(std::uint64_t)` for the payload copy in `sceVideodec2GetPictureInfo`.
+/// Returns true iff `size` is within `[sizeof(std::uint64_t), max_picture_info_size]`.
+constexpr bool IsValidPictureInfoSize(std::uint64_t size, std::uint64_t max_picture_info_size) {
+    return size >= sizeof(std::uint64_t) && size <= max_picture_info_size;
+}
+
+/// Computes the usable NV12 frame payload capacity remaining in `frame_buffer_size` after
+/// reserving `info_size` bytes for the trailing picture-info struct.
+/// Returns false (avoiding unsigned underflow) when `frame_buffer_size < info_size`.
+constexpr bool ComputeFramePayloadCapacity(std::uint64_t frame_buffer_size,
+                                           std::uint64_t info_size,
+                                           std::uint64_t& out_capacity) {
+    if (frame_buffer_size < info_size) {
+        out_capacity = 0;
+        return false;
+    }
+    out_capacity = frame_buffer_size - info_size;
+    return true;
+}
+
 /// Resolves an output frame's presentation timestamp, avoiding FFmpeg's `AV_NOPTS_VALUE`
 /// (`INT64_MIN`) sentinel which would appear as a huge future `u64` timestamp and stall A/V sync.
 inline std::uint64_t ResolveOutputPts(std::int64_t frame_pts, std::int64_t best_effort_ts,

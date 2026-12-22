@@ -68,7 +68,6 @@ public:
         return blocks.end();
     }
 
-    [[nodiscard]] std::string Dot() const;
 
 private:
     void DropBarrierExeczSkips();

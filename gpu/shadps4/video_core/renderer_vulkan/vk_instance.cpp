@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -581,42 +582,43 @@ bool Instance::CreateDevice() {
     const auto vk11_features = feature_chain.get<vk::PhysicalDeviceVulkan11Features>();
     vk12_features = feature_chain.get<vk::PhysicalDeviceVulkan12Features>();
     vk13_features = feature_chain.get<vk::PhysicalDeviceVulkan13Features>();
+    const auto append_unique_extensions = [&](const std::vector<const char*>& candidates) {
+        for (const char* name : candidates) {
+            if (!name || name[0] == '\0') {
+                continue;
+            }
+            if (std::none_of(enabled_extensions.begin(), enabled_extensions.end(),
+                             [&](const char* e) {
+                                 return e != nullptr && std::strcmp(e, name) == 0;
+                             })) {
+                if (enabled_extensions.size() < enabled_extensions.capacity()) {
+                    enabled_extensions.push_back(name);
+                } else {
+                    LOG_WARNING(Render_Vulkan,
+                                "Skipping device extension {}: extension list at capacity ({})",
+                                name, enabled_extensions.capacity());
+                }
+            }
+        }
+    };
     // bbport: DLSS (optional bridge DLL) needs its own device extensions on NVIDIA GPUs.
     const size_t renderer_extension_count = enabled_extensions.size();
     std::vector<const char*> dlss_extensions;
     if (Dlss* dlss = Dlss::Get()) {
         dlss->AppendDeviceExtensions(*instance, physical_device, dlss_extensions);
-        for (const char* name : dlss_extensions) {
-            if (std::none_of(enabled_extensions.begin(), enabled_extensions.end(),
-                             [&](const char* e) { return std::string_view{e} == name; }) &&
-                enabled_extensions.size() < enabled_extensions.capacity()) {
-                enabled_extensions.push_back(name);
-            }
-        }
+        append_unique_extensions(dlss_extensions);
     }
     // bbport: Intel XeSS (optional libxess.dll) asks for its own device extensions and features.
     if (Xess* xess = Xess::Get()) {
         std::vector<const char*> xess_extensions;
         xess->AppendDeviceExtensions(*instance, physical_device, xess_extensions);
-        for (const char* name : xess_extensions) {
-            if (std::none_of(enabled_extensions.begin(), enabled_extensions.end(),
-                             [&](const char* e) { return std::string_view{e} == name; }) &&
-                enabled_extensions.size() < enabled_extensions.capacity()) {
-                enabled_extensions.push_back(name);
-            }
-        }
+        append_unique_extensions(xess_extensions);
     }
     // bbport: low latency mode (NVIDIA Reflex / AMD Anti-Lag 2, BB_LOW_LATENCY).
     std::vector<const char*> latency_extensions;
     void* latency_features =
         LowLatency::PrepareDevice(physical_device, available_extensions, latency_extensions);
-    for (const char* name : latency_extensions) {
-        if (std::none_of(enabled_extensions.begin(), enabled_extensions.end(),
-                         [&](const char* e) { return std::string_view{e} == name; }) &&
-            enabled_extensions.size() < enabled_extensions.capacity()) {
-            enabled_extensions.push_back(name);
-        }
-    }
+    append_unique_extensions(latency_extensions);
     vk::StructureChain device_chain = {
         vk::DeviceCreateInfo{
             .queueCreateInfoCount = static_cast<u32>(queue_infos.size()),
@@ -1139,37 +1141,25 @@ void Instance::CollectToolingInfo() const {
 }
 
 u64 Instance::GetDeviceMemoryUsage() const {
-    vk::PhysicalDeviceMemoryBudgetPropertiesEXT memory_budget_props{};
-    vk::PhysicalDeviceMemoryProperties2 props = {
-        .pNext = &memory_budget_props,
-    };
-    physical_device.getMemoryProperties2(&props);
-
-    u64 total_usage = 0;
-    for (const size_t heap : valid_heaps) {
-        total_usage += memory_budget_props.heapUsage[heap];
-    }
-    return total_usage;
+    u64 usage = 0;
+    u64 budget = 0;
+    QueryMemory(usage, budget);
+    return usage;
 }
 
 u64 Instance::GetDeviceMemoryBudgetNow() const {
-    vk::PhysicalDeviceMemoryBudgetPropertiesEXT memory_budget_props{};
-    vk::PhysicalDeviceMemoryProperties2 props = {
-        .pNext = &memory_budget_props,
-    };
-    physical_device.getMemoryProperties2(&props);
-
-    u64 total_budget = 0;
-    for (const size_t heap : valid_heaps) {
-        total_budget += memory_budget_props.heapBudget[heap];
-    }
-    if (const u64 test_limit = Vram::TestLimit(); test_limit && !IsIntegrated()) {
-        total_budget = std::min<u64>(total_budget, test_limit / 10 * 9);
-    }
-    return total_budget;
+    u64 usage = 0;
+    u64 budget = 0;
+    QueryMemory(usage, budget);
+    return budget;
 }
 
 void Instance::QueryMemory(u64& usage, u64& budget) const {
+    if (!supports_memory_budget) {
+        usage = 0;
+        budget = 0;
+        return;
+    }
     vk::PhysicalDeviceMemoryBudgetPropertiesEXT memory_budget_props{};
     vk::PhysicalDeviceMemoryProperties2 props = {.pNext = &memory_budget_props};
     physical_device.getMemoryProperties2(&props);

@@ -335,6 +335,9 @@ msgstr "Qualità"
 msgid "Frame generation"
 msgstr "Generazione fotogrammi"
 
+msgid "Frame generation multiplier"
+msgstr "Moltiplicatore generazione fotogrammi"
+
 msgid "3D stereo (Uncharted 3)"
 msgstr "Stereo 3D (Uncharted 3)"
 

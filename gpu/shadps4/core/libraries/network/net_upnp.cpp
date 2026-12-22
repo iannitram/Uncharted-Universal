@@ -69,13 +69,20 @@ u16 UPnPClient::GetExternalPort() const {
 }
 
 void UPnPClient::DiscoverThread() {
+    auto signal_done = [this]() {
+        {
+            std::lock_guard lock(m_mutex);
+            m_done = true;
+        }
+        m_cv.notify_all();
+    };
+
     int error = 0;
     UPNPDev* devlist = upnpDiscover(2000, nullptr, nullptr, UPNP_LOCAL_PORT_ANY, 0, 2, &error);
 
     if (!devlist) {
         LOG_INFO(Lib_Net, "UPNP: no IGD found (error={})", error);
-        m_done = true;
-        m_cv.notify_all();
+        signal_done();
         return;
     }
 
@@ -89,9 +96,11 @@ void UPnPClient::DiscoverThread() {
     freeUPNPDevlist(devlist);
 
     if (ret != 1) {
+        if (ret != 0) {
+            FreeUPNPUrls(&m_urls);
+        }
         LOG_INFO(Lib_Net, "UPNP: no valid IGD (ret={})", ret);
-        m_done = true;
-        m_cv.notify_all();
+        signal_done();
         return;
     }
 
@@ -100,8 +109,7 @@ void UPnPClient::DiscoverThread() {
         UPNPCOMMAND_SUCCESS) {
         LOG_WARNING(Lib_Net, "UPNP: IGD found but failed to get external IP");
         FreeUPNPUrls(&m_urls);
-        m_done = true;
-        m_cv.notify_all();
+        signal_done();
         return;
     }
 
@@ -114,8 +122,7 @@ void UPnPClient::DiscoverThread() {
     LOG_INFO(Lib_Net, "UPNP: IGD found - external IP={} lan={} (port mapping available)",
              external_ip, m_lan_addr);
 
-    m_done = true;
-    m_cv.notify_all();
+    signal_done();
 }
 
 void UPnPClient::AddMapping(u16 port) {

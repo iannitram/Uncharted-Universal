@@ -46,6 +46,14 @@ impl HostRun {
             .and_then(|n| n.trim().parse().ok())
             .expect("a `recompiled N` line")
     }
+    /// The process-local TCB self-pointer (`tcb <hex>`).
+    pub fn tcb(&self) -> u64 {
+        self.stdout()
+            .lines()
+            .find_map(|line| line.strip_prefix("tcb "))
+            .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+            .expect("a `tcb <hex>` line")
+    }
     /// The `call ...` and `scratch ...` lines, in order.
     pub fn results(&self) -> Vec<String> {
         self.stdout()

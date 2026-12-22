@@ -3,7 +3,8 @@
 //! What to read next: crates/core/src/lib.rs and docs/code-map.md.
 //!
 //! Trophy data read for the runtime: the game's `.trp` files, names and grades, and the unlock
-//! log. Reading only; showing trophies in the launcher is after 1.0 (SPEC.md Won'ts). Replaces
+//! log. Reading only; launcher trophies (`#12`, PR `#563`) are wired into `crates/cli` `prepare`,
+//! `launch::ChildRunner` (`--trophies`), and `app/` `Page::Trophies`. Replaces
 //! `scripts/trophies.py` (its AES-128, the `.trp` reader, the `trophies.txt` cache the runtime
 //! reads, the unlock log and the progress count).
 //!
@@ -19,8 +20,8 @@
 //! ([`TrophyKey::from_file`]). [`TrophyKey`] and [`Aes128`] print as `TrophyKey(..)` and
 //! `Aes128(..)`, and no error message holds a key or a decrypted byte.
 //!
-//! The cache (`<out>/trophies.txt` and the icons) is what `src/runtime_trophy.c` reads today;
-//! its format is the Python's `FORMAT` 2, line for line. Unlocks are kept in
+//! The cache (`<out>/trophies.txt` and the icons) is what `crates/runtime/src/trophy.rs` reads
+//! today; its format is the Python's `FORMAT` 2, line for line. Unlocks are kept in
 //! `<user dir>/trophy/<NPWR id>.log`, one `id unix-time` per line.
 //!
 //! The AES-128 here is the plain FIPS-197 cipher (byte state, table-free rounds); the S-box is
@@ -870,15 +871,16 @@ pub fn write_cache(set: &TrophySet, out: &Path, stamp: &str) -> Result<()> {
     Ok(())
 }
 
-/// The set in a cache folder, without icons, or `None` when there is none, it is of another
-/// format, or it lists no trophy (`read_cache`).
-pub fn read_cache(out: &Path) -> Option<TrophySet> {
-    let text = std::fs::read_to_string(out.join(CACHE_FILE)).ok()?;
+/// Parse the text of a `trophies.txt` cache into a [`TrophySet`] without icons.
+/// Returns `None` when a `format` record names a version other than [`FORMAT`] or when no
+/// valid trophy record is listed.
+pub fn parse_cache(text: &str) -> Option<TrophySet> {
     let mut set = TrophySet::default();
+    let expected_format = FORMAT.to_string();
     for line in text.lines() {
         let part: Vec<&str> = line.split('\t').collect();
         match part[0] {
-            "format" if part.get(1) != Some(&FORMAT.to_string().as_str()) => return None,
+            "format" if part.get(1) != Some(&expected_format.as_str()) => return None,
             "npcommid" if part.len() > 1 => set.npcommid = unescape(part[1]),
             "title" if part.len() > 1 => set.title = unescape(part[1]),
             "detail" if part.len() > 1 => set.detail = unescape(part[1]),
@@ -898,6 +900,13 @@ pub fn read_cache(out: &Path) -> Option<TrophySet> {
         }
     }
     (!set.trophies.is_empty()).then_some(set)
+}
+
+/// The set in a cache folder, without icons, or `None` when there is none, it is of another
+/// format, or it lists no trophy (`read_cache`).
+pub fn read_cache(out: &Path) -> Option<TrophySet> {
+    let text = std::fs::read_to_string(out.join(CACHE_FILE)).ok()?;
+    parse_cache(&text)
 }
 
 /// A number written as ASCII digits only (Python's `isdigit` then `int`).
@@ -977,15 +986,12 @@ pub fn unlock_log(user_dir: &Path, npcommid: &str) -> PathBuf {
     user_dir.join("trophy").join(format!("{npcommid}.log"))
 }
 
-/// The trophies unlocked so far, each with its earliest unlock time (unix seconds), from the
-/// set's unlock log under `user_dir`. No log is no unlocks; a line that is not two numbers
-/// first is skipped.
-pub fn read_unlocks(user_dir: &Path, npcommid: &str) -> BTreeMap<u32, u64> {
+/// Parse the text of an unlock log (`id unix-time` per line) into a map from trophy id to its
+/// earliest unlock time (unix seconds). Lines that do not start with two ASCII non-negative
+/// integers are skipped.
+pub fn parse_unlocks(text: &str) -> BTreeMap<u32, u64> {
     let mut unlocked = BTreeMap::new();
-    let Ok(bytes) = std::fs::read(unlock_log(user_dir, npcommid)) else {
-        return unlocked;
-    };
-    for line in String::from_utf8_lossy(&bytes).lines() {
+    for line in text.lines() {
         let mut part = line.split_whitespace();
         let (Some(id), Some(when)) = (part.next(), part.next()) else {
             continue;
@@ -999,6 +1005,16 @@ pub fn read_unlocks(user_dir: &Path, npcommid: &str) -> BTreeMap<u32, u64> {
             .or_insert(when);
     }
     unlocked
+}
+
+/// The trophies unlocked so far, each with its earliest unlock time (unix seconds), from the
+/// set's unlock log under `user_dir`. No log is no unlocks; a line that is not two numbers
+/// first is skipped.
+pub fn read_unlocks(user_dir: &Path, npcommid: &str) -> BTreeMap<u32, u64> {
+    let Ok(bytes) = std::fs::read(unlock_log(user_dir, npcommid)) else {
+        return BTreeMap::new();
+    };
+    parse_unlocks(&String::from_utf8_lossy(&bytes))
 }
 
 /// How much of `set` is earned with the trophies in `unlocked` (ids of other sets are ignored).
@@ -1160,5 +1176,18 @@ mod tests {
             .join()
             .unwrap();
         assert!(refused);
+    }
+
+    #[test]
+    fn parse_cache_checks_format_version_and_parse_unlocks_keeps_earliest() {
+        let body = "npcommid\tNPWR00000_00\ntitle\tTest\ntrophy\t0\tP\t0\tPlat\tAll\n";
+        assert!(parse_cache(&format!("format\t{FORMAT}\n{body}")).is_some());
+        assert!(parse_cache(&format!("format\t{}\n{body}", FORMAT + 1)).is_none());
+        assert!(parse_cache(&format!("format\t1\n{body}")).is_none());
+
+        let unlocks = parse_unlocks("1 500\n1 300\r\n1 400\n3 0\nbad\n-1 10\n");
+        assert_eq!(unlocks.get(&1), Some(&300));
+        assert_eq!(unlocks.get(&3), Some(&0));
+        assert_eq!(unlocks.len(), 2);
     }
 }

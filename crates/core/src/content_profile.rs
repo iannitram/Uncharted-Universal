@@ -14,6 +14,9 @@ use std::collections::BTreeMap;
 /// (the SKU code, then the four user parameters).
 pub const MAGIC: [u8; 8] = *b"BBCONT01";
 
+/// Exact byte length of a serialized `BBCONT01` content profile (`MAGIC` + 5 little-endian `u32`).
+pub const BIN_LEN: usize = 28;
+
 /// The SKU the probe reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sku {
@@ -29,6 +32,15 @@ impl Sku {
         match self {
             Sku::Full => 3,
             Sku::Trial => 1,
+        }
+    }
+
+    /// Decode a `content.bin` SKU code: `3` is Full, `1` is Trial.
+    pub fn from_code(code: u32) -> Option<Self> {
+        match code {
+            3 => Some(Sku::Full),
+            1 => Some(Sku::Trial),
+            _ => None,
         }
     }
 }
@@ -91,16 +103,44 @@ pub fn from_sfo(values: &BTreeMap<String, SfoValue>, sku: Sku) -> Result<Content
 }
 
 impl ContentProfile {
+    /// The five `u32` words stored after `MAGIC`: `[sku_code, param1, param2, param3, param4]`.
+    pub fn to_words(&self) -> [u32; 5] {
+        [
+            self.sku.code(),
+            self.user_params[0],
+            self.user_params[1],
+            self.user_params[2],
+            self.user_params[3],
+        ]
+    }
+
     /// The 28 bytes of `content.bin`.
-    pub fn to_bin(&self) -> [u8; 28] {
-        let mut bytes = [0; 28];
+    pub fn to_bin(&self) -> [u8; BIN_LEN] {
+        let mut bytes = [0; BIN_LEN];
         bytes[..8].copy_from_slice(&MAGIC);
-        bytes[8..12].copy_from_slice(&self.sku.code().to_le_bytes());
-        for (index, parameter) in self.user_params.iter().enumerate() {
-            let start = 12 + index * 4;
-            bytes[start..start + 4].copy_from_slice(&parameter.to_le_bytes());
+        for (index, word) in self.to_words().iter().enumerate() {
+            let start = 8 + index * 4;
+            bytes[start..start + 4].copy_from_slice(&word.to_le_bytes());
         }
         bytes
+    }
+
+    /// Parse and validate a 28-byte `BBCONT01` binary record.
+    pub fn from_bin(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != BIN_LEN || bytes[..8] != MAGIC {
+            return Err(Error::Prepare("invalid content profile".into()));
+        }
+        let word = |index: usize| {
+            let start = 8 + index * 4;
+            u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
+        };
+        let sku = Sku::from_code(word(0))
+            .ok_or_else(|| Error::Prepare("invalid content profile".into()))?;
+        Ok(Self {
+            title_id: None,
+            sku,
+            user_params: [word(1), word(2), word(3), word(4)],
+        })
     }
 
     /// `content-profile.json` as the runtime reads it: `title_id`, `sku` ("full"/"trial"),
@@ -228,5 +268,26 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["title_id"], serde_json::Value::Null);
         assert_eq!(parsed["sku"], "full");
+    }
+
+    #[test]
+    fn from_bin_round_trips_and_rejects_bad_magic_length_or_sku() {
+        let profile = ContentProfile {
+            title_id: None,
+            sku: Sku::Trial,
+            user_params: [2, 3, 4, 5],
+        };
+        let bin = profile.to_bin();
+        let parsed = ContentProfile::from_bin(&bin).unwrap();
+        assert_eq!(parsed, profile);
+        assert_eq!(parsed.to_words(), [1, 2, 3, 4, 5]);
+
+        let mut bad_sku = bin;
+        bad_sku[8..12].copy_from_slice(&2u32.to_le_bytes());
+        assert!(ContentProfile::from_bin(&bad_sku).is_err());
+        assert!(ContentProfile::from_bin(b"BBCONT01short").is_err());
+        let mut bad_magic = bin;
+        bad_magic[0] = b'X';
+        assert!(ContentProfile::from_bin(&bad_magic).is_err());
     }
 }

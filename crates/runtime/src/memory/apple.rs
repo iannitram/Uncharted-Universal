@@ -22,13 +22,7 @@ use std::ptr;
 
 /// The host's page (16 KiB on Apple silicon, 4 KiB on an Intel Mac).
 pub fn host_page() -> u64 {
-    // SAFETY: `sysconf` with a valid name.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    if page > 0 {
-        page as u64
-    } else {
-        4096
-    }
+    crate::os::page_size()
 }
 
 /// Guest-facing protection bits to `PROT_*`. Execute is dropped on iOS (no RWX, no JIT).

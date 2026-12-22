@@ -1,43 +1,33 @@
 # Teaching guide — What it does: Exercise the Windows release's pinned helper and Play's child-process contract.
-# How it fits: Called by .github/workflows/build.yml; coordinates with hashlib, json.
-# What to read next: docs/code-map.md and build.sh.
+# How it fits: Called by .github/workflows/build.yml; coordinates with hashlib, json, relay_contract.
+# What to read next: tests/relay_contract.py, docs/code-map.md, and build.sh.
 """Exercise the Windows release's pinned helper and Play's child-process contract."""
 import hashlib
 import json
-import os
 from pathlib import Path
-import queue
 import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+_TESTS_DIR = str(Path(__file__).resolve().parent)
+if _TESTS_DIR not in sys.path:
+    sys.path.insert(0, _TESTS_DIR)
 
-
-def response(phase, action, number=2):
-    data = {"game": f"uncharted-{number}-slot-{3 if number == 2 else 1}", "action": action}
-    if action == "conflict":
-        for side, day in (("server", 12), ("local", 11)):
-            data[side] = {"device": side, "time": f"2026-11-{day}T00:00:00Z", "revision": day}
-            data[f"{side}_card"] = {"place": f"{side} chapter", "playtime_secs": day}
-    return {"ok": True, "command": phase, "data": data}
-
-
-def script(folder, steps):
-    (folder / "calls").write_text("")
-    for index, step in enumerate(steps):
-        if step is None:
-            continue
-        phase, action, number = step
-        (folder / f"{index}.json").write_text(json.dumps(response(phase, action, number)))
-        (folder / f"{index}.code").write_text("3" if action == "conflict" else "0")
-
-
-def calls(folder):
-    return [line.split("\t") for line in (folder / "calls").read_text().splitlines()]
+from relay_contract import (  # noqa: E402
+    DEFAULT_UNANSWERED_CONFLICT_CASES,
+    ROOT,
+    assert_offline_play,
+    assert_unanswered_conflicts,
+    assert_unconfigured_helper,
+    build_synthetic_runtime,
+    calls,
+    make_relay_env,
+    response,
+    run_stdio_conflict_contract,
+    script,
+)
 
 
 def test_package(archive, tmp):
@@ -52,23 +42,26 @@ def test_package(archive, tmp):
     assert hashlib.sha256(relay.read_bytes()).hexdigest() == lock["save-relay"]["sha256"]
     assert "MIT License" in (stage / "licenses/save-relay-LICENSE.txt").read_text()
 
-    runtime = tmp / "synthetic-runtime.exe"
-    subprocess.run(["rustc", str(ROOT / "tests/fixtures/relay_process.rs"), "-o", runtime], check=True)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("BB_", "SAVE_RELAY_"))}
-    user = tmp / "user"
-    user.mkdir()
-    env.update(USERPROFILE=str(tmp), LOCALAPPDATA=str(tmp / "data"), APPDATA=str(tmp / "config"),
-               BB_USER_DIR=str(user), BB_RUNTIME=str(runtime), RELAY_FIXTURE=str(tmp))
-    (user / "save_slots.json").write_text(json.dumps({"Uncharted 2": {"selected": 3}}))
+    runtime = build_synthetic_runtime(tmp, "synthetic-runtime.exe")
+    env, user = make_relay_env(
+        tmp,
+        runtime,
+        extra_env={
+            "USERPROFILE": str(tmp),
+            "LOCALAPPDATA": str(tmp / "data"),
+            "APPDATA": str(tmp / "config"),
+        },
+    )
     play = [stage / "uncharted-universal.exe", "play", "u2"]
-    for n in range(1, 4):
-        manifest = stage / f"save-relay-manifests/uncharted-{n}.json"
-        result = subprocess.run([relay, "pull", f"uncharted-{n}", "--manifest", manifest,
-                                 "--saves-dir", user / str(n), "--slot", "1", "--json"], env=env,
-                                capture_output=True, text=True, timeout=15)
-        assert result.returncode == 4 and json.loads(result.stdout)["error"]["code"] == "not_set_up", result
-    run = subprocess.run(play, env=env, capture_output=True, text=True, timeout=15, check=True)
-    assert "needs setup" in run.stdout and len(calls(tmp)) == 1, run
+    assert_unconfigured_helper(
+        relay,
+        stage / "save-relay-manifests",
+        play,
+        user,
+        tmp,
+        env,
+        timeout=15,
+    )
 
     # The bundled helper is the pinned release, and the launcher's account check speaks its
     # command line (#637: rc.2 answered `status --json` with a usage error).
@@ -81,45 +74,19 @@ def test_package(archive, tmp):
 
     # Keep the tested package untouched; replace the helper in this temporary extracted copy.
     shutil.copyfile(runtime, relay)
-    pull = ("pull", "conflict", 2)
-    push = ("push", "conflict", 2)
-    script(tmp, [pull, ("pull", "pulled", 2), None, push, ("push", "pushed", 2)])
-    with subprocess.Popen([*play, "--relay-prompt", "stdio"], env=env, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
-        try:
-            events = queue.Queue()
-            def read_events():
-                for line in child.stdout:
-                    events.put(line)
-            threading.Thread(target=read_events, daemon=True).start()
-            for phase, choice in (("pull", "server"), ("push", "local")):
-                event = json.loads(events.get(timeout=15))
-                assert (event["event"], event["version"], event["game"], event["phase"]) == ("save-conflict", 1, "u2", phase)
-                assert event["server"]["detail"] == "server chapter" and event["local"]["slot"] == "Revision 11"
-                child.stdin.write(choice + "\n")
-                child.stdin.flush()
-            assert child.wait(timeout=15) == 0
-            assert "synthetic runtime stdout" in child.stderr.read()
-        finally:
-            child.kill()
-    rows = calls(tmp)
-    assert [row[0] for row in rows] == ["pull", "pull", "run", "push", "push"]
-    assert rows[1][-2:] == ["--resolve", "keep-server"] and rows[4][-2:] == ["--resolve", "keep-local"]
-    slot = user / "Save slots/Uncharted 2/Slot 3"
-    for row in [rows[0], rows[1], rows[3], rows[4]]:
-        assert Path(row[row.index("--saves-dir") + 1]) == slot
-        assert row[row.index("--slot") + 1] == "3"
+    events, _, slot = run_stdio_conflict_contract(play, tmp, user, env, timeout=15)
+    for event in events:
+        assert event["server"]["detail"] == "server chapter" and event["local"]["slot"] == "Revision 11"
 
-    for options, answer in (([], ""), (["--relay-prompt", "stdio"], ""),
-                            (["--relay-prompt", "stdio"], "cancel\n"),
-                            (["--relay-prompt", "stdio"], "local" + " " * 30 + "\n")):
-        script(tmp, [pull])
-        run = subprocess.run([*play, *options], env=env, input=answer, capture_output=True, text=True, timeout=15)
-        assert run.returncode != 0 and len(calls(tmp)) == 1 and "pending" in run.stderr
+    assert_unanswered_conflicts(
+        play,
+        tmp,
+        env,
+        cases=(*DEFAULT_UNANSWERED_CONFLICT_CASES, (["--relay-prompt", "stdio"], "local" + " " * 30 + "\n")),
+        timeout=15,
+    )
 
-    script(tmp, [("pull", "offline", 2), None, ("push", "deferred", 2)])
-    run = subprocess.run(play, env=env, capture_output=True, text=True, timeout=15, check=True)
-    assert "offline" in run.stdout and [r[0] for r in calls(tmp)] == ["pull", "run", "push"]
+    assert_offline_play(play, tmp, env, timeout=15)
     script(tmp, [("pull", "pushed", 2), None, ("push", "noop", 2),
                  ("pull", "pulled", 3), None, ("push", "pushed", 3)])
     (tmp / "1.switch").write_text("/app0/big3-ps4_Shipping.elf\n")
@@ -138,9 +105,11 @@ def test_package(archive, tmp):
     slot1 = user / "Uncharted 2"
     slot1.mkdir(parents=True, exist_ok=True)
     (slot1 / "progress").write_text("chapter one")
+
     def select_and_play(number):
         (user / "save_slots.json").write_text(json.dumps({"Uncharted 2": {"selected": number}}))
         subprocess.run(play, env=env, capture_output=True, text=True, timeout=15, check=True)
+
     select_and_play(1)
     select_and_play(3)
     assert not (slot / "progress").exists(), "slot 1 must not seed an empty slot 3"

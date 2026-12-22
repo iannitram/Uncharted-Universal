@@ -1,0 +1,309 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Wave 17 unit tests for apple/vendor/bbcpu (Issues #692 and #693). */
+#include "cpu/bbcpu.h"
+#include "cpu/cpu_internal.h"
+#include "recomp/rc.h"
+
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+
+void *runtime_low_map(size_t size, int prot) {
+    void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+
+static uint8_t code_buf[4096] __attribute__((aligned(4096)));
+static int tests_passed;
+
+#define CHECK(cond) do { \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        exit(1); \
+    } \
+} while (0)
+
+static void run_one(BbCpu *cpu, const uint8_t *bytes, size_t len) {
+    memcpy(code_buf, bytes, len);
+    bbcpu_invalidate((uintptr_t)code_buf, 64);
+    const BbBlock *b = bbcpu_block((uint64_t)(uintptr_t)code_buf);
+    CHECK(b && b->count >= 1);
+    cpu->rip = (uint64_t)(uintptr_t)code_buf;
+    bbcpu_step(cpu, &b->insn[0]);
+}
+
+static void test_invalidate_and_epoch(void) {
+    const uint64_t e0 = bbcpu_jit_epoch();
+
+    /* size == 0 must be a no-op and not advance epoch */
+    bbcpu_invalidate((uintptr_t)code_buf, 0);
+    CHECK(bbcpu_jit_epoch() == e0);
+
+    /* Non-zero size advances epoch */
+    bbcpu_invalidate((uintptr_t)code_buf, 16);
+    const uint64_t e1 = bbcpu_jit_epoch();
+    CHECK(e1 == e0 + 1);
+
+    /* Overflow-safe range near UINTPTR_MAX must not wrap or hang */
+    bbcpu_invalidate((uintptr_t)(UINTPTR_MAX - 8), 64);
+    CHECK(bbcpu_jit_epoch() == e1 + 1);
+
+    /* Self-modifying code: decode, modify, invalidate, re-decode */
+    const uint8_t mov_eax_1[] = {0xb8, 0x01, 0x00, 0x00, 0x00}; /* mov eax, 1 */
+    const uint8_t mov_eax_2[] = {0xb8, 0x02, 0x00, 0x00, 0x00}; /* mov eax, 2 */
+    BbCpu cpu;
+    memset(&cpu, 0, sizeof(cpu));
+
+    memcpy(code_buf, mov_eax_1, sizeof(mov_eax_1));
+    bbcpu_invalidate((uintptr_t)code_buf, 16);
+    const BbBlock *b1 = bbcpu_block((uint64_t)(uintptr_t)code_buf);
+    cpu.rip = (uint64_t)(uintptr_t)code_buf;
+    bbcpu_step(&cpu, &b1->insn[0]);
+    CHECK(cpu.r[RAX] == 1);
+
+    memcpy(code_buf, mov_eax_2, sizeof(mov_eax_2));
+    bbcpu_invalidate((uintptr_t)code_buf, 16);
+    const BbBlock *b2 = bbcpu_block((uint64_t)(uintptr_t)code_buf);
+    CHECK(b2 != b1);
+    cpu.rip = (uint64_t)(uintptr_t)code_buf;
+    bbcpu_step(&cpu, &b2->insn[0]);
+    CHECK(cpu.r[RAX] == 2);
+
+    ++tests_passed;
+}
+
+static void test_double_shift_16bit(void) {
+    /* 66 0F A5 D8 : shld ax, bx, cl
+     * 66 0F AD D8 : shrd ax, bx, cl */
+    const uint8_t shld_ax_bx_cl[] = {0x66, 0x0f, 0xa5, 0xd8};
+    const uint8_t shrd_ax_bx_cl[] = {0x66, 0x0f, 0xad, 0xd8};
+
+    const unsigned counts[] = {0, 1, 8, 15, 16, 17, 20, 24, 31};
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i) {
+        const unsigned c = counts[i];
+        BbCpu cpu;
+        memset(&cpu, 0, sizeof(cpu));
+        cpu.r[RAX] = 0xdeadbeef00001234ull;
+        cpu.r[RBX] = 0x5678ull;
+        cpu.r[RCX] = c;
+        run_one(&cpu, shld_ax_bx_cl, sizeof(shld_ax_bx_cl));
+        const uint16_t got_l = (uint16_t)cpu.r[RAX];
+        if (c == 0) CHECK(got_l == 0x1234u);
+        else if (c < 16) CHECK(got_l == (uint16_t)((0x1234u << c) | (0x5678u >> (16 - c))));
+        else if (c == 16) { CHECK(got_l == 0x5678u); CHECK((cpu.flags & F_CF) == 0); }
+        else {
+            const unsigned extra = c - 16, rem = 16 - extra;
+            CHECK(got_l == (uint16_t)((0x5678u << extra) | (0x1234u >> rem)));
+        }
+
+        memset(&cpu, 0, sizeof(cpu));
+        cpu.r[RAX] = 0xdeadbeef00008001ull;
+        cpu.r[RBX] = 0x5678ull;
+        cpu.r[RCX] = c;
+        run_one(&cpu, shrd_ax_bx_cl, sizeof(shrd_ax_bx_cl));
+        const uint16_t got_r = (uint16_t)cpu.r[RAX];
+        if (c == 0) CHECK(got_r == 0x8001u);
+        else if (c < 16) CHECK(got_r == (uint16_t)((0x8001u >> c) | (0x5678u << (16 - c))));
+        else if (c == 16) { CHECK(got_r == 0x5678u); CHECK((cpu.flags & F_CF) != 0); }
+        else {
+            const unsigned extra = c - 16, rem = 16 - extra;
+            CHECK(got_r == (uint16_t)((0x5678u >> extra) | (0x8001u << rem)));
+        }
+    }
+    ++tests_passed;
+}
+
+static void test_cvt_f2i_and_rc(void) {
+    /* rc.h direct checks: round-before-range-check */
+    const uint32_t rc_nearest = 0u << 13;
+    const uint32_t rc_floor   = 1u << 13;
+    const uint32_t rc_ceil    = 2u << 13;
+    const uint32_t rc_trunc   = 3u << 13;
+
+    /* 2147483647.5 rounds to 2147483648.0 under nearest/ceil -> INT32_MIN, not UB */
+    CHECK(rc_f2i32(2147483647.5, 0, rc_nearest) == INT32_MIN);
+    CHECK(rc_f2i32(2147483647.5, 0, rc_ceil) == INT32_MIN);
+    CHECK(rc_f2i32(2147483647.5, 0, rc_floor) == INT32_MAX);
+    CHECK(rc_f2i32(2147483647.5, 0, rc_trunc) == INT32_MAX);
+    CHECK(rc_f2i32(2147483647.5, 1, rc_ceil) == INT32_MAX);
+
+    /* -2147483648.5: floor -> -2147483649 (out of range -> INT32_MIN);
+     * trunc/ceil -> -2147483648 (INT32_MIN) */
+    CHECK(rc_f2i32(-2147483648.5, 0, rc_floor) == INT32_MIN);
+    CHECK(rc_f2i32(-2147483648.5, 1, rc_nearest) == INT32_MIN);
+    CHECK(rc_f2i32(NAN, 0, rc_nearest) == INT32_MIN);
+    CHECK(rc_f2i32(INFINITY, 0, rc_nearest) == INT32_MIN);
+    CHECK(rc_f2i32(-INFINITY, 0, rc_nearest) == INT32_MIN);
+
+    /* 64-bit checks */
+    CHECK(rc_f2i64(9223372036854775808.0, 0, rc_nearest) == INT64_MIN);
+    CHECK(rc_f2i64(-9223372036854775808.0, 0, rc_nearest) == INT64_MIN);
+    CHECK(rc_f2i64(NAN, 0, rc_nearest) == INT64_MIN);
+    CHECK(rc_f2i64(INFINITY, 1, rc_nearest) == INT64_MIN);
+    CHECK(rc_f2i64(-1e30, 0, rc_floor) == INT64_MIN);
+
+    /* Interpreter CVTSD2SI eax, xmm0 (F2 0F 2D C0) and CVTSD2SI rax, xmm0 (F2 48 0F 2D C0) */
+    const uint8_t cvtsd2si_eax_xmm0[] = {0xf2, 0x0f, 0x2d, 0xc0};
+    const uint8_t cvtsd2si_rax_xmm0[] = {0xf2, 0x48, 0x0f, 0x2d, 0xc0};
+    BbCpu cpu;
+    memset(&cpu, 0, sizeof(cpu));
+    cpu.mxcsr = rc_nearest;
+    cpu.v[0].fd[0] = 2147483647.5;
+    run_one(&cpu, cvtsd2si_eax_xmm0, sizeof(cvtsd2si_eax_xmm0));
+    CHECK((uint32_t)cpu.r[RAX] == (uint32_t)INT32_MIN);
+
+    cpu.mxcsr = rc_ceil;
+    cpu.v[0].fd[0] = 2147483647.1;
+    run_one(&cpu, cvtsd2si_eax_xmm0, sizeof(cvtsd2si_eax_xmm0));
+    CHECK((uint32_t)cpu.r[RAX] == (uint32_t)INT32_MIN);
+
+    cpu.mxcsr = rc_floor;
+    cpu.v[0].fd[0] = 2147483647.9;
+    run_one(&cpu, cvtsd2si_eax_xmm0, sizeof(cvtsd2si_eax_xmm0));
+    CHECK((int32_t)cpu.r[RAX] == INT32_MAX);
+
+    cpu.mxcsr = rc_nearest;
+    cpu.v[0].fd[0] = 9223372036854775808.0;
+    run_one(&cpu, cvtsd2si_rax_xmm0, sizeof(cvtsd2si_rax_xmm0));
+    CHECK((int64_t)cpu.r[RAX] == INT64_MIN);
+
+    ++tests_passed;
+}
+
+static void test_pmaddwd_overflow(void) {
+    /* 66 0F F5 C1 : pmaddwd xmm0, xmm1 */
+    const uint8_t pmaddwd_xmm0_xmm1[] = {0x66, 0x0f, 0xf5, 0xc1};
+    /* C5 F9 F5 C1 : vpmaddwd xmm0, xmm0, xmm1 */
+    const uint8_t vpmaddwd_xmm0_xmm0_xmm1[] = {0xc5, 0xf9, 0xf5, 0xc1};
+
+    BbCpu cpu;
+    memset(&cpu, 0, sizeof(cpu));
+    for (int i = 0; i < 8; ++i) {
+        cpu.v[0].sw[i] = INT16_MIN;
+        cpu.v[1].sw[i] = INT16_MIN;
+    }
+    run_one(&cpu, pmaddwd_xmm0_xmm1, sizeof(pmaddwd_xmm0_xmm1));
+    for (int i = 0; i < 4; ++i) CHECK(cpu.v[0].d[i] == 0x80000000u);
+
+    memset(&cpu, 0, sizeof(cpu));
+    for (int i = 0; i < 8; ++i) {
+        cpu.v[0].sw[i] = INT16_MIN;
+        cpu.v[1].sw[i] = INT16_MIN;
+    }
+    run_one(&cpu, vpmaddwd_xmm0_xmm0_xmm1, sizeof(vpmaddwd_xmm0_xmm0_xmm1));
+    for (int i = 0; i < 4; ++i) CHECK(cpu.v[0].d[i] == 0x80000000u);
+
+    ++tests_passed;
+}
+
+static void test_x87_frndint_and_fist(void) {
+    const uint8_t frndint[]    = {0xd9, 0xfc};       /* frndint */
+    const uint8_t fist_m16[]   = {0xdf, 0x10};       /* fist word ptr [rax] */
+    const uint8_t fistp_m32[]  = {0xdb, 0x18};       /* fistp dword ptr [rax] */
+    const uint8_t fistp_m64[]  = {0xdf, 0x38};       /* fistp qword ptr [rax] */
+    const uint8_t fisttp_m16[] = {0xdf, 0x08};       /* fisttp word ptr [rax] */
+    const uint8_t fisttp_m32[] = {0xdb, 0x08};       /* fisttp dword ptr [rax] */
+    const uint8_t fisttp_m64[] = {0xdd, 0x08};       /* fisttp qword ptr [rax] */
+
+    BbCpu cpu;
+    memset(&cpu, 0, sizeof(cpu));
+    cpu.fcw = 0x037f; /* round nearest */
+
+    /* FRNDINT preserves >= 2^63, +/-INF, NaN, -0.0 */
+    cpu.st[0] = 1e25;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(cpu.st[0] == 1e25);
+
+    cpu.st[0] = INFINITY;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(isinf(cpu.st[0]) && !signbit(cpu.st[0]));
+
+    cpu.st[0] = -INFINITY;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(isinf(cpu.st[0]) && signbit(cpu.st[0]));
+
+    cpu.st[0] = NAN;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(isnan(cpu.st[0]));
+
+    cpu.st[0] = -0.0;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(cpu.st[0] == 0.0 && signbit(cpu.st[0]));
+
+    /* Rounding modes for FRNDINT */
+    cpu.fcw = (uint16_t)(1u << 10); /* floor */
+    cpu.st[0] = -1.2;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(cpu.st[0] == -2.0);
+
+    cpu.fcw = (uint16_t)(2u << 10); /* ceil */
+    cpu.st[0] = 1.2;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(cpu.st[0] == 2.0);
+
+    cpu.fcw = (uint16_t)(3u << 10); /* trunc */
+    cpu.st[0] = -1.9;
+    run_one(&cpu, frndint, sizeof(frndint));
+    CHECK(cpu.st[0] == -1.0);
+
+    /* FIST / FISTP / FISTTP bounds & indefinite values without UB */
+    int16_t out16 = 0;
+    int32_t out32 = 0;
+    int64_t out64 = 0;
+
+    cpu.fcw = 0x037f; /* nearest */
+    cpu.top = 0;
+    cpu.st[0] = 32767.6; /* rounds to 32768 -> INT16_MIN */
+    cpu.r[RAX] = (uint64_t)(uintptr_t)&out16;
+    run_one(&cpu, fist_m16, sizeof(fist_m16));
+    CHECK(out16 == INT16_MIN);
+
+    cpu.top = 0;
+    cpu.st[0] = 32767.6; /* FISTTP truncates -> 32767 */
+    cpu.r[RAX] = (uint64_t)(uintptr_t)&out16;
+    run_one(&cpu, fisttp_m16, sizeof(fisttp_m16));
+    CHECK(out16 == INT16_MAX);
+
+    cpu.top = 0;
+    cpu.st[0] = 2147483647.5; /* rounds to 2147483648 -> INT32_MIN */
+    cpu.r[RAX] = (uint64_t)(uintptr_t)&out32;
+    run_one(&cpu, fistp_m32, sizeof(fistp_m32));
+    CHECK(out32 == INT32_MIN);
+
+    cpu.top = 0;
+    cpu.st[0] = 2147483647.5; /* FISTTP truncates -> INT32_MAX */
+    cpu.r[RAX] = (uint64_t)(uintptr_t)&out32;
+    run_one(&cpu, fisttp_m32, sizeof(fisttp_m32));
+    CHECK(out32 == INT32_MAX);
+
+    cpu.top = 0;
+    cpu.st[0] = 1e25; /* huge -> INT64_MIN */
+    cpu.r[RAX] = (uint64_t)(uintptr_t)&out64;
+    run_one(&cpu, fistp_m64, sizeof(fistp_m64));
+    CHECK(out64 == INT64_MIN);
+
+    cpu.top = 0;
+    cpu.st[0] = NAN; /* NaN -> INT64_MIN */
+    cpu.r[RAX] = (uint64_t)(uintptr_t)&out64;
+    run_one(&cpu, fisttp_m64, sizeof(fisttp_m64));
+    CHECK(out64 == INT64_MIN);
+
+    ++tests_passed;
+}
+
+int main(void) {
+    bbcpu_add_guest_code((uintptr_t)code_buf, sizeof(code_buf));
+    static BbCpu warm;
+    bbcpu_run(&warm, 0);
+    test_invalidate_and_epoch();
+    test_double_shift_16bit();
+    test_cvt_f2i_and_rc();
+    test_pmaddwd_overflow();
+    test_x87_frndint_and_fist();
+    printf("test_wave17_bbcpu: %d/5 passed\n", tests_passed);
+    return 0;
+}

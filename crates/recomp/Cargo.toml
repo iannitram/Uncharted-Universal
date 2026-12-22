@@ -16,9 +16,9 @@ path = "src/lib.rs"
 name = "uu-recomp"
 path = "src/main.rs"
 
-# Everything is for Apple arm64 targets only (the vendored CPU layer translates x86-64 to arm64
-# and its host tools run on a Mac): elsewhere the crate is empty and these are not even built.
-[target.'cfg(all(target_vendor = "apple", target_arch = "aarch64"))'.dependencies]
+# Host driver modules and uu-recomp run on macOS arm64 only (iOS still builds libuu_bbcpu.a and
+# libuu_zydis.a via build.rs without these host driver dependencies).
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 uncharted_core = { path = "../core" }
 serde_json = "1"
 

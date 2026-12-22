@@ -871,25 +871,7 @@ mod guest {
         -1
     }
 
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub(super) struct GuestTimespec {
-        pub(super) seconds: i64,
-        pub(super) nanoseconds: i64,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    pub(super) struct GuestTimeval {
-        pub(super) seconds: i64,
-        pub(super) microseconds: i64,
-    }
-
-    #[repr(C)]
-    pub(super) struct GuestTimezone {
-        pub(super) minutes_west: i32,
-        pub(super) dst_time: i32,
-    }
+    pub(super) use crate::time::{GuestTimespec, GuestTimeval, GuestTimezone};
 
     /// `SceKernelTimesec`: `west_sec` carries the offset east of UTC in seconds, as libkernel
     /// fills it.

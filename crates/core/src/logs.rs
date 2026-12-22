@@ -42,13 +42,8 @@ pub const KEY_HEX_DIGITS: usize = 32;
 /// How much of the run log's end `health` reads (`read_tail` in `uncharted_linux.py`): a run
 /// log can grow to gigabytes, and the `Crash:` line is at its end.
 const RUN_LOG_TAIL: u64 = 1 << 20;
-/// What a launcher log holds when the launcher's own code failed: the Python launcher's errors
-/// (`health` in `uncharted_logs.py`) and a Rust panic.
-const LAUNCHER_ERRORS: [&str; 3] = [
-    "Fatal Python error",
-    "Traceback (most recent call last)",
-    "panicked at",
-];
+/// What a launcher log holds when the launcher's own code failed: a Rust panic.
+const LAUNCHER_ERRORS: [&str; 1] = ["panicked at"];
 
 /// What to take out of a text.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -846,8 +841,8 @@ pub fn rotate(folder: &Path, name: &str, keep: usize) -> Result<()> {
 ///
 /// In order: the `Crash:` line in the last MiB of `<logs>/last_run.log` (cut to 160
 /// characters); a `NOT_RESPONDING` line in `launcher.log` (this session) or `launcher.1.log`
-/// (the previous one); for the previous session, a launcher error (a Python traceback or a Rust
-/// panic) and a missing `CLOSED` line; `free_bytes` under `LOW_FREE_BYTES`. A missing or
+/// (the previous one); for the previous session, a launcher error (a Rust panic) and a missing
+/// `CLOSED` line; `free_bytes` under `LOW_FREE_BYTES`. A missing or
 /// unreadable log says nothing, so this never fails today; `Result` keeps room for that.
 pub fn health(logs: &Path, free_bytes: u64) -> Result<Vec<String>> {
     let mut found = Vec::new();

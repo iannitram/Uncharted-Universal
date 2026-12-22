@@ -17,6 +17,7 @@ from paths import ROOT, bash_executable
 
 CI_UNITTEST = ROOT / "tools" / "ci_unittest.py"
 EXPECTED_SKIPS_JSON = ROOT / "tools" / "expected-test-skips.json"
+LINUX_PACKAGE_SH = ROOT / "packaging" / "linux" / "package.sh"
 WIN_PACKAGE_SH = ROOT / "packaging" / "windows" / "package.sh"
 
 
@@ -213,6 +214,32 @@ class CiUnittestAndWindowsGuardTests(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
             res = subprocess.run(
                 [bash, "-n", str(WIN_PACKAGE_SH)], capture_output=True, text=True, env=env
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+
+    def test_linux_package_sh_runs_check_no_game_data_on_tarball_and_appdir(self) -> None:
+        text = LINUX_PACKAGE_SH.read_text(encoding="utf-8")
+        code_lines = [
+            line.strip()
+            for line in text.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        check_lines = [line for line in code_lines if "tools/check_no_game_data.sh" in line]
+        self.assertTrue(
+            any("dist/uncharted-linux.tar.gz" in line for line in check_lines),
+            f"dist/uncharted-linux.tar.gz not checked in {check_lines!r}",
+        )
+        self.assertTrue(
+            any('"$appdir"' in line for line in check_lines),
+            f'"$appdir" not checked in {check_lines!r}',
+        )
+
+        bash = bash_executable()
+        if bash is not None:
+            env = {k: v for k, v in os.environ.items() if k != "BASH_ENV"}
+            res = subprocess.run(
+                [bash, "-n", str(LINUX_PACKAGE_SH)], capture_output=True, text=True, env=env
             )
             self.assertEqual(res.returncode, 0, res.stderr)
 

@@ -42,6 +42,10 @@ exclude = [
     "runtime_benchmark_active",
     "runtime_benchmark_frame",
     "runtime_benchmark_crash",
+    "UNIX_EPOCH_TICKS",
+    "GuestTimespec",
+    "GuestTimeval",
+    "GuestTimezone",
 ]
 item_types = ["functions", "constants", "structs"]
 

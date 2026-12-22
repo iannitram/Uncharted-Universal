@@ -100,15 +100,6 @@ static inline u32* WriteTrailingNop(u32* cmdbuf, u32 data_block_size) {
     return cmdbuf + data_block_size + 1 /* header */;
 }
 
-// Write a special ending NOP packet with N DWs data block
-template <u32 data_block_size>
-static inline u32* WriteTrailingNop(u32* cmdbuf) {
-    auto* nop = reinterpret_cast<PM4CmdNop*>(cmdbuf);
-    nop->header = PM4Type3Header{PM4ItOpcode::Nop, data_block_size - 1};
-    nop->data_block[0] = 0u; // only one out of `data_block_size` is initialized
-    return cmdbuf + data_block_size + 1 /* header */;
-}
-
 static inline u32* ClearContextState(u32* cmdbuf) {
     static constexpr std::array ClearStateSequence{
         0xc0012800u, 0x80000000u, 0x80000000u, 0xc0001200u, 0u, 0xc0055800u,
@@ -144,21 +135,24 @@ s32 PS4_SYSV_ABI sceGnmAddEqEvent(OrbisKernelEqueue eq, u64 id, void* udata) {
 
     equeue->AddEvent(kernel_event);
 
+    std::weak_ptr<EqueueInternal> weak_equeue = equeue;
     Platform::IrqC::Instance()->Register(
         static_cast<Platform::InterruptId>(id),
-        [=](Platform::InterruptId irq) {
+        [weak_equeue = std::move(weak_equeue), id](Platform::InterruptId irq) {
             ASSERT_MSG(irq == static_cast<Platform::InterruptId>(id), "An unexpected IRQ occured");
 
             // We need to convert IRQ# to event id
             if (!IsValidEventType(irq))
                 return;
 
-            // Event data is expected to be an event type as per sceGnmGetEqEventType.
-            equeue->TriggerEvent(static_cast<GnmEventType>(id),
-                                 OrbisKernelEvent::Filter::GraphicsCore,
-                                 reinterpret_cast<void*>(id));
+            if (auto eq_ptr = weak_equeue.lock()) {
+                // Event data is expected to be an event type as per sceGnmGetEqEventType.
+                eq_ptr->TriggerEvent(static_cast<GnmEventType>(id),
+                                     OrbisKernelEvent::Filter::GraphicsCore,
+                                     reinterpret_cast<void*>(id));
+            }
         },
-        equeue);
+        equeue.get());
     return ORBIS_OK;
 }
 
@@ -195,7 +189,7 @@ s32 PS4_SYSV_ABI sceGnmComputeWaitOnAddress(u32* cmdbuf, u32 size, uintptr_t add
         wait_reg_mem->mask = mask;
         wait_reg_mem->poll_interval = 10u;
 
-        WriteTrailingNop<2>(cmdbuf + 7);
+        WriteTrailingNop(cmdbuf + 7, 2);
         return ORBIS_OK;
     }
     return -1;
@@ -283,7 +277,7 @@ s32 PS4_SYSV_ABI sceGnmDeleteEqEvent(OrbisKernelEqueue eq, u64 id) {
 
     equeue->RemoveEvent(id, OrbisKernelEvent::Filter::GraphicsCore);
 
-    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue);
+    Platform::IrqC::Instance()->Unregister(static_cast<Platform::InterruptId>(id), equeue.get());
     return ORBIS_OK;
 }
 
@@ -296,18 +290,23 @@ void PS4_SYSV_ABI sceGnmDingDong(u32 gnm_vqid, u32 next_offs_dw) {
     HLE_TRACE;
     LOG_DEBUG(Lib_GnmDriver, "vqid {}, offset_dw {}", gnm_vqid, next_offs_dw);
 
-    if (gnm_vqid == 0) {
+    if (gnm_vqid == 0 || gnm_vqid > Liverpool::NumComputeRings) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid compute queue vqid {}", gnm_vqid);
         return;
     }
 
     std::scoped_lock lk{m_submit_lock};
+    const auto vqid = gnm_vqid - 1;
+    if (!liverpool->asc_queues.is_allocated(Common::SlotId{vqid})) {
+        LOG_ERROR(Lib_GnmDriver, "Unallocated compute queue vqid {}", gnm_vqid);
+        return;
+    }
     WaitGpuIdle();
 
     if (DebugState.ShouldPauseInSubmit()) {
         DebugState.PauseGuestThreads();
     }
 
-    auto vqid = gnm_vqid - 1;
     auto& asc_queue = liverpool->asc_queues[{vqid}];
 
     auto& offs_dw = asc_next_offs_dw[vqid];
@@ -386,7 +385,7 @@ s32 PS4_SYSV_ABI sceGnmDispatchDirect(u32* cmdbuf, u32 size, u32 threads_x, u32 
         cmdbuf = WriteBody(cmdbuf, threads_x, threads_y, threads_z);
         cmdbuf[0] = (flags & 0x18) + 1; // ordered append mode
 
-        WriteTrailingNop<3>(cmdbuf + 1);
+        WriteTrailingNop(cmdbuf + 1, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -402,7 +401,7 @@ s32 PS4_SYSV_ABI sceGnmDispatchIndirect(u32* cmdbuf, u32 size, u32 data_offset, 
         cmdbuf[0] = data_offset;
         cmdbuf[1] = (flags & 0x18) + 1; // ordered append mode
 
-        WriteTrailingNop<3>(cmdbuf + 2);
+        WriteTrailingNop(cmdbuf + 2, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -469,7 +468,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndex(u32* cmdbuf, u32 size, u32 index_count, uintptr
         draw_index->index_count = index_count;
         draw_index->draw_initiator = sceKernelIsNeoMode() ? flags & 0xe0000000u : 0;
 
-        WriteTrailingNop<3>(cmdbuf + 6);
+        WriteTrailingNop(cmdbuf + 6, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -483,7 +482,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndexAuto(u32* cmdbuf, u32 size, u32 index_count, u32
         cmdbuf = WritePacket<PM4ItOpcode::DrawIndexAuto>(
             cmdbuf, PM4ShaderType::ShaderGraphics, index_count,
             sceKernelIsNeoMode() ? flags & 0xe0000000u | 2u : 2u);
-        WriteTrailingNop<3>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -509,7 +508,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndexIndirect(u32* cmdbuf, u32 size, u32 data_offset,
         cmdbuf[3] = sceKernelIsNeoMode() ? flags & 0xe0000000u : 0u;
 
         cmdbuf += 4;
-        WriteTrailingNop<3>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -546,7 +545,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndexIndirectCountMulti(u32* cmdbuf, u32 size, u32 da
         cmdbuf[8] = sceKernelIsNeoMode() ? flags & 0xe0000000u : 0;
 
         cmdbuf += 9;
-        WriteTrailingNop<2>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 2);
         return ORBIS_OK;
     }
     return -1;
@@ -575,7 +574,7 @@ int PS4_SYSV_ABI sceGnmDrawIndexIndirectMulti(u32* cmdbuf, u32 size, u32 data_of
         cmdbuf[5] = sceKernelIsNeoMode() ? flags & 0xe0000000u : 0;
 
         cmdbuf += 6;
-        WriteTrailingNop<3>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -598,7 +597,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndexOffset(u32* cmdbuf, u32 size, u32 index_offset, 
         cmdbuf = WriteBody(cmdbuf, index_count, index_offset, index_count,
                            sceKernelIsNeoMode() ? flags & 0xe0000000u : 0u);
 
-        WriteTrailingNop<3>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -623,7 +622,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndirect(u32* cmdbuf, u32 size, u32 data_offset, u32 
         cmdbuf[3] = sceKernelIsNeoMode() ? flags & 0xe0000000u | 2u : 2u; // auto index
 
         cmdbuf += 4;
-        WriteTrailingNop<3>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -644,7 +643,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndirectMulti(u32* cmdbuf, u32 size, u32 data_offset,
         instance_sgpr_offset < 0x10) {
         const auto predicate = flags & 1 ? PM4Predicate::PredEnable : PM4Predicate::PredDisable;
         cmdbuf = WriteHeader<PM4ItOpcode::DrawIndirectMulti>(
-            cmdbuf, 4, PM4ShaderType::ShaderGraphics, predicate);
+            cmdbuf, 6, PM4ShaderType::ShaderGraphics, predicate);
 
         const auto sgpr_offset = indirect_sgpr_offsets[shader_stage];
         cmdbuf[0] = data_offset;
@@ -655,7 +654,7 @@ s32 PS4_SYSV_ABI sceGnmDrawIndirectMulti(u32* cmdbuf, u32 size, u32 data_offset,
         cmdbuf[5] = sceKernelIsNeoMode() ? flags & 0xe0000000u | 2u : 2u; // auto index
 
         cmdbuf += 6;
-        WriteTrailingNop<3>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 3);
         return ORBIS_OK;
     }
     return -1;
@@ -1220,12 +1219,18 @@ int PS4_SYSV_ABI sceGnmMapComputeQueue(u32 pipe_id, u32 queue_id, VAddr ring_bas
         return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_RING_SIZE;
     }
 
-    if (VAddr(read_ptr_addr) % 4 != 0) { // alignment check
+    if (read_ptr_addr == nullptr || VAddr(read_ptr_addr) % 4 != 0) { // alignment check
         return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_READ_PTR_ADDR;
     }
 
+    std::scoped_lock lk{m_submit_lock};
     const auto vqid =
         liverpool->asc_queues.insert(VAddr(ring_base_addr), read_ptr_addr, ring_size_dw, pipe_id);
+    if (vqid.index >= Liverpool::NumComputeRings) {
+        liverpool->asc_queues.erase(vqid);
+        LOG_ERROR(Lib_GnmDriver, "Compute queue capacity exceeded (vqid index = {})", vqid.index);
+        return ORBIS_GNM_ERROR_COMPUTEQUEUE_INTERNAL;
+    }
     // We need to offset index as `dingDong` assumes it to be from the range [1..64]
     const auto gnm_vqid = vqid.index + 1;
     LOG_INFO(Lib_GnmDriver, "ASC pipe {} queue {} mapped to vqueue {}", pipe_id, queue_id,
@@ -1405,7 +1410,7 @@ s32 PS4_SYSV_ABI sceGnmSetCsShader(u32* cmdbuf, u32 size, const u32* cs_regs) {
         cmdbuf, 0x207u, cs_regs[4], cs_regs[5],
         cs_regs[6]); // COMPUTE_NUM_THREAD_X/COMPUTE_NUM_THREAD_Y/COMPUTE_NUM_THREAD_Z
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -1438,7 +1443,7 @@ s32 PS4_SYSV_ABI sceGnmSetCsShaderWithModifier(u32* cmdbuf, u32 size, const u32*
         cmdbuf, 0x207u, cs_regs[4], cs_regs[5],
         cs_regs[6]); // COMPUTE_NUM_THREAD_X/COMPUTE_NUM_THREAD_Y/COMPUTE_NUM_THREAD_Z
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -1506,7 +1511,7 @@ s32 PS4_SYSV_ABI sceGnmSetEmbeddedPsShader(u32* cmdbuf, u32 size, u32 shader_id,
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x203u, ps_regs[10]); // DB_SHADER_CONTROL
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x8fu, ps_regs[11]);  // CB_SHADER_MASK
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
 
     return ORBIS_OK;
 }
@@ -1559,7 +1564,7 @@ s32 PS4_SYSV_ABI sceGnmSetEmbeddedVsShader(u32* cmdbuf, u32 size, u32 shader_id,
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x1b1u, vs_regs[4]); // SPI_VS_OUT_CONFIG
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x1c3u, vs_regs[5]); // SPI_SHADER_POS_FORMAT
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -1590,7 +1595,7 @@ s32 PS4_SYSV_ABI sceGnmSetEsShader(u32* cmdbuf, u32 size, const u32* es_regs, u3
     cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 0xc8u, es_regs[0], 0u);  // SPI_SHADER_PGM_LO_ES
     cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 0xcau, var, es_regs[3]); // SPI_SHADER_PGM_RSRC1_ES
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -1623,7 +1628,7 @@ s32 PS4_SYSV_ABI sceGnmSetGsShader(u32* cmdbuf, u32 size, const u32* gs_regs) {
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x29bu, gs_regs[5]); // VGT_GS_OUT_PRIM_TYPE
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x2e4u, gs_regs[6]); // VGT_GS_INSTANCE_CNT
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -1653,7 +1658,7 @@ s32 PS4_SYSV_ABI sceGnmSetHsShader(u32* cmdbuf, u32 size, const u32* hs_regs, u3
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x2d6u, param4);     // VGT_LS_HS_CONFIG
 
     // right padding?
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -1686,13 +1691,11 @@ s32 PS4_SYSV_ABI sceGnmSetLsShader(u32* cmdbuf, u32 size, const u32* ls_regs, u3
     cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 0x14bu, ls_regs[3]);      // SPI_SHADER_PGM_RSRC2_LS
     cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 0x14au, var, ls_regs[3]); // SPI_SHADER_PGM_RSRC1_LS
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceGnmSetPsShader(u32* cmdbuf, u32 size, const u32* ps_regs) {
-    LOG_TRACE(Lib_GnmDriver, "called");
-
+static s32 SetPsShaderCommon(u32* cmdbuf, u32 size, const u32* ps_regs, bool is_350) {
     if (!cmdbuf || size <= 0x27) {
         return -1;
     }
@@ -1700,8 +1703,12 @@ s32 PS4_SYSV_ABI sceGnmSetPsShader(u32* cmdbuf, u32 size, const u32* ps_regs) {
         cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 8u, 0u,
                                          0u); // SPI_SHADER_PGM_LO_PS/SPI_SHADER_PGM_HI_PS
         cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x203u, 0u); // DB_SHADER_CONTROL
-
-        WriteTrailingNop<0x20>(cmdbuf);
+        if (is_350) {
+            cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x8fu, 0xfu); // CB_SHADER_MASK
+            WriteTrailingNop(cmdbuf, 0x1d);
+        } else {
+            WriteTrailingNop(cmdbuf, 0x20);
+        }
     } else {
         if (ps_regs[1] != 0) {
             LOG_ERROR(Lib_GnmDriver, "Invalid shader address.");
@@ -1722,47 +1729,19 @@ s32 PS4_SYSV_ABI sceGnmSetPsShader(u32* cmdbuf, u32 size, const u32* ps_regs) {
         cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x203u, ps_regs[10]); // DB_SHADER_CONTROL
         cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x8fu, ps_regs[11]);  // CB_SHADER_MASK
 
-        WriteTrailingNop<11>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 11);
     }
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI sceGnmSetPsShader(u32* cmdbuf, u32 size, const u32* ps_regs) {
+    LOG_TRACE(Lib_GnmDriver, "called");
+    return SetPsShaderCommon(cmdbuf, size, ps_regs, false);
+}
+
 s32 PS4_SYSV_ABI sceGnmSetPsShader350(u32* cmdbuf, u32 size, const u32* ps_regs) {
     LOG_TRACE(Lib_GnmDriver, "called");
-
-    if (!cmdbuf || size <= 0x27) {
-        return -1;
-    }
-    if (!ps_regs) {
-        cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 8u, 0u,
-                                         0u); // SPI_SHADER_PGM_LO_PS/SPI_SHADER_PGM_HI_PS
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x203u, 0u);  // DB_SHADER_CONTROL
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x8fu, 0xfu); // CB_SHADER_MASK
-
-        WriteTrailingNop<0x1d>(cmdbuf);
-    } else {
-        if (ps_regs[1] != 0) {
-            LOG_ERROR(Lib_GnmDriver, "Invalid shader address.");
-            return -1;
-        }
-
-        cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 8u, ps_regs[0],
-                                         0u); // SPI_SHADER_PGM_LO_PS/SPI_SHADER_PGM_HI_PS
-        cmdbuf =
-            PM4CmdSetData::SetShReg(cmdbuf, 10u, ps_regs[2],
-                                    ps_regs[3]); // SPI_SHADER_PGM_RSRC1_PS/SPI_SHADER_PGM_RSRC2_PS
-        cmdbuf = PM4CmdSetData::SetContextReg(
-            cmdbuf, 0x1c4u, ps_regs[4], ps_regs[5]); // SPI_SHADER_Z_FORMAT/SPI_SHADER_COL_FORMAT
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x1b3u, ps_regs[6],
-                                              ps_regs[7]); // SPI_PS_INPUT_ENA/SPI_PS_INPUT_ADDR
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x1b6u, ps_regs[8]);  // SPI_PS_IN_CONTROL
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x1b8u, ps_regs[9]);  // SPI_BARYC_CNTL
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x203u, ps_regs[10]); // DB_SHADER_CONTROL
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x8fu, ps_regs[11]);  // CB_SHADER_MASK
-
-        WriteTrailingNop<11>(cmdbuf);
-    }
-    return ORBIS_OK;
+    return SetPsShaderCommon(cmdbuf, size, ps_regs, true);
 }
 
 int PS4_SYSV_ABI sceGnmSetResourceRegistrationUserMemory() {
@@ -1854,7 +1833,7 @@ s32 PS4_SYSV_ABI sceGnmSetVsShader(u32* cmdbuf, u32 size, const u32* vs_regs, u3
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x1b1u, vs_regs[4]); // SPI_VS_OUT_CONFIG
     cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x1c3u, vs_regs[5]); // SPI_SHADER_POS_FORMAT
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -2092,6 +2071,11 @@ int PS4_SYSV_ABI sceGnmSqttWaitForEvent() {
 
 static inline s32 PatchFlipRequest(u32* cmdbuf, u32 size, u32 vo_handle, u32 buf_idx, u32 flip_mode,
                                    s64 flip_arg, void* unk) {
+    if (cmdbuf == nullptr || size < 64) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid flip command buffer (cmdbuf = {:#x}, size_dw = {})",
+                  reinterpret_cast<uintptr_t>(cmdbuf), size);
+        return ORBIS_GNM_ERROR_SUBMISSION_AND_FLIP_FAILED_INVALID_COMMAND_BUFFER;
+    }
     // check for `prepareFlip` packet
     cmdbuf += size - 64;
     ASSERT_MSG(cmdbuf[0] == 0xc03e1000, "Can't find `prepareFlip` packet");
@@ -2264,35 +2248,32 @@ s32 PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffersForWorkload(
     LOG_DEBUG(Lib_GnmDriver, "called [buf = {}]", buf_idx);
     Vulkan::LowLatency::RenderSubmit(); // bbport: low latency mode, the game's frame goes out
 
-    if (count != 0) {
-        if (!dcb_gpu_addrs) {
-            LOG_ERROR(Lib_GnmDriver, "dcbGpuAddrs must not be NULL");
-            return 0x80d11000;
-        }
-        if (!dcb_sizes_in_bytes) {
-            LOG_ERROR(Lib_GnmDriver, "dcbSizesInBytes must not be NULL");
-            return 0x80d11000;
-        }
-        if (ccb_sizes_in_bytes && !ccb_gpu_addrs) {
-            LOG_ERROR(Lib_GnmDriver, "ccbGpuAddrs must not be NULL if ccbSizesInBytes is non-NULL");
-            return 0x80d11000;
-        }
+    if (count == 0 || !dcb_gpu_addrs || !dcb_sizes_in_bytes) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid command buffer arguments (count = {})", count);
+        return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
+    }
+    if (ccb_sizes_in_bytes && !ccb_gpu_addrs) {
+        LOG_ERROR(Lib_GnmDriver, "ccbGpuAddrs must not be NULL if ccbSizesInBytes is non-NULL");
+        return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
     }
 
     for (u32 i = 0; i < count; i++) {
-        if (dcb_sizes_in_bytes[i] == 0) {
-            LOG_ERROR(Lib_GnmDriver, "Submitting a null DCB {}", i);
-            return 0x80d11000;
+        if (!dcb_gpu_addrs[i] || dcb_sizes_in_bytes[i] == 0 ||
+            (dcb_sizes_in_bytes[i] & 3u) != 0) {
+            LOG_ERROR(Lib_GnmDriver, "Submitting an invalid DCB {} (size = {})", i,
+                      dcb_sizes_in_bytes[i]);
+            return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
         }
         if (dcb_sizes_in_bytes[i] > 0x3ffffc) {
             LOG_ERROR(Lib_GnmDriver, "dcbSizesInBytes[{}] ({}) is limited to (2*20)-1 DWORDS", i,
                       dcb_sizes_in_bytes[i]);
-            return 0x80d11000;
+            return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
         }
-        if (ccb_sizes_in_bytes && ccb_sizes_in_bytes[i] > 0x3ffffc) {
-            LOG_ERROR(Lib_GnmDriver, "ccbSizesInBytes[{}] ({}) is limited to (2*20)-1 DWORDS", i,
+        if (ccb_sizes_in_bytes &&
+            ((ccb_sizes_in_bytes[i] & 3u) != 0 || ccb_sizes_in_bytes[i] > 0x3ffffc)) {
+            LOG_ERROR(Lib_GnmDriver, "ccbSizesInBytes[{}] ({}) is invalid", i,
                       ccb_sizes_in_bytes[i]);
-            return 0x80d11000;
+            return ORBIS_GNM_ERROR_SUBMISSION_FAILED_INVALID_ARGUMENT;
         }
     }
 
@@ -2302,8 +2283,9 @@ s32 PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffersForWorkload(
     // bbport: the guest may run one frame ahead of the GPU side, as on PS4, where its GPU keeps
     // up. A GPU side that falls behind (shaders compiling on a first run) let the engines run
     // several frames ahead; Uncharted then finds a frame it recycles without its end-of-pipe
-    // tick and stops (assertion m_gfxEopTick in FrameBegin). That check now waits instead (probe.c
-    // patch_eop_tick_wait), so this limit is off by default. BB_MAX_FRAMES_AHEAD=N turns it on.
+    // tick and stops (assertion m_gfxEopTick in FrameBegin). That check now waits instead (via
+    // the Rust loader's EOP tick-wait patch in crates/runtime/src/loader/), so this limit is off
+    // by default. BB_MAX_FRAMES_AHEAD=N turns it on.
     static const u64 max_ahead = [] {
         const char* env = std::getenv("BB_MAX_FRAMES_AHEAD");
         return env ? std::strtoull(env, nullptr, 10) : 0ull;
@@ -2394,6 +2376,15 @@ s32 PS4_SYSV_ABI sceGnmSubmitDone() {
 }
 
 int PS4_SYSV_ABI sceGnmUnmapComputeQueue(u32 vqid) {
+    if (vqid == 0 || vqid > Liverpool::NumComputeRings) {
+        LOG_ERROR(Lib_GnmDriver, "Invalid compute queue vqid {}", vqid);
+        return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_QUEUE_ID;
+    }
+    std::scoped_lock lk{m_submit_lock};
+    if (!liverpool->asc_queues.is_allocated(Common::SlotId{vqid - 1})) {
+        LOG_ERROR(Lib_GnmDriver, "Unallocated compute queue vqid {}", vqid);
+        return ORBIS_GNM_ERROR_COMPUTEQUEUE_INVALID_QUEUE_ID;
+    }
     liverpool->asc_queues.erase(Common::SlotId{vqid - 1});
     return ORBIS_OK;
 }
@@ -2443,7 +2434,7 @@ s32 PS4_SYSV_ABI sceGnmUpdateGsShader(u32* cmdbuf, u32 size, const u32* gs_regs)
     cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e02e4u,
                                            gs_regs[6]);
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
@@ -2476,13 +2467,11 @@ int PS4_SYSV_ABI sceGnmUpdateHsShader(u32* cmdbuf, u32 size, const u32* hs_regs,
     cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e02d6u,
                                            ls_hs_config); // VGT_LS_HS_CONFIG update
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 
-s32 PS4_SYSV_ABI sceGnmUpdatePsShader(u32* cmdbuf, u32 size, const u32* ps_regs) {
-    LOG_TRACE(Lib_GnmDriver, "called");
-
+static s32 UpdatePsShaderCommon(u32* cmdbuf, u32 size, const u32* ps_regs, bool is_350) {
     if (!cmdbuf || size <= 0x27) {
         return -1;
     }
@@ -2491,7 +2480,12 @@ s32 PS4_SYSV_ABI sceGnmUpdatePsShader(u32* cmdbuf, u32 size, const u32* ps_regs)
                                          0u); // SPI_SHADER_PGM_LO_PS/SPI_SHADER_PGM_HI_PS
         cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e0203u,
                                                0u); // DB_SHADER_CONTROL update
-        WriteTrailingNop<0x20>(cmdbuf);
+        if (is_350) {
+            cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x8fu, 0xfu); // CB_SHADER_MASK
+            WriteTrailingNop(cmdbuf, 0x1d);
+        } else {
+            WriteTrailingNop(cmdbuf, 0x20);
+        }
     } else {
         if (ps_regs[1] != 0) {
             LOG_ERROR(Lib_GnmDriver, "Invalid shader address.");
@@ -2518,54 +2512,19 @@ s32 PS4_SYSV_ABI sceGnmUpdatePsShader(u32* cmdbuf, u32 size, const u32* ps_regs)
         cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e008fu,
                                                ps_regs[11]); // CB_SHADER_MASK update
 
-        WriteTrailingNop<11>(cmdbuf);
+        WriteTrailingNop(cmdbuf, 11);
     }
     return ORBIS_OK;
 }
 
+s32 PS4_SYSV_ABI sceGnmUpdatePsShader(u32* cmdbuf, u32 size, const u32* ps_regs) {
+    LOG_TRACE(Lib_GnmDriver, "called");
+    return UpdatePsShaderCommon(cmdbuf, size, ps_regs, false);
+}
+
 s32 PS4_SYSV_ABI sceGnmUpdatePsShader350(u32* cmdbuf, u32 size, const u32* ps_regs) {
     LOG_TRACE(Lib_GnmDriver, "called");
-
-    if (!cmdbuf || size <= 0x27) {
-        return -1;
-    }
-    if (!ps_regs) {
-        cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 8u, 0u,
-                                         0u); // SPI_SHADER_PGM_LO_PS/SPI_SHADER_PGM_HI_PS
-        cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e0203u,
-                                               0u);                 // DB_SHADER_CONTROL update
-        cmdbuf = PM4CmdSetData::SetContextReg(cmdbuf, 0x8fu, 0xfu); // CB_SHADER_MASK
-
-        WriteTrailingNop<0x1d>(cmdbuf);
-    } else {
-        if (ps_regs[1] != 0) {
-            LOG_ERROR(Lib_GnmDriver, "Invalid shader address.");
-            return -1;
-        }
-
-        cmdbuf = PM4CmdSetData::SetShReg(cmdbuf, 8u, ps_regs[0],
-                                         0u); // SPI_SHADER_PGM_LO_PS/SPI_SHADER_PGM_HI_PS
-        cmdbuf =
-            PM4CmdSetData::SetShReg(cmdbuf, 10u, ps_regs[2],
-                                    ps_regs[3]); // SPI_SHADER_PGM_RSRC1_PS/SPI_SHADER_PGM_RSRC2_PS
-        cmdbuf = WritePacket<PM4ItOpcode::Nop>(
-            cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e01c4u, ps_regs[4],
-            ps_regs[5]); // SPI_SHADER_Z_FORMAT/SPI_SHADER_COL_FORMAT update
-        cmdbuf = WritePacket<PM4ItOpcode::Nop>(
-            cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e01b3u, ps_regs[6],
-            ps_regs[7]); // SPI_PS_INPUT_ENA/SPI_PS_INPUT_ADDR update
-        cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e01b6u,
-                                               ps_regs[8]); // SPI_PS_IN_CONTROL update
-        cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e01b8u,
-                                               ps_regs[9]); // SPI_BARYC_CNTL update
-        cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e0203u,
-                                               ps_regs[10]); // DB_SHADER_CONTROL update
-        cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e008fu,
-                                               ps_regs[11]); // CB_SHADER_MASK update
-
-        WriteTrailingNop<11>(cmdbuf);
-    }
-    return ORBIS_OK;
+    return UpdatePsShaderCommon(cmdbuf, size, ps_regs, true);
 }
 
 s32 PS4_SYSV_ABI sceGnmUpdateVsShader(u32* cmdbuf, u32 size, const u32* vs_regs,
@@ -2602,7 +2561,7 @@ s32 PS4_SYSV_ABI sceGnmUpdateVsShader(u32* cmdbuf, u32 size, const u32* vs_regs,
     cmdbuf = WritePacket<PM4ItOpcode::Nop>(cmdbuf, PM4ShaderType::ShaderGraphics, 0xc01e01c3u,
                                            vs_regs[5]); // PA_CL_VS_OUT_CNTL update
 
-    WriteTrailingNop<11>(cmdbuf);
+    WriteTrailingNop(cmdbuf, 11);
     return ORBIS_OK;
 }
 

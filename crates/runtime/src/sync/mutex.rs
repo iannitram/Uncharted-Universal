@@ -511,7 +511,7 @@ fn abs_wait(cond: *mut usize, mutex: *mut usize, time: *const GuestTimespec) -> 
         return Err(errno::EINVAL);
     }
     // SAFETY: the guest passes a pointer to its timespec.
-    let deadline = unsafe { time.read_unaligned() }.deadline()?;
+    let deadline = super::timespec_deadline(unsafe { time.read_unaligned() })?;
     wait(cond, mutex, deadline)
 }
 

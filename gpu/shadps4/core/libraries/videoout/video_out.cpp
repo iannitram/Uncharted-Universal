@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -41,6 +43,9 @@ void PS4_SYSV_ABI sceVideoOutSetBufferAttribute(BufferAttribute* attribute, Pixe
              GetPixelFormatString(pixelFormat), tilingMode, aspectRatio, width, height,
              pitchInPixel);
 
+    if (attribute == nullptr) {
+        return;
+    }
     std::memset(attribute, 0, sizeof(BufferAttribute));
     attribute->pixel_format = static_cast<PixelFormat>(pixelFormat);
     attribute->tiling_mode = static_cast<TilingMode>(tilingMode);
@@ -74,7 +79,10 @@ s32 PS4_SYSV_ABI sceVideoOutAddFlipEvent(Kernel::OrbisKernelEqueue eq, s32 handl
     event.data = port;
     equeue->AddEvent(event);
 
-    port->flip_events.push_back(eq);
+    {
+        std::scoped_lock lock{port->port_mutex};
+        port->flip_events.push_back(eq);
+    }
     return ORBIS_OK;
 }
 
@@ -88,8 +96,15 @@ s32 PS4_SYSV_ABI sceVideoOutDeleteFlipEvent(Kernel::OrbisKernelEqueue eq, s32 ha
     if (equeue == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT_QUEUE;
     }
-    equeue->RemoveEvent(handle, Kernel::OrbisKernelEvent::Filter::VideoOut);
-    port->flip_events.erase(find(port->flip_events.begin(), port->flip_events.end(), eq));
+    equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Flip),
+                        Kernel::OrbisKernelEvent::Filter::VideoOut);
+    {
+        std::scoped_lock lock{port->port_mutex};
+        if (const auto it = std::find(port->flip_events.begin(), port->flip_events.end(), eq);
+            it != port->flip_events.end()) {
+            port->flip_events.erase(it);
+        }
+    }
     return ORBIS_OK;
 }
 
@@ -116,7 +131,10 @@ s32 PS4_SYSV_ABI sceVideoOutAddVblankEvent(Kernel::OrbisKernelEqueue eq, s32 han
     event.data = port;
     equeue->AddEvent(event);
 
-    port->vblank_events.push_back(eq);
+    {
+        std::scoped_lock lock{port->vo_mutex};
+        port->vblank_events.push_back(eq);
+    }
     return ORBIS_OK;
 }
 
@@ -130,8 +148,15 @@ s32 PS4_SYSV_ABI sceVideoOutDeleteVblankEvent(Kernel::OrbisKernelEqueue eq, s32 
     if (equeue == nullptr) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT_QUEUE;
     }
-    equeue->RemoveEvent(handle, Kernel::OrbisKernelEvent::Filter::VideoOut);
-    port->vblank_events.erase(find(port->vblank_events.begin(), port->vblank_events.end(), eq));
+    equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
+                        Kernel::OrbisKernelEvent::Filter::VideoOut);
+    {
+        std::scoped_lock lock{port->vo_mutex};
+        if (const auto it = std::find(port->vblank_events.begin(), port->vblank_events.end(), eq);
+            it != port->vblank_events.end()) {
+            port->vblank_events.erase(it);
+        }
+    }
     return ORBIS_OK;
 }
 
@@ -175,6 +200,9 @@ s32 PS4_SYSV_ABI sceVideoOutSetFlipRate(s32 handle, s32 rate) {
 s32 PS4_SYSV_ABI sceVideoOutIsFlipPending(s32 handle) {
     LOG_TRACE(Lib_VideoOut, "called");
     auto* port = driver->GetPort(handle);
+    if (port == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
+    }
     std::unique_lock lock{port->port_mutex};
     s32 pending = port->flip_status.flip_pending_num;
     return pending;
@@ -268,7 +296,7 @@ s32 PS4_SYSV_ABI sceVideoOutGetEventCount(const Kernel::OrbisKernelEvent* ev) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_EVENT;
     }
 
-    auto event_data = static_cast<OrbisVideoOutEventData>(ev->data);
+    auto event_data = std::bit_cast<OrbisVideoOutEventData>(ev->data);
     return event_data.count;
 }
 
@@ -317,6 +345,9 @@ s32 PS4_SYSV_ABI sceVideoOutGetVblankStatus(int handle, SceVideoOutVblankStatus*
 
 s32 PS4_SYSV_ABI sceVideoOutGetResolutionStatus(s32 handle, SceVideoOutResolutionStatus* status) {
     LOG_INFO(Lib_VideoOut, "called");
+    if (status == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
     auto* port = driver->GetPort(handle);
     if (!port || !port->is_open) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
@@ -481,6 +512,13 @@ u16 StereoResolutionFlags(int stereo_mode) {
 
 s32 PS4_SYSV_ABI sceVideoOutGetDeviceCapabilityInfo(
     s32 handle, SceVideoOutDeviceCapabilityInfo* pDeviceCapabilityInfo) {
+    if (pDeviceCapabilityInfo == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
+    auto* port = driver->GetPort(handle);
+    if (port == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
+    }
     pDeviceCapabilityInfo->capability =
         StereoDeviceCapability(BbSettings::Get().stereo_mode.load(std::memory_order_relaxed));
     if (presenter->IsHDRSupported()) {
@@ -505,6 +543,9 @@ s32 PS4_SYSV_ABI sceVideoOutWaitVblank(s32 handle) {
 }
 
 s32 PS4_SYSV_ABI sceVideoOutColorSettingsSetGamma(SceVideoOutColorSettings* settings, float gamma) {
+    if (settings == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
     if (gamma < 0.1f || gamma > 2.0f) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
     }
@@ -538,6 +579,9 @@ struct Mode {
 };
 
 void PS4_SYSV_ABI sceVideoOutModeSetAny_(Mode* mode, u32 size) {
+    if (mode == nullptr || size < sizeof(u32)) {
+        return;
+    }
     std::memset(mode, 0xff, size);
     mode->size = size;
 }
@@ -548,6 +592,10 @@ s32 PS4_SYSV_ABI sceVideoOutConfigureOutputMode_(s32 handle, u32 reserved, const
     auto* port = driver->GetPort(handle);
     if (!port) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;
+    }
+
+    if (mode == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
     }
 
     if (reserved != 0) {
@@ -572,6 +620,9 @@ s32 PS4_SYSV_ABI sceVideoOutConfigureOutputMode_(s32 handle, u32 reserved, const
 
 s32 PS4_SYSV_ABI sceVideoOutSubmitChangeBufferAttribute(s32 handle, s32 attributeIndex,
                                                         const BufferAttribute* attribute) {
+    if (attribute == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
     auto* port = driver->GetPort(handle);
     if (!port || !port->is_open) {
         return ORBIS_VIDEO_OUT_ERROR_INVALID_HANDLE;

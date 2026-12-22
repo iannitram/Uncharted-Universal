@@ -12,7 +12,6 @@
 use super::{fault, hooks, image, patches, ProbeFormat};
 use super::{BootImage, BootOptions, ContentProfile};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
-use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -226,15 +225,7 @@ pub fn restart_plan(var: Option<&str>, windows: bool) -> RestartPlan {
 }
 
 fn flush_all_streams() {
-    extern "C" {
-        fn fflush(stream: *mut c_void) -> c_int;
-    }
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
-    // SAFETY: `fflush(NULL)` flushes all open C stdio output streams.
-    unsafe {
-        fflush(std::ptr::null_mut());
-    }
+    crate::abi::host::flush();
 }
 
 fn prepare_quit_once(quitting: &AtomicBool, gpu_on: bool, prepare_exit: impl FnOnce()) -> bool {
@@ -288,11 +279,6 @@ pub fn runtime_quit(code: i32) -> ! {
     {
         std::process::exit(code);
     }
-}
-
-/// Compatibility alias for [`runtime_quit`].
-pub fn quit_process(code: i32) -> ! {
-    runtime_quit(code)
 }
 
 /// Restarts the game: when supervised by the launcher (`BB_RESTART_EXIT=102`), exits cleanly via
@@ -558,66 +544,22 @@ pub unsafe fn enter_on_stack(
     unsafe { uncharted_call_on_stack(entry, arg0, arg1, top, stack_limit) };
 }
 
-/// Value looked up from a PS4 `param.sfo` (`\0PSF`) file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SfoValue {
-    Text(String),
-    Number(u32),
-}
+/// Value looked up from a PS4 `param.sfo` (`\0PSF`) file (`uncharted_core::sfo::SfoValue`).
+pub use uncharted_core::sfo::SfoValue;
 
-/// Looks up `key` in raw `param.sfo` bytes using bounded 64-bit offsets matching `src/probe.c`.
+/// Looks up `key` in raw `param.sfo` bytes via `uncharted_core::sfo::parse`.
 pub fn sfo_lookup_bytes(data: &[u8], key: &str) -> Option<SfoValue> {
-    if data.len() < 20 || &data[..4] != b"\0PSF" {
-        return None;
-    }
-    let kbase = u64::from(u32::from_le_bytes(data[8..12].try_into().ok()?));
-    let vbase = u64::from(u32::from_le_bytes(data[12..16].try_into().ok()?));
-    let mut count = u64::from(u32::from_le_bytes(data[16..20].try_into().ok()?));
-    let max_entries = ((data.len() - 20) / 16) as u64;
-    if count > max_entries {
-        count = max_entries;
-    }
-    for i in 0..count {
-        let e = 20 + (i as usize) * 16;
-        let key_off = u64::from(u16::from_le_bytes(data[e..e + 2].try_into().ok()?));
-        let format = u16::from_le_bytes(data[e + 2..e + 4].try_into().ok()?);
-        let length = u64::from(u32::from_le_bytes(data[e + 4..e + 8].try_into().ok()?));
-        let val_off = u64::from(u32::from_le_bytes(data[e + 12..e + 16].try_into().ok()?));
-
-        let key_at = usize::try_from(kbase.checked_add(key_off)?).ok()?;
-        let val_at = usize::try_from(vbase.checked_add(val_off)?).ok()?;
-        let val_end = val_at.checked_add(usize::try_from(length).ok()?)?;
-        if key_at >= data.len() || val_end > data.len() {
-            continue;
-        }
-        let key_tail = &data[key_at..];
-        let nul = key_tail
-            .iter()
-            .position(|&b| b == 0)
-            .unwrap_or(key_tail.len());
-        if &key_tail[..nul] != key.as_bytes() {
-            continue;
-        }
-        if format == 0x0404 && length >= 4 {
-            let num = u32::from_le_bytes(data[val_at..val_at + 4].try_into().ok()?);
-            return Some(SfoValue::Number(num));
-        }
-        let raw = &data[val_at..val_end];
-        let text_end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-        let text = String::from_utf8_lossy(&raw[..text_end]).into_owned();
-        return Some(SfoValue::Text(text));
-    }
-    None
+    uncharted_core::sfo::parse(data).ok()?.remove(key)
 }
 
 #[cfg(all(
     target_arch = "x86_64",
     any(target_os = "linux", target_os = "windows")
 ))]
-fn sfo_lookup_file(path: &Path, key: &str) -> Option<SfoValue> {
+fn load_sfo_file(path: &Path) -> Option<std::collections::BTreeMap<String, SfoValue>> {
     let data = std::fs::read(path).ok()?;
     let limit = data.len().min(65536);
-    sfo_lookup_bytes(&data[..limit], key)
+    uncharted_core::sfo::parse(&data[..limit]).ok()
 }
 
 /// Guest entry parameter block `{ argc, argv[34] }` passed in `rdi`.
@@ -800,16 +742,7 @@ mod runtime_boot {
     }
 
     fn host_page_size() -> usize {
-        #[cfg(target_os = "linux")]
-        {
-            // SAFETY: standard POSIX sysconf query.
-            let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            usize::try_from(ps).ok().filter(|&n| n > 0).unwrap_or(4096)
-        }
-        #[cfg(windows)]
-        {
-            4096
-        }
+        crate::os::page_size() as usize
     }
 
     fn host_exe_base() -> u64 {
@@ -855,36 +788,32 @@ mod runtime_boot {
         if let Some(mods) = opts.mod_overlay.as_deref() {
             std::env::set_var("BB_MOD_OVERLAY", mods);
         }
+        let sfo_path = Path::new(opts.app0.as_deref().unwrap_or(".")).join("sce_sys/param.sfo");
+        let sfo = (opts.app0.is_some() || !opts.cpu_only)
+            .then(|| load_sfo_file(&sfo_path))
+            .flatten();
+        let sfo_text = |key: &str| {
+            sfo.as_ref()
+                .and_then(|values| uncharted_core::sfo::text(values, key))
+        };
+
         if let Some(app0) = opts.app0.as_deref() {
             let app0_c = CString::new(app0).map_err(|_| (1, "invalid --app0 path".to_string()))?;
             // SAFETY: both pointers are valid NUL-terminated strings.
             unsafe { crate::file::ffi::runtime_file_configure(app0_c.as_ptr(), user_c.as_ptr()) };
 
-            let sfo_path = Path::new(app0).join("sce_sys/param.sfo");
-            let savedata_id = match sfo_lookup_file(&sfo_path, "INSTALL_DIR_SAVEDATA")
-                .or_else(|| sfo_lookup_file(&sfo_path, "TITLE_ID"))
-            {
-                Some(SfoValue::Text(t)) if !t.is_empty() => Some(t),
-                _ => None,
-            };
+            let savedata_id = sfo_text("INSTALL_DIR_SAVEDATA")
+                .filter(|t| !t.is_empty())
+                .or_else(|| sfo_text(uncharted_core::sfo::TITLE_ID).filter(|t| !t.is_empty()));
             if let Some(id) = savedata_id {
                 if let Ok(id_c) = CString::new(id) {
                     // SAFETY: valid NUL-terminated string.
                     unsafe { crate::savedata::runtime_savedata_configure(id_c.as_ptr()) };
                 }
             }
-            let serial = match sfo_lookup_file(&sfo_path, "TITLE_ID") {
-                Some(SfoValue::Text(t)) => t,
-                _ => String::new(),
-            };
-            let title = match sfo_lookup_file(&sfo_path, "TITLE") {
-                Some(SfoValue::Text(t)) => t,
-                _ => String::new(),
-            };
-            let version = match sfo_lookup_file(&sfo_path, "APP_VER") {
-                Some(SfoValue::Text(t)) => t,
-                _ => String::new(),
-            };
+            let serial = sfo_text(uncharted_core::sfo::TITLE_ID).unwrap_or("");
+            let title = sfo_text(uncharted_core::sfo::TITLE).unwrap_or("");
+            let version = sfo_text(uncharted_core::sfo::APP_VER).unwrap_or("");
             if let (Ok(sc), Ok(tc), Ok(vc)) = (
                 CString::new(serial),
                 CString::new(title),
@@ -983,19 +912,17 @@ mod runtime_boot {
             .unwrap_or(0);
 
         if !opts.cpu_only {
-            let sfo_path = Path::new(opts.app0.as_deref().unwrap_or(".")).join("sce_sys/param.sfo");
-            let title = match sfo_lookup_file(&sfo_path, "TITLE") {
-                Some(SfoValue::Text(t)) if !t.is_empty() => t,
-                _ => "Bloodborne".to_owned(),
-            };
-            let serial = match sfo_lookup_file(&sfo_path, "TITLE_ID") {
-                Some(SfoValue::Text(t)) if !t.is_empty() => t,
-                _ => "UNKNOWN".to_owned(),
-            };
-            let attributes = match sfo_lookup_file(&sfo_path, "ATTRIBUTE") {
-                Some(SfoValue::Number(n)) => n,
-                _ => 0,
-            };
+            let title = sfo_text(uncharted_core::sfo::TITLE)
+                .filter(|t| !t.is_empty())
+                .unwrap_or("Bloodborne");
+            let serial = sfo_text(uncharted_core::sfo::TITLE_ID)
+                .filter(|t| !t.is_empty())
+                .unwrap_or("UNKNOWN");
+            let attributes = sfo
+                .as_ref()
+                .and_then(|values| values.get("ATTRIBUTE"))
+                .and_then(SfoValue::as_int)
+                .unwrap_or(0);
             let sdk_version = if boot.procparam != 0 {
                 // SAFETY: `BootImage::parse` validated `procparam..procparam+64` is mapped.
                 let sdk = unsafe {
@@ -1278,18 +1205,7 @@ pub fn run_boot(opts: &BootOptions) -> i32 {
             return 1;
         }
     };
-    let page_size = {
-        #[cfg(any(target_os = "linux", target_os = "android"))]
-        {
-            // SAFETY: standard POSIX sysconf query.
-            let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-            u64::try_from(ps).ok().filter(|&n| n > 0).unwrap_or(4096)
-        }
-        #[cfg(not(any(target_os = "linux", target_os = "android")))]
-        {
-            4096u64
-        }
-    };
+    let page_size = crate::os::page_size();
     let boot = match BootImage::parse(&bytes, page_size) {
         Ok(img) => img,
         Err(e) => {
@@ -1513,7 +1429,7 @@ mod tests {
         );
         assert_eq!(
             sfo_lookup_bytes(&sfo, "ATTRIBUTE"),
-            Some(SfoValue::Number(0x1234))
+            Some(SfoValue::Int(0x1234))
         );
         assert_eq!(sfo_lookup_bytes(&sfo, "MISSING"), None);
     }
@@ -1603,6 +1519,10 @@ mod tests {
                 height: 1080,
                 prepare_render: None,
                 render_context: std::ptr::null_mut(),
+                native_surface: std::ptr::null_mut(),
+                native_display: std::ptr::null_mut(),
+                native_surface_type: 0,
+                external_lifecycle: 0,
             };
             bbgpu_init(&cfg).unwrap();
             runtime_quit(20);
