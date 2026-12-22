@@ -175,7 +175,11 @@ def check_issue_929(root: Path) -> list[Finding]:
         "apple/vendor/bloodborne-recomp/tools/recomp/scan.c",
         "tests/recomp/host.c",
     )
-    elf_struct_re = re.compile(r"\btypedef\s+struct\b[^;]*\bElf64_(?:Ehdr|Phdr)\b|\bstruct\s+Elf64_(?:Ehdr|Phdr)\s*\{")
+    elf_struct_re = re.compile(
+        r"\btypedef\s+struct(?:\s+\w+)?\s*\{[^}]*\}\s*Elf64_(?:Ehdr|Phdr)\b"
+        r"|\btypedef\s+struct\b[^;{]*\bElf64_(?:Ehdr|Phdr)\b"
+        r"|\bstruct\s+Elf64_(?:Ehdr|Phdr)\s*\{"
+    )
     files_with_elf_defs: list[str] = []
     for rel in elf_files:
         text = _read_text(root, rel)
