@@ -44,7 +44,7 @@ def _build_defective_tree(root: Path) -> None:
     _write(
         root,
         "crates/runtime/src/pad/apple.rs",
-        "// placeholder without GameController classes\n",
+        "// placeholder stub without controller framework classes\n",
     )
     _write(root, "crates/core/src/lib.rs", "pub fn noop() {}\n")
 
