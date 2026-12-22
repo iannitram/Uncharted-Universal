@@ -2,6 +2,8 @@
 
 from pathlib import Path
 import re
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -118,8 +120,12 @@ class TestWave28HeliumRuntimeCore(unittest.TestCase):
             rs_file.write_text(rust_src, encoding="utf-8")
             cpp_file.write_text(cpp_src, encoding="utf-8")
 
+            rustc_bin = shutil.which("rustc")
+            if rustc_bin is None:
+                self.skipTest("rustc not available")
+            lld_flags = ["-C", "linker-features=-lld"] if (os.name == "posix" and not Path("/proc/self/exe").exists()) else []
             for cmd in (
-                ["rustc", "--edition", "2021", "--test", "-D", "warnings", str(rs_file), "-o", str(rs_bin)],
+                [rustc_bin, *lld_flags, "--edition", "2021", "--test", "-D", "warnings", str(rs_file), "-o", str(rs_bin)],
                 [str(rs_bin)],
                 ["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror", str(cpp_file), "-o", str(cpp_bin)],
                 [str(cpp_bin)],

@@ -171,6 +171,7 @@ fn main() {
     );
     let compiler = cc::Build::new().opt_level(2).debug(false).get_compiler();
     for (name, source) in tool_sources {
+        println!("cargo:rerun-if-changed={}", source.display());
         let mut command: Command = compiler.to_command();
         command.arg("-std=gnu11").arg("-w");
         for dir in &includes {

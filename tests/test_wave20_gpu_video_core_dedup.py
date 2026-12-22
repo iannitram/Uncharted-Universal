@@ -31,7 +31,7 @@ def compile_and_run_cpp(
     tmp_base = None
     if os.path.isdir("/dev/shm") and os.access("/dev/shm", os.W_OK):
         compile_env["TMPDIR"] = "/dev/shm"
-        tmp_base = "/dev/shm"
+        tmp_base = None
     with tempfile.TemporaryDirectory(dir=tmp_base) as tmp:
         cpp_path = Path(tmp) / f"{name}.cpp"
         bin_path = Path(tmp) / name

@@ -5,6 +5,7 @@
 # What to read next: crates/core/src/link.rs, logs.rs, relay.rs, and crates/runtime/src/benchmark.rs.
 
 import re
+import os
 import shutil
 import subprocess
 import tempfile
@@ -49,8 +50,9 @@ def compile_and_run_rust_tests(rust_source: str, extra_files: dict[str, str] | N
         main_rs = tmp / "harness.rs"
         main_rs.write_text(rust_source, encoding="utf-8")
         exe = tmp / "harness_test"
+        lld_flags = ["-C", "linker-features=-lld"] if (os.name == "posix" and not Path("/proc/self/exe").exists()) else []
         res = subprocess.run(
-            [rustc, "--edition", "2021", "--test", "-D", "warnings", str(main_rs), "-o", str(exe)],
+            [rustc, *lld_flags, "--edition", "2021", "--test", "-D", "warnings", str(main_rs), "-o", str(exe)],
             capture_output=True,
             text=True,
             check=False,

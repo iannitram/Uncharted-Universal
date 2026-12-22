@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+import os
 import shutil
 import subprocess
 import tempfile
@@ -85,9 +86,11 @@ class TestWave26HeliumRuntime(unittest.TestCase):
             self.skipTest("rustc not available")
         with tempfile.TemporaryDirectory(prefix="wave26-cint-") as tmpdir:
             out_bin = Path(tmpdir) / "test_c_int_parse"
+            lld_flags = ["-C", "linker-features=-lld"] if (os.name == "posix" and not Path("/proc/self/exe").exists()) else []
             compile_res = subprocess.run(
                 [
                     rustc,
+                    *lld_flags,
                     "--edition",
                     "2021",
                     "--test",
