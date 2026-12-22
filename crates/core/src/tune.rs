@@ -405,12 +405,7 @@ pub fn parse_bench_summary(json: &str) -> Result<BenchSummary> {
     let value: Value = serde_json::from_str(json).map_err(|_| damaged())?;
     let ended = value["ended"].as_str().ok_or_else(damaged)?.to_owned();
     let settings = value["settings"].as_object().ok_or_else(damaged)?;
-    let setting_str = |key: &str| {
-        settings
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let setting_str = |key: &str| settings.get(key).and_then(Value::as_str).map(str::to_owned);
     Ok(BenchSummary {
         report,
         ended,
