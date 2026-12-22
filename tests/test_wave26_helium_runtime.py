@@ -5,6 +5,7 @@ import re
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -86,7 +87,7 @@ class TestWave26HeliumRuntime(unittest.TestCase):
             self.skipTest("rustc not available")
         with tempfile.TemporaryDirectory(prefix="wave26-cint-") as tmpdir:
             out_bin = Path(tmpdir) / "test_c_int_parse"
-            lld_flags = ["-C", "linker-features=-lld"] if (os.name == "posix" and not Path("/proc/self/exe").exists()) else []
+            lld_flags = ["-C", "linker-features=-lld"] if (sys.platform.startswith("linux") and not Path("/proc/self/exe").exists()) else []
             compile_res = subprocess.run(
                 [
                     rustc,

@@ -120,7 +120,7 @@ def _configure_chroot_rust_toolchain() -> None:
                     cur_ld = os.environ.get("LD_LIBRARY_PATH", "")
                     os.environ["LD_LIBRARY_PATH"] = f"{lib_dir}:{cur_ld}" if cur_ld else str(lib_dir)
                 break
-    if not Path("/proc/self/exe").exists():
+    if sys.platform.startswith("linux") and not Path("/proc/self/exe").exists():
         os.environ.setdefault(
             "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
             "-C linker-features=-lld",

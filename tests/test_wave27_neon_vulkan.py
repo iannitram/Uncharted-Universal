@@ -344,9 +344,13 @@ class Issue989UpscalerPathAndDescriptorTests(unittest.TestCase):
 #include "common/path_util.h"
 
 int main(int, char** argv) {
+#ifdef _WIN32
+    const auto expected = std::filesystem::canonical(std::filesystem::path(argv[0]).parent_path());
+#else
     const auto expected = std::filesystem::exists("/proc/self/exe")
         ? std::filesystem::canonical(argv[0]).parent_path()
         : std::filesystem::current_path();
+#endif
     const auto actual = Common::FS::ExecutableDirectory();
     assert(!actual.empty());
     assert(std::filesystem::equivalent(actual, expected));

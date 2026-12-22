@@ -564,16 +564,22 @@ mod tests {
         assert_eq!(prologue_bytes(&[0x90, 0x90, 0x90, 0x90, 0x90]), 0);
     }
 
-    static SEEN_ARG0: AtomicU64 = AtomicU64::new(0);
-    static SEEN_BASE: AtomicU64 = AtomicU64::new(0);
-
-    unsafe extern "win64" fn test_cb(rdi: u64, _rsi: u64, image: u64, _r14: u64, _regs: *const u8) {
-        SEEN_ARG0.store(rdi, Ordering::Relaxed);
-        SEEN_BASE.store(image, Ordering::Relaxed);
-    }
-
     #[test]
     fn callback_thunk_calls_host_and_returns() {
+        static SEEN_ARG0: AtomicU64 = AtomicU64::new(0);
+        static SEEN_BASE: AtomicU64 = AtomicU64::new(0);
+
+        unsafe extern "win64" fn test_cb(
+            rdi: u64,
+            _rsi: u64,
+            image: u64,
+            _r14: u64,
+            _regs: *const u8,
+        ) {
+            SEEN_ARG0.store(rdi, Ordering::Relaxed);
+            SEEN_BASE.store(image, Ordering::Relaxed);
+        }
+
         let code_mem =
             crate::patch_util::host::map(0x2_0000_0000, 4096, true).expect("map test code");
         // Function at code_mem: `mov rax, rdi; add rax, 1; ret` (8 bytes: 48 89 f8 48 83 c0 01 c3)
@@ -605,6 +611,15 @@ mod tests {
 
     #[test]
     fn callback_thunk_preserves_red_zone_and_rejects_out_of_range_rel32() {
+        unsafe extern "win64" fn noop_cb(
+            _rdi: u64,
+            _rsi: u64,
+            _image: u64,
+            _r14: u64,
+            _regs: *const u8,
+        ) {
+        }
+
         let code_mem =
             crate::patch_util::host::map(0x2_0100_0000, 4096, true).expect("map test code");
         // Write 0xdeadbeef_cafebabe into `[rsp - 8]` (SysV red zone), then add/ret:
@@ -627,13 +642,13 @@ mod tests {
                 hook_site,
                 code_mem,
                 5,
-                test_cb as *const () as usize,
+                noop_cb as *const () as usize,
             )
         };
         assert_eq!(rejected, 0);
 
         let used = unsafe {
-            emit_callback_thunk(thunk, hook_site, code_mem, 5, test_cb as *const () as usize)
+            emit_callback_thunk(thunk, hook_site, code_mem, 5, noop_cb as *const () as usize)
         };
         assert!(used > 0);
         let f: unsafe extern "sysv64" fn() -> u64 =

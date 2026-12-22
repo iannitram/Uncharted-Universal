@@ -1077,8 +1077,8 @@ fn translate_within_checks_escapes_and_mounts_before_length_limit() {
     {
         fs::write(scratch.user("data/tiny_eof.bin"), [0x5au8; 1024]).unwrap();
         let fd = open(b"/data/tiny_eof.bin", 0, 0).unwrap();
-        let page = 4096usize;
-        // SAFETY: anonymous 2-page reservation where the second page is PROT_NONE.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as usize;
+        // SAFETY: anonymous 2-page reservation where the second OS page is PROT_NONE.
         let base = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -1090,12 +1090,12 @@ fn translate_within_checks_escapes_and_mounts_before_length_limit() {
             )
         };
         assert_ne!(base, libc::MAP_FAILED);
-        // SAFETY: guard page immediately after the 4 KiB destination buffer.
+        // SAFETY: guard page immediately after the first writable OS page.
         assert_eq!(
             unsafe { libc::mprotect(base.cast::<u8>().add(page).cast(), page, libc::PROT_NONE) },
             0
         );
-        // SAFETY: the file has 1024 bytes, which fits inside the first writable 4 KiB page.
+        // SAFETY: the file has 1024 bytes, which fits inside the first writable OS page.
         let got = unsafe { read_into(fd, base.cast::<u8>(), 16 * 1024 * 1024, 0) };
         assert_eq!(got, Ok(1024));
         // SAFETY: first 1024 bytes were populated from tiny_eof.bin.

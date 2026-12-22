@@ -5,6 +5,7 @@ import re
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -112,7 +113,7 @@ class TestWave28HeliumRuntimeCore(unittest.TestCase):
             + "\n    return 0;\n}\n"
         )
 
-        with tempfile.TemporaryDirectory(dir="/tmp") as td:
+        with tempfile.TemporaryDirectory(dir="/tmp" if Path("/tmp").is_dir() else None) as td:
             rs_file = Path(td) / "rs_parity.rs"
             rs_bin = Path(td) / "rs_parity"
             cpp_file = Path(td) / "cpp_parity.cpp"
@@ -123,7 +124,7 @@ class TestWave28HeliumRuntimeCore(unittest.TestCase):
             rustc_bin = shutil.which("rustc")
             if rustc_bin is None:
                 self.skipTest("rustc not available")
-            lld_flags = ["-C", "linker-features=-lld"] if (os.name == "posix" and not Path("/proc/self/exe").exists()) else []
+            lld_flags = ["-C", "linker-features=-lld"] if (sys.platform.startswith("linux") and not Path("/proc/self/exe").exists()) else []
             for cmd in (
                 [rustc_bin, *lld_flags, "--edition", "2021", "--test", "-D", "warnings", str(rs_file), "-o", str(rs_bin)],
                 [str(rs_bin)],

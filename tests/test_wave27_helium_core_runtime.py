@@ -8,6 +8,7 @@ import re
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -41,7 +42,7 @@ def compile_and_run_rust_tests(rust_source: str, extra_files: dict[str, str] | N
     if not rustc:
         raise unittest.SkipTest("rustc not available")
     # Place compiled binaries in /tmp (never /dev/shm, which may be mounted noexec).
-    with tempfile.TemporaryDirectory(prefix="wave27_he_", dir="/tmp") as td:
+    with tempfile.TemporaryDirectory(prefix="wave27_he_", dir="/tmp" if Path("/tmp").is_dir() else None) as td:
         tmp = Path(td)
         for rel, content in (extra_files or {}).items():
             dest = tmp / rel
@@ -50,7 +51,7 @@ def compile_and_run_rust_tests(rust_source: str, extra_files: dict[str, str] | N
         main_rs = tmp / "harness.rs"
         main_rs.write_text(rust_source, encoding="utf-8")
         exe = tmp / "harness_test"
-        lld_flags = ["-C", "linker-features=-lld"] if (os.name == "posix" and not Path("/proc/self/exe").exists()) else []
+        lld_flags = ["-C", "linker-features=-lld"] if (sys.platform.startswith("linux") and not Path("/proc/self/exe").exists()) else []
         res = subprocess.run(
             [rustc, *lld_flags, "--edition", "2021", "--test", "-D", "warnings", str(main_rs), "-o", str(exe)],
             capture_output=True,

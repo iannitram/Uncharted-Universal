@@ -9,6 +9,7 @@ from pathlib import Path
 import queue
 import shutil
 import subprocess
+import sys
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +50,7 @@ def build_synthetic_runtime(tmp, name="synthetic-runtime"):
     rustc = shutil.which("rustc") or "rustc"
     lld_flags = (
         ["-C", "linker-features=-lld"]
-        if (os.name == "posix" and not Path("/proc/self/exe").exists())
+        if (sys.platform.startswith("linux") and not Path("/proc/self/exe").exists())
         else []
     )
     subprocess.run([rustc, *lld_flags, str(RELAY_FIXTURE_SOURCE), "-o", str(runtime)], check=True)
