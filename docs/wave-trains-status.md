@@ -1,14 +1,14 @@
 # Wave Trains Status (Companion Codemap & Roadmap Sync)
 
-> **Purpose:** Authoritative companion codemap and roadmap sync ledger for **Wave Trains 1–9** (`#1149`–`#1156` and stacked Train 9 `swarm/wave39-roadmap-build-train`).
+> **Purpose:** Authoritative companion codemap and roadmap sync ledger for **Wave Trains 1–10** (`#1149`–`#1157` and stacked Train 10 `swarm/wave40-roadmap-build-train`).
 >
 > **Why a companion file?** `ROADMAP.md`, `docs/code-map.md`, `PEERS.md`, and `SPEC.md` are intentionally preserved untouched in automated swarm trains due to their large commit histories and high merge-conflict risk across stacked PRs. Note that `docs/ROADMAP.md` is a redirect pointer to root `ROADMAP.md` (per PR `#292`).
 >
-> **Refs:** `#847`, `#850`, `#854`, `#855`, `#930`, `#933`, `#937`, `#938`, `#941`, `#841`, `#842`, `#843`, `#845`
+> **Refs:** `#847`, `#850`, `#851`, `#854`, `#855`, `#930`, `#933`, `#937`, `#938`, `#941`, `#943`, `#841`, `#842`, `#843`, `#845`
 
 ---
 
-## 1. Live Stacked PR Train Index (Trains 1–9)
+## 1. Live Stacked PR Train Index (Trains 1–10)
 
 | Train | PR | Head Branch | Head SHA | Base Branch | Issues (`Closes` / `Refs`) | Summary |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -19,15 +19,16 @@
 | 5 | [`#1153`](https://github.com/iannitram/Uncharted-Universal/pull/1153) | `swarm/wave35-roadmap-build-train` | `10d056da323323307945ff636e4ba3ac6b8a2e45` | `swarm/wave34-roadmap-build-train` | `Refs #843, #828, #943, #834, #841, #832` | Metal renderer inventory, keyboard prompts, Vulkan scene resolution & TAA sharpen shader, Linux memory & core tune (`docs/apple/metal-renderer-inventory.md`, `docs/keyboard-prompts.md`, `gpu/shadps4/video_core/renderer_vulkan/scene_resolution.h`, `gpu/shadps4/video_core/host_shaders/taa_sharpen.comp`, `crates/runtime/src/memory/linux.rs`, `crates/core/src/tune.rs`) |
 | 6 | [`#1154`](https://github.com/iannitram/Uncharted-Universal/pull/1154) | `swarm/wave36-roadmap-build-train` | `3e999b6f888bbbabb10901a2a56e3e0489dc548c` | `swarm/wave35-roadmap-build-train` | `Refs #921, #853, #850, #250` | App settings file, synthetic FEX smoke probes, trophies doc/code sync, pipeline & Android licenses (`app/src/settings_file.rs`, `android/synthetic/fex_smoke.cpp`, `android/synthetic/fexcore_smoke_entry.cpp`, `crates/core/src/trophies.rs`, `PIPELINE.md`, `android/LICENSES.md`) |
 | 7 | [`#1155`](https://github.com/iannitram/Uncharted-Universal/pull/1155) | `swarm/wave37-roadmap-build-train` | `b9c43d0a16bdf5294c1ad1a0c0d38852bdfa49e5` | `swarm/wave36-roadmap-build-train` | `Refs #853, #921, #877, #942` | Android bridge/entry, core language, settings store, runtime C entry, CLI hub command (`android/apk/native/android_bridge.cpp`, `android/apk/src/entry.rs`, `crates/core/src/language.rs`, `app/src/settings_store.rs`, `crates/runtime/c/uncharted_run_main.c`, `crates/cli/src/commands/hub.rs`) |
-| 8 | [`#1156`](https://github.com/iannitram/Uncharted-Universal/pull/1156) | `swarm/wave38-roadmap-build-train` | `ca4890dc3c2a3b05cd63e26905d859d3bd4fec89` | `swarm/wave37-roadmap-build-train` | `Refs #847, #850, #841, #842, #843, #845, #854` | Companion status ledger, GPU vendor markers audit, tech-debt plan, Dropbox staging gate, local APK exporter & tests (`docs/wave-trains-status.md`, `docs/gpu-vendor-markers-audit.md`, `docs/tech-debt-wave38-plan.md`, `android/scripts/stage_dropbox_game.sh`, `android/scripts/export_apks.sh`, `tests/test_wave38_stage_dropbox_game.py`, `tests/test_wave38_export_apks.py`) |
+| 8 | [`#1156`](https://github.com/iannitram/Uncharted-Universal/pull/1156) | `swarm/wave38-roadmap-build-train` | `ca4890dc3c2a3b05cd63e26905d859d3bd4fec89` | `swarm/wave37-roadmap-build-train` | `Refs #847, #850, #841, #842, #843, #845, #854` | Companion status ledger, GPU vendor markers audit, tech-debt plan, Dropbox staging gate, local APK exporter, `bbport:` markers checker & tests (`docs/wave-trains-status.md`, `docs/gpu-vendor-markers-audit.md`, `docs/tech-debt-wave38-plan.md`, `android/scripts/stage_dropbox_game.sh`, `android/scripts/export_apks.sh`, `tools/check_bbport_markers.py`, `tests/test_wave38_stage_dropbox_game.py`, `tests/test_wave38_export_apks.py`, `tests/test_wave38_parity_guards.py`) |
+| 9 | [`#1157`](https://github.com/iannitram/Uncharted-Universal/pull/1157) | `swarm/wave39-roadmap-build-train` | `ddaaaf811144651bfe7ed12c45517cf3e3ca9a51` | `swarm/wave38-roadmap-build-train` | `Refs #855, #930, #933, #937, #938, #941, #943` | Host C++ test runner, streaming SHA-256 in `hub_android.rs`, shared MSYS2 deps manifest/installer, status ledger & tests (`android/scripts/run_host_cpp_tests.sh`, `crates/core/src/hub_android.rs`, `packaging/windows/msys2-deps.txt`, `packaging/windows/install_msys2_deps.sh`, `docs/wave-trains-status.md`, `tests/test_wave39_android_cpp_runner.py`, `tests/test_wave39_msys2_deps.py`, `tests/test_wave39_cross_crate_parity.py`) |
 
-**Train 9 (current):** `swarm/wave39-roadmap-build-train` stacked on `swarm/wave38-roadmap-build-train` (`#1156`).
+**Train 10 (current):** `swarm/wave40-roadmap-build-train` stacked on `swarm/wave39-roadmap-build-train` (`#1157`).
 
 ---
 
 ## 2. Code Map Delta (`docs/code-map.md` Sync)
 
-File-by-file module mapping for new or substantially updated files across Trains 1–9:
+File-by-file module mapping for new or substantially updated files across Trains 1–10:
 
 | Module / Area | File Path | Train | Change | Purpose |
 | --- | --- | --- | --- | --- |
@@ -40,14 +41,16 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `android::synthetic` | `android/synthetic/fexcore_smoke_entry.cpp` | 6 (`#1154`) | Updated | Self-contained FEXCore smoke probe |
 | `android::scripts` | `android/scripts/stage_dropbox_game.sh` | 8 (`#1156`) | Modified | Gates Dropbox `game.tar` staging on `--prepared-dir` (`install.json`, `boot-linked.bin`, `content.bin`, `patches.bin`) with `--allow-raw-dump` override (`#854` Finding 2) |
 | `android::scripts` | `android/scripts/export_apks.sh` | 8 (`#1156`) | New | Local-only atomic `.partial` → final exporter for `uncharted-u[123]-*.apk` to `${UU_ANDROID_EXPORT:-$HOME/Dropbox/_transfers/Uncharted-Universal/android}` mirroring `apple/export_ipas.sh` (`#854` Finding 1) |
-| `android::scripts` | `android/scripts/run_host_cpp_tests.sh` | 9 | New | Host C++17 runner compiling and executing `tests/test_android_vulkan_loader.cpp`, `android/test_save_relay_bridge.cpp`, and optional `android/test_save_relay_real.cpp` (`#855`) |
+| `android::scripts` | `android/scripts/run_host_cpp_tests.sh` | 9 (`#1157`) | New | Host C++17 runner compiling and executing `tests/test_android_vulkan_loader.cpp`, `android/test_save_relay_bridge.cpp`, and optional `android/test_save_relay_real.cpp` (`#855`) |
+| `android::scripts` | `android/scripts/check_apk_release_naming.sh` | 10 | New | Validates Android release APK naming conventions (`#854`) |
 | `android` | `android/LICENSES.md` | 6 (`#1154`) | Updated | Android third-party license ledger |
+| `android` | `android/README.md` | 10 | Modified | Documents `save-relay` boundary, thin per-game APKs (`u1`/`u2`/`u3`), `AndroidManifest.xml.in` split, APK/staging/export/test scripts, and native bridges (`#851`) |
 | `crates::core` | `crates/core/src/patches.rs` | 2 (`#1150`) | Updated | Game patch management |
 | `crates::core` | `crates/core/src/link.rs` | 2 (`#1150`) | Updated | Module/libc linking |
 | `crates::core` | `crates/core/src/tune.rs` | 5 (`#1153`) | Updated | Runtime tuning configuration |
 | `crates::core` | `crates/core/src/trophies.rs` | 6 (`#1154`) | Updated | Trophy metadata/cache handling (`#850`) |
 | `crates::core` | `crates/core/src/language.rs` | 7 (`#1155`) | Updated | Language configuration |
-| `crates::core` | `crates/core/src/hub_android.rs` | 9 | Modified | Streaming SHA-256 via `crate::game_download::sha256_file` with symlink/`Error::Hub` guard and >64 KiB chunk test (`#933`) |
+| `crates::core` | `crates/core/src/hub_android.rs` | 9 (`#1157`) | Modified | Streaming SHA-256 via `crate::game_download::sha256_file` with symlink/`Error::Hub` guard and >64 KiB chunk test (`#933`) |
 | `crates::runtime` | `crates/runtime/src/pad/hooks.rs` | 2 (`#1150`) | Updated | Controller input hooks |
 | `crates::runtime` | `crates/runtime/src/pad/u2sniper.rs` | 2 (`#1150`) | Updated | Uncharted 2 sniper input handling |
 | `crates::runtime` | `crates/runtime/src/benchmark.rs` | 3 (`#1151`) | Updated | Runtime benchmarking |
@@ -62,8 +65,11 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `gpu` | `gpu/VENDOR.txt` | 4 (`#1152`) | Updated | Vendored upstream provenance manifest |
 | `gpu::shadps4` | `gpu/shadps4/video_core/renderer_vulkan/scene_resolution.h` | 5 (`#1153`) | Updated | Vulkan scene resolution handling |
 | `gpu::shadps4` | `gpu/shadps4/video_core/host_shaders/taa_sharpen.comp` | 5 (`#1153`) | Updated | TAA sharpen compute shader |
-| `packaging::windows` | `packaging/windows/msys2-deps.txt` | 9 | New | Shared MSYS2 dependency manifest for Windows build/packaging (`#930`, `#937`, `#938`, `#941`) |
-| `packaging::windows` | `packaging/windows/install_msys2_deps.sh` | 9 | New | Installer consuming `packaging/windows/msys2-deps.txt` (`#930`, `#937`, `#938`, `#941`) |
+| `packaging::windows` | `packaging/windows/msys2-deps.txt` | 9 (`#1157`) | New | Shared MSYS2 dependency manifest for Windows build/packaging (`#930`, `#937`, `#938`, `#941`) |
+| `packaging::windows` | `packaging/windows/install_msys2_deps.sh` | 9 (`#1157`) | New | Installer consuming `packaging/windows/msys2-deps.txt` (`#930`, `#937`, `#938`, `#941`) |
+| `tools` | `tools/check_bbport_markers.py` | 8 (`#1156`) | New | Checker for `bbport:` vendor markers (`#841`, `#842`, `#843`, `#845`) |
+| `tools` | `tools/check_apk_no_game_data.py` | 10 | New | Standalone cross-platform `.apk` zip scanner for forbidden ELF/SELF headers, game-data paths/extensions, and zip-slip entries (`#854`) |
+| `tools` | `tools/check_core_runtime_parity.py` | 10 | New | Cross-crate core/runtime parity checker (`#937`, `#941`) |
 | `docs` | `docs/shadps4-core-delta.md` | 3 (`#1151`) | Updated | Core delta notes against upstream shadPS4 |
 | `docs` | `docs/shadps4-triage.md` | 4 (`#1152`) | Updated | shadPS4 triage log |
 | `docs` | `docs/apple/metal-peers.md` | 4 (`#1152`) | Updated | Apple Metal peer comparison |
@@ -73,18 +79,24 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `docs` | `docs/PKG.md` | 4 (`#1152`) | Updated | PKG format notes |
 | `docs` | `docs/keyboard-prompts.md` | 5 (`#1153`) | Updated | Keyboard prompt mapping docs |
 | `docs` | `PIPELINE.md` | 6 (`#1154`) | Updated | Pipeline overview sync |
-| `docs` | `docs/wave-trains-status.md` | 8 (`#1156`), 9 | Modified | Companion codemap & roadmap sync ledger updated for Train 8 PR `#1156` and Train 9 |
+| `docs` | `docs/android-release-packaging-plan.md` | 10 | New | Android release versioning, signing, and packaging plan (`#854`) |
+| `docs` | `docs/wave-trains-status.md` | 8 (`#1156`), 9 (`#1157`), 10 | Modified | Companion codemap & roadmap sync ledger updated for Train 8 PR `#1156`, Train 9 PR `#1157`, and Train 10 |
 | `tests` | `tests/test_wave38_stage_dropbox_game.py` | 8 (`#1156`) | New | Unit tests for `android/scripts/stage_dropbox_game.sh` prepared-dir gate |
 | `tests` | `tests/test_wave38_export_apks.py` | 8 (`#1156`) | New | Unit tests for `android/scripts/export_apks.sh` CI guard & atomic export |
-| `tests` | `tests/test_wave39_android_cpp_runner.py` | 9 | New | Unit tests for `android/scripts/run_host_cpp_tests.sh` syntax, dry-run, and error handling (`#855`) |
-| `tests` | `tests/test_wave39_msys2_deps.py` | 9 | New | Unit tests validating `packaging/windows/msys2-deps.txt` and `install_msys2_deps.sh` (`#930`, `#937`, `#938`, `#941`) |
-| `tests` | `tests/test_wave39_cross_crate_parity.py` | 9 | New | Cross-crate parity checks across Train 9 targets (`#943`) |
+| `tests` | `tests/test_wave38_parity_guards.py` | 8 (`#1156`) | New | Parity guard unit tests for Train 8 |
+| `tests` | `tests/test_wave39_android_cpp_runner.py` | 9 (`#1157`) | New | Unit tests for `android/scripts/run_host_cpp_tests.sh` syntax, dry-run, and error handling (`#855`) |
+| `tests` | `tests/test_wave39_msys2_deps.py` | 9 (`#1157`) | New | Unit tests validating `packaging/windows/msys2-deps.txt` and `install_msys2_deps.sh` (`#930`, `#937`, `#938`, `#941`) |
+| `tests` | `tests/test_wave39_cross_crate_parity.py` | 9 (`#1157`) | New | Cross-crate parity checks across Train 9 targets (`#943`) |
+| `tests` | `tests/test_wave40_apk_game_data_guard.py` | 10 | New | Cross-platform unit tests for `tools/check_apk_no_game_data.py` (`#854`) |
+| `tests` | `tests/test_wave40_android_readme_and_layout.py` | 10 | New | Verifies `android/README.md` docs and absence of legacy `android/apk/AndroidManifest.xml` (`#851`) |
+| `tests` | `tests/test_wave40_core_runtime_parity.py` | 10 | New | Unit tests for `tools/check_core_runtime_parity.py` (`#937`, `#941`) |
+| `tests` | `tests/test_wave40_apk_release_naming.py` | 10 | New | Unit tests for `android/scripts/check_apk_release_naming.sh` (`#854`) |
 
 ---
 
 ## 3. Roadmap & Issue Status Delta (`ROADMAP.md` Sync)
 
-### In Review Across Stacked Trains 1–9
+### In Review Across Stacked Trains 1–10
 
 - **Train 1 (`#1149`):** `Closes #819` (in review); `Refs #1148, #249, #250, #251, #252, #917, #1022`.
 - **Train 2 (`#1150`):** `Closes #824, #829` (in review); `Refs #820, #851`.
@@ -94,7 +106,8 @@ File-by-file module mapping for new or substantially updated files across Trains
 - **Train 6 (`#1154`):** `Refs #921, #853, #850, #250`.
 - **Train 7 (`#1155`):** `Refs #853, #921, #877, #942`.
 - **Train 8 (`#1156`):** `Refs #847, #850, #841, #842, #843, #845, #854`.
-- **Train 9 (`swarm/wave39-roadmap-build-train`):** `Refs #855, #930, #933, #937, #938, #941, #943`.
+- **Train 9 (`#1157`):** `Refs #855, #930, #933, #937, #938, #941, #943`.
+- **Train 10 (`swarm/wave40-roadmap-build-train`):** `Refs #847, #850, #851, #854, #855, #930, #933, #937, #941, #943`.
 
 ### Already Landed on `main` (prior to Train 8)
 
@@ -148,8 +161,8 @@ Pending spec deltas recorded from issue `#850` (without mutating `SPEC.md` direc
 
 ## 6. Follow-Up Ledger
 
-- **Already landed `#859` / `#913` commits:** `2c0eceb3` (`#859`) and `c64b48d3` (`#913`) are already on `main` and do not need re-application in Train 9.
-- **GPU vendor markers audit:** `docs/gpu-vendor-markers-audit.md` (`#841`, `#842`, `#843`, `#845`).
+- **Already landed `#859` / `#913` commits:** `2c0eceb3` (`#859`) and `c64b48d3` (`#913`) are already on `main` and do not need re-application in Train 9 or Train 10.
+- **GPU vendor markers audit:** `docs/gpu-vendor-markers-audit.md` (`#841`, `#842`, `#843`, `#845`) with automated checker `tools/check_bbport_markers.py` (Train 8 `#1156`).
 - **Tech debt plan:** `docs/tech-debt-wave38-plan.md` (`#933`, `#937`, `#938`, `#940`, `#943`).
-- **`.apk` zip-scanning & Android release signing follow-up (`#854` Finding 1):** Extending `tools/check_no_game_data.sh:72` to scan `*.apk` archives for ELF/SELF headers, parameterizing `versionName`/`versionCode` and output filenames (`uncharted-<game>-<version>.apk`), and using a single non-ephemeral shared keystore across U1/U2/U3 remain open follow-up items beyond Train 8's local-only `android/scripts/export_apks.sh`.
+- **`.apk` zip-scanning & Android release signing follow-up (`#854` Finding 1):** Train 10 adds `tools/check_apk_no_game_data.py` (with `tests/test_wave40_apk_game_data_guard.py`) as a standalone cross-platform companion `.apk` scanner alongside the still-restricted `tools/check_no_game_data.sh`. Extending `tools/check_no_game_data.sh:72` directly, parameterizing `versionName`/`versionCode` and output filenames (`uncharted-<game>-<version>.apk`), and using a single non-ephemeral shared keystore across U1/U2/U3 remain open follow-up items beyond Train 8's local-only `android/scripts/export_apks.sh` and Train 10's `docs/android-release-packaging-plan.md` / `android/scripts/check_apk_release_naming.sh`.
 - **`hub_android` CLI/service wiring (`#854` Finding 2):** Wiring `crates/core/src/hub_android.rs` (`AndroidHubManifest`) into `hub::serve` and `crates/cli/src/commands/hub.rs` remains open follow-up work beyond Train 8's staging gate in `android/scripts/stage_dropbox_game.sh` and Train 9's streaming SHA-256 upgrade (`#933`).
