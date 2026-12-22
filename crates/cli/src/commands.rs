@@ -1428,7 +1428,8 @@ fn report(args: &[String], ctx: &Ctx) -> Done {
         uncharted_core::logs::health(&dirs.logs(), details.free_bytes),
     )?;
     let mut out = Outcome::default();
-    let shown_path = uncharted_core::logs::redact(&path.display().to_string(), &redact);
+    let shown_path =
+        uncharted_core::logs::redact(&path.display().to_string().replace('\\', "/"), &redact);
     out.line(format!("report: {shown_path}"));
     if findings.is_empty() {
         out.line("health: No problems found in the recent logs.");

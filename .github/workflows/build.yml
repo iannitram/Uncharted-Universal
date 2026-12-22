@@ -240,14 +240,18 @@ jobs:
         with:
           python-version: '3.12'
       - name: Setup MSYS2 (CLANG64)
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: CLANG64
-          location: C:\msys64
           update: true
           path-type: inherit
       - name: Install CLANG64 build dependencies
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
         run: |
+          export MSYS2_ROOT="$MSYS2_LOCATION"
+          echo "MSYS2_ROOT=$MSYS2_LOCATION" >> "$GITHUB_ENV"
           source ./msys2-env.sh
           pacman -Sy --needed --noconfirm git patch make \
             mingw-w64-clang-x86_64-{toolchain,cmake,ninja,pkgconf,python,nasm} \

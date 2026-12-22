@@ -167,7 +167,10 @@ fn run_report(vars: &Vars, out_override: Option<&Path>) -> Result<String, String
         .map_err(|err| err.to_string())?;
     let findings =
         logs::health(&context.logs, context.details.free_bytes).map_err(|err| err.to_string())?;
-    let shown_path = logs::redact(&path.display().to_string(), &context.redact);
+    let shown_path = logs::redact(
+        &path.display().to_string().replace('\\', "/"),
+        &context.redact,
+    );
     let mut text = format!("report: {shown_path}\n");
     if findings.is_empty() {
         text.push_str("health: No problems found in the recent logs.\n");

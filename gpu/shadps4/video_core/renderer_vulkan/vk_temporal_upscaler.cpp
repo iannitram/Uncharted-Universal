@@ -397,8 +397,8 @@ vk::Format LdrFormat(vk::Format format) {
     switch (format) {
     case vk::Format::eR8G8B8A8Srgb:
         return vk::Format::eR8G8B8A8Unorm;
-    case vk::Format::eB8G8B8A8Srgb:
-        return vk::Format::eB8G8B8A8Unorm;
+    case vk::Format::eB8G8R8A8Srgb:
+        return vk::Format::eB8G8R8A8Unorm;
     default:
         return format;
     }

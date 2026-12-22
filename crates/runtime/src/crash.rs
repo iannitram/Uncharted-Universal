@@ -521,9 +521,10 @@ pub fn report_windows_fault_signal_safe(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_arch = "x86_64")]
+    use super::movbe_decode;
     use super::{
-        format_linux_fault, linux_fault_crash_fields, movbe_decode, write_once, write_record,
-        CrashKind,
+        format_linux_fault, linux_fault_crash_fields, write_once, write_record, CrashKind,
     };
     use std::sync::atomic::AtomicBool;
 

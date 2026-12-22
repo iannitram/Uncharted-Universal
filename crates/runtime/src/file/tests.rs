@@ -1036,10 +1036,10 @@ fn pread_bounds_and_eof_edge_cases() {
 #[test]
 fn translate_within_checks_escapes_and_mounts_before_length_limit() {
     let scratch = Scratch::new("path-max-718");
-    let short_host = scratch.root.join("m");
-    fs::create_dir_all(&short_host).unwrap();
+    let _ = &scratch;
+    let short_host = b"m";
     let long_mount = b"/very_long_guest_mount_prefix_for_issue_718_escape_check_60b";
-    assert!(mount(long_mount, bytes(&short_host)));
+    assert!(mount(long_mount, short_host));
 
     // 1. A guest path > PATH_MAX - 1 with a trailing `/../secret` past byte 1023 must still be
     // rejected as EACCES rather than truncated to 1023 bytes before the `..` check.
@@ -1059,7 +1059,7 @@ fn translate_within_checks_escapes_and_mounts_before_length_limit() {
     valid_long_guest.extend(std::iter::repeat_n(b'b', body_len));
     valid_long_guest.extend_from_slice(b"/end");
     assert!(valid_long_guest.len() >= PATH_MAX);
-    let mut expected_host = bytes(&short_host).to_vec();
+    let mut expected_host = short_host.to_vec();
     expected_host.push(b'/');
     expected_host.extend(std::iter::repeat_n(b'b', body_len));
     expected_host.extend_from_slice(b"/end");
@@ -1122,12 +1122,13 @@ fn configure_applies_bb_mod_overlay_json_to_app0_reads() {
     fs::write(&mod_actor, b"replaced-by-mod").unwrap();
     fs::write(&mod_extra, b"added-by-mod").unwrap();
 
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
     let overlay_path = root.join("overlay.json");
     let overlay_json = format!(
         "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"dvdroot_ps4/u1data/actor.bin\", \"source\": \"{}\" }},\n    {{ \"path\": \"dvdroot_ps4/u1data/extra.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
-        game_dir.display(),
-        mod_actor.display(),
-        mod_extra.display()
+        json_path(&game_dir),
+        json_path(&mod_actor),
+        json_path(&mod_extra)
     );
     fs::write(&overlay_path, overlay_json).unwrap();
     std::env::set_var("BB_MOD_OVERLAY", &overlay_path);
@@ -1166,11 +1167,12 @@ fn mod_overlay_synthesizes_virtual_directories_for_open_stat_fstat_getdents_and_
     let mod_leaf = mod_dir.join("hero.bin");
     fs::write(&mod_leaf, b"virtual-tree-payload").unwrap();
 
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
     let overlay_path = root.join("overlay.json");
     let overlay_json = format!(
         "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"dvdroot_ps4/custom_sub/nested/hero.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
-        game_dir.display(),
-        mod_leaf.display()
+        json_path(&game_dir),
+        json_path(&mod_leaf)
     );
     fs::write(&overlay_path, overlay_json).unwrap();
     std::env::set_var("BB_MOD_OVERLAY", &overlay_path);

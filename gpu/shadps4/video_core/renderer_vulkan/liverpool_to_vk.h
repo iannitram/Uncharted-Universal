@@ -142,7 +142,7 @@ static inline vk::Format VideoOutPixelFormat(const Libraries::VideoOut::PixelFor
         return vk::Format::eR8G8B8A8Srgb;
     case Libraries::VideoOut::PixelFormat::A8R8G8B8Srgb:
         // Internal images stay RGBA for consistency; frame views swap to BGRA.
-        return for_frame_view ? vk::Format::eB8G8B8A8Srgb : vk::Format::eR8G8B8A8Srgb;
+        return for_frame_view ? vk::Format::eB8G8R8A8Srgb : vk::Format::eR8G8B8A8Srgb;
     case Libraries::VideoOut::PixelFormat::A2R10G10B10:
     case Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb:
     case Libraries::VideoOut::PixelFormat::A2R10G10B10Bt2020Pq:

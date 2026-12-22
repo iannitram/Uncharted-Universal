@@ -48,7 +48,7 @@ class TestWave30NeonIssue1005(unittest.TestCase):
         image_info = read_text("gpu/shadps4/video_core/texture_cache/image_info.cpp")
         presenter = read_text("gpu/shadps4/video_core/renderer_vulkan/vk_presenter.cpp")
         self.assertIn("static inline vk::Format VideoOutPixelFormat(", header)
-        self.assertIn("for_frame_view ? vk::Format::eB8G8B8A8Srgb : vk::Format::eR8G8B8A8Srgb", header)
+        self.assertIn("for_frame_view ? vk::Format::eB8G8R8A8Srgb : vk::Format::eR8G8B8A8Srgb", header)
         self.assertIn(
             "for_frame_view ? vk::Format::eA2R10G10B10UnormPack32",
             header,
