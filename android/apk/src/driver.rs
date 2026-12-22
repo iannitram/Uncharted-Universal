@@ -1017,7 +1017,10 @@ mod tests {
                 "/data/user/0/org.uncharted.universal.u1/files",
                 "/data/user/0/org.uncharted.universal.u1/files",
             ),
-            ("", "/data/user/0/org.uncharted.universal.u1/files/libvulkan.so"),
+            (
+                "",
+                "/data/user/0/org.uncharted.universal.u1/files/libvulkan.so",
+            ),
             ("/", "/libvulkan.so"),
             ("///", "/libvulkan.so"),
             (
