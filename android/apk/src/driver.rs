@@ -664,8 +664,8 @@ mod tests {
     fn bundled_and_custom_turnip_validate_paths_and_succeed() {
         let cfg = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
         );
         let mut probe = MockProbe::turnip_ok();
         let opened = open_validated_driver(&cfg, &mut probe).expect("bundled turnip should pass");
@@ -677,16 +677,16 @@ mod tests {
         assert_eq!(
             probe.last_parts,
             Some(DriverPathParts {
-                driver_dir: "/data/user/0/org.uncharted.universal/files/drivers/".to_owned(),
+                driver_dir: "/data/user/0/org.uncharted.universal.u1/files/drivers/".to_owned(),
                 driver_name: "libvulkan_freedreno.so".to_owned(),
-                tmp_dir: "/data/user/0/org.uncharted.universal/files/adrenotools_tmp".to_owned(),
+                tmp_dir: "/data/user/0/org.uncharted.universal.u1/files/adrenotools_tmp".to_owned(),
             })
         );
 
         let custom = TurnipDriverConfig::custom_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files/",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u1/files/",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
             "TURNIP",
         );
         let mut probe2 = MockProbe::turnip_ok();
@@ -697,8 +697,8 @@ mod tests {
     fn custom_turnip_fails_closed_on_stock_adreno_fallback() {
         let cfg = TurnipDriverConfig::custom_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u2/files",
+            "/data/user/0/org.uncharted.universal.u2/files/drivers/libvulkan_freedreno.so",
             "turnip",
         );
         let mut probe = MockProbe {
@@ -723,8 +723,8 @@ mod tests {
     fn custom_mode_rejects_bad_packaging_and_escaped_paths_before_opening() {
         let mut no_legacy = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u3/files",
+            "/data/user/0/org.uncharted.universal.u3/files/drivers/libvulkan_freedreno.so",
         );
         no_legacy.use_legacy_packaging = false;
         let mut probe = MockProbe::turnip_ok();
@@ -735,14 +735,14 @@ mod tests {
         assert_eq!(probe.open_custom_calls, 0);
 
         for bad_so in [
-            "/data/user/0/org.uncharted.universal/files_evil/libvulkan_freedreno.so",
-            "/data/user/0/org.uncharted.universal/files/../libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u3/files_evil/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u3/files/../libvulkan_freedreno.so",
             "/data/local/tmp/libvulkan_freedreno.so",
             "",
         ] {
             let cfg = TurnipDriverConfig::bundled_turnip(
                 "/data/app/lib/arm64",
-                "/data/user/0/org.uncharted.universal/files",
+                "/data/user/0/org.uncharted.universal.u3/files",
                 bad_so,
             );
             assert_eq!(
@@ -811,8 +811,8 @@ mod tests {
 
         let turnip = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
         );
         assert_eq!(
             select_driver_for_gpu(VENDOR_ID_QUALCOMM, "Adreno 750", Some(&turnip)),
@@ -980,8 +980,8 @@ mod tests {
         // Trailing slashes on app_storage_dir are stripped cleanly.
         let trailing = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files///",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u1/files///",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
         );
         let parts = trailing
             .validate_preconditions()
@@ -989,14 +989,14 @@ mod tests {
             .expect("custom/bundled returns path parts");
         assert_eq!(
             parts.tmp_dir,
-            "/data/user/0/org.uncharted.universal/files/adrenotools_tmp"
+            "/data/user/0/org.uncharted.universal.u1/files/adrenotools_tmp"
         );
 
         // Filename containing ".." (not a parent directory segment) is allowed.
         let dotdot_filename = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/lib..so",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/lib..so",
         );
         let opened = open_validated_driver(&dotdot_filename, &mut probe)
             .expect("filename containing '..' should be allowed");
@@ -1010,38 +1010,38 @@ mod tests {
         // Sibling-prefix escape, empty/root-only storage dirs, and ".." segments are rejected.
         for (storage, driver_so) in [
             (
-                "/data/user/0/org.uncharted.universal/files",
-                "/data/user/0/org.uncharted.universal/files_evil/libvulkan_freedreno.so",
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files_evil/libvulkan_freedreno.so",
             ),
             (
-                "/data/user/0/org.uncharted.universal/files",
-                "/data/user/0/org.uncharted.universal/files",
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files",
             ),
             (
                 "",
-                "/data/user/0/org.uncharted.universal/files/libvulkan.so",
+                "/data/user/0/org.uncharted.universal.u1/files/libvulkan.so",
             ),
             ("/", "/libvulkan.so"),
             ("///", "/libvulkan.so"),
             (
-                "/data/user/0/org.uncharted.universal/files",
-                "/data/user/0/org.uncharted.universal/files/../libvulkan_freedreno.so",
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/../libvulkan_freedreno.so",
             ),
             (
-                "/data/user/0/org.uncharted.universal/files",
-                "/data/user/0/org.uncharted.universal/files/drivers/../libvulkan_freedreno.so",
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/drivers/../libvulkan_freedreno.so",
             ),
             (
-                "/data/user/0/org.uncharted.universal/files",
-                "/data/user/0/org.uncharted.universal/files/..",
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/..",
             ),
             (
-                "/data/user/0/org.uncharted.universal/files",
-                "/data/user/0/org.uncharted.universal/files/.",
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/.",
             ),
             (
-                "/data/user/0/org.uncharted.universal/files",
-                "/data/user/0/org.uncharted.universal/files/drivers/",
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/drivers/",
             ),
         ] {
             let cfg = TurnipDriverConfig::bundled_turnip("/data/app/lib/arm64", storage, driver_so);
