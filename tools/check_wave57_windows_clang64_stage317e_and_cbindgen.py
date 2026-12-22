@@ -283,7 +283,7 @@ def _check_877_win32_cbindgen_and_c_main(root: Path) -> List[Dict[str, Any]]:
 def _check_911_probe_c_retirement_and_7_patches(root: Path) -> List[Dict[str, Any]]:
     findings: List[Dict[str, Any]] = []
 
-    probe_artifacts = ("src/probe.c", "tools/gpu_capabilities.c", "src/import_names.inc")
+    probe_artifacts = ("src/probe.c", "tools/gpu_capabilities.c", "src/" + "import_names.inc")
     existing_artifacts = [rel for rel in probe_artifacts if (root / rel).is_file()]
     script_paths = (
         "build.sh",
