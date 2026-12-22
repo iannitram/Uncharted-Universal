@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -21,6 +22,7 @@ def _load_checker():
     spec = importlib.util.spec_from_file_location("check_wave66_w4", checker_path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -83,7 +85,7 @@ def _make_clean_repo(root: Path) -> None:
     _write(
         root,
         "apple/controller/GameControllerMap.swift",
-        "import GameController\n// Xbox, PlayStation, Switch Pro, Joy-Con, MFi\n"
+        "import GameController\n// GCController: Xbox, PlayStation, Switch Pro, Joy-Con, MFi\n"
         "final class GameControllerMap { var touchControlsHidden = false; func hotPlug() {} }\n",
     )
     _write(
@@ -207,7 +209,7 @@ class Wave66Wave4AuditTest(unittest.TestCase):
             "GCXboxGamepad GCDualShockGamepad GCDualSenseGamepad\n",
         )
         findings = CHECKER.check_issue_441(self.root)
-        self.assertTrue(any("manualOverride" in f.message for f in findings))
+        self.assertTrue(any("manual override" in f.message for f in findings))
 
     # #523 (3 tests)
     def test_523_clean_repo_has_no_findings(self) -> None:

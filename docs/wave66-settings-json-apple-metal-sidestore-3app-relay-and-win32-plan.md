@@ -27,7 +27,7 @@ Every Python checker and test file carries `# SPDX-License-Identifier: GPL-2.0-o
 - **Scope:** Ahead-of-time (AOT) recompiler with **no JIT**, keeping an interpreter fallback path for unlifted instructions and dynamic dispatch.
 - **Licensing (`M18`):** Strict GPL-2.0 allowlist only; **never** import or vendor `bbnet20` GPL v3 code.
 - **Address ranges:** All guest address ranges must be configurable; do **not** hardcode `0x7020000000`.
-- **Output isolation (`M9`):** Generated outputs live outside the repository clone at `~/Games/Uncharted-Universal/recomp-out/`.
+- **Output isolation (`M9`):** Generated outputs live outside the repository clone at `<dev root>/Games/Uncharted-Universal/recomp-out/`.
 - **CI gate:** Synthetic CI unit tests verify lifting/fallback without shipping or requiring any game bytes.
 
 ### `#408` — Stage 8.04 Apple Metal Renderer (`apple/`)

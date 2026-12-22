@@ -29,7 +29,7 @@ sed "s/@VERSION@/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.pl
 for face in "${faces[@]}"; do cp "$faces_dir/$face$exe_suffix" "$app/Contents/MacOS/$face"; done
 # Copy uu-recomp host tools (uu-scan, uu-bbrecomp) and vendored C headers + notices (#875).
 recomp_tools_dir=""
-for candidate in "$faces_dir"/build/uncharted_recomp-*/out/tools; do
+for candidate in "$faces_dir"/build/uncharted_recomp/*/out/tools "$faces_dir"/build/uncharted_recomp-*/out/tools; do
     if [[ -f "$candidate/uu-scan" && -f "$candidate/uu-bbrecomp" ]]; then
         if [[ -z "$recomp_tools_dir" || "$candidate/uu-scan" -nt "$recomp_tools_dir/uu-scan" ]]; then
             recomp_tools_dir="$candidate"

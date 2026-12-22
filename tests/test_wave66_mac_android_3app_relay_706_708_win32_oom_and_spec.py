@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
@@ -21,6 +22,7 @@ def _load_checker():
     spec = importlib.util.spec_from_file_location("check_wave66_w5", checker_path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 

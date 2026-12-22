@@ -47,8 +47,8 @@ Refs #695, #916, #852, #917, #620, #821, #671, #23, #173, #166, #165, #1022, #43
 - **Root cause**:
   - `save_relay_bridge.cpp` (1,417 lines) is uncompiled; `android/apk/src/save_relay.rs` (lines 221–279) references unlinked `bb_android_save_relay_*`.
   - Three C++ tests have zero CI targets; manifest JSON is duplicated 4×.
-  - `build_apks.sh:160` hardcodes `/home/deck/dev/save-relay/...` and duplicates `libadrenotools` setup (lines 74–118).
-- **Gate**: Zero hardcoded `/home/deck/` paths, single `libadrenotools` block, and compiled/wired `save_relay_bridge`.
+  - `build_apks.sh:160` hardcodes `<dev root>/save-relay/...` and duplicates `libadrenotools` setup (lines 74–118).
+- **Gate**: Zero hardcoded host-machine paths, single `libadrenotools` block, and compiled/wired `save_relay_bridge`.
 
 ### #620 — Stage 7.09 Android Boot (Pixel Fold `36101FDHS000X9`)
 - **Targets**: `gpu/CMakeLists.txt`, `android/build_apks.sh`, `android/android_bridge.cpp`.
