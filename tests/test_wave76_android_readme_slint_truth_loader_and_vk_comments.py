@@ -177,7 +177,7 @@ class Wave76Wave2Tests(unittest.TestCase):
 
     def test_840_path_util_missing_token(self) -> None:
         b = self._repo()
-        _w(b, "gpu/shadps4/common/path_util.cpp", "void BuildUserPaths(){}")
+        _w(b, "gpu/shadps4/common/path_util.cpp", "// BuildUserPaths")
         self.assertEqual(MOD.audit_repo(b)["by_issue"]["840"], 3)
 
     def test_844_run_env_and_vk_tokens_missing(self) -> None:
