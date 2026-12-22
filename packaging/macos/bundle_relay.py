@@ -8,7 +8,7 @@ The helper goes beside the app's executables (Contents/MacOS), where `uncharted-
 launcher look for it, and so does `save-relay-manifests`, but as a symlink to the real folder in
 Contents/Resources: codesign treats every file inside Contents/MacOS as code and would refuse the JSON
 there, and the Resources copy is sealed by the bundle signature. The component lock and the licence go
-in Contents/Resources too. Usage: bundle_relay.py [--from-source] [--source-dir <dir>] <Contents/MacOS> <Contents/Resources> <download cache>.
+in Contents/Resources too. Usage: bundle_relay.py [--from-source] [--source-dir <dir>] [--game {u1,u2,u3,all}] <Contents/MacOS> <Contents/Resources> <download cache>.
 """
 import argparse
 import os
@@ -42,7 +42,8 @@ def build_from_source(cache, source_dir=None):
     )
 
 
-def bundle(macos_dir, resources_dir, cache, from_source=None, source_dir=None):
+def bundle(macos_dir, resources_dir, cache, from_source=None, source_dir=None, game="all"):
+    manifest_numbers = save_relay_common.manifest_numbers_for_game(game)
     source = save_relay_common.resolve_desktop_binary(
         LOCK,
         cache,
@@ -55,7 +56,12 @@ def bundle(macos_dir, resources_dir, cache, from_source=None, source_dir=None):
     macos_dir = Path(macos_dir)
     resources_dir = Path(resources_dir)
     save_relay_common.stage_file_atomic(source, macos_dir / "save-relay", executable=True)
-    manifests = save_relay_common.stage_support_files(resources_dir, LOCK, ASSETS)
+    manifests = save_relay_common.stage_support_files(
+        resources_dir,
+        LOCK,
+        ASSETS,
+        manifest_numbers=manifest_numbers,
+    )
     link = macos_dir / "save-relay-manifests"
     if link.is_symlink() or link.exists():
         link.unlink()
@@ -68,6 +74,7 @@ def main(argv=None):
     parser.add_argument("resources_dir", type=Path)
     parser.add_argument("cache", type=Path)
     save_relay_common.add_desktop_source_args(parser)
+    save_relay_common.add_desktop_game_arg(parser)
     args = parser.parse_args(argv)
     bundle(
         args.macos_dir,
@@ -75,6 +82,7 @@ def main(argv=None):
         args.cache,
         from_source=args.from_source,
         source_dir=args.source_dir,
+        game=args.game,
     )
 
 

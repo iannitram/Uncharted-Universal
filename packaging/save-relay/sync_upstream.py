@@ -43,6 +43,8 @@ MANIFEST_GAMES = (
     (3, "Uncharted 3: Drake's Deception"),
 )
 
+STALE_ANDROID_LICENSE_REFS = ("v1.0.0-rc.2", "961513cb")
+
 DEFAULT_HEADER_GUIDE = (
     "// Teaching guide — What it does: save-relay C interface for Android and iOS apps (cargo feature `ffi`, src/ffi.rs).",
     "// How it fits: Called by android/apk/native/save_relay_jni.c, android/test_save_relay_real.cpp; coordinates with stddef.h, stdint.h.",
@@ -177,6 +179,8 @@ def check_consistency(root: Path = ROOT) -> list[str]:
     else:
         errors.append("missing android/apk/native/save_relay.h")
 
+    seen_ids: set[str] = set()
+    seen_includes: set[str] = set()
     for number, title in MANIFEST_GAMES:
         mpath = root / "packaging/save-relay" / f"uncharted-{number}.json"
         if not mpath.is_file():
@@ -191,10 +195,32 @@ def check_consistency(root: Path = ROOT) -> list[str]:
         except json.JSONDecodeError as exc:
             errors.append(f"invalid JSON in {mpath.relative_to(root)}: {exc}")
             continue
-        if doc.get("format") != 1 or doc.get("id") != f"uncharted-{number}" or doc.get("name") != title:
+        expected_id = f"uncharted-{number}"
+        if doc.get("format") != 1 or doc.get("id") != expected_id or doc.get("name") != title:
             errors.append(f"{mpath.relative_to(root)} failed identity contract")
         if doc.get("saves") != {} or doc.get("saves_from") != "launcher":
             errors.append(f"{mpath.relative_to(root)} failed launcher saves_from contract")
+        manifest_id = doc.get("id")
+        if isinstance(manifest_id, str):
+            if manifest_id in seen_ids:
+                errors.append(f"duplicate manifest id {manifest_id!r} in {mpath.relative_to(root)}")
+            seen_ids.add(manifest_id)
+        expected_include = [f"SAVEDATA0{number}*/**"]
+        include_patterns = doc.get("include")
+        if include_patterns != expected_include:
+            errors.append(
+                f"{mpath.relative_to(root)} include ({include_patterns!r}) != expected {expected_include!r}"
+            )
+        if isinstance(include_patterns, list):
+            for pattern in include_patterns:
+                if not isinstance(pattern, str) or not pattern:
+                    errors.append(f"{mpath.relative_to(root)} has invalid include pattern: {pattern!r}")
+                elif pattern in seen_includes:
+                    errors.append(
+                        f"overlapping include pattern {pattern!r} in {mpath.relative_to(root)}"
+                    )
+                else:
+                    seen_includes.add(pattern)
 
     for rel in LOCK_RELPATHS:
         lock_path = root / rel
@@ -237,6 +263,16 @@ def check_consistency(root: Path = ROOT) -> list[str]:
                 errors.append(f"{rel} missing desktop release asset")
             if not isinstance(entry.get("sha256"), str) or not HEX64_RE.match(entry["sha256"]):
                 errors.append(f"{rel} sha256 must be a 64-char lowercase hex string")
+
+    android_licenses_path = root / "android/LICENSES.md"
+    if android_licenses_path.is_file():
+        for lineno, line in enumerate(android_licenses_path.read_text(encoding="utf-8").splitlines(), start=1):
+            if "save-relay" in line.lower():
+                for stale_ref in STALE_ANDROID_LICENSE_REFS:
+                    if stale_ref in line:
+                        errors.append(
+                            f"android/LICENSES.md:{lineno} still references stale save-relay pin {stale_ref!r} (#1148)"
+                        )
 
     return errors
 

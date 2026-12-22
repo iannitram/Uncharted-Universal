@@ -23,6 +23,20 @@ MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024  # 256 MiB safety cap for release downloa
 _CHUNK_BYTES = 1 << 20
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
+GAME_MANIFEST_NUMBERS = {
+    "u1": (1,),
+    "u2": (2,),
+    "u3": (3,),
+    "all": (1, 2, 3),
+}
+
+
+def manifest_numbers_for_game(game="all"):
+    """Return the tuple of Save Relay manifest numbers for a --game selector."""
+    if game not in GAME_MANIFEST_NUMBERS:
+        raise ValueError(f"Unsupported --game selector {game!r}; expected one of {tuple(GAME_MANIFEST_NUMBERS)}")
+    return GAME_MANIFEST_NUMBERS[game]
+
 
 def validate_https_url(url):
     """Validate that a download URL is a well-formed https:// URL with a host and no control chars."""
@@ -345,6 +359,16 @@ def add_desktop_source_args(parser):
         type=Path,
         default=None,
         help="Local save-relay checkout to build when --from-source or SAVE_RELAY_FROM_SOURCE=1 is set.",
+    )
+
+
+def add_desktop_game_arg(parser):
+    """Attach standard --game {u1,u2,u3,all} manifest selector flag to a desktop bundler parser."""
+    parser.add_argument(
+        "--game",
+        choices=("u1", "u2", "u3", "all"),
+        default="all",
+        help="Bundle only the matching per-game manifest (u1, u2, u3) or all three manifests (default: all).",
     )
 
 
