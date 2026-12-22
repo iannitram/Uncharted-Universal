@@ -2,7 +2,7 @@
 // bbport: frame analyzer. Creating the file named by BB_CAPTURE_TRIGGER records the next full
 // frame: every render pass (targets, depth, draw count, shaders, sampled textures) and compute
 // dispatch, in order, plus the buffer that was presented. Input for placing a temporal
-// upscaler (scene color, depth, motion vectors, UI) in Bloodborne's frame.
+// upscaler (scene color, depth, motion vectors, UI) in the frame.
 
 #pragma once
 
@@ -36,8 +36,6 @@ public:
     static bool Active() {
         return state.load(std::memory_order_relaxed) != Idle;
     }
-    /// GPU thread, at every draw/dispatch: starts or ends a recording at frame boundaries.
-    static void Poll();
 
     static void BeginPass(const VideoCore::ImageInfo* const* colors, u32 num_colors,
                           const VideoCore::ImageInfo* depth);

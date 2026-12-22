@@ -84,21 +84,17 @@ OPCODE(GetPcLo,                                             U32,            U32,
 // Flags
 OPCODE(GetScc,                                              U1,             Void,                                                                           )
 OPCODE(GetExec,                                             U1,             Void,                                                                           )
-OPCODE(GetVcc,                                              U1,             Void,                                                                           )
 OPCODE(GetVccLo,                                            U32,            Void,                                                                           )
 OPCODE(GetVccHi,                                            U32,            Void,                                                                           )
 OPCODE(GetM0,                                               U32,            Void,                                                                           )
 OPCODE(SetScc,                                              Void,           U1,                                                                             )
 OPCODE(SetExec,                                             Void,           U1,                                                                             )
-OPCODE(SetVcc,                                              Void,           U1,                                                                             )
 OPCODE(SetVccLo,                                            Void,           U32,                                                                            )
 OPCODE(SetVccHi,                                            Void,           U32,                                                                            )
 OPCODE(SetM0,                                               Void,           U32,                                                                            )
 
 // Undefined
 OPCODE(UndefU1,                                             U1,                                                                                             )
-OPCODE(UndefU8,                                             U8,                                                                                             )
-OPCODE(UndefU16,                                            U16,                                                                                            )
 OPCODE(UndefU32,                                            U32,                                                                                            )
 OPCODE(UndefU32x2,                                          U32x2,                                                                                            )
 OPCODE(UndefU32x3,                                          U32x3,                                                                                            )

@@ -11,7 +11,9 @@
 #include <string_view>
 
 #include "bbport_dlss_policy.h"
+#include "common/path_util.h"
 #include "video_core/renderer_vulkan/vk_dlss.h"
+#include "video_core/renderer_vulkan/vk_upscaler_common.h"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -69,17 +71,6 @@ constexpr wchar_t NgxName[] = L"nvngx_dlss.dll";
 constexpr char BridgeLabel[] = "bbport_dlss.dll";
 using ModuleHandle = HMODULE;
 
-std::filesystem::path ExecutableDirectory() {
-    std::error_code error;
-    std::wstring path(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
-    if (length == 0 || length >= path.size()) {
-        return std::filesystem::current_path(error);
-    }
-    path.resize(length);
-    return std::filesystem::path{path}.parent_path();
-}
-
 bool HasNgxLibrary(const std::filesystem::path& directory) {
     std::error_code error;
     return std::filesystem::is_regular_file(directory / NgxName, error);
@@ -87,7 +78,7 @@ bool HasNgxLibrary(const std::filesystem::path& directory) {
 
 std::filesystem::path DlssDirectory() {
     return BbDlssPolicy::ResolveDlssDirectory(
-        ExecutableDirectory(), std::getenv("BB_DLSS_DIR"),
+        Common::FS::ExecutableDirectory(), std::getenv("BB_DLSS_DIR"),
         [](const std::filesystem::path& dir) {
             std::error_code error;
             return std::filesystem::is_regular_file(dir / BridgeName, error) && HasNgxLibrary(dir);
@@ -114,12 +105,6 @@ constexpr char BridgeName[] = "libbbport_dlss.so";
 constexpr char BridgeLabel[] = "libbbport_dlss.so";
 using ModuleHandle = void*;
 
-std::filesystem::path ExecutableDirectory() {
-    std::error_code error;
-    const auto exe = std::filesystem::read_symlink("/proc/self/exe", error);
-    return error ? std::filesystem::current_path(error) : exe.parent_path();
-}
-
 /// NGX looks for the DLSS snippet (libnvidia-ngx-dlss.so.<version>) in the bridge's folder.
 bool HasNgxLibrary(const std::filesystem::path& directory) {
     std::error_code error;
@@ -133,10 +118,10 @@ bool HasNgxLibrary(const std::filesystem::path& directory) {
 }
 
 /// BB_DLSS_DIR: the folder with libbbport_dlss.so and libnvidia-ngx-dlss.so.*; default: probes
-/// ExecutableDirectory() and packaged bin/ subdirectories (#780).
+/// Common::FS::ExecutableDirectory() and packaged bin/ subdirectories (#780).
 std::filesystem::path DlssDirectory() {
     return BbDlssPolicy::ResolveDlssDirectory(
-        ExecutableDirectory(), std::getenv("BB_DLSS_DIR"),
+        Common::FS::ExecutableDirectory(), std::getenv("BB_DLSS_DIR"),
         [](const std::filesystem::path& dir) {
             std::error_code error;
             return std::filesystem::is_regular_file(dir / BridgeName, error) && HasNgxLibrary(dir);
@@ -385,18 +370,12 @@ bool Dlss::Evaluate(vk::CommandBuffer command, const Frame& frame) {
                     impl->feature->output_width, impl->feature->output_height);
         return false;
     }
-    const auto image = [](const Resource& r) {
-        const vk::ImageSubresourceRange range{r.aspect, 0, 1, 0, 1};
-        return BbDlssImage{r.image,
-                           r.view,
-                           static_cast<VkImageSubresourceRange>(range),
-                           static_cast<VkFormat>(r.format),
-                           r.width,
-                           r.height};
-    };
-    const BbDlssEvaluate parameters{image(frame.color),  image(frame.depth), image(frame.motion),
-                                    image(frame.output), frame.jitter_x,     frame.jitter_y,
-                                    frame.reset ? 1 : 0, frame.frame_ms,     frame.sharpness};
+    const BbDlssEvaluate parameters{
+        ToBackendImage<BbDlssImage>(frame.color),  ToBackendImage<BbDlssImage>(frame.depth),
+        ToBackendImage<BbDlssImage>(frame.motion), ToBackendImage<BbDlssImage>(frame.output),
+        frame.jitter_x,                            frame.jitter_y,
+        frame.reset ? 1 : 0,                       frame.frame_ms,
+        frame.sharpness};
     return impl->api->Evaluate(command, &parameters) != 0;
 }
 
@@ -457,21 +436,21 @@ bool Dlss::EvaluateFrameGen(vk::CommandBuffer command, const FrameGenFrame& fram
                     created.width, created.height);
         return false;
     }
-    const auto image = [](const Resource& r) {
-        const vk::ImageSubresourceRange range{r.aspect, 0, 1, 0, 1};
-        return BbDlssImage{r.image,
-                           r.view,
-                           static_cast<VkImageSubresourceRange>(range),
-                           static_cast<VkFormat>(r.format),
-                           r.width,
-                           r.height};
-    };
     const BbDlssgEvaluate parameters{
-        image(frame.backbuffer), image(frame.depth),  image(frame.motion), image(frame.output),
-        frame.hudless.image ? image(frame.hudless) : BbDlssImage{},
-        frame.jitter_x,          frame.jitter_y,      frame.camera_near,   frame.camera_far,
-        frame.camera_fov,        frame.depth_inverted ? 1 : 0,             frame.reset ? 1 : 0,
-        frame.count,             frame.index};
+        ToBackendImage<BbDlssImage>(frame.backbuffer),
+        ToBackendImage<BbDlssImage>(frame.depth),
+        ToBackendImage<BbDlssImage>(frame.motion),
+        ToBackendImage<BbDlssImage>(frame.output),
+        frame.hudless.image ? ToBackendImage<BbDlssImage>(frame.hudless) : BbDlssImage{},
+        frame.jitter_x,
+        frame.jitter_y,
+        frame.camera_near,
+        frame.camera_far,
+        frame.camera_fov,
+        frame.depth_inverted ? 1 : 0,
+        frame.reset ? 1 : 0,
+        frame.count,
+        frame.index};
     return impl->api->FrameGenEvaluate(command, &parameters) != 0;
 }
 

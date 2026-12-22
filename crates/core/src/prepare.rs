@@ -790,7 +790,7 @@ fn compile_patches(
             all.extend(found);
         }
     }
-    let found = patches::applicable(&all, target, true);
+    let found = patches::applicable(&all, target);
     let selected = patches::select(&found, &source.selection);
     let segments: Vec<(u64, u64)> = program_headers
         .iter()

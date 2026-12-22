@@ -41,12 +41,16 @@
     }
   ],
   "save-relay": {
-    "version": "v1.0.0-rc.2",
-    "source_commit": "7bfe1dff0602dc355cb6b8df691c943a90e1151c",
-    "asset": "libsave_relay-v1.0.0-rc.2-aarch64-linux-android.a",
-    "sha256": "0879c6c6616685ad84993e81d22d316dce4390c52b434716651453b34502c195",
+    "version": "v1.0.0-rc.3",
+    "source_commit": "1bb84b888f43c531afe3181b0888098979df71cb",
+    "upstream_commit": "a6ce1ee948a9e9f5a61065b1f1ed95fdb0eeee50",
+    "asset": null,
+    "sha256": null,
+    "build_from_source": true,
+    "build_command": "cargo build --release --lib --no-default-features --features ffi --target aarch64-linux-android",
     "source": "https://github.com/iannitram/save-relay",
     "license": "MIT",
-    "license_source": "https://github.com/iannitram/save-relay/blob/961513cb9ef56253970ee67b5b6febe2c2f0349d/LICENSE"
+    "license_source": "https://github.com/iannitram/save-relay/blob/a6ce1ee948a9e9f5a61065b1f1ed95fdb0eeee50/LICENSE",
+    "notes": "No prebuilt Android static archive is published on v1.0.0-rc.3 (#682); build libsave_relay.a from upstream_commit or SAVE_RELAY_SOURCE_DIR."
   }
 }

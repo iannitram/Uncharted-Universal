@@ -37,7 +37,7 @@ MINGW*|MSYS*)
         if [[ -f pgo/merged.profdata ]]; then pgo=use; else pgo=off; fi
     fi
     if [[ $pgo == use && ! -f pgo/merged.profdata ]]; then
-        echo 'BB_PGO=use needs pgo/merged.profdata.' >&2; exit 1
+        echo 'BB_PGO=use needs pgo/merged.profdata.' >&2; exit 1;
     fi
     # libc++ stamps its version into the names of its internal helpers (abi tag "nqe230103" =
     # 23.1.3): with any other clang (the GitHub runner updates MSYS2) none of them matched the
@@ -106,7 +106,7 @@ MINGW*|MSYS*)
     fi
     echo "Built $PWD/out/bb-probe.exe and $PWD/out/uncharted-run.exe"
     if [[ ${1:-} == --test ]]; then
-        tests=(motion-history-test motion-shader-test wbinvl1-test shader-scalar-64-test image-sample-dref-grad-test shared-memory-bounds-test nan-guard-test button-prompts-test ui-composition-test upscaler-support-test dlss-policy-test expand-image-test resolve-overlap-test upscaler-latch-test tiny-readback-test small-readback-batch-test macro-mip-tiling-test vram-fallback-test clear-state-and-submit-waits-test signal-flip-gate-test flip-handback-test u2-stall-guards-test video-pacing-test runtime-resize-test videodec-recovery-test movie-scaling-test settings-roundtrip-test gfx-menu-profiles-test stereo-test lru-cache-test serdes-test)
+        tests=(motion-history-test motion-shader-test wbinvl1-test shader-scalar-64-test image-sample-dref-grad-test shared-memory-bounds-test nan-guard-test button-prompts-test ui-composition-test upscaler-support-test dlss-policy-test expand-image-test resolve-overlap-test upscaler-latch-test tiny-readback-test small-readback-batch-test macro-mip-tiling-test vram-fallback-test clear-state-and-submit-waits-test signal-flip-gate-test flip-handback-test u2-stall-guards-test video-pacing-test runtime-resize-test videodec-recovery-test movie-scaling-test settings-roundtrip-test gfx-menu-profiles-test stereo-test lru-cache-test serdes-test videodec-bounds-test shader-specialization-test)
         ninja_jobs=()
         if [[ -n ${BB_JOBS:-} ]]; then ninja_jobs=(-j"$BB_JOBS"); fi
         if ! ninja -C out/gpu "${ninja_jobs[@]}" "${tests[@]}" > out/gpu-tests-build.log 2>&1; then
@@ -197,8 +197,8 @@ UNCHARTED_GPU_BUILD=$PWD/out/gpu UNCHARTED_GPU_CMAKE_ARGS=$(IFS=$'\x1f'; printf 
     cargo build -q -p uncharted_runtime --lib --bin uncharted-run --release --target-dir out/rust
 cp out/rust/release/uncharted-run out/uncharted-run
 echo "Built $PWD/out/uncharted-run"
-# $ORIGIN/gpu: packaged copies keep the library next to the binary without patching it.
-gpu=(-Lout/gpu -lbbgpu -Wl,-rpath,'$ORIGIN/gpu' -Wl,-rpath,"$PWD/out/gpu" -rdynamic)
+# $ORIGIN/gpu and $ORIGIN/lib: packaged copies find libbbgpu.so and bundled libs without LD_LIBRARY_PATH (#803).
+gpu=(-Lout/gpu -lbbgpu -Wl,-rpath,'$ORIGIN/gpu:$ORIGIN/lib:$ORIGIN' -Wl,-rpath,"$PWD/out/gpu" -rdynamic)
 # Right after the C sources that call it and ahead of the GPU library it calls (bbgpu_resolve),
 # with the system libraries Rust's std needs (rustc --print native-static-libs). Symbols only
 # libbbgpu.so asks for (memory's): --undefined makes the linker take them from the archive.
@@ -219,7 +219,7 @@ fi
 "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -no-pie "${includes[@]}" -I. -Isrc src/probe.c "${rust[@]}" out/libatrac9.a -lm -lZydis "${gpu[@]}" "${libraries[@]}" -o out/bb-probe
 echo "Built $PWD/out/bb-probe"
 if [[ ${1:-} == --test ]]; then
-    tests=(motion-history-test motion-shader-test wbinvl1-test shader-scalar-64-test image-sample-dref-grad-test shared-memory-bounds-test nan-guard-test stage-specialization-start-test button-prompts-test ui-composition-test upscaler-support-test dlss-policy-test expand-image-test tiny-readback-test small-readback-batch-test macro-mip-tiling-test vram-fallback-test vram-probation-test clear-state-and-submit-waits-test bind-state-cache-test nv-perf-diag-test signal-flip-gate-test flip-handback-test u2-stall-guards-test resolve-overlap-test upscaler-latch-test video-pacing-test runtime-resize-test videodec-recovery-test movie-scaling-test shader-preload-test shim-boundary-test scene-resolution-test taa-shader-test camera-motion-test vulkan-smoke-test settings-roundtrip-test gfx-menu-profiles-test stereo-test lru-cache-test serdes-test)
+    tests=(motion-history-test motion-shader-test wbinvl1-test shader-scalar-64-test image-sample-dref-grad-test shared-memory-bounds-test nan-guard-test stage-specialization-start-test button-prompts-test ui-composition-test upscaler-support-test dlss-policy-test expand-image-test tiny-readback-test small-readback-batch-test macro-mip-tiling-test vram-fallback-test vram-probation-test clear-state-and-submit-waits-test bind-state-cache-test nv-perf-diag-test signal-flip-gate-test flip-handback-test u2-stall-guards-test resolve-overlap-test upscaler-latch-test video-pacing-test runtime-resize-test videodec-recovery-test movie-scaling-test shader-preload-test shim-boundary-test scene-resolution-test taa-shader-test camera-motion-test vulkan-smoke-test settings-roundtrip-test gfx-menu-profiles-test stereo-test lru-cache-test serdes-test videodec-bounds-test shader-specialization-test)
     ninja_jobs=()
     if [[ -n ${BB_JOBS:-} ]]; then ninja_jobs=(-j"$BB_JOBS"); fi
     if ! ninja -C out/gpu "${ninja_jobs[@]}" "${tests[@]}" > out/gpu-tests-build.log 2>&1; then
@@ -240,7 +240,7 @@ if [[ ${1:-} == --test ]]; then
     for test in scene-resolution-test taa-shader-test camera-motion-test vulkan-smoke-test; do "out/gpu/$test"; done
     BB_SCENE_STENCIL_BITS=1 "out/gpu/scene-resolution-test"
     # Settings file round-trip (#153), per-device profiles (#10), stereo mode (#19): no GPU needed.
-    for test in settings-roundtrip-test gfx-menu-profiles-test stereo-test lru-cache-test serdes-test; do "out/gpu/$test"; done
+    for test in settings-roundtrip-test gfx-menu-profiles-test stereo-test lru-cache-test serdes-test videodec-bounds-test shader-specialization-test; do "out/gpu/$test"; done
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_runtime.c "${rust[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/runtime-test
     out/runtime-test
     "$CC" -std=c11 -O2 -g -Wall -Wextra -Werror -pthread -I. -Isrc tests/test_file_mods.c "${rust[@]}" out/libatrac9.a -lm "${gpu[@]}" "${libraries[@]}" -o out/file-mods-test

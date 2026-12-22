@@ -17,19 +17,18 @@ if [[ ${1:-} == --verify ]]; then
     exec python3 tools/verify_fsr4_assets.py "$dest" --tiers "$tiers"
 fi
 mkdir -p "$dest"
-files=(LICENSE-FSR4-v07.txt rcas.spv spd_auto_exposure.spv)
-for model in native quality balanced performance ultraperf drs; do
-    files+=("fsr4_model_v07_i8_${model}_initializers.bin"
-            "fsr4_model_v07_i8_${model}_pre_weights.bin"
-            "fsr4_model_v07_i8_${model}_shader_manifest.json")
-    for tier in $tiers; do
-        files+=("fsr4_model_v07_i8_${model}_${tier}_pre.spv"
-                "fsr4_model_v07_i8_${model}_${tier}_post.spv")
-        for pass in $(seq 1 12); do
-            files+=("fsr4_model_v07_i8_${model}_${tier}_pass${pass}.spv")
-        done
-    done
-done
+file_list=$(python3 tools/verify_fsr4_assets.py --list --tiers "$tiers")
+files=()
+while IFS= read -r file; do
+    file=${file%$'\r'}
+    if [[ -n $file ]]; then
+        files+=("$file")
+    fi
+done <<< "$file_list"
+if [[ ${#files[@]} -eq 0 ]]; then
+    echo "FSR 4 asset error: no files listed" >&2
+    exit 1
+fi
 fetched=0
 for file in "${files[@]}"; do
     if [[ -s $dest/$file ]]; then continue; fi

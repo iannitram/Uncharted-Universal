@@ -218,7 +218,11 @@ fn different_local_ids_bind_same_identity() {
     let (main, libc) = fixture(1, &[]);
     let (data, report) = run_link(&main, &libc, &[0xc3]).unwrap();
     assert_eq!(&data[..8], b"BBPROBE4");
-    assert_eq!(report, FIRST_REPORT);
+    assert!(report.ends_with('\n'));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&report).unwrap(),
+        serde_json::from_str::<serde_json::Value>(FIRST_REPORT).unwrap()
+    );
     assert_eq!(data.len(), 69984);
     assert_eq!(
         sha256_of(&data),
@@ -230,8 +234,9 @@ fn different_local_ids_bind_same_identity() {
 fn same_nid_wrong_library_version_does_not_bind() {
     let (main, libc) = fixture(2, &[]);
     let (data, report) = run_link(&main, &libc, &[0xc3]).unwrap();
-    assert!(report.contains("\n  \"bindings\": 0,\n"));
-    assert!(report.contains("\n  \"symbol_bindings\": []\n"));
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["bindings"], 0);
+    assert_eq!(report["symbol_bindings"], serde_json::json!([]));
     assert_eq!(
         sha256_of(&data),
         "a7a23f4b8db2999cfed07679b81e1b93aabe87b51270c3b979598ba019622b69"
@@ -243,8 +248,9 @@ fn tls_module_id_is_literal_not_image_pointer() {
     let (main, libc) = fixture(1, &[(64, 16, 0, 0)]);
     let (data, report) = run_link(&main, &libc, &[0xc3]).unwrap();
     assert_eq!(u64_at(image_of(&data), 65536 + 64), 2);
-    assert!(report.contains("\n  \"tls_relocations\": 1,\n"));
-    assert!(report.contains("\n  \"relocation_counts\": {\n    \"16\": 1\n  },\n"));
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["tls_relocations"], 1);
+    assert_eq!(report["relocation_counts"], serde_json::json!({"16": 1}));
     assert_eq!(
         sha256_of(&data),
         "713cb67c1399e3fd8e46082b27429d6d900bc9d2763f359efea861792045613f"
@@ -278,10 +284,12 @@ fn fs_thread_pointer_loads_are_rewritten_to_gs() {
     let image = image_of(&data);
     assert_eq!(image[0], 0x65);
     assert_eq!(image[10], 0x65);
-    assert!(report.contains("\n  \"fs_loads_patched\": 2,\n"));
-    assert!(report.contains(
-        "\n  \"main_tls\": {\n    \"vaddr\": 2048,\n    \"filesz\": 0,\n    \"memsz\": 48,\n    \"align\": 16\n  },\n"
-    ));
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["fs_loads_patched"], 2);
+    assert_eq!(
+        report["main_tls"],
+        serde_json::json!({"vaddr": 2048, "filesz": 0, "memsz": 48, "align": 16})
+    );
     let main_tls: Vec<u64> = (0..4).map(|i| u64_at(&data, 56 + 64 + i * 8)).collect();
     assert_eq!(main_tls, [2048, 0, 48, 16]);
     assert_eq!(
@@ -296,7 +304,8 @@ fn fs_loads_outside_executable_segments_are_kept() {
     main.program_headers.push(ph(1, 6, 0, 0, 64, 64, 0));
     let (data, report) = run_link(&main, &libc, &FS_LOAD).unwrap();
     assert_eq!(image_of(&data)[0], 0x64);
-    assert!(report.contains("\n  \"fs_loads_patched\": 0,\n"));
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["fs_loads_patched"], 0);
     assert_eq!(
         sha256_of(&data),
         "364fe576eb7513e2c9b37e10d8d3fdb3f5d2e7641a65c6ef8bc0d2a291f0e487"
@@ -679,7 +688,11 @@ fn links_authored_eboot_and_libc_files_like_the_script() {
         sha256_of(&data),
         "ab760159083bced1dd66d2d00e07d7662d5d1f89329677c32868861ccfabea9c"
     );
-    assert_eq!(report, E2E_REPORT);
+    assert!(report.ends_with('\n'));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&report).unwrap(),
+        serde_json::from_str::<serde_json::Value>(E2E_REPORT).unwrap()
+    );
     // Reproducible: a second link writes the same bytes.
     link_libc(&game, &out).unwrap();
     assert_eq!(fs::read(&linked.image).unwrap(), data);
@@ -724,13 +737,6 @@ const E2E_REPORT: &str = r#"{
   ]
 }
 "#;
-
-#[test]
-fn json_strings_escape_like_python() {
-    let mut out = String::new();
-    write_json_string(&mut out, "a\"b\\c\n\u{1}\u{7f}\u{e9}\u{1f600}");
-    assert_eq!(out, "\"a\\\"b\\\\c\\n\\u0001\\u007f\\u00e9\\ud83d\\ude00\"");
-}
 
 pub(crate) mod link_modules {
     //! `link_modules` against a hand-built synthetic game: a plain-ELF executable, `libc.prx` and

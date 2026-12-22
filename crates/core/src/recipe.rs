@@ -33,7 +33,7 @@ pub enum Hub {
     StrixHalo,
     /// The RTX 3090 Ti desktop: prepares for windows.
     Desktop,
-    /// The Mac: prepares for mac and ios.
+    /// The Mac: prepares for mac (iOS/iPadOS retired per 2026-12-16 owner ruling).
     Mac,
 }
 
@@ -124,9 +124,9 @@ pub struct Recipe {
 /// |---------|-----------|--------------------|-------|
 /// | Linux   | StrixHalo | false | the executable steps, then bundle |
 /// | Windows | Desktop   | false | the executable steps, then bundle |
-/// | Android | StrixHalo | false | the executable steps, then bundle (FEXCore runs the executable, ADR 0005) |
+/// | Android | StrixHalo | false | the executable steps, then stage android assets (FEXCore runs the executable, ADR 0005) |
 /// | Mac     | Mac       | true  | the recompiled steps, then bundle |
-/// | Ios     | Mac       | true  | the recompiled steps, then build ios app, install by cable |
+/// | Ios     | Mac       | false | retired (owner ruling 2026-12-16; no active prepare steps) |
 ///
 /// The executable steps are check dump, check revision, boot image, link modules, link libc,
 /// render size, content profile, trophies, patches (the order of `run.py`). The recompiled

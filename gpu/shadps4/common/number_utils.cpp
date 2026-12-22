@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <half.hpp>
 #include "common/number_utils.h"
 
@@ -82,74 +83,81 @@ float Uf16ToF32(u16 val) {
     return half_float::half_cast<float>(reinterpret_cast<half_float::half&>(val));
 }
 
+namespace {
+
+template <int Bits>
+constexpr float UnsignedToUnorm(u32 val) {
+    static_assert(Bits >= 2 && Bits <= 16);
+    constexpr u32 mask = (u32{1} << Bits) - 1;
+    constexpr float denom = static_cast<float>(mask);
+    return static_cast<float>(val & mask) / denom;
+}
+
+template <int Bits>
+constexpr float SignedToSnorm(u32 val) {
+    static_assert(Bits >= 2 && Bits <= 16);
+    constexpr int shift = 32 - Bits;
+    const s32 signed_val = static_cast<s32>(val << shift) >> shift;
+    constexpr float denom = static_cast<float>((1 << (Bits - 1)) - 1);
+    return std::max(static_cast<float>(signed_val) / denom, -1.0f);
+}
+
+} // namespace
+
 float U2ToUnorm(u8 val) {
-    static constexpr auto c = 1.0f / 3.0f;
-    return float(val * c);
+    return UnsignedToUnorm<2>(val);
 }
 
 float S2ToSnorm(s8 val) {
-    static constexpr auto c = 1.0f / 1.0f;
-    return float(val * c);
+    return SignedToSnorm<2>(static_cast<u32>(val));
 }
 
 float U4ToUnorm(u8 val) {
-    static constexpr auto c = 1.0f / 15.0f;
-    return float(val * c);
+    return UnsignedToUnorm<4>(val);
 }
 
 float S4ToSnorm(s8 val) {
-    static constexpr auto c = 1.0f / 7.0f;
-    return float(val * c);
+    return SignedToSnorm<4>(static_cast<u32>(val));
 }
 
 float U5ToUnorm(u8 val) {
-    static constexpr auto c = 1.0f / 31.0f;
-    return float(val * c);
+    return UnsignedToUnorm<5>(val);
 }
 
 float S5ToSnorm(s8 val) {
-    static constexpr auto c = 1.0f / 15.0f;
-    return float(val * c);
+    return SignedToSnorm<5>(static_cast<u32>(val));
 }
 
 float U6ToUnorm(u8 val) {
-    static constexpr auto c = 1.0f / 63.0f;
-    return float(val * c);
+    return UnsignedToUnorm<6>(val);
 }
 
 float S6ToSnorm(s8 val) {
-    static constexpr auto c = 1.0f / 31.0f;
-    return float(val * c);
+    return SignedToSnorm<6>(static_cast<u32>(val));
 }
 
 float U8ToUnorm(u8 val) {
-    static constexpr auto c = 1.0f / 255.0f;
-    return float(val * c);
+    return UnsignedToUnorm<8>(val);
 }
 
 float S8ToSnorm(s8 val) {
-    static constexpr auto c = 1.0f / 127.0f;
-    return float(val * c);
+    return SignedToSnorm<8>(static_cast<u32>(val));
 }
 
 float U10ToUnorm(u16 val) {
-    static constexpr auto c = 1.0f / 1023.0f;
-    return float(val * c);
+    return UnsignedToUnorm<10>(val);
 }
 
 float S10ToSnorm(s16 val) {
-    static constexpr auto c = 1.0f / 511.0f;
-    return float(val * c);
+    return SignedToSnorm<10>(static_cast<u32>(val));
 }
 
 float U16ToUnorm(u16 val) {
-    static constexpr auto c = 1.0f / 65535.0f;
-    return float(val * c);
+    return UnsignedToUnorm<16>(val);
 }
 
 float S16ToSnorm(s16 val) {
-    static constexpr auto c = 1.0f / 32767.0f;
-    return float(val * c);
+    return SignedToSnorm<16>(static_cast<u32>(val));
 }
 
 } // namespace NumberUtils

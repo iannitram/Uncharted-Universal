@@ -8,7 +8,7 @@
 //! nowhere else; the logic is in [`super::store`]. Guest code calls these with the System V ABI.
 //! The `SaveDataDialog` family is [`crate::services`]'s.
 
-use super::store::{bloodborne_sound_hack, Commit, Store, PARAM_SIZE};
+use super::store::{Commit, Store, PARAM_SIZE};
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -68,8 +68,7 @@ pub(super) fn publish(commit: &Commit) {
     }
 }
 
-/// `runtime_savedata_configure`: the title id of the running game (its save folder name), then
-/// the Bloodborne sound flag.
+/// `runtime_savedata_configure`: the title id of the running game (its save folder name).
 ///
 /// # Safety
 /// `title` is null or a NUL-terminated string valid for the call.
@@ -83,11 +82,6 @@ pub unsafe extern "C" fn runtime_savedata_configure(title: *const c_char) {
             let id = String::from_utf8_lossy(&bytes[..bytes.len().min(15)]).into_owned();
             store.title_id = id;
         }
-    }
-    let disabled = std::env::var_os("BB_SOUND_HACK")
-        .is_some_and(|v| v.as_encoded_bytes().first() == Some(&b'0'));
-    for line in bloodborne_sound_hack(&store, disabled) {
-        out_line(&line);
     }
 }
 

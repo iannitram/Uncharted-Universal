@@ -56,7 +56,7 @@ final class GameInfo {
                         "u2",
                         "Uncharted 2: Among Thieves",
                         "Uncharted 2",
-                        "{\"format\":1,\"id\":\"uncharted-2\",\"name\":\"Uncharted 2: Among Thieves\","
+                        "{\"format\":1,\"id\":\"uncharted-2-slot-1\",\"name\":\"Uncharted 2: Among Thieves\","
                                 + "\"saves\":{},\"saves_from\":\"launcher\","
                                 + "\"include\":[\"SAVEDATA02*/**\"],"
                                 + "\"exclude\":[\"**/*.tmp\",\"**/.save-relay-*\"]}",
@@ -67,7 +67,7 @@ final class GameInfo {
                         "u3",
                         "Uncharted 3: Drake's Deception",
                         "Uncharted 3",
-                        "{\"format\":1,\"id\":\"uncharted-3\",\"name\":\"Uncharted 3: Drake's Deception\","
+                        "{\"format\":1,\"id\":\"uncharted-3-slot-1\",\"name\":\"Uncharted 3: Drake's Deception\","
                                 + "\"saves\":{},\"saves_from\":\"launcher\","
                                 + "\"include\":[\"SAVEDATA03*/**\"],"
                                 + "\"exclude\":[\"**/*.tmp\",\"**/.save-relay-*\"]}",
@@ -78,7 +78,7 @@ final class GameInfo {
                         "u1",
                         "Uncharted: Drake's Fortune",
                         "Uncharted 1",
-                        "{\"format\":1,\"id\":\"uncharted-1\",\"name\":\"Uncharted: Drake's Fortune\","
+                        "{\"format\":1,\"id\":\"uncharted-1-slot-1\",\"name\":\"Uncharted: Drake's Fortune\","
                                 + "\"saves\":{},\"saves_from\":\"launcher\","
                                 + "\"include\":[\"SAVEDATA01*/**\"],"
                                 + "\"exclude\":[\"**/*.tmp\",\"**/.save-relay-*\"]}",

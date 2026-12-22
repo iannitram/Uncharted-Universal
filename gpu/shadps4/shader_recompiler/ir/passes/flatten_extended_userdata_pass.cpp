@@ -7,7 +7,6 @@
 #include <queue>
 #include <unordered_map>
 #include <boost/container/flat_map.hpp>
-#include "bbport_toggles.h"
 #include "common/arch.h"
 #include "common/io_file.h"
 #include "common/logging/log.h"
@@ -25,6 +24,7 @@
 #ifdef ARCH_X86_64
 #include <xbyak/xbyak.h>
 #include <xbyak/xbyak_util.h>
+#include "bbport_toggles.h"
 #include "common/decoder.h"
 #include "common/signal_context.h"
 #include "core/signals.h"
@@ -379,7 +379,6 @@ static bool EmitComputeOffsetShiftLeftLogical32(Xbyak::CodeGenerator& c, Xbyak::
     ASSERT(!inst->AreAllArgsImmediates());
     if (inst->Arg(0).IsImmediate()) {
         ABORT_ON_FAILURE(ComputeOffset(c, reg, pass_info, inst->Arg(1)));
-        c.shl(reg, inst->Arg(0).U32());
         c.mov(ecx, reg);
         c.mov(reg, inst->Arg(0).U32());
         c.shl(reg, cl);

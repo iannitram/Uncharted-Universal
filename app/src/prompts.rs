@@ -2,59 +2,12 @@
 //! How it fits: Called by app/src/input.rs, app/src/lang.rs; coordinates with focus::Nav, screen::Input.
 //! What to read next: app/src/main.rs and app/ui/app.slint.
 //!
+#[cfg(test)]
 use crate::focus::Nav;
+#[cfg(test)]
 use crate::screen::Input;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Style {
-    #[default]
-    Xbox,
-    PlayStation,
-    Nintendo,
-    Keyboard,
-}
-
-impl Style {
-    pub fn button(self, input: Input) -> &'static str {
-        match input {
-            Input::Activate => match self {
-                Self::Xbox => "A",
-                Self::PlayStation => "×",
-                Self::Nintendo => "B",
-                Self::Keyboard => "Enter",
-            },
-            Input::Back => match self {
-                Self::Xbox => "B",
-                Self::PlayStation => "○",
-                Self::Nintendo => "A",
-                Self::Keyboard => "Esc",
-            },
-            Input::PrevGame => match self {
-                Self::Xbox => "LB",
-                Self::PlayStation => "L1",
-                Self::Nintendo => "L",
-                Self::Keyboard => "PgUp",
-            },
-            Input::NextGame => match self {
-                Self::Xbox => "RB",
-                Self::PlayStation => "R1",
-                Self::Nintendo => "R",
-                Self::Keyboard => "PgDn",
-            },
-            Input::OtherSaves => match self {
-                Self::Xbox => "Y",
-                Self::PlayStation => "△",
-                Self::Nintendo => "X",
-                Self::Keyboard => "O",
-            },
-            Input::Move(Nav::Up) => "↑",
-            Input::Move(Nav::Down) => "↓",
-            Input::Move(Nav::Left) => "←",
-            Input::Move(Nav::Right) => "→",
-            Input::Tab { .. } => "",
-        }
-    }
-}
+pub use uncharted_core::launcher_input::PromptStyle as Style;
 
 /// Stored in settings.json independently of the pad used most recently.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 #include "common/types.h"
 
@@ -35,42 +36,51 @@ struct File {
 class HandleTable {
 public:
     // Ids 0-2 stay unused, as stdin/stdout/stderr do on the console.
-    HandleTable() : m_files(3, nullptr) {}
+    HandleTable() : m_files(3) {}
 
-    int CreateHandle() {
+    // Publish a pre-populated File into the table under m_mutex so concurrent
+    // readers never observe a half-initialized descriptor.
+    int CreateHandle(std::shared_ptr<File> file) {
+        if (!file) {
+            file = std::make_shared<File>();
+        }
         std::scoped_lock lock{m_mutex};
-        auto* file = new File{};
         for (size_t index = 3; index < m_files.size(); ++index) {
             if (!m_files[index]) {
-                m_files[index] = file;
+                m_files[index] = std::move(file);
                 return int(index);
             }
         }
-        m_files.push_back(file);
+        m_files.push_back(std::move(file));
         return int(m_files.size() - 1);
     }
+    int CreateHandle() {
+        return CreateHandle(std::make_shared<File>());
+    }
     void DeleteHandle(int d) {
-        std::scoped_lock lock{m_mutex};
-        if (d >= 3 && size_t(d) < m_files.size()) {
-            delete m_files[d];
-            m_files[d] = nullptr;
+        std::shared_ptr<File> removed;
+        {
+            std::scoped_lock lock{m_mutex};
+            if (d >= 3 && size_t(d) < m_files.size()) {
+                removed = std::move(m_files[d]);
+            }
         }
     }
-    File* GetFile(int d) {
+    std::shared_ptr<File> GetFile(int d) {
         std::scoped_lock lock{m_mutex};
         return d >= 0 && size_t(d) < m_files.size() ? m_files[d] : nullptr;
     }
-    File* GetSocket(int d) { return Typed(d, FileType::Socket); }
-    File* GetEpoll(int d) { return Typed(d, FileType::Epoll); }
-    File* GetResolver(int d) { return Typed(d, FileType::Resolver); }
+    std::shared_ptr<File> GetSocket(int d) { return Typed(d, FileType::Socket); }
+    std::shared_ptr<File> GetEpoll(int d) { return Typed(d, FileType::Epoll); }
+    std::shared_ptr<File> GetResolver(int d) { return Typed(d, FileType::Resolver); }
 
 private:
-    File* Typed(int d, FileType type) {
-        File* file = GetFile(d);
-        return file && file->type == type ? file : nullptr;
+    std::shared_ptr<File> Typed(int d, FileType type) {
+        auto file = GetFile(d);
+        return file && file->type == type ? std::move(file) : nullptr;
     }
 
-    std::vector<File*> m_files;
+    std::vector<std::shared_ptr<File>> m_files;
     std::mutex m_mutex;
 };
 

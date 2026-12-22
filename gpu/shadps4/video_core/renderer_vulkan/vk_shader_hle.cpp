@@ -327,32 +327,7 @@ std::optional<ScalarCopyRange> RaycasterCopyRange(const Shader::Info& info,
 }
 
 bool RaycasterCopyLeavesGuestMemory(unsigned long long size) {
-    // The same switches ExecuteScalarCopyHLE reads, for a 64-dword copy whose source holds
-    // GPU-written bytes: it writes guest memory unless it is copied on the GPU only or its guest
-    // part is deferred to the landing thread (BB_SCALAR_COPY64_SYNC=2 with
-    // BB_SCALAR_COPY64_DEFER=1, the U2 profile).
-    const auto env_is = [](const char* name, char value) {
-        const char* env = std::getenv(name);
-        return env && env[0] == value;
-    };
-    static const bool both = !env_is("BB_SCALAR_COPY_BOTH", '0');
-    static const bool sync_all = env_is("BB_SCALAR_COPY_SYNC", '1');
-    static const bool small_sync = env_is("BB_SCALAR_COPY_SMALL_SYNC", '1');
-    static const int sync_64 = [] {
-        const char* env = std::getenv("BB_SCALAR_COPY64_SYNC");
-        return !env ? 0 : env[0] == '0' ? 0 : env[0] == '1' ? 1 : 2;
-    }();
-    static const bool defer = env_is("BB_SCALAR_COPY64_DEFER", '1');
-    if (size >= 1_MB) {
-        return true; // copied on the GPU only
-    }
-    if (small_sync) {
-        return false;
-    }
-    if (!both) {
-        return true;
-    }
-    return !sync_all && (sync_64 == 0 || (sync_64 == 2 && defer));
+    return RaycasterCopyLeavesGuestMemory(size, ScalarCopySwitches());
 }
 
 static bool ExecuteScalarCopyHLE(const Shader::Info& info, const AmdGpu::ComputeProgram& cs_program,
@@ -400,14 +375,6 @@ static bool ExecuteScalarCopyHLE(const Shader::Info& info, const AmdGpu::Compute
         // their guest memory is current and small copies are made there as well.
         // BB_SCALAR_COPY_BOTH=0: GPU copy only (A/B). BB_SCALAR_COPY_SYNC=1: sources the GPU did
         // write are read back first (waits for the GPU).
-        static const bool both = [] {
-            const char* env = std::getenv("BB_SCALAR_COPY_BOTH");
-            return !(env && env[0] == '0');
-        }();
-        static const bool sync_all = [] {
-            const char* env = std::getenv("BB_SCALAR_COPY_SYNC");
-            return env && env[0] == '1';
-        }();
         // The 64-dword copy moves the results of the game's mesh raycasters into their record
         // arrays in guest memory (MeshRaycaster::HandleResults reads them there), in two steps:
         // GPU output -> staging buffer, staging buffer -> record array. GPU readbacks are
@@ -417,17 +384,12 @@ static bool ExecuteScalarCopyHLE(const Shader::Info& info, const AmdGpu::Compute
         // CPU writes, also copies in guest memory, with the GPU-written bytes of its source;
         // the first step's destination is GPU-only and needs nothing. BB_SCALAR_COPY64_SYNC=0:
         // off, 1: both steps, unset: second step only.
-        static const int sync_64 = [] {
-            // Unset: off. run.py sets 2 for Uncharted 2, which needs it; in U3's Cartagena
-            // square it cost 94 -> 54 FPS.
-            const char* env = std::getenv("BB_SCALAR_COPY64_SYNC");
-            return !env ? 0 : env[0] == '0' ? 0 : env[0] == '1' ? 1 : 2;
-        }();
+        const auto& cfg = ScalarCopySwitches();
+        const bool both = cfg.both;
+        const bool sync_all = cfg.sync_all;
+        const int sync_64 = cfg.sync_64;
+        const bool small_sync = cfg.small_sync;
         const bool src_written = src_gpu && buffer_cache.IsRangeGpuWritten(src.base_address, size);
-        static const bool small_sync = [] {
-            const char* env = std::getenv("BB_SCALAR_COPY_SMALL_SYNC");
-            return env && env[0] == '1';
-        }();
         if (small_sync && size < 1_MB) {
             // Both sides into guest memory first, then the copy is made there (below): the
             // destination stops being GPU data, so the next copy from it needs no read back.

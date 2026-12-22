@@ -130,7 +130,7 @@ if (mode == 1) {
 ### Visual check
 ```bash
 # TAA at native resolution
-BB_UPSCALER=taa bash run.sh
+BB_UPSCALER=taa uncharted-universal play u1
 
 # Check:
 # 1. Flicker on distant walls (Hunter's Dream, upper floors)
@@ -142,11 +142,11 @@ BB_UPSCALER=taa bash run.sh
 ### Debug modes
 ```bash
 # Depth visualization
-BB_DEBUG_MOTION=1 bash run.sh
-# Toggle: (1<<21) = raw depth, (1<<22) = view-space z
+BB_DEBUG_MOTION=1 uncharted-universal play u1
+# Toggle: 0 = blended motion, (1<<20) = raw depth, (1<<21) = view-space z
 
-# Motion vector check
-# Toggle: (1<<20) = blended motion, (1<<23) = reprojection, (1<<24) = difference
+# Motion vector check & upscaler A/B
+# Toggle: (1<<22) = reprojection, (1<<23) = difference, (1<<24) = upscaler A/B off
 ```
 
 ### A/B comparison

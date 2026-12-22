@@ -69,25 +69,24 @@ static float fmax_x86(float a, float b) { return a > b ? a : b; }
 static double dmin_x86(double a, double b) { return a < b ? a : b; }
 static double dmax_x86(double a, double b) { return a > b ? a : b; }
 
-static int32_t cvt_f2i32(double x, int truncate, uint32_t mxcsr) {
-    if (x != x || x >= 2147483648.0 || x < -2147483648.0) return INT32_MIN;
-    if (truncate) return (int32_t)x;
+static double round_mxcsr(double x, int truncate, uint32_t mxcsr) {
+    if (truncate) return trunc(x);
     switch ((mxcsr >> 13) & 3) {
-    case 0: return (int32_t)nearbyint(x);
-    case 1: return (int32_t)floor(x);
-    case 2: return (int32_t)ceil(x);
-    default: return (int32_t)x;
+    case 0: return nearbyint(x);
+    case 1: return floor(x);
+    case 2: return ceil(x);
+    default: return trunc(x);
     }
 }
+static int32_t cvt_f2i32(double x, int truncate, uint32_t mxcsr) {
+    const double r = round_mxcsr(x, truncate, mxcsr);
+    if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
+    return (int32_t)r;
+}
 static int64_t cvt_f2i64(double x, int truncate, uint32_t mxcsr) {
-    if (x != x || x >= 9223372036854775808.0 || x < -9223372036854775808.0) return INT64_MIN;
-    if (truncate) return (int64_t)x;
-    switch ((mxcsr >> 13) & 3) {
-    case 0: return (int64_t)nearbyint(x);
-    case 1: return (int64_t)floor(x);
-    case 2: return (int64_t)ceil(x);
-    default: return (int64_t)x;
-    }
+    const double r = round_mxcsr(x, truncate, mxcsr);
+    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)r;
 }
 static double round_mode(double x, int imm, uint32_t mxcsr) {
     const int mode = (imm & 4) ? (int)((mxcsr >> 13) & 3) : imm & 3;
@@ -241,7 +240,7 @@ static void ibinary(BbCpu *cpu, const BbInsn *in) {
     case M(PMULLD): case M(VPMULLD): LANES(uint32_t, d, (uint32_t)((int64_t)a.sd[i] * b.sd[i])); break;
     case M(PMULUDQ): case M(VPMULUDQ): LANES(uint64_t, q, (uint64_t)a.d[i * 2] * b.d[i * 2]); break;
     case M(PMULDQ): case M(VPMULDQ): LANES(uint64_t, q, (uint64_t)((int64_t)a.sd[i * 2] * b.sd[i * 2])); break;
-    case M(PMADDWD): case M(VPMADDWD): LANES(uint32_t, d, a.sw[i * 2] * b.sw[i * 2] + a.sw[i * 2 + 1] * b.sw[i * 2 + 1]); break;
+    case M(PMADDWD): case M(VPMADDWD): LANES(uint32_t, d, (uint32_t)((int32_t)a.sw[i * 2] * (int32_t)b.sw[i * 2]) + (uint32_t)((int32_t)a.sw[i * 2 + 1] * (int32_t)b.sw[i * 2 + 1])); break;
     case M(PAVGB): case M(VPAVGB): LANES(uint8_t, b, (a.b[i] + b.b[i] + 1) >> 1); break;
     case M(PAVGW): case M(VPAVGW): LANES(uint16_t, w, (a.w[i] + b.w[i] + 1) >> 1); break;
     case M(PMINSD): case M(VPMINSD): LANES(int32_t, sd, a.sd[i] < b.sd[i] ? a.sd[i] : b.sd[i]); break;

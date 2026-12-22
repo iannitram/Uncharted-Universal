@@ -10,14 +10,6 @@ Id EmitUndefU1(EmitContext& ctx) {
     return ctx.OpUndef(ctx.U1[1]);
 }
 
-Id EmitUndefU8(EmitContext&) {
-    UNREACHABLE_MSG("SPIR-V Instruction");
-}
-
-Id EmitUndefU16(EmitContext&) {
-    UNREACHABLE_MSG("SPIR-V Instruction");
-}
-
 Id EmitUndefU32(EmitContext& ctx) {
     return ctx.OpUndef(ctx.U32[1]);
 }

@@ -187,17 +187,7 @@ impl Default for Settings {
 
 /// C `atoi`: leading blanks, a sign, digits; 0 when there are none.
 pub fn atoi(text: &str) -> i32 {
-    let text = text.trim_start();
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let mut value: i64 = 0;
-    for byte in digits.bytes().take_while(u8::is_ascii_digit) {
-        value = (value * 10 + i64::from(byte - b'0')).min(i64::from(i32::MAX) + 1);
-    }
-    (if negative { -value } else { value }).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    crate::c_int_parse::parse_c_i32_saturating(text)
 }
 
 /// C `atof`: the longest number at the start of the text; 0 when there is none.

@@ -12,13 +12,7 @@
 use crate::vm::FleetVm;
 
 /// A direction from the keyboard or the controller.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Nav {
-    Up,
-    Down,
-    Left,
-    Right,
-}
+pub use uncharted_core::launcher_input::Nav;
 
 /// A row of buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

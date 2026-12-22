@@ -16,6 +16,16 @@
 #include "a64.h"
 #include "trace.h"
 #include "bbcpu_config.h" /* uu-local */
+#include <stddef.h>
+
+_Static_assert(offsetof(BbCpu, jit_cache_epoch) < 32768 && (offsetof(BbCpu, jit_cache_epoch) & 7) == 0,
+               "BbCpu.jit_cache_epoch must fit 64-bit LDR unsigned offset");
+
+static uint64_t jit_epoch;
+
+uint64_t bbcpu_jit_epoch(void) {
+    return __atomic_load_n(&jit_epoch, __ATOMIC_ACQUIRE);
+}
 
 #if defined(__aarch64__) && defined(__APPLE__)
 #include <libkern/OSCacheControl.h>
@@ -54,6 +64,11 @@ static uint32_t *enter_stub, *exit_stub, *fallback_stub, *native_stub, *recomp_s
                 *guard_return_stub, *host_function_stub;
 static pthread_mutex_t jit_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t translated_blocks, fallback_insns;
+typedef struct {
+    uint32_t *site;
+} LinkedExit;
+static LinkedExit *linked_exits;
+static size_t linked_exit_count, linked_exit_capacity;
 /* Translated blocks in code order (the buffer only grows), for fault reports. */
 typedef struct { const uint32_t *start, *end; uint64_t rip; } InstructionRange;
 typedef struct {
@@ -186,7 +201,16 @@ static struct BbJitCacheEntry *cache_entry(BbCpu *cpu, uint64_t rip) {
     return &cpu->jit_cache[(rip ^ (rip >> 4)) & ((1u << CACHE_BITS) - 1)];
 }
 
+static void sync_jit_cache(BbCpu *cpu) {
+    const uint64_t epoch = __atomic_load_n(&jit_epoch, __ATOMIC_ACQUIRE);
+    if (cpu->jit_cache_epoch != epoch) {
+        memset(cpu->jit_cache, 0, ((size_t)1 << CACHE_BITS) * sizeof(*cpu->jit_cache));
+        cpu->jit_cache_epoch = epoch;
+    }
+}
+
 static void *cached_code(BbCpu *cpu) {
+    if (cpu->jit_cache_epoch != __atomic_load_n(&jit_epoch, __ATOMIC_ACQUIRE)) return NULL;
     const struct BbJitCacheEntry *entry = cache_entry(cpu, cpu->rip);
     return entry->rip == cpu->rip ? entry->code : NULL;
 }
@@ -348,6 +372,12 @@ static void exit_to_reg(Tx *t, int reg) {
         a64_b(a, (int32_t)(exit_stub - a64_here(a)));
         return;
     }
+    a64_mov_imm(a, TB, (uint64_t)(uintptr_t)&jit_epoch);
+    a64_ldr_uoff(a, 3, T4, TB, 0);
+    a64_ldr_uoff(a, 3, T5, CPU, OFF(jit_cache_epoch));
+    a64_subs(a, 1, XZR, T4, T5);
+    uint32_t *stale_epoch = a64_here(a);
+    a64_bcond(a, CC_NE, 0);
     a64_ldr_uoff(a, 3, TB, CPU, OFF(jit_cache));
     a64_logic(a, 2, 0, 1, T4, TA, TA, 1, 4); /* eor T4, TA, TA, lsr #4 */
     a64_ubfx(a, 1, T4, T4, 0, CACHE_BITS);
@@ -359,6 +389,7 @@ static void exit_to_reg(Tx *t, int reg) {
      * dispatcher rather than branch to host address zero. */
     a64_cbz(a, 1, T5, 2);
     a64_br(a, T5);
+    a64_patch_bcond(stale_epoch, a64_here(a));
     a64_str_uoff(a, 3, TA, CPU, OFF(rip));
     /* On a null target, retain the guest branch site for the dispatcher's report. This
      * slow path is also reached for a miss in the indirect branch cache. */
@@ -2606,14 +2637,53 @@ static void *translate(BbBlock *block) {
 }
 
 /* Block chaining: the exit's branch now goes straight to the next block's code. */
-static void link_exit(uint32_t *site, const void *code) {
+static void link_exit(uint32_t *site, const void *code, uint64_t expected_epoch) {
+#if BB_NO_JIT
+    (void)site; (void)code; (void)expected_epoch;
+#else
     const int64_t offset = (const uint32_t *)code - site;
     if (offset < -(1 << 25) || offset >= (1 << 25)) return;
     pthread_mutex_lock(&jit_lock);
+    if (__atomic_load_n(&jit_epoch, __ATOMIC_ACQUIRE) != expected_epoch) {
+        pthread_mutex_unlock(&jit_lock);
+        return;
+    }
+    if (linked_exit_count == linked_exit_capacity) {
+        const size_t next_cap = linked_exit_capacity ? linked_exit_capacity * 2 : 256;
+        LinkedExit *grown = realloc(linked_exits, next_cap * sizeof(*linked_exits));
+        if (!grown) {
+            pthread_mutex_unlock(&jit_lock);
+            return;
+        }
+        linked_exits = grown;
+        linked_exit_capacity = next_cap;
+    }
+    linked_exits[linked_exit_count++].site = site;
     pthread_jit_write_protect_np(0);
     __atomic_store_n(site, 0x14000000u | ((uint32_t)offset & 0x3ffffff), __ATOMIC_RELEASE);
     pthread_jit_write_protect_np(1);
     sys_icache_invalidate(site, 4);
+    pthread_mutex_unlock(&jit_lock);
+#endif
+}
+
+void bbcpu_jit_invalidate(uintptr_t address, size_t size) {
+    (void)address;
+    if (!size) return;
+    pthread_mutex_lock(&jit_lock);
+    __atomic_add_fetch(&jit_epoch, 1, __ATOMIC_ACQ_REL);
+#if !BB_NO_JIT
+    if (linked_exit_count) {
+        pthread_jit_write_protect_np(0);
+        for (size_t i = 0; i < linked_exit_count; ++i) {
+            LinkedExit *e = &linked_exits[i];
+            __atomic_store_n(e->site, 0x14000001u, __ATOMIC_RELEASE);
+            sys_icache_invalidate(e->site, 4);
+        }
+        pthread_jit_write_protect_np(1);
+        linked_exit_count = 0;
+    }
+#endif
     pthread_mutex_unlock(&jit_lock);
 }
 
@@ -2629,10 +2699,12 @@ int bbcpu_jit_run(BbCpu *cpu, uint64_t stop) {
     if (!cpu->jit_cache) {
         cpu->jit_cache = calloc((size_t)1 << CACHE_BITS, sizeof(*cpu->jit_cache));
         if (!cpu->jit_cache) abort();
+        cpu->jit_cache_epoch = __atomic_load_n(&jit_epoch, __ATOMIC_ACQUIRE);
     }
     x86_to_jit(cpu);
     cpu->jit_link = 0;
     while (cpu->rip != stop) {
+        sync_jit_cache(cpu);
         if (__builtin_expect(cpu->rip == BB_GUARD_RETURN, 0)) {
             cpu->jit_link = 0;
             jit_to_x86(cpu);
@@ -2659,11 +2731,12 @@ int bbcpu_jit_run(BbCpu *cpu, uint64_t stop) {
             *cache_entry(cpu, function) = (struct BbJitCacheEntry){function, host_function_stub};
             continue;
         }
+        const uint64_t epoch_before = cpu->jit_cache_epoch;
         BbBlock *block = (BbBlock *)bbcpu_block(cpu->rip);
         void *code = __atomic_load_n(&block->jit_code, __ATOMIC_ACQUIRE);
         if (!code && !block->jit_failed) code = translate(block);
         if (code) {
-            if (cpu->jit_link && !deny_chain) link_exit((uint32_t *)(uintptr_t)cpu->jit_link, code);
+            if (cpu->jit_link && !deny_chain) link_exit((uint32_t *)(uintptr_t)cpu->jit_link, code, epoch_before);
             *cache_entry(cpu, cpu->rip) = (struct BbJitCacheEntry){cpu->rip, code};
             cpu->jit_link = 0;
             enter(cpu, code);
@@ -2809,6 +2882,11 @@ int bbcpu_jit_run(BbCpu *cpu, uint64_t stop) {
     (void)cpu;
     (void)stop;
     return 0;
+}
+void bbcpu_jit_invalidate(uintptr_t address, size_t size) {
+    (void)address;
+    if (!size) return;
+    __atomic_add_fetch(&jit_epoch, 1, __ATOMIC_ACQ_REL);
 }
 void bbcpu_jit_stats(uint64_t *blocks, uint64_t *fallbacks) {
     *blocks = 0;

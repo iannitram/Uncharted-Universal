@@ -249,6 +249,17 @@ private:
     AVCodecContextPtr m_audio_codec_context{nullptr, &ReleaseAVCodecContext};
     SWRContextPtr m_swr_context{nullptr, &ReleaseSWRContext};
     SWSContextPtr m_sws_context{nullptr, &ReleaseSWSContext};
+    struct SwsParams {
+        int src_w = 0;
+        int src_h = 0;
+        int src_fmt = -1;
+        int dst_w = 0;
+        int dst_h = 0;
+        int dst_fmt = -1;
+        int flags = 0;
+        bool operator==(const SwsParams&) const = default;
+    };
+    SwsParams m_sws_params{};
 
     std::optional<u64> m_last_audio_ts{};
     std::optional<std::chrono::high_resolution_clock::time_point> m_last_data_time{};

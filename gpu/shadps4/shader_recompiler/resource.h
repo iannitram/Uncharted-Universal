@@ -191,9 +191,13 @@ struct SamplerResource {
         AmdGpu::Sampler sampler{};
         sharp_fetch.Fetch(info.FlatUserData().data(), &sampler);
         if (post_op == SharpFetchPostOp::DisableAnisoIfSingleLod) {
-            const u32 tsharp_dw3 = info.FlatUserData()[post_op_tsharp_dw3_off];
-            if (((tsharp_dw3 >> 12) & 0xff) == 0) {
-                sampler.max_aniso.Assign(AmdGpu::AnisoRatio::One);
+            const auto flat_ud = info.FlatUserData();
+            if (post_op_tsharp_dw3_off != UNKNOWN_LOCATION &&
+                post_op_tsharp_dw3_off < flat_ud.size()) {
+                const u32 tsharp_dw3 = flat_ud[post_op_tsharp_dw3_off];
+                if (((tsharp_dw3 >> 12) & 0xff) == 0) {
+                    sampler.max_aniso.Assign(AmdGpu::AnisoRatio::One);
+                }
             }
         } else if (post_op == SharpFetchPostOp::ForceRepeatXyzClamp) {
             sampler.clamp_x.Assign(AmdGpu::ClampMode::Wrap);
@@ -216,6 +220,12 @@ struct FMaskResource {
     SharpLocation sharp_idx;
 
     constexpr AmdGpu::Image GetSharp(const auto& info) const noexcept {
+        const auto flat_ud = info.FlatUserData();
+        constexpr std::size_t image_dwords = sizeof(AmdGpu::Image) / sizeof(u32);
+        if (sharp_idx == UNKNOWN_LOCATION || flat_ud.size() < image_dwords ||
+            sharp_idx > flat_ud.size() - image_dwords) {
+            return AmdGpu::Image{};
+        }
         return info.template ReadUdSharp<AmdGpu::Image>(sharp_idx);
     }
 };

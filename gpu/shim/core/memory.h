@@ -17,7 +17,8 @@ public:
     AddressSpace& GetAddressSpace() { return impl; }
     bool IsValidGpuMapping(VAddr virtual_addr, u64 size) {
         // The PS4's GPU can only handle 40 bit addresses.
-        return virtual_addr + size < 0x100'0000'0000ULL;
+        constexpr u64 kGpuAddressSpaceEnd = 0x100'0000'0000ULL;
+        return virtual_addr < kGpuAddressSpaceEnd && size <= kGpuAddressSpaceEnd - virtual_addr;
     }
     u64 ClampRangeSize(VAddr virtual_addr, u64 size);
     void CopySparseMemory(VAddr source, u8* dest, u64 size);

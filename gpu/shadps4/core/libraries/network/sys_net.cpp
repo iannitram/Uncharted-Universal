@@ -71,12 +71,11 @@ int PS4_SYSV_ABI sys_accept(OrbisNetId s, OrbisNetSockaddr* addr, u32* paddrlen)
         }
         return -1;
     }
-    auto fd = FDTable::Instance()->CreateHandle();
-    auto* new_file = FDTable::Instance()->GetFile(fd);
+    auto new_file = std::make_shared<Core::FileSys::File>();
     new_file->is_opened = true;
     new_file->type = Core::FileSys::FileType::Socket;
-    new_file->socket = new_sock;
-    return fd;
+    new_file->socket = std::move(new_sock);
+    return FDTable::Instance()->CreateHandle(std::move(new_file));
 }
 
 int PS4_SYSV_ABI sys_getpeername(OrbisNetId s, OrbisNetSockaddr* addr, u32* paddrlen) {
@@ -222,13 +221,12 @@ int PS4_SYSV_ABI sys_socketex(const char* name, int family, int type, int protoc
         return -1;
     }
 
-    auto fd = FDTable::Instance()->CreateHandle();
-    auto* sock = FDTable::Instance()->GetFile(fd);
+    auto sock = std::make_shared<Core::FileSys::File>();
     sock->is_opened = true;
     sock->type = Core::FileSys::FileType::Socket;
-    sock->socket = socket;
+    sock->socket = std::move(socket);
     sock->m_guest_name = sname;
-    return fd;
+    return FDTable::Instance()->CreateHandle(std::move(sock));
 }
 
 int PS4_SYSV_ABI sys_socket(int family, int type, int protocol) {
@@ -311,20 +309,18 @@ int PS4_SYSV_ABI sys_socketpair(int family, int type, int protocol, int sv[2]) {
         return -1;
     }
 
-    auto fd1 = FDTable::Instance()->CreateHandle();
-    auto fd2 = FDTable::Instance()->CreateHandle();
-    auto* sock = FDTable::Instance()->GetFile(fd1);
-    sock->is_opened = true;
-    sock->type = Core::FileSys::FileType::Socket;
-    sock->socket = std::make_shared<UnixSocket>(fd[0]);
-    sock->m_guest_name = "anon_sock0";
-    sock = FDTable::Instance()->GetFile(fd2);
-    sock->is_opened = true;
-    sock->type = Core::FileSys::FileType::Socket;
-    sock->socket = std::make_shared<UnixSocket>(fd[1]);
-    sock->m_guest_name = "anon_sock1";
-    sv[0] = fd1;
-    sv[1] = fd2;
+    auto sock0 = std::make_shared<Core::FileSys::File>();
+    sock0->is_opened = true;
+    sock0->type = Core::FileSys::FileType::Socket;
+    sock0->socket = std::make_shared<UnixSocket>(fd[0]);
+    sock0->m_guest_name = "anon_sock0";
+    auto sock1 = std::make_shared<Core::FileSys::File>();
+    sock1->is_opened = true;
+    sock1->type = Core::FileSys::FileType::Socket;
+    sock1->socket = std::make_shared<UnixSocket>(fd[1]);
+    sock1->m_guest_name = "anon_sock1";
+    sv[0] = FDTable::Instance()->CreateHandle(std::move(sock0));
+    sv[1] = FDTable::Instance()->CreateHandle(std::move(sock1));
     return 0;
 }
 

@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <chrono>
+#include <cstring>
 #include <pthread.h>
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -255,13 +257,12 @@ void Liverpool::Process(std::stop_token stoken) {
             }
         }
 
-        if (submit_done) {
+        if (submit_done.exchange(false, std::memory_order_acq_rel)) {
             VideoCore::EndCapture();
             if (rasterizer) {
                 rasterizer->OnSubmit();
                 rasterizer->Flush();
             }
-            submit_done = false;
         }
 
         // bbport: the guest takes GPU idle (sceGnmSubmitDone) as its work being done and frees
@@ -332,15 +333,32 @@ bool PipelinedOpcode(PM4ItOpcode opcode) {
 } // namespace
 
 namespace {
+void StoreFenceRelease(void* address, u64 data, u32 num_bytes) {
+    const auto addr = reinterpret_cast<uintptr_t>(address);
+    if (num_bytes == sizeof(u32) && (addr % alignof(u32)) == 0) {
+        std::atomic_ref<u32>{*reinterpret_cast<u32*>(address)}.store(
+            static_cast<u32>(data), std::memory_order_release);
+    } else if (num_bytes == sizeof(u64) && (addr % alignof(u64)) == 0) {
+        std::atomic_ref<u64>{*reinterpret_cast<u64*>(address)}.store(
+            data, std::memory_order_release);
+    } else {
+        std::memcpy(address, &data, num_bytes);
+        std::atomic_thread_fence(std::memory_order_release);
+    }
+}
+
+void WriteFenceBacking(void* address, u64 data, u32 num_bytes, BbStats::FenceKind kind) {
+    BbWriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes, BbWriteLog::Fence);
+    BbStats::NoteFenceWrite(reinterpret_cast<u64>(address), kind);
+    if (!Core::Memory::Instance()->TryWriteBacking(address, &data, num_bytes)) {
+        StoreFenceRelease(address, data, num_bytes);
+    }
+}
+
 void SignalEop(const PM4CmdEventWriteEop& eop) {
     eop.SignalFence(
         [](void* address, u64 data, u32 num_bytes) {
-            auto* memory = Core::Memory::Instance();
-            BbWriteLog::Note(reinterpret_cast<u64>(address), &data, num_bytes, BbWriteLog::Fence);
-            BbStats::NoteFenceWrite(reinterpret_cast<u64>(address), BbStats::FenceEop);
-            if (!memory->TryWriteBacking(address, &data, num_bytes)) {
-                memcpy(address, &data, num_bytes);
-            }
+            WriteFenceBacking(address, data, num_bytes, BbStats::FenceEop);
         },
         [] { Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxEop); });
 }
@@ -398,38 +416,44 @@ void RunEventWriteEop(Vulkan::Rasterizer& rasterizer, const u8* data) {
     }
 }
 
-void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
-    const auto* dma_data = reinterpret_cast<const PM4DmaData*>(data);
-    ASSERT(dma_data->command.das == 0);
-    if (dma_data->src_sel == DmaDataSrc::Data && dma_data->dst_sel == DmaDataDst::Gds) {
-        rasterizer.FillBuffer(dma_data->dst_addr_lo, dma_data->NumBytes(),
-                               dma_data->data, true);
-    } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-               dma_data->dst_sel == DmaDataDst::Gds) {
-        rasterizer.CopyBuffer(dma_data->dst_addr_lo, dma_data->SrcAddress<VAddr>(),
-                               dma_data->NumBytes(), true, false);
-    } else if (dma_data->src_sel == DmaDataSrc::Data &&
-               (dma_data->dst_sel == DmaDataDst::Memory ||
-                dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-        rasterizer.FillBuffer(dma_data->DstAddress<VAddr>(), dma_data->NumBytes(),
-                               dma_data->data, false);
-    } else if (dma_data->src_sel == DmaDataSrc::Gds &&
-               (dma_data->dst_sel == DmaDataDst::Memory ||
-                dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-        rasterizer.CopyBuffer(dma_data->DstAddress<VAddr>(), dma_data->src_addr_lo,
-                               dma_data->NumBytes(), false, true);
-    } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-               (dma_data->dst_sel == DmaDataDst::Memory ||
-                dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-        rasterizer.CopyBuffer(dma_data->DstAddress<VAddr>(),
-                               dma_data->SrcAddress<VAddr>(), dma_data->NumBytes(),
-                               false, false);
+template <typename MemCopyOverride>
+void DispatchDmaData(Vulkan::Rasterizer& rasterizer, const PM4DmaData& dma_data,
+                     MemCopyOverride&& try_intercept_mem_copy) {
+    ASSERT(dma_data.command.das == 0);
+    const bool src_mem = dma_data.src_sel == DmaDataSrc::Memory ||
+                         dma_data.src_sel == DmaDataSrc::MemoryUsingL2;
+    const bool dst_mem = dma_data.dst_sel == DmaDataDst::Memory ||
+                         dma_data.dst_sel == DmaDataDst::MemoryUsingL2;
+    if (dma_data.src_sel == DmaDataSrc::Data && dma_data.dst_sel == DmaDataDst::Gds) {
+        rasterizer.FillBuffer(dma_data.dst_addr_lo, dma_data.NumBytes(), dma_data.data, true);
+    } else if (src_mem && dma_data.dst_sel == DmaDataDst::Gds) {
+        rasterizer.CopyBuffer(dma_data.dst_addr_lo, dma_data.SrcAddress<VAddr>(),
+                              dma_data.NumBytes(), true, false);
+    } else if (dma_data.src_sel == DmaDataSrc::Data && dst_mem) {
+        rasterizer.FillBuffer(dma_data.DstAddress<VAddr>(), dma_data.NumBytes(), dma_data.data,
+                              false);
+    } else if (dma_data.src_sel == DmaDataSrc::Gds && dst_mem) {
+        rasterizer.CopyBuffer(dma_data.DstAddress<VAddr>(), dma_data.src_addr_lo,
+                              dma_data.NumBytes(), false, true);
+    } else if (src_mem && dst_mem) {
+        const u32 num_bytes = dma_data.NumBytes();
+        const VAddr src_addr = dma_data.SrcAddress<VAddr>();
+        const VAddr dst_addr = dma_data.DstAddress<VAddr>();
+        if (!try_intercept_mem_copy(dst_addr, src_addr, num_bytes)) {
+            rasterizer.CopyBuffer(dst_addr, src_addr, num_bytes, false, false);
+        }
     } else {
-        UNREACHABLE_MSG("WriteData src_sel = {}, dst_sel = {}", u32(dma_data->src_sel),
-                        u32(dma_data->dst_sel));
+        UNREACHABLE_MSG("DmaData src_sel = {}, dst_sel = {}", u32(dma_data.src_sel),
+                        u32(dma_data.dst_sel));
     }
+}
+
+void DispatchDmaData(Vulkan::Rasterizer& rasterizer, const PM4DmaData& dma_data) {
+    DispatchDmaData(rasterizer, dma_data, [](VAddr, VAddr, u32) { return false; });
+}
+
+void RunDmaData(Vulkan::Rasterizer& rasterizer, const u8* data) {
+    DispatchDmaData(rasterizer, *reinterpret_cast<const PM4DmaData*>(data));
 }
 
 void SignalFlip(Vulkan::Rasterizer& rasterizer, const u8*) {
@@ -461,21 +485,43 @@ void SignalFlip(Vulkan::Rasterizer& rasterizer, const u8*) {
     Platform::IrqC::Instance()->Signal(Platform::InterruptId::GfxFlip);
 }
 
+void ExecuteWriteDataSync(Vulkan::Rasterizer* rasterizer, const PM4CmdWriteData& write_data,
+                          u32 num_bytes, bool check_bindings, bool note_fence_stat,
+                          bool use_asc_marks = false, u64 asc_host_copy_mark = 0,
+                          u64 asc_landing_mark = 0) {
+    if (rasterizer) {
+        // Copies deferred to the recording thread, and fences deferred to it (RecorderFences),
+        // precede writes the guest sees.
+        if (use_asc_marks) {
+            rasterizer->WaitHostCopiesUpTo(asc_host_copy_mark);
+            rasterizer->WaitDeferredSignals();
+            VideoCore::LandingGate::Wait(asc_landing_mark);
+        } else {
+            rasterizer->WaitHostCopies();
+            rasterizer->WaitDeferredSignals();
+            VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
+        }
+        if (check_bindings) {
+            rasterizer->GetBufferCache().CheckStableBindings();
+            rasterizer->CheckConstants();
+        }
+    }
+    if (note_fence_stat) {
+        BbStats::NoteFenceWrite(write_data.Address<u64>(), BbStats::FenceWriteData);
+    }
+    BbWriteLog::Note(write_data.Address<u64>(), write_data.data, num_bytes, BbWriteLog::WriteData);
+    std::memcpy(write_data.Address<void*>(), write_data.data, num_bytes);
+}
+
 void RunWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
     const auto* header = reinterpret_cast<const PM4Header*>(data);
     const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(data);
-    // Copies deferred to the recording thread, and fences deferred to it (RecorderFences),
-    // precede writes the guest sees.
-    rasterizer.WaitHostCopies();
-    rasterizer.WaitDeferredSignals();
-    VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
-    rasterizer.GetBufferCache().CheckStableBindings();
-    rasterizer.CheckConstants();
-    BbStats::NoteFenceWrite(write_data->Address<u64>(), BbStats::FenceWriteData);
-    BbWriteLog::Note(write_data->Address<u64>(), write_data->data,
-                     (header->type3.count.Value() - 2) * sizeof(u32), BbWriteLog::WriteData);
-    std::memcpy(write_data->Address<u64*>(), write_data->data,
-                (header->type3.count.Value() - 2) * sizeof(u32));
+    if (header->type3.count.Value() < 2) {
+        return;
+    }
+    const u32 num_bytes = (header->type3.count.Value() - 2) * sizeof(u32);
+    ExecuteWriteDataSync(&rasterizer, *write_data, num_bytes, /*check_bindings=*/true,
+                         /*note_fence_stat=*/true);
 }
 
 // bbport (AscLazyDrain, issue #764): a compute ring's WriteData, in order with the work handed
@@ -485,9 +531,12 @@ void RunWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
 void RunAscWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
     const auto* header = reinterpret_cast<const PM4Header*>(data);
     const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(data);
+    if (header->type3.count.Value() < 2) {
+        return;
+    }
     const u32 num_bytes = (header->type3.count.Value() - 2) * sizeof(u32);
-    auto* address = write_data->Address<u8*>();
     if (Vulkan::DrawPipe::OnStageB() && !BbToggle::Disabled(BbToggle::RecorderFences)) {
+        auto* address = write_data->Address<u8*>();
         const u64 landing_seq = VideoCore::LandingGate::Pending();
         rasterizer.GetBufferCache().CheckStableBindings();
         rasterizer.CheckConstants();
@@ -504,14 +553,8 @@ void RunAscWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
             landing_seq);
         return;
     }
-    rasterizer.WaitHostCopies();
-    rasterizer.WaitDeferredSignals();
-    VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
-    rasterizer.GetBufferCache().CheckStableBindings();
-    rasterizer.CheckConstants();
-    BbWriteLog::Note(reinterpret_cast<u64>(address), write_data->data, num_bytes,
-                     BbWriteLog::WriteData);
-    std::memcpy(address, write_data->data, num_bytes);
+    ExecuteWriteDataSync(&rasterizer, *write_data, num_bytes, /*check_bindings=*/true,
+                         /*note_fence_stat=*/false);
 }
 
 // bbport (AscLazyDrain): a compute ring's ReleaseMem (~33000 a second in U1 "Sanctuary?", each
@@ -539,6 +582,9 @@ void RunAscReleaseMem(Vulkan::Rasterizer& rasterizer, const u8* data) {
                 u64 value = 0;
                 u32 num_bytes = 8;
                 switch (packet.data_sel.Value()) {
+                case DataSelect::None:
+                    num_bytes = 0;
+                    break;
                 case DataSelect::Data32Low:
                     value = packet.DataDWord();
                     num_bytes = 4;
@@ -555,15 +601,22 @@ void RunAscReleaseMem(Vulkan::Rasterizer& rasterizer, const u8* data) {
                 default:
                     UNREACHABLE();
                 }
-                auto* address = packet.Address<void*>();
-                BbWriteLog::Note(reinterpret_cast<u64>(address), &value, num_bytes,
-                                 BbWriteLog::Fence);
-                BbStats::NoteFenceWrite(reinterpret_cast<u64>(address), BbStats::FenceCompute);
-                if (!Core::Memory::Instance()->TryWriteBacking(address, &value, num_bytes)) {
-                    std::memcpy(address, &value, num_bytes);
+                if (num_bytes > 0) {
+                    WriteFenceBacking(packet.Address<void*>(), value, num_bytes,
+                                      BbStats::FenceCompute);
                 }
-                if (packet.int_sel.Value() != InterruptSelect::None) {
+                switch (packet.int_sel.Value()) {
+                case InterruptSelect::None:
+                case InterruptSelect::DataAfterWriteConfirm:
+                    break;
+                case InterruptSelect::IrqOnly:
+                    ASSERT(packet.data_sel == DataSelect::None);
+                    [[fallthrough]];
+                case InterruptSelect::IrqWhenWriteConfirm:
                     irq();
+                    break;
+                default:
+                    UNREACHABLE();
                 }
             },
             VideoCore::LandingGate::Pending());
@@ -604,12 +657,7 @@ void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
     rasterizer.GetBufferCache().CheckStableBindings();
     rasterizer.CheckConstants();
     const auto write = [](void* address, u64 value, u32 num_bytes) {
-        auto* memory = Core::Memory::Instance();
-        BbWriteLog::Note(reinterpret_cast<u64>(address), &value, num_bytes, BbWriteLog::Fence);
-        BbStats::NoteFenceWrite(reinterpret_cast<u64>(address), BbStats::FenceEos);
-        if (!memory->TryWriteBacking(address, &value, num_bytes)) {
-            memcpy(address, &value, num_bytes);
-        }
+        WriteFenceBacking(address, value, num_bytes, BbStats::FenceEos);
     };
     if (chained) {
         // The label is written once the copies have landed, in order with the other deferred
@@ -624,7 +672,9 @@ void RunEventWriteEos(Vulkan::Rasterizer& rasterizer, const u8* data) {
         ASSERT(event_eos.size == 1);
         rasterizer.Finish();
         const u32 value = rasterizer.ReadDataFromGds(event_eos.gds_index);
-        *event_eos.Address() = value;
+        auto* address = event_eos.Address();
+        constexpr u32 num_bytes = sizeof(u32);
+        StoreFenceRelease(address, value, num_bytes);
     }
 }
 } // namespace
@@ -794,15 +844,27 @@ void Liverpool::ApplyComputeRegisterPacket(ComputeProgram& cs, const PM4Header* 
     if (header->type3.opcode != PM4ItOpcode::SetShReg) {
         return;
     }
-    const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-    const auto set_size = (header->type3.NumWords() - 1) * sizeof(u32);
-    if (set_data->reg_offset >= 0x200 &&
-        set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4) &&
-        set_size <= sizeof(ComputeProgram) &&
-        (set_data->reg_offset - 0x200) * sizeof(u32) + set_size <= sizeof(ComputeProgram)) {
-        std::memcpy(reinterpret_cast<u32*>(&cs) + (set_data->reg_offset - 0x200), header + 2,
-                    set_size);
+    const u32 count = header->type3.NumWords();
+    if (count <= 1) {
+        return;
     }
+    const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
+    const u32 num_words = count - 1;
+    const u32 reg_offset = set_data->reg_offset;
+    constexpr u32 CsRegStart = 0x200;
+    constexpr u32 CsRegCount = sizeof(ComputeProgram) / sizeof(u32);
+    constexpr u32 CsRegEnd = CsRegStart + CsRegCount;
+    if (reg_offset >= CsRegEnd || reg_offset + num_words <= CsRegStart) {
+        return;
+    }
+    const u32 overlap_start = std::max(reg_offset, CsRegStart);
+    const u32 overlap_end = std::min(reg_offset + num_words, CsRegEnd);
+    const u32 dst_word = overlap_start - CsRegStart;
+    const u32 src_word = overlap_start - reg_offset;
+    const u32 copy_words = overlap_end - overlap_start;
+    std::memcpy(reinterpret_cast<u32*>(&cs) + dst_word,
+                reinterpret_cast<const u32*>(header + 2) + src_word,
+                copy_words * sizeof(u32));
 }
 
 void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header, u64& checksum,
@@ -819,6 +881,14 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
             dirty->MarkField(regs, field);
         }
     };
+    const auto write_regs = [&](u32 base_word, const u32* src, u32 num_words) {
+        if (num_words == 0 || base_word >= Regs::NumRegs) {
+            return;
+        }
+        const u32 copy_words = std::min(num_words, Regs::NumRegs - base_word);
+        std::memcpy(&regs.reg_array[base_word], src, copy_words * sizeof(u32));
+        mark(base_word, copy_words);
+    };
     switch (header->type3.opcode) {
     case PM4ItOpcode::ClearState:
         regs.SetDefaults();
@@ -828,35 +898,49 @@ void Liverpool::ApplyGraphicsRegisterPacket(Regs& regs, const PM4Header* header,
         }
         break;
     case PM4ItOpcode::SetConfigReg: {
+        if (count <= 1) {
+            break;
+        }
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-        std::memcpy(&regs.reg_array[Regs::ConfigRegWordOffset + set_data->reg_offset], payload,
-                    (count - 1) * sizeof(u32));
-        mark(Regs::ConfigRegWordOffset + set_data->reg_offset, count - 1);
+        write_regs(Regs::ConfigRegWordOffset + set_data->reg_offset, payload, count - 1);
         break;
     }
     case PM4ItOpcode::SetContextReg: {
+        if (count <= 1) {
+            break;
+        }
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-        std::memcpy(&regs.reg_array[Regs::ContextRegWordOffset + set_data->reg_offset], payload,
-                    (count - 1) * sizeof(u32));
-        mark(Regs::ContextRegWordOffset + set_data->reg_offset, count - 1);
+        write_regs(Regs::ContextRegWordOffset + set_data->reg_offset, payload, count - 1);
         break;
     }
     case PM4ItOpcode::SetShReg: {
+        if (count <= 1) {
+            break;
+        }
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
+        const u32 num_words = count - 1;
+        const u32 reg_offset = set_data->reg_offset;
+        constexpr u32 CsRegStart = 0x200;
+        constexpr u32 CsRegEnd = CsRegStart + sizeof(ComputeProgram) / sizeof(u32);
         // The compute program range goes to the queue's cs_state, not to regs.
-        if (!(set_data->reg_offset >= 0x200 &&
-              set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4))) {
-            std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset], payload,
-                        (count - 1) * sizeof(u32));
-            mark(Regs::ShRegWordOffset + set_data->reg_offset, count - 1);
+        if (reg_offset < CsRegStart) {
+            write_regs(Regs::ShRegWordOffset + reg_offset, payload,
+                       std::min(num_words, CsRegStart - reg_offset));
+        }
+        if (reg_offset + num_words > CsRegEnd) {
+            const u32 suffix_start = std::max(reg_offset, CsRegEnd);
+            const u32 suffix_skip = suffix_start - reg_offset;
+            write_regs(Regs::ShRegWordOffset + suffix_start, payload + suffix_skip,
+                       num_words - suffix_skip);
         }
         break;
     }
     case PM4ItOpcode::SetUconfigReg: {
+        if (count <= 1) {
+            break;
+        }
         const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-        std::memcpy(&regs.reg_array[Regs::UconfigRegWordOffset + set_data->reg_offset], payload,
-                    (count - 1) * sizeof(u32));
-        mark(Regs::UconfigRegWordOffset + set_data->reg_offset, count - 1);
+        write_regs(Regs::UconfigRegWordOffset + set_data->reg_offset, payload, count - 1);
         break;
     }
     case PM4ItOpcode::IndexType:
@@ -980,9 +1064,9 @@ void ScanDcb(std::span<const u32> dcb, int depth) {
         } else if (draws == 0) {
             if (op == PM4ItOpcode::ClearState) {
                 clear_first = true;
-            } else if (op == PM4ItOpcode::SetContextReg) {
+            } else if (op == PM4ItOpcode::SetContextReg && header->type3.NumWords() > 1) {
                 ctx += header->type3.NumWords() - 1;
-            } else if (op == PM4ItOpcode::SetShReg) {
+            } else if (op == PM4ItOpcode::SetShReg && header->type3.NumWords() > 1) {
                 sh += header->type3.NumWords() - 1;
             }
         }
@@ -1045,7 +1129,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
         ScanDcb(dcb, dcb_depth);
     }
 
-    cblock.Reset();
+    if (seq != NoSeq) {
+        cblock.Reset();
+    }
 
     // TODO: potentially, ASCs also can depend on CE and in this case the
     // CE task should be moved into more global scope
@@ -1117,27 +1203,44 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                     break;
                 }
                 case PM4CmdNop::PayloadType::DebugMarkerPush: {
-                    if (guest_markers_enabled) {
-                        const auto marker_sz = nop->header.count.Value() * 2;
-                        const std::string_view label{
-                            reinterpret_cast<const char*>(&nop->data_block[1]), marker_sz};
-                        rasterizer->ScopeMarkerBegin(label, true);
+                    if (guest_markers_enabled && rasterizer) {
+                        const auto* str = reinterpret_cast<const char*>(&nop->data_block[1]);
+                        const size_t max_payload_dw = dcb.size() > 2 ? dcb.size() - 2 : 0;
+                        const size_t payload_bytes =
+                            std::min<size_t>(nop->header.count.Value(), max_payload_dw) *
+                            sizeof(u32);
+                        const auto* nul =
+                            static_cast<const char*>(std::memchr(str, '\0', payload_bytes));
+                        const size_t label_len =
+                            nul ? static_cast<size_t>(nul - str) : payload_bytes;
+                        rasterizer->ScopeMarkerBegin(std::string_view{str, label_len}, true);
                     }
                     break;
                 }
                 case PM4CmdNop::PayloadType::DebugColorMarkerPush: {
-                    if (guest_markers_enabled) {
-                        const auto marker_sz = nop->header.count.Value() * 2;
-                        const std::string_view label{
-                            reinterpret_cast<const char*>(&nop->data_block[1]), marker_sz};
-                        const u32 color = *reinterpret_cast<const u32*>(
-                            reinterpret_cast<const u8*>(&nop->data_block[1]) + marker_sz);
-                        rasterizer->ScopedMarkerInsertColor(label, color, true);
+                    if (guest_markers_enabled && rasterizer) {
+                        const auto* str = reinterpret_cast<const char*>(&nop->data_block[1]);
+                        const size_t max_payload_dw = dcb.size() > 2 ? dcb.size() - 2 : 0;
+                        const size_t payload_bytes =
+                            std::min<size_t>(nop->header.count.Value(), max_payload_dw) *
+                            sizeof(u32);
+                        const auto* nul =
+                            static_cast<const char*>(std::memchr(str, '\0', payload_bytes));
+                        const size_t label_len =
+                            nul ? static_cast<size_t>(nul - str) : payload_bytes;
+                        u32 color = 0;
+                        const size_t color_offset = label_len + 1 + 8;
+                        if (nul && color_offset + sizeof(u32) <= payload_bytes) {
+                            std::memcpy(&color, reinterpret_cast<const u8*>(str) + color_offset,
+                                        sizeof(color));
+                        }
+                        rasterizer->ScopedMarkerInsertColor(std::string_view{str, label_len}, color,
+                                                            true);
                     }
                     break;
                 }
                 case PM4CmdNop::PayloadType::DebugMarkerPop: {
-                    if (guest_markers_enabled) {
+                    if (guest_markers_enabled && rasterizer) {
                         rasterizer->ScopeMarkerEnd(true);
                     }
                     break;
@@ -1226,16 +1329,8 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 break;
             }
             case PM4ItOpcode::SetShReg: {
-                const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-                const auto set_size = (count - 1) * sizeof(u32);
-
-                if (set_data->reg_offset >= 0x200 &&
-                    set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4)) {
-                    ASSERT(set_size <= sizeof(ComputeProgram));
-                    auto* addr = reinterpret_cast<u32*>(&mapped_queues[GfxQueueId].cs_state) +
-                                 (set_data->reg_offset - 0x200);
-                    std::memcpy(addr, header + 2, set_size);
-                } // other SH registers: ApplyGraphicsRegisterPacket
+                ApplyComputeRegisterPacket(mapped_queues[GfxQueueId].cs_state, header);
+                // other SH registers: ApplyGraphicsRegisterPacket
                 break;
             }
             case PM4ItOpcode::SetUconfigReg: {
@@ -1499,19 +1594,21 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
                 ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
                 ASSERT(!write_data->wr_one_addr.Value());
+                if (count < 3) {
+                    break;
+                }
+                const u32 data_size = (count - 3) * sizeof(u32);
                 if (rasterizer) {
                     // In order with the draws (on the draw recording thread when in use).
-                    BbWriteLog::NoteIntent(write_data->Address<u64>(), write_data->data,
-                                           (count - 2) * sizeof(u32),
+                    BbWriteLog::NoteIntent(write_data->Address<u64>(), write_data->data, data_size,
                                            BbWriteLog::WriteDataIntent);
                     if (rasterizer->RunInOrder(&RunWriteData, header, (count + 1) * sizeof(u32),
                                                BbToggle::PipelinedMemoryWrites)) {
-                        NotePendingWrite(*write_data, (count - 2) * sizeof(u32));
-                        rasterizer->NotePendingGpuWrite(write_data->Address<VAddr>(),
-                                                        (count - 2) * sizeof(u32));
+                        NotePendingWrite(*write_data, data_size);
+                        rasterizer->NotePendingGpuWrite(write_data->Address<VAddr>(), data_size);
                     }
                 } else {
-                    std::memcpy(write_data->Address<u64*>(), write_data->data, (count - 2) * 4);
+                    std::memcpy(write_data->Address<u64*>(), write_data->data, data_size);
                 }
                 break;
             }
@@ -1564,8 +1661,12 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 // there are no other submits to yield to we can sleep the thread
                 // instead and allow other tasks to run.
                 const u64* wait_addr = wait_reg_mem->Address<u64*>();
-                if (vo_port && vo_port->IsVoLabel(wait_addr) &&
-                    num_submits == mapped_queues[GfxQueueId].submits.size()) {
+                bool is_only_gfx_submits = false;
+                if (vo_port && vo_port->IsVoLabel(wait_addr)) {
+                    std::scoped_lock lock{mapped_queues[GfxQueueId].m_access};
+                    is_only_gfx_submits = (num_submits == mapped_queues[GfxQueueId].submits.size());
+                }
+                if (is_only_gfx_submits) {
                     // bbport: a display buffer the presenter has released already needs no
                     // drain: the recording thread goes on with the previous frame while this one
                     // is decoded. The presenter writes the label on its own, so an unmet wait
@@ -1663,7 +1764,9 @@ Liverpool::Task Liverpool::ProcessGraphics(std::span<const u32> dcb, std::span<c
                 if (cond_exec->command.Value() != 0) {
                     LOG_WARNING(Render, "IT_COND_EXEC used a reserved command");
                 }
-                const auto skip = *cond_exec->Address() == false;
+                u32* cond_addr = cond_exec->Address();
+                const bool skip = !cond_addr ||
+                                  std::atomic_ref<u32>{*cond_addr}.load(std::memory_order_acquire) == 0;
                 if (skip) {
                     dcb = NextPacket(dcb,
                                      header->type3.NumWords() + 1 + cond_exec->exec_count.Value());
@@ -1765,43 +1868,89 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             drain();
         }
 
-        auto* header = reinterpret_cast<const PM4Header*>(acb.data());
-        u32 next_dw_off = header->type3.NumWords() + 1;
+        if constexpr (!is_indirect) {
+            if (queue.skip_dwords > 0) [[unlikely]] {
+                const size_t consume_dw = std::min<size_t>(acb.size(), queue.skip_dwords);
+                queue.skip_dwords -= static_cast<u32>(consume_dw);
+                acb = NextPacket(acb, consume_dw);
+                *queue.read_addr += static_cast<u32>(consume_dw);
+                *queue.read_addr %= queue.ring_size_dw;
+                continue;
+            }
+        }
 
-        // If we have a buffered packet, use it.
-        if (queue.tmp_dwords > 0) [[unlikely]] {
+        const PM4Header* header = nullptr;
+        u32 next_dw_off = 0;
+
+        // If we have a buffered ring packet, append from this chunk until complete.
+        if (!is_indirect && queue.tmp_dwords > 0) [[unlikely]] {
             header = reinterpret_cast<const PM4Header*>(queue.tmp_packet.data());
-            next_dw_off = header->type3.NumWords() + 1 - queue.tmp_dwords;
+            const u32 total_dw = header->type3.NumWords() + 1;
+            if (total_dw <= queue.tmp_dwords || total_dw > AscQueueInfo::Pm4BufferSize) {
+                LOG_ERROR(Render, "Split compute PM4 packet exceeds buffer ({} > {} dwords)",
+                          total_dw, AscQueueInfo::Pm4BufferSize);
+                const u32 rem = total_dw > queue.tmp_dwords ? total_dw - queue.tmp_dwords : 0;
+                const size_t consume_dw = std::min<size_t>(acb.size(), rem);
+                queue.tmp_dwords = 0;
+                queue.skip_dwords = rem - static_cast<u32>(consume_dw);
+                acb = NextPacket(acb, consume_dw);
+                if constexpr (!is_indirect) {
+                    *queue.read_addr += static_cast<u32>(consume_dw);
+                    *queue.read_addr %= queue.ring_size_dw;
+                }
+                continue;
+            }
+            const u32 remaining_dw = total_dw - queue.tmp_dwords;
+            const size_t copy_dw = std::min<size_t>(acb.size(), remaining_dw);
             std::memcpy(queue.tmp_packet.data() + queue.tmp_dwords, acb.data(),
-                        next_dw_off * sizeof(u32));
+                        copy_dw * sizeof(u32));
+            queue.tmp_dwords += static_cast<u32>(copy_dw);
+            if (queue.tmp_dwords < total_dw) {
+                if constexpr (!is_indirect) {
+                    *queue.read_addr += static_cast<u32>(copy_dw);
+                    *queue.read_addr %= queue.ring_size_dw;
+                }
+                break;
+            }
             queue.tmp_dwords = 0;
-        }
-
-        // If the packet is split across ring boundary, buffer until next submission
-        if (next_dw_off > acb.size()) [[unlikely]] {
-            std::memcpy(queue.tmp_packet.data(), acb.data(), acb.size_bytes());
-            queue.tmp_dwords = acb.size();
-            if constexpr (!is_indirect) {
-                *queue.read_addr += acb.size();
-                *queue.read_addr %= queue.ring_size_dw;
+            next_dw_off = static_cast<u32>(copy_dw);
+        } else {
+            header = reinterpret_cast<const PM4Header*>(acb.data());
+            if (header->type == 2) {
+                // Type-2 packets are 1-dword padding packets; handle before Type-3 length decoding.
+                acb = NextPacket(acb, 1);
+                if constexpr (!is_indirect) {
+                    *queue.read_addr += 1;
+                    *queue.read_addr %= queue.ring_size_dw;
+                }
+                continue;
             }
-            break;
-        }
-
-        if (header->type == 2) {
-            // Type-2 packet are used for padding purposes
-            next_dw_off = 1;
-            acb = NextPacket(acb, next_dw_off);
-            if constexpr (!is_indirect) {
-                *queue.read_addr += next_dw_off;
-                *queue.read_addr %= queue.ring_size_dw;
+            if (header->type != 3) {
+                // No other types of packets were spotted so far
+                UNREACHABLE_MSG("Invalid PM4 type {}", header->type.Value());
             }
-            continue;
-        }
-
-        if (header->type != 3) {
-            // No other types of packets were spotted so far
-            UNREACHABLE_MSG("Invalid PM4 type {}", header->type.Value());
+            next_dw_off = header->type3.NumWords() + 1;
+            // If the packet is split across ring boundary, buffer until next submission.
+            if (next_dw_off > acb.size()) [[unlikely]] {
+                if constexpr (is_indirect) {
+                    LOG_ERROR(Render, "Indirect compute PM4 packet truncated ({} > {} dwords)",
+                              next_dw_off, acb.size());
+                    break;
+                }
+                if (next_dw_off > AscQueueInfo::Pm4BufferSize) {
+                    LOG_ERROR(Render, "Split compute PM4 packet exceeds buffer ({} > {} dwords)",
+                              next_dw_off, AscQueueInfo::Pm4BufferSize);
+                    queue.skip_dwords = next_dw_off - static_cast<u32>(acb.size());
+                    *queue.read_addr += static_cast<u32>(acb.size());
+                    *queue.read_addr %= queue.ring_size_dw;
+                    break;
+                }
+                std::memcpy(queue.tmp_packet.data(), acb.data(), acb.size_bytes());
+                queue.tmp_dwords = static_cast<u32>(acb.size());
+                *queue.read_addr += static_cast<u32>(acb.size());
+                *queue.read_addr %= queue.ring_size_dw;
+                break;
+            }
         }
 
         const PM4ItOpcode opcode = header->type3.opcode;
@@ -1842,45 +1991,23 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             if (dma_data->dst_addr_lo == 0x3022C || !rasterizer) {
                 break;
             }
-            ASSERT(dma_data->command.das == 0);
-            if (dma_data->src_sel == DmaDataSrc::Data && dma_data->dst_sel == DmaDataDst::Gds) {
-                rasterizer->FillBuffer(dma_data->dst_addr_lo, dma_data->NumBytes(), dma_data->data,
-                                       true);
-            } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                        dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-                       dma_data->dst_sel == DmaDataDst::Gds) {
-                rasterizer->CopyBuffer(dma_data->dst_addr_lo, dma_data->SrcAddress<VAddr>(),
-                                       dma_data->NumBytes(), true, false);
-            } else if (dma_data->src_sel == DmaDataSrc::Data &&
-                       (dma_data->dst_sel == DmaDataDst::Memory ||
-                        dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                rasterizer->FillBuffer(dma_data->DstAddress<VAddr>(), dma_data->NumBytes(),
-                                       dma_data->data, false);
-            } else if (dma_data->src_sel == DmaDataSrc::Gds &&
-                       (dma_data->dst_sel == DmaDataDst::Memory ||
-                        dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                rasterizer->CopyBuffer(dma_data->DstAddress<VAddr>(), dma_data->src_addr_lo,
-                                       dma_data->NumBytes(), false, true);
-            } else if ((dma_data->src_sel == DmaDataSrc::Memory ||
-                        dma_data->src_sel == DmaDataSrc::MemoryUsingL2) &&
-                       (dma_data->dst_sel == DmaDataDst::Memory ||
-                        dma_data->dst_sel == DmaDataDst::MemoryUsingL2)) {
-                const u32 num_bytes = dma_data->NumBytes();
-                const VAddr src_addr = dma_data->SrcAddress<VAddr>();
-                const VAddr dst_addr = dma_data->DstAddress<VAddr>();
-                const PM4Header* header =
-                    reinterpret_cast<const PM4Header*>(dst_addr - sizeof(PM4Header));
-                if (dst_addr >= base_addr && dst_addr < base_addr + acb_size &&
-                    num_bytes == sizeof(PM4CmdDispatchIndirect::GroupDimensions) &&
-                    header->type == 3 && header->type3.opcode == PM4ItOpcode::DispatchDirect) {
-                    indirect_patches.emplace_back(header, src_addr);
-                } else {
-                    rasterizer->CopyBuffer(dst_addr, src_addr, num_bytes, false, false);
-                }
-            } else {
-                UNREACHABLE_MSG("WriteData src_sel = {}, dst_sel = {}", u32(dma_data->src_sel),
-                                u32(dma_data->dst_sel));
-            }
+            DispatchDmaData(
+                *rasterizer, *dma_data, [&](VAddr dst_addr, VAddr src_addr, u32 num_bytes) {
+                    if (num_bytes == sizeof(PM4CmdDispatchIndirect::GroupDimensions) &&
+                        (dst_addr % alignof(PM4Header)) == 0 &&
+                        dst_addr >= base_addr + sizeof(PM4Header) &&
+                        dst_addr <= base_addr + acb_size &&
+                        num_bytes <= (base_addr + acb_size) - dst_addr) {
+                        const PM4Header* patch_header =
+                            reinterpret_cast<const PM4Header*>(dst_addr - sizeof(PM4Header));
+                        if (patch_header->type == 3 &&
+                            patch_header->type3.opcode == PM4ItOpcode::DispatchDirect) {
+                            indirect_patches.emplace_back(patch_header, src_addr);
+                            return true;
+                        }
+                    }
+                    return false;
+                });
             break;
         }
         case PM4ItOpcode::AcquireMem: {
@@ -1897,23 +2024,45 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             break;
         }
         case PM4ItOpcode::SetShReg: {
+            const u32 count = header->type3.NumWords();
+            if (count <= 1) {
+                break;
+            }
+            ApplyComputeRegisterPacket(mapped_queues[vqid + 1].cs_state, header);
             const auto* set_data = reinterpret_cast<const PM4CmdSetData*>(header);
-            const auto set_size = (header->type3.NumWords() - 1) * sizeof(u32);
-
-            if (set_data->reg_offset >= 0x200 &&
-                set_data->reg_offset <= (0x200 + sizeof(ComputeProgram) / 4)) {
-                ASSERT(set_size <= sizeof(ComputeProgram));
-                auto* addr = reinterpret_cast<u32*>(&mapped_queues[vqid + 1].cs_state) +
-                             (set_data->reg_offset - 0x200);
-                std::memcpy(addr, header + 2, set_size);
-            } else {
-                std::memcpy(&regs.reg_array[Regs::ShRegWordOffset + set_data->reg_offset],
-                            header + 2, set_size);
+            const u32 num_words = count - 1;
+            const u32 reg_offset = set_data->reg_offset;
+            constexpr u32 CsRegStart = 0x200;
+            constexpr u32 CsRegEnd = CsRegStart + sizeof(ComputeProgram) / sizeof(u32);
+            const auto* payload = reinterpret_cast<const u32*>(header + 2);
+            bool wrote_gfx = false;
+            if (reg_offset < CsRegStart) {
+                const u32 base_word = Regs::ShRegWordOffset + reg_offset;
+                const u32 prefix_words = std::min(num_words, CsRegStart - reg_offset);
+                if (prefix_words > 0 && base_word < Regs::NumRegs) {
+                    const u32 copy_words = std::min(prefix_words, Regs::NumRegs - base_word);
+                    std::memcpy(&regs.reg_array[base_word], payload, copy_words * sizeof(u32));
+                    wrote_gfx = true;
+                }
+            }
+            if (reg_offset + num_words > CsRegEnd) {
+                const u32 suffix_start = std::max(reg_offset, CsRegEnd);
+                const u32 suffix_skip = suffix_start - reg_offset;
+                const u32 suffix_words = num_words - suffix_skip;
+                const u32 base_word = Regs::ShRegWordOffset + suffix_start;
+                if (suffix_words > 0 && base_word < Regs::NumRegs) {
+                    const u32 copy_words = std::min(suffix_words, Regs::NumRegs - base_word);
+                    std::memcpy(&regs.reg_array[base_word], payload + suffix_skip,
+                                copy_words * sizeof(u32));
+                    wrote_gfx = true;
+                }
+            }
+            if (wrote_gfx) {
                 // bbport: interleaves with the graphics stream at an unpredictable point, so
                 // draw-preparation workers cannot reproduce it: make their checksums differ.
                 gfx_reg_checksum = HashRegisterPacket(gfx_reg_checksum ^ 0xA5C0A5C0A5C0ull,
                                                       reinterpret_cast<const u32*>(header),
-                                                      header->type3.NumWords() + 1);
+                                                      count + 1);
             }
             break;
         }
@@ -1925,12 +2074,6 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
         }
         case PM4ItOpcode::DispatchDirect: {
             const auto* dispatch_direct = reinterpret_cast<const PM4CmdDispatchDirect*>(header);
-            if (auto it = std::ranges::find(indirect_patches, header, &IndirectPatch::header);
-                it != indirect_patches.end()) {
-                const auto size = sizeof(PM4CmdDispatchIndirect::GroupDimensions);
-                rasterizer->DispatchIndirect(it->indirect_addr, 0, size);
-                break;
-            }
             auto& cs_program = GetCsRegs();
             cs_program.dim_x = dispatch_direct->dim_x;
             cs_program.dim_y = dispatch_direct->dim_y;
@@ -1944,6 +2087,14 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
                 break;
             }
             const auto cmd_address = reinterpret_cast<const void*>(header);
+            if (auto it = std::ranges::find(indirect_patches, header, &IndirectPatch::header);
+                it != indirect_patches.end()) {
+                const auto size = sizeof(PM4CmdDispatchIndirect::GroupDimensions);
+                rasterizer->ScopeMarker(
+                    "asc[{}]:{}:DispatchIndirect", fmt::make_format_args(vqid, cmd_address),
+                    [&] { rasterizer->DispatchIndirect(it->indirect_addr, 0, size); });
+                break;
+            }
             rasterizer->ScopeMarker("asc[{}]:{}:DispatchDirect",
                                     fmt::make_format_args(vqid, cmd_address),
                                     [&] { rasterizer->DispatchDirect(); });
@@ -1969,42 +2120,37 @@ Liverpool::Task Liverpool::ProcessCompute(std::span<const u32> acb, u32 vqid) {
             break;
         }
         case PM4ItOpcode::WriteData: {
+            const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
+            if (header->type3.count.Value() < 2) {
+                break;
+            }
+            const u32 data_size = (header->type3.count.Value() - 2) * sizeof(u32);
             // AscLazyDrain: in order with the work handed to the draw recording thread.
             if (lazy_drain && rasterizer) {
-                const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
                 ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
                 ASSERT(!write_data->wr_one_addr.Value());
-                const u32 count = header->type3.count.Value();
-                if (rasterizer->RunInOrder(&RunAscWriteData, header, (count + 1) * sizeof(u32),
+                if (rasterizer->RunInOrder(&RunAscWriteData, header,
+                                           (header->type3.NumWords() + 1) * sizeof(u32),
                                            BbToggle::PipelinedMemoryWrites)) {
-                    NotePendingWrite(*write_data, (count - 2) * sizeof(u32));
-                    rasterizer->NotePendingGpuWrite(write_data->Address<VAddr>(),
-                                                    (count - 2) * sizeof(u32));
+                    NotePendingWrite(*write_data, data_size);
+                    rasterizer->NotePendingGpuWrite(write_data->Address<VAddr>(), data_size);
                 }
                 break;
             }
-            // bbport: copies deferred to the recording thread precede writes the guest sees, and
-            // so do graphics fences deferred to it (the pipe was drained before this packet).
-            if (rasterizer) {
-                if (!BbToggle::Disabled2(BbToggle::AscSkipGfxWaits)) {
-                    mark_own();
-                    rasterizer->WaitHostCopiesUpTo(asc_host_copy_mark);
-                    rasterizer->WaitDeferredSignals();
-                    VideoCore::LandingGate::Wait(asc_landing_mark);
-                } else {
-                    rasterizer->WaitHostCopies();
-                    rasterizer->WaitDeferredSignals();
-                    VideoCore::LandingGate::Wait(VideoCore::LandingGate::Pending());
-                }
-            }
-            const auto* write_data = reinterpret_cast<const PM4CmdWriteData*>(header);
             ASSERT(write_data->dst_sel.Value() == 2 || write_data->dst_sel.Value() == 5);
-            const u32 data_size = (header->type3.count.Value() - 2) * 4;
-            if (!write_data->wr_one_addr.Value()) {
-                std::memcpy(write_data->Address<void*>(), write_data->data, data_size);
-            } else {
+            if (write_data->wr_one_addr.Value()) {
                 UNREACHABLE();
             }
+            // bbport: copies deferred to the recording thread precede writes the guest sees, and
+            // so do graphics fences deferred to it (the pipe was drained before this packet).
+            const bool use_asc_marks =
+                rasterizer && !BbToggle::Disabled2(BbToggle::AscSkipGfxWaits);
+            if (use_asc_marks) {
+                mark_own();
+            }
+            ExecuteWriteDataSync(rasterizer, *write_data, data_size, /*check_bindings=*/false,
+                                 /*note_fence_stat=*/false, use_asc_marks, asc_host_copy_mark,
+                                 asc_landing_mark);
             break;
         }
         case PM4ItOpcode::MemSemaphore: {
@@ -2171,9 +2317,11 @@ void Liverpool::SubmitGfx(std::span<const u32> dcb, std::span<const u32> ccb) {
     {
         // Numbering, enqueueing and queueing under one lock keep the three orders identical.
         std::scoped_lock lock{queue.m_access};
-        u64 seq = NoSeq;
+        if (gfx_submit_seq == NoSeq) {
+            ++gfx_submit_seq;
+        }
+        const u64 seq = gfx_submit_seq++;
         if (draw_prep) {
-            seq = gfx_submit_seq++;
             draw_prep->Enqueue(seq, std::move(prep_submission));
         }
         auto task = ProcessGraphics(dcb, ccb, seq);
