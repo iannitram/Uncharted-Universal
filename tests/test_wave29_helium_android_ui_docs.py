@@ -97,7 +97,7 @@ class Wave29HeliumAndroidUiDocsTests(unittest.TestCase):
         prompt_block = re.search(r"component Prompt inherits Rectangle \{(.*?)\n\}", slint, re.DOTALL)
         self.assertIsNotNone(prompt_block)
         body = prompt_block.group(1)
-        for prop in ("x: 0;", "y: 0;", "width: parent.width;", "height: parent.height;"):
+        for prop in ("x: 0;", "y: 0;", "width: 100%;", "height: 100%;"):
             self.assertIn(prop, body)
 
         self.assertEqual(slint.count("{"), slint.count("}"))

@@ -1357,7 +1357,8 @@ mod tests {
             "7680x4321",
             "1920x1080",
             "1280 720",
-            "1280X720",
+            "+1280x720",
+            "1280x720p",
             "-1280x720",
             "x720",
             "1280x",
@@ -1370,12 +1371,12 @@ mod tests {
         let mut image = original.clone();
         assert!(run(&mut image, &[]).is_empty());
         assert_eq!(image, original);
-        // As `sscanf("%ux%u")`: leading blanks, a plus sign and trailing text are accepted.
+        // Shared `parse_resolution` (#952): ASCII whitespace, case-insensitive x/X/×, and odd-to-even rounding.
         for res in [
             "1280x720",
             " 1280x 720",
-            "+1280x720",
-            "1280x720p",
+            "1280X720",
+            "1280\u{00d7}720",
             "1281x721",
         ] {
             let mut image = original.clone();

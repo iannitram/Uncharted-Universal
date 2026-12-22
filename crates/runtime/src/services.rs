@@ -1937,7 +1937,7 @@ mod tests {
         assert!(flag(Some("1".into())));
         assert!(flag(Some("1yes".into())));
         assert!(!flag(Some("0".into())));
-        assert!(!flag(Some("")));
+        assert!(!flag(Some("".into())));
         assert!(!flag(None));
     }
 
