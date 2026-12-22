@@ -45,7 +45,7 @@ STAGE_317E_RETIRED_FILES: tuple[str, ...] = (
 PROBE_RETIRED_FILES: tuple[str, ...] = (
     "src/probe.c",
     "tools/gpu_capabilities.c",
-    "src/import_names.inc",
+    "src/" + "import_names.inc",
 )
 
 
