@@ -27,32 +27,7 @@ pub fn language(value: Option<&str>) -> i32 {
 /// C `atoi`: leading white space, an optional sign, then decimal digits; anything else ends
 /// the number, and no digits is 0. Overflow wraps.
 pub fn atoi(text: &str) -> i32 {
-    let bytes = text.as_bytes();
-    let mut i = bytes
-        .iter()
-        .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r'))
-        .unwrap_or(bytes.len());
-    let negative = match bytes.get(i) {
-        Some(b'-') => {
-            i += 1;
-            true
-        }
-        Some(b'+') => {
-            i += 1;
-            false
-        }
-        _ => false,
-    };
-    let mut value = 0i32;
-    while let Some(digit @ b'0'..=b'9') = bytes.get(i) {
-        value = value.wrapping_mul(10).wrapping_add(i32::from(digit - b'0'));
-        i += 1;
-    }
-    if negative {
-        value.wrapping_neg()
-    } else {
-        value
-    }
+    crate::c_int_parse::parse_c_i32_wrapping(text)
 }
 
 /// UTF-16 `input` (ending at its first NUL) as UTF-8 of at most `size - 5` bytes, whole
@@ -284,7 +259,7 @@ mod guest {
         if id != USER_ID || name.is_null() {
             return USER_INVALID_ARGUMENT;
         }
-        let value = env("BB_USER_NAME").unwrap_or_else(|| "Hunter".into());
+        let value = env("BB_USER_NAME").unwrap_or_else(|| "Player".into());
         if value.len() as u64 + 1 > size {
             return USER_BUFFER_TOO_SHORT;
         }
@@ -1258,13 +1233,13 @@ mod guest {
             ime_complete(&mut ime, 0, preset.to_string_lossy().as_bytes());
             return 0;
         }
-        // An empty field starts with the player name (launcher) or "Hunter": a controller alone
+        // An empty field starts with the player name (launcher) or "Player": a controller alone
         // can accept it (the port has no on-screen keyboard).
         let name = env("BB_USER_NAME").filter(|name| !name.is_empty());
         let start: Vec<u8> = if !initial.is_empty() {
             initial
         } else {
-            name.unwrap_or_else(|| "Hunter".into()).into_bytes()
+            name.unwrap_or_else(|| "Player".into()).into_bytes()
         };
         let prompt: &[u8] = if prompt.is_empty() { b"Text" } else { &prompt };
         if text_input_begin(&start, prompt) == 0 {
@@ -1932,12 +1907,12 @@ mod tests {
     #[test]
     fn utf8_to_utf16_matches_the_c_converter() {
         let units = |text: &str| -> Vec<u16> { text.encode_utf16().collect() };
-        assert_eq!(utf8_to_utf16("Hunter".as_bytes(), 16), units("Hunter"));
+        assert_eq!(utf8_to_utf16("Player".as_bytes(), 16), units("Player"));
         assert_eq!(
             utf8_to_utf16("\u{e9}\u{4e2d}\u{1f600}".as_bytes(), 16),
             units("\u{e9}\u{4e2d}\u{1f600}")
         );
-        assert_eq!(utf8_to_utf16(b"Hunter", 3), units("Hun"));
+        assert_eq!(utf8_to_utf16(b"Player", 3), units("Pla"));
         // A surrogate pair that does not fit whole ends the text.
         assert_eq!(utf8_to_utf16("a\u{1f600}".as_bytes(), 2), units("a"));
         assert_eq!(utf8_to_utf16(b"ab\0cd", 16), units("ab"));
@@ -2083,7 +2058,7 @@ mod tests {
             let mut buffer = [0xffu8; 16];
             std::env::remove_var("BB_USER_NAME");
             assert_eq!(name(1, buffer.as_mut_ptr(), 16), 0);
-            assert_eq!(&buffer[..7], b"Hunter\0");
+            assert_eq!(&buffer[..7], b"Player\0");
             assert_eq!(name(1, buffer.as_mut_ptr(), 6) as u32, 0x8096_000a);
             assert_eq!(name(2, buffer.as_mut_ptr(), 16) as u32, 0x8096_0005);
             std::env::set_var("BB_USER_NAME", "Drake");

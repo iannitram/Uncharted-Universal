@@ -70,6 +70,8 @@ typedef struct BbCpu {
     /* Calls of recompiled functions not yet added to bbcpu_recomp_calls (trace.h). Last: libraries
      * built before it read the fields above at the same offsets. */
     uint32_t recomp_pending;
+    /* JIT indirect-branch cache invalidation epoch (appended to preserve prior field offsets). */
+    uint64_t jit_cache_epoch;
 } BbCpu;
 
 /* Operand of a decoded instruction (compact copy of Zydis's). */
@@ -141,6 +143,8 @@ void bbcpu_call_host_at_rip(BbCpu *cpu);
 BbBlock *bbcpu_block_uncached(uint64_t rip); /* decode.c: the caller frees it */
 /* JIT (jit_arm64.c, arm64 hosts): runs like bbcpu_run; 0 when unavailable (BB_JIT=0). */
 int bbcpu_jit_run(BbCpu *cpu, uint64_t stop);
+void bbcpu_jit_invalidate(uintptr_t address, size_t size);
+uint64_t bbcpu_jit_epoch(void);
 /* The guest TSC as virtual counter * num / den (arm64; interp.c). */
 void bbcpu_tsc_scale(uint64_t *num, uint64_t *den);
 /* Whether the JIT translates the instruction itself (not through the interpreter). */

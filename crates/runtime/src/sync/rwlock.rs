@@ -154,7 +154,7 @@ fn acquire(slot: *mut usize, writer: bool, wait: Wait) -> Status {
             Wait::Until(time) if time.is_null() => return Err(errno::EINVAL),
             // SAFETY: the guest passes a pointer to its timespec. A time past `Instant`'s range
             // is no deadline.
-            Wait::Until(time) => unsafe { time.read_unaligned() }.deadline()?,
+            Wait::Until(time) => super::timespec_deadline(unsafe { time.read_unaligned() })?,
         };
         registry = wait_for(registry, handle, writer, deadline)?;
     }

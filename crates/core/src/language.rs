@@ -117,14 +117,60 @@ pub fn resolve(setting: &str, system_locale: Option<&str>) -> Language {
         .unwrap_or(Language::English)
 }
 
+/// Read a JSON object file, stripping an optional UTF-8 BOM. Missing or whitespace-only files
+/// return an empty map; corrupt JSON or non-object JSON returns `Error::Io`.
+pub fn read_json_object(path: &Path) -> Result<serde_json::Map<String, serde_json::Value>> {
+    match std::fs::read_to_string(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
+        Err(e) => Err(e.into()),
+        Ok(text) => match text.strip_prefix('\u{feff}').unwrap_or(&text).trim() {
+            "" => Ok(serde_json::Map::new()),
+            body => match serde_json::from_str::<serde_json::Value>(body) {
+                Ok(serde_json::Value::Object(map)) => Ok(map),
+                _ => {
+                    let name = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("settings.json");
+                    Err(Error::Io(format!("{name} is not a valid JSON object")))
+                }
+            },
+        },
+    }
+}
+
+/// Atomically write a JSON object file via a sibling `.tmp` file and rename. Handles bare
+/// filenames with an empty parent path without calling `create_dir_all("")`.
+pub fn write_json_object(
+    path: &Path,
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let text = serde_json::to_string_pretty(map).expect("serializing a JSON map is infallible");
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    std::fs::write(&temporary, text + "\n")?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+/// Read a JSON object file, apply `update` to its map, and atomically write it back. Refuses
+/// corrupt or non-object files without overwriting them.
+pub fn update_json_object(
+    path: &Path,
+    update: impl FnOnce(&mut serde_json::Map<String, serde_json::Value>),
+) -> Result<()> {
+    let mut map = read_json_object(path)?;
+    update(&mut map);
+    write_json_object(path, &map)
+}
+
 /// The saved setting, "" (Automatic) when the file is missing, unreadable or holds no known
 /// language code.
 pub fn read_setting(settings_file: &Path) -> String {
-    let Ok(text) = std::fs::read_to_string(settings_file) else {
-        return String::new();
-    };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(text) else {
+    let Ok(map) = read_json_object(settings_file) else {
         return String::new();
     };
     match map.get(SETTING_KEY).and_then(|value| value.as_str()) {
@@ -141,31 +187,12 @@ pub fn write_setting(settings_file: &Path, setting: &str) -> Result<()> {
             "The launcher has no interface language \"{setting}\"."
         )));
     }
-    let mut map = match std::fs::read_to_string(settings_file) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
-        Err(e) => return Err(e.into()),
-        Ok(text) => match text.strip_prefix('\u{feff}').unwrap_or(&text).trim() {
-            "" => serde_json::Map::new(),
-            body => match serde_json::from_str::<serde_json::Value>(body) {
-                Ok(serde_json::Value::Object(map)) => map,
-                _ => return Err(Error::Io("settings.json is not a valid JSON object".into())),
-            },
-        },
-    };
-    map.insert(
-        SETTING_KEY.to_owned(),
-        serde_json::Value::String(setting.to_owned()),
-    );
-    if let Some(parent) = settings_file.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let text = serde_json::to_string_pretty(&serde_json::Value::Object(map))
-        .expect("serializing a JSON map is infallible");
-    let mut temporary = settings_file.as_os_str().to_owned();
-    temporary.push(".tmp");
-    std::fs::write(&temporary, text + "\n")?;
-    std::fs::rename(&temporary, settings_file)?;
-    Ok(())
+    update_json_object(settings_file, |map| {
+        map.insert(
+            SETTING_KEY.to_owned(),
+            serde_json::Value::String(setting.to_owned()),
+        );
+    })
 }
 
 #[cfg(test)]

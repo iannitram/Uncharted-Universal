@@ -83,9 +83,9 @@ needs neither Python nor the pack). Adding one is a name in that script and an e
 
 ## Keyboard layouts
 
-The launcher saves the character printed on the key the player pressed. `runtime_pad.c` used to
-look every name up as a scancode, the key's position on a US keyboard, so on AZERTY a binding to Z
-landed on the key labelled W.
+The Rust pad runtime (`crates/runtime/src/pad/`) handles layout-aware keyboard bindings read from
+`input.ini`, replacing the deleted C `runtime_pad.c`. Instead of treating every binding as a US
+scancode position:
 
 - A one-character binding (letter, digit, punctuation) that differs from the action's default is
   `BIND_LAYOUT`: an SDL keycode, turned into a scancode with `SDL_GetScancodeFromKey` at each read,
@@ -96,8 +96,14 @@ landed on the key labelled W.
 - The log lists each layout key once the keyboard is up:
   `Runtime: key.ls_up Z: the key labelled so in this keyboard layout (US position W)`.
 
-Still in the launcher: keys whose Tk keysym is not a plain letter or digit (AZERTY's top row
-`& é " '`, Cyrillic letters) are not captured, so they can't be bound.
+## Launcher prompt selection (Slint)
+
+The Slint launcher (`app/src/vm/settings.rs`, `app/src/settings_store.rs`, `app/src/main.rs`) stores
+and exposes the `button_prompts` choice (`prompts::Choice`) on the Settings page, replacing the
+retired Python/Tkinter launcher. When set to a fixed style, `app/src/main.rs` passes
+`BB_BUTTON_PROMPTS` into the launch environment; `crates/cli/src/commands.rs` leaves any explicit
+caller `BB_BUTTON_PROMPTS` override authoritative and leaves Automatic to runtime device detection
+in `crates/runtime/src/pad/`.
 
 ## Switches
 
@@ -136,8 +142,11 @@ The two tools are for development and off by default.
 | `texture_cache/button_prompts_xbox.inc`, `tools/make_xbox_prompts.py` | the Xbox pictures and the script that packs them |
 | `tools/dds_view.py` | collected pictures to PNG |
 
-## Steam Deck buttons (Linux fork)
+## Steam Deck buttons
 
-In Steam Deck mode (BB_DECK_PROMPTS=1), or with the launcher's "Steam Deck / Steam Controller buttons" choice
-(BB_BUTTON_PROMPTS=steamdeck), the Xbox pictures are used with A, B, X and Y as black buttons with white letters
-(button_prompts.cpp, MakeDeckFaceButtons). The other Xbox pictures stay as they are.
+In Steam Deck mode (`BB_DECK_PROMPTS=1`, set by `crates/core/src/profile.rs` and read by
+`crates/runtime/src/pad/input.rs` and `read.rs`), or when `BB_BUTTON_PROMPTS=steamdeck` is set,
+the Xbox pictures are used with A, B, X and Y drawn as black buttons with white letters
+(`button_prompts.cpp`, `MakeDeckFaceButtons`). In Steam Deck mode, prompts also start with the
+active controller's pictures instead of keyboard keys until the player uses a controller or the
+keyboard and mouse. The other Xbox pictures stay as they are.

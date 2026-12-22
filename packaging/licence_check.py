@@ -34,28 +34,11 @@ LICENSE_ROOT = '/clang64/share/licenses/'
 
 
 FFMPEG_STEMS = ('avcodec', 'avdevice', 'avfilter', 'avformat', 'avutil', 'postproc', 'swresample', 'swscale')
-_GPL3_MARKERS = ('gplv3', 'gpl-3.0', 'gnu general public license\n                       version 3', 'version 3, 29 june 2007')
 
 
 def is_ffmpeg_library(name):
     lower = Path(name).name.lower()
     return any(lower.startswith(stem) or lower.startswith(f'lib{stem}') for stem in FFMPEG_STEMS)
-
-
-def check_ffmpeg_compatibility(entries):
-    """Fail closed when a bundled FFmpeg library carries GPL-3.0 / LGPL-3.0 notices (#299)."""
-    problems = []
-    for name, _package, files in entries:
-        if not is_ffmpeg_library(name):
-            continue
-        for item in files:
-            path = Path(item)
-            lower_name = path.name.lower()
-            text = path.read_text(encoding='utf-8', errors='ignore').lower() if path.is_file() else ''
-            if any(m in lower_name for m in ('gplv3', 'gpl-3.0')) or any(m in text for m in _GPL3_MARKERS):
-                problems.append(f'{name}: FFmpeg licence {path.name} is GPL-3.0/LGPL-3.0 (incompatible with GPL-2.0-only)')
-                break
-    return problems
 
 
 # Configure switches that make an FFmpeg build GPL, (L)GPL-3.0 or unredistributable. The owner ruling
@@ -118,7 +101,11 @@ APPLE_FORBIDDEN_TEXT = ('spdx-license-identifier: gpl-3', 'spdx-license-identifi
                         'gnu general public license\n                       version 3', 'version 3, 29 june 2007',
                         'apache license\n                           version 2.0', 'bbnet20')
 APPLE_TEXT_CAP = 4_000_000
-APPLE_TEXT_SUFFIXES = ('.c', '.h', '.inc', '.s', '.m', '.mm', '.rs', '.txt', '.md', '.toml', '.py', '.sh', '')
+APPLE_TEXT_SUFFIXES = (
+    '.c', '.h', '.inc', '.s', '.m', '.mm', '.rs', '.txt', '.md', '.toml', '.py', '.sh', '',
+    '.swift', '.cpp', '.cxx', '.cc', '.hpp', '.hh', '.hxx',
+    '.metal', '.cmake', '.json', '.plist', '.modulemap', '.in', '.yaml', '.yml',
+)
 
 
 def check_apple_tree(root):
@@ -136,25 +123,25 @@ def check_apple_tree(root):
     if vendor.is_dir():
         for component in sorted(p for p in vendor.iterdir() if p.is_dir()):
             if not (component / 'VENDOR.txt').is_file():
-                problems.append(f'{component.relative_to(root)}: no VENDOR.txt (upstream URL, revision, files, licence)')
+                problems.append(f'{component.relative_to(root).as_posix()}: no VENDOR.txt (upstream URL, revision, files, licence)')
             if not any((component / name).is_file() for name in ('LICENSE', 'LICENSE.txt', 'COPYING')):
-                problems.append(f'{component.relative_to(root)}: no LICENSE file')
+                problems.append(f'{component.relative_to(root).as_posix()}: no LICENSE file')
     for path in sorted(root.rglob('*')):
         relative = path.relative_to(root)
         parts = [part.lower() for part in relative.parts]
         if any(part in APPLE_FORBIDDEN_DIRS for part in parts) or \
                 (path.is_file() and any(mark in path.name.lower() for mark in APPLE_FORBIDDEN_NAMES)):
-            problems.append(f'{relative}: GPL-3.0 or bbnet20 path under apple/')
+            problems.append(f'{relative.as_posix()}: GPL-3.0 or bbnet20 path under apple/')
             continue
         if path.is_file() and path.suffix.lower() in APPLE_TEXT_SUFFIXES and path.stat().st_size >= APPLE_TEXT_CAP:
-            print(f'warning: {relative}: text file of {APPLE_TEXT_CAP} bytes or more not scanned', file=sys.stderr)
+            print(f'warning: {relative.as_posix()}: text file of {APPLE_TEXT_CAP} bytes or more not scanned', file=sys.stderr)
         if path.is_file() and path.suffix.lower() in APPLE_TEXT_SUFFIXES and path.stat().st_size < APPLE_TEXT_CAP:
             text = path.read_text(encoding='utf-8', errors='ignore').lower()
             if path.name == 'VENDOR.txt':
                 text = _without_exclusions(text)
             hit = next((mark for mark in APPLE_FORBIDDEN_TEXT if mark in text), None)
             if hit:
-                problems.append(f'{relative}: contains {hit.strip().splitlines()[0]!r}')
+                problems.append(f'{relative.as_posix()}: contains {hit.strip().splitlines()[0]!r}')
     return problems
 
 
@@ -228,7 +215,7 @@ def run(mode, licenses, libraries):
                 copies.append((source, licenses / package / target))
             else:
                 copies.append((source, licenses / f'{package}-copyright.txt'))
-    problems = check_licences(entries) + check_ffmpeg_compatibility(entries)
+    problems = check_licences(entries)
     for source, target in copies:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)

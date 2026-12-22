@@ -4,7 +4,9 @@
 #include "bbport_write_log.h"
 // bbport: glue between the C loader and the vendored shadPS4 video core.
 #include "bbport_overlay.h"
+#include "bbport_display_refresh.h"
 #include "bbport_resize.h"
+#include "bbport_render_size.h"
 #include "bbport_overlay_layout.h"
 #include "bbport_settings.h"
 #include "bbport_copy.h"
@@ -41,6 +43,7 @@
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/texture_cache/button_prompts.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
+#include "video_core/renderer_vulkan/ui_composition.h"
 
 extern "C" {
 // crates/runtime memory (Linux, Android, Windows; src/runtime_memory.c was deleted in 3.17e)
@@ -204,12 +207,12 @@ BbRenderSize g_auto_render_size{};
 std::atomic<u32> g_live_extent_w{0};
 std::atomic<u32> g_live_extent_h{0};
 std::atomic<bool> g_extent_resized{false};
+BbDisplayRefresh::Cache g_display_refresh_cache;
 
 BbRenderSize ParseEnvExtent(const char* name) {
     if (const char* res = std::getenv(name)) {
         u32 w = 0, h = 0;
-        if (std::sscanf(res, "%ux%u", &w, &h) == 2 && w > 0 && h > 0 && w <= 16384 &&
-            h <= 16384) {
+        if (BbRenderSizeParse::ParseResolution(res, BbRenderSizeParse::ParseMode::Extent, w, h)) {
             return {w, h};
         }
     }
@@ -222,8 +225,8 @@ BbRenderSize ActiveRenderSize() {
     }
     if (const char* res = std::getenv("BB_GAME_RES")) {
         u32 w = 0, h = 0;
-        if (std::sscanf(res, "%ux%u", &w, &h) == 2 && w >= 640 && h >= 360 && w <= 7680 &&
-            h <= 4320) {
+        if (BbRenderSizeParse::ParseResolution(res, BbRenderSizeParse::ParseMode::RenderBounds, w,
+                                               h)) {
             return {w & ~1u, h & ~1u};
         }
     }
@@ -268,17 +271,13 @@ extern "C" BbFovScale bbgpu_fov_scale() {
 
 extern "C" BbMovieRect bbgpu_movie_fit_rect(uint32_t screen_w, uint32_t screen_h,
                                             uint32_t movie_w, uint32_t movie_h) {
-    if (!screen_w || !screen_h || !movie_w || !movie_h) {
-        return {0, 0, 0, 0};
-    }
-    const u64 cw = screen_w, ch = screen_h, aw = movie_w, ah = movie_h;
-    const u32 width = cw * ah >= ch * aw ? u32(ch * aw / ah) : screen_w;
-    const u32 height = cw * ah >= ch * aw ? screen_h : u32(cw * ah / aw);
-    return {(screen_w - width) / 2, (screen_h - height) / 2, width, height};
+    const auto rect = Vulkan::UiComposition::FitRect(screen_w, screen_h, movie_w, movie_h);
+    return {rect.x, rect.y, rect.width, rect.height};
 }
 
 extern "C" BbMovieRect bbgpu_safe_area(uint32_t screen_w, uint32_t screen_h) {
-    return bbgpu_movie_fit_rect(screen_w, screen_h, 16, 9);
+    const auto rect = Vulkan::UiComposition::SafeArea(screen_w, screen_h);
+    return {rect.x, rect.y, rect.width, rect.height};
 }
 
 extern "C" int bbgpu_notify_resize(uint32_t width, uint32_t height) {
@@ -316,12 +315,11 @@ extern "C" int bbgpu_notify_resize(uint32_t width, uint32_t height) {
 }
 
 u32 BbDisplayRefreshHz() {
-    static const u32 hz = [] {
-        const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
-        const u32 rate = mode && mode->refresh_rate > 0 ? u32(mode->refresh_rate + 0.5f) : 60;
-        std::printf("GPU: vblank follows the display refresh rate, %u Hz\n", rate);
-        return std::max<u32>(rate, 60);
-    }();
+    const u32 hz = g_display_refresh_cache.Load();
+    static std::once_flag logged;
+    std::call_once(logged, [hz] {
+        std::printf("GPU: vblank follows the display refresh rate, %u Hz\n", hz);
+    });
     return hz;
 }
 
@@ -379,10 +377,11 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
     // bbport: BB_WINDOW_SIZE=WxH: the window's size (the game's frame is scaled to it, with
     // FSR 1 when BB_FSR1=1). Fullscreen uses the desktop's size.
     if (const char* size = std::getenv("BB_WINDOW_SIZE")) {
-        int w = 0, h = 0;
-        if (std::sscanf(size, "%dx%d", &w, &h) == 2 && w >= 640 && h >= 360 && w <= 7680 && h <= 4320) {
-            width = w;
-            height = h;
+        u32 w = 0, h = 0;
+        if (BbRenderSizeParse::ParseResolution(size, BbRenderSizeParse::ParseMode::RenderBounds, w,
+                                               h)) {
+            width = static_cast<s32>(w);
+            height = static_cast<s32>(h);
             follow_display = false;
         }
     }
@@ -414,6 +413,9 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
         g_window_thread = std::thread([title, width, height, follow_display] {
             Common::SetCurrentThreadName("bb:window");
             auto* window = new Frontend::WindowSDL(width, height, title.c_str(), follow_display);
+            // Query and cache primary display refresh rate on the SDL video thread (#792).
+            const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+            g_display_refresh_cache.StoreRaw(mode ? mode->refresh_rate : 0.0f);
             {
                 std::scoped_lock lock{g_window_mutex};
                 g_window = window;

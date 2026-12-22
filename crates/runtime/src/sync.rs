@@ -97,44 +97,37 @@ fn after_micros(micros: u64) -> Option<Instant> {
     Instant::now().checked_add(Duration::from_micros(micros))
 }
 
-/// A PS4 `struct timespec` (FreeBSD x86-64: two 64-bit fields, as on Linux x86-64).
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct GuestTimespec {
-    pub seconds: i64,
-    pub nanoseconds: i64,
-}
+/// A PS4 `struct timespec` (shared with `crate::time`).
+pub use crate::time::GuestTimespec;
 
-impl GuestTimespec {
-    /// The `Instant` at which the wall clock (`CLOCK_REALTIME`, as the C code's pthread waits
-    /// used) reads this time; `Err(EINVAL)` for nanoseconds outside 0..1e9, `Ok(None)` past
-    /// `Instant`'s range (no deadline). A time already past is now.
-    fn deadline(self) -> Result<Option<Instant>, u32> {
-        if !(0..1_000_000_000).contains(&self.nanoseconds) {
-            return Err(errno::EINVAL);
-        }
-        let nanos = Duration::from_nanos(self.nanoseconds as u64);
-        let at = if self.seconds >= 0 {
-            UNIX_EPOCH
-                .checked_add(Duration::from_secs(self.seconds as u64))
-                .and_then(|time| time.checked_add(nanos))
-        } else {
-            UNIX_EPOCH
-                .checked_sub(Duration::from_secs(self.seconds.unsigned_abs()))
-                .and_then(|time| time.checked_add(nanos))
-        };
-        let Some(at) = at else {
-            return Ok(if self.seconds < 0 {
-                Some(Instant::now())
-            } else {
-                None
-            });
-        };
-        let left = at
-            .duration_since(SystemTime::now())
-            .unwrap_or(Duration::ZERO);
-        Ok(Instant::now().checked_add(left))
+/// The `Instant` at which the wall clock (`CLOCK_REALTIME`, as the C code's pthread waits
+/// used) reads `time`; `Err(EINVAL)` for nanoseconds outside 0..1e9, `Ok(None)` past
+/// `Instant`'s range (no deadline). A time already past is now.
+pub(super) fn timespec_deadline(time: GuestTimespec) -> Result<Option<Instant>, u32> {
+    if !(0..1_000_000_000).contains(&time.nanoseconds) {
+        return Err(errno::EINVAL);
     }
+    let nanos = Duration::from_nanos(time.nanoseconds as u64);
+    let at = if time.seconds >= 0 {
+        UNIX_EPOCH
+            .checked_add(Duration::from_secs(time.seconds as u64))
+            .and_then(|t| t.checked_add(nanos))
+    } else {
+        UNIX_EPOCH
+            .checked_sub(Duration::from_secs(time.seconds.unsigned_abs()))
+            .and_then(|t| t.checked_add(nanos))
+    };
+    let Some(at) = at else {
+        return Ok(if time.seconds < 0 {
+            Some(Instant::now())
+        } else {
+            None
+        });
+    };
+    let left = at
+        .duration_since(SystemTime::now())
+        .unwrap_or(Duration::ZERO);
+    Ok(Instant::now().checked_add(left))
 }
 
 thread_local! {
@@ -266,25 +259,25 @@ mod tests {
             seconds: 0,
             nanoseconds: 0,
         };
-        assert!(past.deadline().unwrap().unwrap() <= Instant::now());
+        assert!(timespec_deadline(past).unwrap().unwrap() <= Instant::now());
         let before_epoch = GuestTimespec {
             seconds: -5,
             nanoseconds: 0,
         };
-        assert!(before_epoch.deadline().unwrap().unwrap() <= Instant::now());
+        assert!(timespec_deadline(before_epoch).unwrap().unwrap() <= Instant::now());
         for nanoseconds in [-1, 1_000_000_000] {
             let bad = GuestTimespec {
                 seconds: 0,
                 nanoseconds,
             };
-            assert_eq!(bad.deadline(), Err(errno::EINVAL));
+            assert_eq!(timespec_deadline(bad), Err(errno::EINVAL));
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
         let soon = GuestTimespec {
             seconds: now.as_secs() as i64 + 2,
             nanoseconds: 0,
         };
-        let at = soon.deadline().unwrap().unwrap();
+        let at = timespec_deadline(soon).unwrap().unwrap();
         assert!(at > Instant::now() + Duration::from_secs(1));
         assert!(at < Instant::now() + Duration::from_secs(3));
         let far = GuestTimespec {
@@ -293,7 +286,7 @@ mod tests {
         };
         // Past `Instant`'s range on Windows and macOS (no deadline); Linux's monotonic clock
         // reaches that far, so there it is a deadline centuries away. Either never times out.
-        match far.deadline() {
+        match timespec_deadline(far) {
             Ok(None) => {}
             Ok(Some(at)) => {
                 assert!(at > Instant::now() + Duration::from_secs(100 * 365 * 24 * 60 * 60))

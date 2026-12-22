@@ -917,6 +917,17 @@ public:
         }
     }
 
+    /// Records `func(vk::CommandBuffer)` synchronously on the calling thread without closing an
+    /// open chain or invalidating bind_state (safe for `[&]` captures on the non-deferred path).
+    template <typename Func>
+    void RecordDirect(Func&& func) {
+        if (recording_threaded && !direct_mode) {
+            SyncRecording();
+            direct_mode = true;
+        }
+        func(current_cmdbuf);
+    }
+
     /// bbport: replaces the current chunk with a fresh one. The replacement is taken first, so
     /// `record_chunk` is never null: code that re-enters the recording side (a guest memory
     /// fault handled inline on this thread) used to find it null between the two steps.

@@ -48,13 +48,8 @@ void Rasterizer::DispatchIndirectRecord(const ComputePipeline* pipeline, VAddr a
     const void* checkpoint =
         NoteCheckpoint("indirect dispatch", pipeline->GetStage(Shader::SwStage::Compute).pgm_hash,
                        0, size, 0, 0, address + offset);
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
     const bool bind_pipeline =
-        !dedup || bind_state.ShouldBindPipeline(vk::PipelineBindPoint::eCompute, handle);
+        ShouldBindPipeline(scheduler, vk::PipelineBindPoint::eCompute, handle);
     scheduler.Record([=](vk::CommandBuffer cmdbuf) {
         if (checkpoint) {
             BeginCheckpoint(cmdbuf, checkpoint);
@@ -190,9 +185,10 @@ bool Rasterizer::HelperEligible(const Pipeline* pipeline) const {
                 return false;
             }
         }
-        // Storage writes invalidate cached images from the buffer side.
+        // Storage writes invalidate cached images from the buffer side, and formatted/texel
+        // buffers may synchronize from TextureCache (SynchronizeMemoryFromImage).
         for (const auto& buffer : stage->buffers) {
-            if (!buffer.IsSpecial() && buffer.is_written) {
+            if (!buffer.IsSpecial() && (buffer.is_written || buffer.is_formatted)) {
                 return false;
             }
         }
@@ -224,11 +220,11 @@ bool Rasterizer::TexturesBindableOnHelper(const Shader::Info& stage,
             return false;
         }
         VideoCore::ImageId image_id = entry.found_id;
-        auto* image = &texture_cache.GetImage(image_id);
+        auto* image = &texture_cache.GetImageNoTouch(image_id);
         if (const auto depth_image_id =
                 texture_cache.GetAssociatedDepth(*image, entry.found_desc.view_info.format)) {
             image_id = depth_image_id;
-            image = &texture_cache.GetImage(image_id);
+            image = &texture_cache.GetImageNoTouch(image_id);
         }
         if (image->binding.needs_rebind || !texture_cache.IsUpToDate(image_id) ||
             scene_targets->Tracks(image->image_uid) ||
@@ -403,20 +399,17 @@ void Rasterizer::EmitVertexBuffers() {
     auto& v = vertex_binds;
     const bool dynamic_input = instance.IsVertexInputDynamicState();
     const u32 num_buffers = v.num_buffers;
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
+    auto* bind_state = ActiveBindState(scheduler);
     const bool need_vertex_input =
-        dynamic_input && (!dedup || bind_state.ShouldSetVertexInput(v.bindings, v.attributes));
+        dynamic_input && (!bind_state || bind_state->ShouldSetVertexInput(v.bindings, v.attributes));
     const bool need_vertex_buffers =
         num_buffers > 0 &&
-        (!dedup || bind_state.ShouldBindVertexBuffers(
-                       dynamic_input, std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers},
-                       std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers},
-                       std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers},
-                       std::span<const vk::DeviceSize>{v.host_strides.data(), num_buffers}));
+        (!bind_state ||
+         bind_state->ShouldBindVertexBuffers(
+             dynamic_input, std::span<const vk::Buffer>{v.host_buffers.data(), num_buffers},
+             std::span<const vk::DeviceSize>{v.host_offsets.data(), num_buffers},
+             std::span<const vk::DeviceSize>{v.host_sizes.data(), num_buffers},
+             std::span<const vk::DeviceSize>{v.host_strides.data(), num_buffers}));
     if (!need_vertex_input && !need_vertex_buffers) {
         return;
     }
@@ -536,7 +529,8 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
     };
 
     // Build list of ranges covering the requested buffers
-    VertexInputs<BufferRange> ranges{};
+    VertexInputs<AddressRange> ranges{};
+    VertexInputs<AddressRange> raw_merged{};
     VertexInputs<BufferRange> ranges_merged{};
     if (ready) {
         for (u32 i = 0; i < ready->num_ranges; ++i) {
@@ -548,21 +542,9 @@ void Rasterizer::ResolveVertexBuffers(const GraphicsPipeline* pipeline,
                 ranges.emplace_back(buffer.base_address, buffer.base_address + buffer.GetSize());
             }
         }
-    }
-
-    // Merge connecting ranges together
-    if (!ranges.empty()) {
-        std::ranges::sort(ranges, [](const BufferRange& lhv, const BufferRange& rhv) {
-            return lhv.base_address < rhv.base_address;
-        });
-        ranges_merged.emplace_back(ranges[0]);
-        for (auto range : ranges) {
-            auto& prev_range = ranges_merged.back();
-            if (prev_range.end_address < range.base_address) {
-                ranges_merged.emplace_back(range);
-            } else {
-                prev_range.end_address = std::max(prev_range.end_address, range.end_address);
-            }
+        MergeAddressRanges(ranges, raw_merged);
+        for (const auto& range : raw_merged) {
+            ranges_merged.emplace_back(range.base, range.end);
         }
     }
 
@@ -617,13 +599,9 @@ void Rasterizer::BindIndexBuffer(u32 index_offset) {
 }
 
 void Rasterizer::EmitIndexBuffer() {
-    const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
-    auto& bind_state = scheduler.GetBindState();
-    if (!dedup) {
-        bind_state.Invalidate();
-    }
-    if (dedup && !bind_state.ShouldBindIndexBuffer(index_bind.handle, index_bind.offset,
-                                                   index_bind.type)) {
+    if (auto* bind_state = ActiveBindState(scheduler);
+        bind_state && !bind_state->ShouldBindIndexBuffer(index_bind.handle, index_bind.offset,
+                                                         index_bind.type)) {
         return;
     }
     scheduler.Record([handle = index_bind.handle, offset = index_bind.offset,
@@ -1085,8 +1063,12 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
             }
             if (vsharp.base_address == 0 || vsharp.GetSize() == 0) {
                 buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
+            } else if (const u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
+                       size == 0) {
+                LOG_ERROR(Render, "Clamped size from {} to 0 for stage {:#x}",
+                          vsharp.GetSize(), stage.pgm_hash);
+                buffer_infos.emplace_back(VK_NULL_HANDLE, 0, VK_WHOLE_SIZE);
             } else {
-                const u64 size = memory->ClampRangeSize(vsharp.base_address, vsharp.GetSize());
                 if (size != vsharp.GetSize()) {
                     LOG_ERROR(Render, "Clamped size from {} to {} for stage {:#x}",
                               vsharp.GetSize(), size, stage.pgm_hash);
@@ -1413,11 +1395,13 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                 image_binding_entries.push_back(&desc_entry);
                 binding_proxy_ok.push_back(proxy_candidate);
                 texture_cache.MarkFound(image_id);
-                auto* image = &texture_cache.GetImage(image_id);
+                auto* image = &(on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                          : texture_cache.GetImage(image_id));
                 if (auto depth_image_id = texture_cache.GetAssociatedDepth(
                         *image, desc_entry.found_desc.view_info.format)) {
                     image_id = depth_image_id;
-                    image = &texture_cache.GetImage(image_id);
+                    image = &(on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                        : texture_cache.GetImage(image_id));
                 }
                 debug_native(*image);
                 if (image->binding.is_bound) {
@@ -1479,7 +1463,8 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
         if (!image_id) {
             image_infos.emplace_back(VK_NULL_HANDLE, VK_NULL_HANDLE, vk::ImageLayout::eGeneral);
         } else {
-            if (auto& old_image = texture_cache.GetImage(image_id);
+            if (auto& old_image = (on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                             : texture_cache.GetImage(image_id));
                 old_image.binding.needs_rebind) {
                 old_image.binding = {};
                 auto& rebind_desc = image_desc_storage.emplace_back(desc);
@@ -1491,7 +1476,8 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
 
             bound_images.emplace_back(image_id);
 
-            auto& image = texture_cache.GetImage(image_id);
+            auto& image = on_helper ? texture_cache.GetImageNoTouch(image_id)
+                                    : texture_cache.GetImage(image_id);
             auto& image_view = texture_cache.FindTexture(
                 image_id, desc, memo_entry ? &memo_entry->view_memo : nullptr, !on_helper);
             if (FrameCapture::Active() && !is_storage) {
@@ -1557,12 +1543,12 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
                                            ? vk::PipelineStageFlagBits2::eAllCommands |
                                                  vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                                                  vk::PipelineStageFlagBits2::eLateFragmentTests
-                                           : vk::PipelineStageFlags2(vk::PipelineStageFlagBits2::eAllCommands);
+                                           : vk::PipelineStageFlagBits2(vk::PipelineStageFlagBits2::eAllCommands);
                     const auto access = depth_target
                                             ? vk::AccessFlagBits2::eShaderRead |
                                                   vk::AccessFlagBits2::eDepthStencilAttachmentRead |
                                                   vk::AccessFlagBits2::eDepthStencilAttachmentWrite
-                                            : vk::AccessFlags2(vk::AccessFlagBits2::eShaderRead);
+                                            : vk::AccessFlagBits2(vk::AccessFlagBits2::eShaderRead);
                     barrier |= runtime.Transit(&image, new_layout, stage, access, desc.view_info.range);
                 }
             }

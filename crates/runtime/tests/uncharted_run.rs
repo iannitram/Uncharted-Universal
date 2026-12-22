@@ -36,12 +36,17 @@ fn uncharted_run_probe_force_fault_and_list_missing() {
         ),
     }
 
-    // 3. --force-fault exits non-zero and prints exactly one Crash: line
+    // 3. --force-fault exits non-zero and prints exactly one Crash: line (#168, #951)
     let fault = Command::new(bin).arg("--force-fault").output().unwrap();
     assert!(!fault.status.success());
-    let stderr = String::from_utf8_lossy(&fault.stderr);
+    assert!(fault.stdout.is_empty());
+    let stderr = String::from_utf8(fault.stderr).unwrap();
     let crash_lines: Vec<&str> = stderr.lines().filter(|l| l.starts_with("Crash:")).collect();
-    assert_eq!(crash_lines.len(), 1, "stderr: {stderr}");
+    assert_eq!(
+        crash_lines,
+        ["Crash: kind=fault where=0x1234 text=read access to 0x5678 (forced test fault)"]
+    );
+    assert_eq!(stderr.lines().count(), 1);
 
     // 4. --list-missing on a synthetic BBPROBE2 boot image with 0 missing imports
     let mut img = Vec::new();

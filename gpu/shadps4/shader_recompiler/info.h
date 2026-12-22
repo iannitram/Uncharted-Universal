@@ -210,7 +210,15 @@ struct Info : InfoPersistent {
 
     template <typename T>
     inline T ReadUdSharp(u32 sharp_idx) const noexcept {
-        return *reinterpret_cast<const T*>(&FlatUserData()[sharp_idx]);
+        const auto flat = FlatUserData();
+        constexpr std::size_t num_dwords = sizeof(T) / sizeof(u32);
+        if (sharp_idx == UNKNOWN_LOCATION || flat.size() < num_dwords ||
+            sharp_idx > flat.size() - num_dwords) {
+            return T{};
+        }
+        T data{};
+        std::memcpy(static_cast<void*>(&data), &flat[sharp_idx], sizeof(T));
+        return data;
     }
 
     /// bbport: the table pointer in user data register ptr_index is null (see ReadUdReg).
@@ -277,6 +285,10 @@ struct Info : InfoPersistent {
         auto buf = ReadUdReg<AmdGpu::Buffer>(static_cast<u32>(tess_consts_ptr_base),
                                              static_cast<u32>(tess_consts_dword_offset));
         VAddr tess_constants_addr = buf.base_address;
+        if (!buf.Valid() || tess_constants_addr < 0x10000) {
+            tess_constants = {};
+            return;
+        }
         memcpy(&tess_constants,
                reinterpret_cast<TessellationDataConstantBuffer*>(tess_constants_addr),
                sizeof(tess_constants));

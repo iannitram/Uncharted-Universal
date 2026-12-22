@@ -30,6 +30,7 @@
 #include "video_core/host_shaders/taa_comp.h"
 #include "video_core/host_shaders/taa_sharpen_comp.h"
 #include "video_core/host_shaders/taa_sharpen_ldr_comp.h"
+#include "video_core/renderer_vulkan/fsr411/fsr411.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_camera_motion.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
@@ -244,7 +245,8 @@ TemporalUpscaler::TemporalUpscaler(const Instance& instance_, Scheduler& schedul
     // Reject unsupported shaders before allocating resources or recording a frame.
     BbSettings::ConfigureUpscalerSupport(instance.IsFsr4Int8Supported(),
                                          instance.IsFsr411Supported(),
-                                         Fsr4Upscaler::AssetsPresent());
+                                         Fsr4Upscaler::AssetsPresent(),
+                                         Fsr411::AssetsPresent());
     fsr4 = std::make_unique<Fsr4Upscaler>(instance, scheduler);
     {
         const Dlss* dlss = Dlss::Get();
@@ -342,10 +344,14 @@ TemporalUpscaler::~TemporalUpscaler() {
         ffxVkPortableUpscaleContextDestroy(precreated.context);
         precreated.context = nullptr;
     }
-    if (resources_ready) scheduler.Finish();
+    DestroyCachedViews(
+        view_cache, resources_ready || context != nullptr,
+        [&] { scheduler.Finish(); },
+        [&](vk::ImageView view) { instance.GetDevice().destroyImageView(view); });
+    view_uses = 0;
     if (context) {
-        scheduler.Finish();
         ffxVkPortableUpscaleContextDestroy(context);
+        context = nullptr;
     }
 }
 
@@ -447,8 +453,7 @@ bool TemporalUpscaler::OnFrameStart() {
     // only; below the output size (upscaling presets) the preset (FSR 4's model) follows the
     // scale: 1.5 Quality, 1.7 Balanced, 2 Performance, more Ultra Performance. By the height.
     const float scale = float(target_height) / float(std::max(1u, render_height));
-    const int preset = composite_frames ? (scale <= 1.01f ? 0 : scale <= 1.51f ? 1 : scale <= 1.71f ? 2
-                                                          : scale <= 2.01f ? 3 : 4)
+    const int preset = composite_frames ? SceneResolution::PresetForScale(scale)
                        : camera_motion.VelocityMode() ? 0 : BbSettings::RenderPreset();
     if (applied_preset != preset || upscaler_in_use == BbSettings::UpscalerOff) failed = false;
     const bool active = Active();
@@ -1970,7 +1975,7 @@ void TemporalUpscaler::RunScaled() {
                         vk::ImageLayout::eShaderReadOnlyOptimal,
                         vk::PipelineStageFlagBits2::eComputeShader, vk::AccessFlagBits2::eShaderRead);
                 if (!fsr1_created) {
-                    fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2);
+                    fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2, &scheduler);
                     fsr1_created = true;
                 }
                 fsr1_pass.Render(cmdbuf, *output_view, {tw, th}, {ow, oh},
@@ -2252,7 +2257,7 @@ void TemporalUpscaler::UpscaleToUi(VideoCore::ImageId source) {
         };
         if (fsr1) {
             if (!fsr1_created) {
-                fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2);
+                fsr1_pass.Create(instance.GetDevice(), instance.GetAllocator(), 2, &scheduler);
                 fsr1_created = true;
             }
             // EASU on the game's sRGB-encoded values (FSR 1's intended space), into a float

@@ -162,21 +162,15 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
     Ok(Command::Boot(opts))
 }
 
-/// A 28-byte `BBCONT01` content profile record (`crates/core::content_profile`).
+/// A 28-byte `BBCONT01` content profile record (`uncharted_core::content_profile`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentProfile(pub [u32; 5]);
 
 impl ContentProfile {
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != 28 || &bytes[..8] != b"BBCONT01" {
-            return Err("invalid content profile".into());
-        }
-        let mut values = [0u32; 5];
-        for (i, slot) in values.iter_mut().enumerate() {
-            let start = 8 + i * 4;
-            *slot = u32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
-        }
-        Ok(Self(values))
+        let profile = uncharted_core::content_profile::ContentProfile::from_bin(bytes)
+            .map_err(|_| "invalid content profile".to_string())?;
+        Ok(Self(profile.to_words()))
     }
 }
 

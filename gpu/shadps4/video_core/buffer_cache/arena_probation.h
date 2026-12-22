@@ -6,6 +6,7 @@
 #pragma once
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "common/types.h"
@@ -76,6 +77,36 @@ inline u64 ComputeArenaReclaimLimitBytes(u64 total_memory_budget_bytes, u64 env_
 /// Computes the probation duration in 2-second epochs from `age_epochs` (quarter of age, min 3).
 inline u16 ComputeProbationEpochs(u16 age_epochs, bool disabled) {
     return disabled ? u16(0) : std::max<u16>(3, age_epochs / 4);
+}
+
+/// Computes the [start_page, end_page) span to migrate when a cross-page request spans
+/// `first_page` and `last_page` (`last_page == first_page + 1`) whose arenas differ.
+/// Expands to cover the contiguous pages currently owned by `first_arena` and `last_arena`,
+/// and clamps to `[first_page, last_page + 1)` if merging both arenas would exceed
+/// `max_buffer_size` (preserving VUID-VkBufferCreateInfo-size-06409).
+template <typename AddressSpaceT, typename ArenaPtr>
+inline std::pair<u64, u64> ComputeArenaMigrationSpan(const AddressSpaceT& address_space,
+                                                     u64 first_page, u64 last_page,
+                                                     u64 num_arena_pages, u64 arena_page_bits,
+                                                     u64 max_buffer_size, ArenaPtr first_arena,
+                                                     ArenaPtr last_arena) {
+    u64 start_page = first_page;
+    if (first_arena) {
+        while (start_page > 0 && address_space[start_page - 1] == first_arena) {
+            --start_page;
+        }
+    }
+    u64 end_page = last_page + 1;
+    if (last_arena) {
+        while (end_page < num_arena_pages && address_space[end_page] == last_arena) {
+            ++end_page;
+        }
+    }
+    if (((end_page - start_page) << arena_page_bits) > max_buffer_size) {
+        start_page = first_page;
+        end_page = last_page + 1;
+    }
+    return {start_page, end_page};
 }
 
 /// Finalizes a sparse bind/unbind submission: only adds the timeline wait on `signal_sema` and

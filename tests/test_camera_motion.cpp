@@ -6,6 +6,7 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include "spirv_test_utils.h"
 #include <cstdio>
 #include "video_core/renderer_vulkan/vk_instance.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
@@ -118,14 +119,9 @@ int main() {
             vk::PipelineStageFlagBits2::eHost,vk::AccessFlagBits2::eHostRead);
         scheduler.Finish();
         const auto* result=static_cast<u16*>(ai.pMappedData);
-        const auto half=[](u16 v) {
-            const int e=(v>>10)&31;
-            return (v&0x8000 ? -1.f : 1.f)*(e==0 ? std::ldexp(float(v&1023),-24) :
-                std::ldexp(1.f+float(v&1023)/1024.f,e-15));
-        };
-        assert(std::abs(half(result[0])-expected)<0.002f);
-        assert(std::abs(half(result[1]))<0.001f);
-        std::printf("Camera motion: %s PASS (%.5f)\n",label,half(result[0]));
+        assert(std::abs(BbTest::Fp16ToFloat(result[0])-expected)<0.002f);
+        assert(std::abs(BbTest::Fp16ToFloat(result[1]))<0.001f);
+        std::printf("Camera motion: %s PASS (%.5f)\n",label,BbTest::Fp16ToFloat(result[0]));
     };
     constexpr float distant=0.999995f;
     run("distant geometry moves",distant,1000,0,0,0,4.5f*1000*(1-distant)/0.05f);

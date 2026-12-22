@@ -193,7 +193,7 @@ struct StageSpecialization {
     }
 
     bool operator==(const StageSpecialization& other) const {
-        if (!Valid()) {
+        if (!Valid() || !other.Valid()) {
             return false;
         }
 
@@ -213,6 +213,15 @@ struct StageSpecialization {
             return false;
         }
 
+        if (bitset != other.bitset) {
+            return false;
+        }
+
+        if (buffers.size() != other.buffers.size() || images.size() != other.images.size() ||
+            samplers.size() != other.samplers.size()) {
+            return false;
+        }
+
         // For VS which only generates geometry and doesn't have any inputs, its start
         // bindings still may change as they depend on previously processed FS. The check below
         // handles this case and prevents generation of redundant permutations. This is also safe
@@ -221,9 +230,7 @@ struct StageSpecialization {
         // ignore binding start. A stage with buffers, images, or samplers whose sharps were all null
         // at the draw (empty bitset) still numbers bindings from its start; reusing it for another
         // start overlaps the preceding stage's bindings (e.g. U3 VS with 1 null buffer at start 2).
-        if (bitset.none() && other.bitset.none() && buffers.empty() && images.empty() &&
-            samplers.empty() && other.buffers.empty() && other.images.empty() &&
-            other.samplers.empty()) {
+        if (bitset.none() && buffers.empty() && images.empty() && samplers.empty()) {
             return true;
         }
 
@@ -232,21 +239,19 @@ struct StageSpecialization {
         }
 
         u32 binding{};
-        for (u32 i = 0; i < buffers.size(); i++) {
-            if (other.bitset[binding++] && buffers[i] != other.buffers[i]) {
+        for (u32 i = 0; i < buffers.size(); i++, binding++) {
+            if (bitset[binding] && buffers[i] != other.buffers[i]) {
                 return false;
             }
         }
-        for (u32 i = 0; i < images.size(); i++) {
-            if (other.bitset[binding++] && images[i] != other.images[i]) {
+        for (u32 i = 0; i < images.size(); i++, binding++) {
+            if (bitset[binding] && images[i] != other.images[i]) {
                 return false;
             }
         }
 
-        for (u32 i = 0; i < samplers.size(); i++) {
-            if (samplers[i] != other.samplers[i]) {
-                return false;
-            }
+        if (samplers != other.samplers) {
+            return false;
         }
         return true;
     }

@@ -335,6 +335,9 @@ msgstr "画质"
 msgid "Frame generation"
 msgstr "帧生成"
 
+msgid "Frame generation multiplier"
+msgstr "帧生成倍率"
+
 msgid "3D stereo (Uncharted 3)"
 msgstr "3D 立体 (Uncharted 3)"
 

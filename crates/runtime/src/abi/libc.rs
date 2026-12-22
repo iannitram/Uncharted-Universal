@@ -197,24 +197,9 @@ pub extern "C" fn runtime_start(flags: u64) {
     STACK_CANARY.store(canary & !255, Ordering::Release);
 }
 
-#[cfg(windows)]
 fn random_u64() -> Option<u64> {
-    extern "C" {
-        fn rand_s(value: *mut u32) -> c_int;
-    }
-    let mut halves = [0u32; 2];
-    // SAFETY: `rand_s` writes one u32 through a valid pointer.
-    let ok = halves.iter_mut().all(|half| unsafe { rand_s(half) } == 0);
-    ok.then(|| u64::from(halves[0]) | (u64::from(halves[1]) << 32))
-}
-
-#[cfg(not(windows))]
-fn random_u64() -> Option<u64> {
-    use std::io::Read;
     let mut bytes = [0u8; 8];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .ok()?;
+    crate::os::random_bytes(&mut bytes).ok()?;
     Some(u64::from_ne_bytes(bytes))
 }
 

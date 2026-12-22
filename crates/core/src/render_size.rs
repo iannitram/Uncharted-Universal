@@ -11,6 +11,17 @@
 //! Every patch is data ([`CheckedWrite`]: where, the bytes it expects to find, the bytes to
 //! write). [`apply_checked`] refuses a write that falls outside the image or whose expected
 //! bytes are not there, with a plain error, and then writes nothing.
+//!
+//! ## Desktop M21a runtime sizing vs. AOT static pre-patching
+//! - **Desktop (M21a runtime sizing):** Linux and Windows execute the linked boot image through
+//!   the JIT/interpreter runtime and adjust render resolution and heap budgets dynamically at
+//!   launch via `BB_GAME_RES` / `BB_RENDER_RES` ([`game_res_env`], [`automatic_size`],
+//!   [`select_boot_image`]) without recompiling.
+//! - **AOT (Apple / `uu-recomp`, ADR 0006):** Ahead-of-time builds translate guest x86-64
+//!   instructions to C before compilation (`recipe::step::RENDER_SIZE` precedes
+//!   `recipe::step::RECOMPILE`), so any instruction-level render-size patch must be baked
+//!   statically into the normalized ELF via [`patch_elf_for_aot`] before `uu-scan` and
+//!   `uu-bbrecomp` run.
 
 use crate::error::{Error, Result};
 use crate::games::Game;
@@ -22,28 +33,6 @@ pub const OUTPUT_SIZE: (u32, u32) = (1920, 1080);
 /// Smallest and largest size `parse_size` accepts.
 pub const MIN_SIZE: (u32, u32) = (640, 360);
 pub const MAX_SIZE: (u32, u32) = (7680, 4320);
-
-/// The upscaling presets (`UPSCALE_SCALES` in `run.py`): the game draws at the chosen
-/// resolution divided by the scale and the upscaler fills the rest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpscaleQuality {
-    Quality,
-    Balanced,
-    Performance,
-    Ultra,
-}
-
-impl UpscaleQuality {
-    /// 1.5, 1.7, 2.0, 3.0.
-    pub fn scale(self) -> f64 {
-        match self {
-            UpscaleQuality::Quality => 1.5,
-            UpscaleQuality::Balanced => 1.7,
-            UpscaleQuality::Performance => 2.0,
-            UpscaleQuality::Ultra => 3.0,
-        }
-    }
-}
 
 /// What a resolution patch did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,35 +108,79 @@ pub fn apply_checked(image: &[u8], writes: &[CheckedWrite]) -> Result<Vec<u8>> {
     Ok(patched)
 }
 
+/// Bounds mode for [`parse_resolution`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParseMode {
+    /// Positive extent within `1..=16384` (e.g. `BB_OUTPUT_RES`, `BB_SCENE_SIZE`).
+    Extent,
+    /// Render/window size within `MIN_SIZE..=MAX_SIZE` (`640x360..=7680x4320`).
+    RenderBounds,
+    /// Aligned render size: within `MIN_SIZE..=MAX_SIZE`, width multiple of 8, height multiple of 4.
+    AlignedRender,
+}
+
+fn trim_ascii_whitespace(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b')
+}
+
+fn parse_resolution_pair(text: &str) -> Option<(u32, u32)> {
+    let mut parts = text.split(['x', 'X', '\u{00d7}']);
+    let w_part = trim_ascii_whitespace(parts.next()?);
+    let h_part = trim_ascii_whitespace(parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    if w_part.is_empty()
+        || h_part.is_empty()
+        || !w_part.bytes().all(|b| b.is_ascii_digit())
+        || !h_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some((w_part.parse::<u32>().ok()?, h_part.parse::<u32>().ok()?))
+}
+
+/// Parses `WIDTHxHEIGHT` using exact ASCII whitespace trimming (`' '`, `'\t'`, `'\n'`, `'\r'`,
+/// `'\f'`, `'\v'`), rejecting Unicode NBSP (`\u{00A0}`), accepting `'x'`, `'X'`, or `'×'`
+/// (`\u{00D7}`) as separator, requiring pure ASCII digits, and rejecting `u32` overflow.
+pub fn parse_resolution(text: &str, mode: ParseMode) -> Option<(u32, u32)> {
+    let (width, height) = parse_resolution_pair(text)?;
+    let ok = match mode {
+        ParseMode::Extent => width > 0 && height > 0 && width <= 16_384 && height <= 16_384,
+        ParseMode::RenderBounds => {
+            width >= MIN_SIZE.0
+                && height >= MIN_SIZE.1
+                && width <= MAX_SIZE.0
+                && height <= MAX_SIZE.1
+        }
+        ParseMode::AlignedRender => {
+            width >= MIN_SIZE.0
+                && height >= MIN_SIZE.1
+                && width <= MAX_SIZE.0
+                && height <= MAX_SIZE.1
+                && width % 8 == 0
+                && height % 4 == 0
+        }
+    };
+    ok.then_some((width, height))
+}
+
 /// Parse "WxH" (case-insensitive). Width must be a multiple of 8 and height of 4, within
 /// `MIN_SIZE` .. `MAX_SIZE`; anything else is `Error::RenderSize("<w>x<h> is not supported ...")`.
 pub fn parse_size(text: &str) -> Result<(u32, u32)> {
-    let lower = text.to_lowercase();
-    let parts: Vec<&str> = lower.split('x').collect();
-    let numbers: Option<Vec<i64>> = if parts.len() == 2 {
-        parts
-            .iter()
-            .map(|part| part.trim().parse::<i64>().ok())
-            .collect()
-    } else {
-        None
-    };
-    let Some(numbers) = numbers else {
+    if let Some(size) = parse_resolution(text, ParseMode::AlignedRender) {
+        return Ok(size);
+    }
+    let Some((width, height)) = parse_resolution_pair(text) else {
         return Err(refuse(format!(
             "Render resolution: '{text}' is not WIDTHxHEIGHT"
         )));
     };
-    let (width, height) = (numbers[0], numbers[1]);
-    let in_range = (i64::from(MIN_SIZE.0)..=i64::from(MAX_SIZE.0)).contains(&width)
-        && (i64::from(MIN_SIZE.1)..=i64::from(MAX_SIZE.1)).contains(&height);
-    if !in_range || width % 8 != 0 || height % 4 != 0 {
-        return Err(refuse(format!(
-            "Render resolution: {width}x{height} is not supported (width a multiple of 8, \
-             height of 4, {}x{} .. {}x{})",
-            MIN_SIZE.0, MIN_SIZE.1, MAX_SIZE.0, MAX_SIZE.1
-        )));
-    }
-    Ok((width as u32, height as u32))
+    Err(refuse(format!(
+        "Render resolution: {width}x{height} is not supported (width a multiple of 8, \
+         height of 4, {}x{} .. {}x{})",
+        MIN_SIZE.0, MIN_SIZE.1, MAX_SIZE.0, MAX_SIZE.1
+    )))
 }
 
 const MIB: i128 = 1 << 20;
@@ -756,32 +789,12 @@ pub fn automatic_size(
 /// variables `BB_GAME_RT_MB`, `BB_GAME_RT2_MB`, `BB_GAME_FREE_MB`, `BB_GAME_MOVIE_MB` and, when
 /// the pool needs it, `BB_DMEM_MB`. A heap variable the player set to digits keeps its value.
 pub fn game_res_env(player_env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    // Get BB_GAME_RES from player_env, lowercase it and replace multiplication sign with 'x'
-    let res_text = match player_env.get("BB_GAME_RES") {
-        Some(text) => text.to_lowercase().replace('\u{d7}', "x"),
-        None => return BTreeMap::new(),
-    };
-
-    // Split into width and height
-    let parts: Vec<&str> = res_text.split('x').collect();
-    if parts.len() != 2 {
+    let Some((width, height)) = player_env
+        .get("BB_GAME_RES")
+        .and_then(|text| parse_resolution(text, ParseMode::RenderBounds))
+    else {
         return BTreeMap::new();
-    }
-
-    // Parse width and height as integers
-    let width = match parts[0].parse::<u32>() {
-        Ok(w) => w,
-        Err(_) => return BTreeMap::new(),
     };
-    let height = match parts[1].parse::<u32>() {
-        Ok(h) => h,
-        Err(_) => return BTreeMap::new(),
-    };
-
-    // Check if the size is within bounds
-    if width < MIN_SIZE.0 || width > MAX_SIZE.0 || height < MIN_SIZE.1 || height > MAX_SIZE.1 {
-        return BTreeMap::new();
-    }
 
     let mut result = BTreeMap::from([("BB_GAME_RES".to_string(), format!("{width}x{height}"))]);
     if (width, height) == OUTPUT_SIZE {
@@ -885,10 +898,10 @@ pub fn game_res_env(player_env: &BTreeMap<String, String>) -> BTreeMap<String, S
 /// File name of the compiled Deck 720p runtime patch binary (`BB_RENDER_720P=1`).
 pub const DECK_720P_FILE: &str = "render-720p.bin";
 
-/// Select the prepared boot image in `prepared_dir` for `env`: when `BB_GAME_RES` or
-/// `BB_RENDER_RES` parses to a fixed non-1080p `(W, H)` and `boot-res-<W>x<H>.bin` was
-/// pre-baked by `prepare::prepare` (for example, AOT or static render-size builds), select
-/// that image; otherwise return `boot-linked.bin`.
+/// Select the prepared boot image in `prepared_dir` for `env`: when `BB_GAME_RES`,
+/// `BB_RENDER_RES`, or `BB_RESOLUTION` parses to a fixed non-1080p `(W, H)` and
+/// `boot-res-<W>x<H>.bin` was pre-baked by `prepare::prepare` (for example, AOT or static
+/// render-size builds), select that image; otherwise return `boot-linked.bin`.
 pub fn select_boot_image(
     prepared_dir: &std::path::Path,
     env: &[(String, String)],
@@ -899,7 +912,10 @@ pub fn select_boot_image(
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.trim().is_empty())
     };
-    if let Some(raw) = lookup("BB_GAME_RES").or_else(|| lookup("BB_RENDER_RES")) {
+    if let Some(raw) = lookup("BB_GAME_RES")
+        .or_else(|| lookup("BB_RENDER_RES"))
+        .or_else(|| lookup("BB_RESOLUTION"))
+    {
         if let Ok((w, h)) = parse_size(raw) {
             if (w, h) != OUTPUT_SIZE {
                 let candidate = prepared_dir.join(format!("boot-res-{w}x{h}.bin"));
@@ -916,4 +932,86 @@ pub fn select_boot_image(
 pub fn to_deck_720p_bin(elf: &[u8]) -> Result<Vec<u8>> {
     let writes = deck_720p_writes(elf)?;
     Ok(crate::cheats::to_cheats_bin(&writes))
+}
+
+/// Render-size patch mode to bake statically into a normalized ELF before AOT recompilation.
+///
+/// Desktop builds (M21a) size their render targets dynamically at runtime via `BB_GAME_RES` and
+/// [`game_res_env`] without recompiling. By contrast, AOT builds (`uu-recomp`, ADR 0006) lift
+/// guest x86-64 instructions to C ahead of time, so render-size byte patches must be baked into
+/// the normalized ELF before `uu-scan` and `uu-bbrecomp` run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AotRenderPatch {
+    /// Patch the ELF into its native 1280x720 mode ([`deck_720p_patches`]).
+    Deck720p,
+    /// Patch the ELF for a custom `(width, height)` render target and memory table layout
+    /// ([`patch_image_with_writes`]), stepping down when `game`'s memory layout requires it.
+    Resolution { game: Game, size: (u32, u32) },
+}
+
+/// Result of statically pre-patching a normalized ELF for AOT recompilation
+/// ([`patch_elf_for_aot`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AotPatchedElf {
+    /// The patched ELF bytes ready for `uu-scan` and `uu-bbrecomp`.
+    pub elf: Vec<u8>,
+    /// The effective `(width, height)` baked into the ELF (may step down from the requested size).
+    pub render: (u32, u32),
+    /// Extra direct memory in MiB required by the patched memory table (`0` for 720p or 1080p).
+    pub extra_mib: u32,
+    /// Checked writes applied, with offsets relative to the loaded memory image.
+    pub writes: Vec<CheckedWrite>,
+}
+
+/// Statically pre-patch a normalized 64-bit ELF for AOT recompilation (`uu-recomp`).
+///
+/// Unlike desktop M21a runtime sizing (`BB_GAME_RES` / [`game_res_env`]), AOT recompiles x86-64
+/// machine code into C ahead of time, so render-size patches must be applied to the ELF before
+/// scanning and code generation. Returns `Error::RenderSize(..)` without partial output when the
+/// ELF header, display settings sites, movie decoder, or memory table do not match.
+pub fn patch_elf_for_aot(elf: &[u8], mode: AotRenderPatch) -> Result<AotPatchedElf> {
+    let base = image_base(elf)?;
+    match mode {
+        AotRenderPatch::Deck720p => {
+            let writes = deck_720p_patches(elf)?;
+            let mut file_writes = Vec::with_capacity(writes.len());
+            for write in &writes {
+                let file_offset = i64::try_from(write.offset)
+                    .ok()
+                    .and_then(|off| off.checked_add(base))
+                    .and_then(|off| u64::try_from(off).ok())
+                    .ok_or_else(|| refuse("a patch site lies outside the ELF file".to_owned()))?;
+                file_writes.push(CheckedWrite {
+                    offset: file_offset,
+                    expect: write.expect.clone(),
+                    bytes: write.bytes.clone(),
+                });
+            }
+            let patched_elf = apply_checked(elf, &file_writes)?;
+            Ok(AotPatchedElf {
+                elf: patched_elf,
+                render: NEW_SIZE,
+                extra_mib: 0,
+                writes,
+            })
+        }
+        AotRenderPatch::Resolution { game, size } => {
+            let start = usize::try_from(base)
+                .ok()
+                .filter(|&s| s <= elf.len())
+                .ok_or_else(|| {
+                    refuse("expected a 64-bit ELF with a valid image base".to_owned())
+                })?;
+            let (patched, writes) = patch_image_with_writes(&elf[start..], game, size)?;
+            let mut patched_elf = Vec::with_capacity(elf.len());
+            patched_elf.extend_from_slice(&elf[..start]);
+            patched_elf.extend_from_slice(&patched.image);
+            Ok(AotPatchedElf {
+                elf: patched_elf,
+                render: patched.render,
+                extra_mib: patched.extra_mib,
+                writes,
+            })
+        }
+    }
 }
