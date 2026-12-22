@@ -277,7 +277,6 @@ public:
     void V_MAX3_U32(bool is_signed, const GcnInst& inst);
     void V_MED3_F32(const GcnInst& inst);
     void V_MED3_U32(bool is_signed, const GcnInst& inst);
-    void V_SAD(const GcnInst& inst);
     void V_SAD_U32(const GcnInst& inst);
     void V_CVT_PK_U16_U32(const GcnInst& inst);
     void V_CVT_PK_I16_I32(const GcnInst& inst);
@@ -378,7 +377,11 @@ private:
     template <typename T = IR::U32, bool is_signed = false>
     void SetDstPk(const InstOperand& operand, const pk_type<T>& value);
 
+    // Image Memory Helpers
+    [[nodiscard]] IR::Value ReadImageHandle(const GcnInst& inst);
+
     // Vector ALU Helpers
+    void CommitVCmpResult(const IR::U1& result, bool set_exec, const GcnInst& inst);
     IR::U32 GetCarryIn(const GcnInst& inst);
     void SetCarryOut(const GcnInst& inst, const IR::U1& carry);
     IR::U32 VMovRelSHelper(u32 src_vgprno, const IR::U32 m0);

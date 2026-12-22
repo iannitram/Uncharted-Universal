@@ -32,13 +32,13 @@ static uint32_t hash(uint64_t rip);
 
 /* Blocks covering bucket h's part of the range are unlinked (and leaked: another thread may be
  * running them). */
-static void unlink_overlapping(uint32_t h, uint64_t address, uint64_t size) {
+static void unlink_overlapping(uint32_t h, uint64_t address, uint64_t last_inc) {
     BbBlock **link = &buckets[h];
     while (*link) {
         BbBlock *b = *link;
         uint64_t end = b->start;
         for (uint32_t i = 0; i < b->count; ++i) end += b->insn[i].length;
-        if (b->start < address + size && address < end) __atomic_store_n(link, b->next, __ATOMIC_RELEASE);
+        if (b->start <= last_inc && address < end) __atomic_store_n(link, b->next, __ATOMIC_RELEASE);
         else link = &b->next;
     }
 }
@@ -47,16 +47,23 @@ static void unlink_overlapping(uint32_t h, uint64_t address, uint64_t size) {
  * range starts at most MAX_BLOCK * 15 - 1 bytes before it: only those start addresses' buckets
  * are looked at, not the whole table. */
 void bbcpu_invalidate(uintptr_t address, size_t size) {
+    if (!size) return;
+    const uint64_t addr = (uint64_t)address;
     const uint64_t reach = MAX_BLOCK * 15 - 1;
-    const uint64_t first = address > reach ? address - reach : 0;
-    const uint64_t last = address + size; /* exclusive */
+    const uint64_t first = addr > reach ? addr - reach : 0;
+    const uint64_t last_inc = ((uint64_t)size - 1) > UINT64_MAX - addr ? UINT64_MAX : addr + ((uint64_t)size - 1);
     pthread_mutex_lock(&insert_lock);
-    if (last - first >= BUCKETS) {
-        for (uint32_t h = 0; h < BUCKETS; ++h) unlink_overlapping(h, address, size);
+    if (last_inc - first >= BUCKETS - 1) {
+        for (uint32_t h = 0; h < BUCKETS; ++h) unlink_overlapping(h, addr, last_inc);
     } else {
-        for (uint64_t start = first; start < last; ++start) unlink_overlapping(hash(start), address, size);
+        for (uint64_t start = first;; ++start) {
+            unlink_overlapping(hash(start), addr, last_inc);
+            if (start == last_inc) break;
+        }
     }
     pthread_mutex_unlock(&insert_lock);
+    /* Preserve jit_lock -> insert_lock lock ordering by invalidating JIT state after unlock. */
+    bbcpu_jit_invalidate(address, size);
 }
 
 int bbcpu_is_guest_code(uint64_t address) {

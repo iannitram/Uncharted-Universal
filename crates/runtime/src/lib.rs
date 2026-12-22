@@ -75,6 +75,8 @@ pub mod android_fex;
 pub mod audio;
 pub mod benchmark;
 pub mod benchmark_run;
+/// cbindgen:ignore
+pub(crate) mod c_int_parse;
 #[cfg(target_arch = "x86_64")]
 pub mod content;
 /// Piece 3.14: exports the C symbols of `src/cpu_patch.h` (declared there, not in the generated

@@ -10,8 +10,10 @@
 
 use std::collections::HashMap;
 
-/// Stick/hat deflection threshold matching `app/src/input.rs` (`STICK_THRESHOLD = 0.6`).
-pub const STICK_THRESHOLD: f32 = 0.6;
+#[path = "../../../crates/core/src/launcher_input.rs"]
+pub mod launcher_input;
+
+pub use launcher_input::{Input as LauncherInput, Nav, PromptStyle, STICK_THRESHOLD};
 
 /// Android NDK `AKEYCODE_*` constants from `<android/keycodes.h>`.
 pub mod keycode {
@@ -40,88 +42,6 @@ pub mod axis {
     pub const Y: i32 = 1;
     pub const HAT_X: i32 = 15;
     pub const HAT_Y: i32 = 16;
-}
-
-/// Prompt glyph family matching `app/src/prompts.rs::Style`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PromptStyle {
-    #[default]
-    Xbox,
-    PlayStation,
-    Nintendo,
-}
-
-impl PromptStyle {
-    /// Infers button glyph style from an Android `InputDevice` vendor ID and name/descriptor.
-    pub fn from_android_device(vendor_id: Option<u16>, device_name: &str) -> Self {
-        match vendor_id {
-            Some(0x054c) => return Self::PlayStation,
-            Some(0x057e) => return Self::Nintendo,
-            Some(0x045e) => return Self::Xbox,
-            _ => {}
-        }
-        let lower = device_name.to_ascii_lowercase();
-        if [
-            "playstation",
-            "dualshock",
-            "dualsense",
-            "ps4 controller",
-            "ps5 controller",
-            "sony",
-        ]
-        .iter()
-        .any(|needle| lower.contains(needle))
-        {
-            return Self::PlayStation;
-        }
-        if ["nintendo", "joy-con", "joycon", "switch pro"]
-            .iter()
-            .any(|needle| lower.contains(needle))
-        {
-            return Self::Nintendo;
-        }
-        Self::Xbox
-    }
-}
-
-/// Focus navigation direction matching `app/src/focus.rs::Nav`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Nav {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
-/// Launcher input event matching `app/src/screen.rs::Input`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LauncherInput {
-    Move(Nav),
-    Tab { back: bool },
-    Activate,
-    Back,
-    PrevGame,
-    NextGame,
-    OtherSaves,
-}
-
-impl LauncherInput {
-    /// Returns the exact `.slint` `input(int)` callback code defined in `app/src/screen.rs`.
-    pub const fn slint_code(self) -> i32 {
-        match self {
-            Self::Move(Nav::Up) => 0,
-            Self::Move(Nav::Down) => 1,
-            Self::Move(Nav::Left) => 2,
-            Self::Move(Nav::Right) => 3,
-            Self::Tab { back: false } => 4,
-            Self::Tab { back: true } => 5,
-            Self::Activate => 6,
-            Self::Back => 7,
-            Self::PrevGame => 8,
-            Self::NextGame => 9,
-            Self::OtherSaves => 10,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

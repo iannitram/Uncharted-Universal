@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -31,7 +32,7 @@ using LockType = Common::SpinLock;
 #endif
 
 /**
- * Allows tracking CPU and GPU modification of pages in a contigious 16MB virtual address region.
+ * Allows tracking CPU and GPU modification of pages in a contiguous 4 MiB virtual address region.
  * Information is stored in bitsets for spacial locality and fast update of single pages.
  */
 class RegionManager {
@@ -119,35 +120,13 @@ public:
     /// bbport: the latest guest frame in which the GPU wrote a GPU-modified page of the range
     /// (0 when none is GPU-modified).
     u32 LatestGpuWriteFrame(VAddr addr, u64 size) const {
-        const size_t offset = addr - cpu_addr;
-        const size_t start_page = SanitizeAddress(offset) / TRACKER_BYTES_PER_PAGE;
-        const size_t end_page = std::min<size_t>(
-            Common::DivCeil(SanitizeAddress(offset + size), TRACKER_BYTES_PER_PAGE),
-            NUM_PAGES_PER_REGION);
-        u32 latest = 0;
-        for (size_t page = start_page; page < end_page; ++page) {
-            if (gpu.Get(page)) {
-                latest = std::max(latest, gpu_frame[page]);
-            }
-        }
-        return latest;
+        return LatestGpuWriteValue(addr, size, gpu_frame);
     }
 
     /// bbport: the tick the GPU reaches once every GPU-modified page of the range is written
     /// (0 when none is GPU-modified).
     u64 LatestGpuWriteTick(VAddr addr, u64 size) const {
-        const size_t offset = addr - cpu_addr;
-        const size_t start_page = SanitizeAddress(offset) / TRACKER_BYTES_PER_PAGE;
-        const size_t end_page = std::min<size_t>(
-            Common::DivCeil(SanitizeAddress(offset + size), TRACKER_BYTES_PER_PAGE),
-            NUM_PAGES_PER_REGION);
-        u64 latest = 0;
-        for (size_t page = start_page; page < end_page; ++page) {
-            if (gpu.Get(page)) {
-                latest = std::max(latest, gpu_tick[page]);
-            }
-        }
-        return latest;
+        return LatestGpuWriteValue(addr, size, gpu_tick);
     }
 
     /// bbport: after a guest write fault, also unprotects the other pages of the window that
@@ -235,6 +214,39 @@ public:
     LockType lock;
 
 private:
+    template <typename T>
+    T LatestGpuWriteValue(VAddr addr, u64 size,
+                          const std::array<T, NUM_PAGES_PER_REGION>& values) const {
+        if (size == 0) {
+            return 0;
+        }
+        u64 start_offset = 0;
+        u64 clamped_size = size;
+        if (addr < cpu_addr) {
+            const u64 before = cpu_addr - addr;
+            if (clamped_size <= before) {
+                return 0;
+            }
+            clamped_size -= before;
+        } else {
+            start_offset = addr - cpu_addr;
+            if (start_offset >= TRACKER_HIGHER_PAGE_SIZE) {
+                return 0;
+            }
+        }
+        const u64 end_offset =
+            start_offset + std::min<u64>(clamped_size, TRACKER_HIGHER_PAGE_SIZE - start_offset);
+        const size_t start_page = start_offset / TRACKER_BYTES_PER_PAGE;
+        const size_t end_page = Common::DivCeil(end_offset, TRACKER_BYTES_PER_PAGE);
+        T latest = 0;
+        for (size_t page = start_page; page < end_page; ++page) {
+            if (gpu.Get(page)) {
+                latest = std::max(latest, values[page]);
+            }
+        }
+        return latest;
+    }
+
     /**
      * Notify tracker about changes in the CPU tracking state of a word in the buffer
      *

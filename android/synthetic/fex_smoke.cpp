@@ -75,7 +75,7 @@ void FlushInstructionCache(void* addr, size_t len) {
 
 size_t QueryPageSize() {
     const long ps = sysconf(_SC_PAGESIZE);
-    if (ps < 4096) {
+    if (ps != 4096) {
         return 0;
     }
     const size_t size = static_cast<size_t>(ps);

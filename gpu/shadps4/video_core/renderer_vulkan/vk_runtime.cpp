@@ -17,21 +17,7 @@
 
 namespace Vulkan {
 
-static vk::ImageType ConvertImageType(AmdGpu::ImageType type) noexcept {
-    switch (type) {
-    case AmdGpu::ImageType::Color1D:
-    case AmdGpu::ImageType::Color1DArray:
-        return vk::ImageType::e1D;
-    case AmdGpu::ImageType::Color2D:
-    case AmdGpu::ImageType::Color2DMsaa:
-    case AmdGpu::ImageType::Color2DArray:
-        return vk::ImageType::e2D;
-    case AmdGpu::ImageType::Color3D:
-        return vk::ImageType::e3D;
-    default:
-        UNREACHABLE_MSG("Unexpected image type {}", u32(type));
-    }
-}
+using LiverpoolToVK::ConvertImageType;
 
 static std::pair<u32, u32> SanitizeCopyLayers(const VideoCore::ImageInfo& src_info,
                                               const VideoCore::ImageInfo& dst_info,
@@ -759,7 +745,10 @@ void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool c
 
 bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 size,
                                bool check_read_access) {
-    const AddressRange range = {
+    if (size == 0) {
+        return false;
+    }
+    const BarrierAddressRange range = {
         .resource = reinterpret_cast<u64>(handle),
         .range_start = offset,
         .range_end = offset + size - 1,
@@ -773,7 +762,10 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 
 
 void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size,
                            vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access) {
-    AddressRange range = {
+    if (size == 0) {
+        return;
+    }
+    BarrierAddressRange range = {
         .resource = reinterpret_cast<u64>(handle),
         .range_start = offset,
         .range_end = offset + size - 1,

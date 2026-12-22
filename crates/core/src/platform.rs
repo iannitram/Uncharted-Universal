@@ -68,9 +68,9 @@ pub enum Os {
     Windows,
     /// macOS on Apple silicon.
     Mac,
-    /// iPhone and iPad (built on the Mac, installed by cable).
+    /// iPhone and iPad (retired per 2026-12-16 owner ruling; kept for enum compatibility).
     Ios,
-    /// Android arm64 with an Adreno GPU.
+    /// Android arm64 (Snapdragon Adreno/Turnip and Google Tensor ARM Mali).
     Android,
 }
 

@@ -1,4 +1,6 @@
-# Uncharted PC code review — 2026-10-24
+# Uncharted PC code review — 2026-10-24 (historical snapshot)
+
+> **Historical snapshot:** This directory archives the 2026-10-24 source review of the pre-Rust C runtime. The C savedata module (`src/runtime_savedata.c`) and its temporary C reproducer have since been removed; active savedata regression tests now live in `crates/runtime/src/savedata.rs` (and `crates/runtime/src/savedata/store_tests.rs`).
 
 Repository: `iannitram/uncharted_pc`. Reviewed checkout: `68c8cf9a6563d653ed17ce72d758aaa5f33a7a76`, local branch `work`, matching the checked-out main snapshot. Origin is the fork; README identifies `Supermedo/uncharted_pc` as upstream. Review scope spans preparation/launch, host runtime, saves/files, GPU command/resource boundaries, shader translation, build/packaging, platform architecture and tests. This is a broad risk-based source review, not a line-by-line certification of the vendored renderer or dependencies.
 
@@ -16,7 +18,7 @@ Windows is the advertised product. Linux runtime/build paths exist but this main
 - [Mac compatibility bundle feasibility](MAC_COMPATIBILITY.md): Wine/MoltenVK translation path and acceptance gates.
 - [Optimization proposals](OPTIMIZATIONS.md): existing performance work plus bounded wildcard/preparation-cache proposals and benchmark method.
 - [Upstream assessment](UPSTREAM.md), [open issue snapshot](upstream-open-snapshot.json), [machine-readable findings](findings.json).
-- [Validation log](validation.log), [GPU build log](build.log), [reproduction output](reproduction.log), [synthetic reproduction source](reproduce_savedata.c).
+- [Validation log](validation.log), [GPU build log](build.log), [reproduction output](reproduction.log). *(The synthetic C reproducer was retired after the savedata module moved to Rust; see `crates/runtime/src/savedata.rs` for the active regression tests.)*
 
 ## Validation and practical limits
 
@@ -24,14 +26,9 @@ Measured on this Linux x86-64 cloud workspace, not the fork owner's handheld/lap
 
 Measured build attempt: with `/workspace/setup/activate.sh` loaded, `ninja -C out/gpu -j2 bbgpu` exited unsuccessfully at `vk_frame_generation.cpp:349`, ambiguous `vk::Extent2D` brace assignment. Existing configured build cache and provided dependencies were used; this is not a successful clean configure/build or package validation. Build failure is #60. Logs retain compiler output and absolute workspace paths for reproducibility.
 
-Synthetic save checks:
+Synthetic save checks (historical):
 
-```sh
-gcc -std=c11 -O0 -pthread -I. -Isrc docs/review-2026-10-24/reproduce_savedata.c -o /tmp/uncharted-review-savedata
-/tmp/uncharted-review-savedata
-```
-
-Run as an unprivileged user. This harness includes the actual savedata implementation and stubs only file-mount bookkeeping/export lookup. It verifies the three observed defective outcomes against temporary, invented fixtures and cleans them up. It is a review reproduction, not the post-fix regression suite; its assertions intentionally expect current bad behavior and must be inverted after fixes. No game binaries, decrypted data, assets or private saves are used or added.
+The original 2026-10-24 review ran a temporary C harness against `src/runtime_savedata.c` (output preserved in `reproduction.log`) to demonstrate invalid mount-name aliasing, files listed as saves, and deletion failures reported as success. That C implementation and reproducer have been removed; the post-fix regression tests covering those defects now live in `crates/runtime/src/savedata.rs` (and `crates/runtime/src/savedata/store_tests.rs`). No game binaries, decrypted data, assets or private saves are used or added.
 
 No Windows/macOS execution, hardware Vulkan gameplay, campaign completion, security audit, dependency vulnerability scan or performance benchmark was possible in this pass. All hardware acceptance and upstream gameplay reports are explicitly unverified here. Proposed fixes are not implemented. No upstream PR or issue was sent. Fork issues and follow-up comments were created through the connected GitHub tools as requested. Review documents are maintained in this repository folder; see Git history for publication.
 

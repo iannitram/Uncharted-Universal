@@ -8,7 +8,6 @@
 #include <functional>
 #include <mutex>
 #include <optional>
-#include <semaphore>
 #include <string>
 #include <thread>
 #include <utility>
@@ -319,6 +318,12 @@ private:
     void WriterThread();
     bool DoConnect();
     void DoDisconnect();
+    bool SetSocket(ShadSocketHandle sock);
+    ShadSocketHandle GetSocket() const;
+    void ShutdownSocket();
+    void CloseSocket();
+    void SignalConnectComplete(bool connected);
+    void SignalAuthComplete(bool authenticated);
     bool RecvN(u8* buf, u32 n);
     bool SendAll(const std::vector<u8>& data);
     std::vector<u8> BuildPacket(CommandType cmd, u64 id, const std::vector<u8>& payload) const;
@@ -339,7 +344,9 @@ private:
     static u32 GetLE32(const u8* p);
     static u64 GetLE64(const u8* p);
 
+    mutable std::mutex m_mutex_sock;
     ShadSocketHandle m_sock = SHAD_INVALID_SOCK;
+    bool m_sock_shutdown = false;
     std::string m_host;
     u16 m_port = 31313;
     std::string m_npid;
@@ -352,10 +359,13 @@ private:
     std::atomic<bool> m_authenticated{false};
     std::atomic<ShadNetState> m_state{ShadNetState::Ok};
 
-    std::binary_semaphore m_sem_connected{0};
-    std::binary_semaphore m_sem_authenticated{0};
-    std::mutex m_mutex_connected;
-    std::mutex m_mutex_authenticated;
+    std::condition_variable m_cv_connected;
+    std::condition_variable m_cv_authenticated;
+    mutable std::mutex m_mutex_connected;
+    mutable std::mutex m_mutex_authenticated;
+    bool m_connect_completed = false;
+    bool m_auth_completed = false;
+    bool m_login_succeeded = false;
 
     std::thread m_thread_connect;
     std::thread m_thread_reader;

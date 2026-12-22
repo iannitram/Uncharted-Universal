@@ -154,7 +154,7 @@ std::string ExtractProtoBytes(const std::vector<u8>& payload, size_t offset = 0)
 
 void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
                              const std::vector<u8>& body) {
-    ContextObject* ctx = ContextManager::Instance().Get(pr.ctx_id);
+    auto ctx = ContextManager::Instance().Get(pr.ctx_id);
     if (!ctx) {
         return;
     }
@@ -179,21 +179,23 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
 
     if (error_code == 0) {
         request_payload_owner = std::make_shared<CallbackPayload>();
-        ctx->request_payload_override = request_payload_owner.get();
+        CallbackPayload& payload = *request_payload_owner;
         const std::string proto = ExtractProtoBytes(body);
         if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM ||
             pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM_A) {
             shadnet::CreateRoomReply reply;
             if (reply.ParseFromString(proto) && reply.has_details()) {
-                request_data = pr.a_variant ? BuildCreateJoinRoomPayloadA(*ctx, reply.details())
-                                            : BuildCreateJoinRoomPayload(*ctx, reply.details());
+                request_data =
+                    pr.a_variant ? BuildCreateJoinRoomPayloadA(*ctx, payload, reply.details())
+                                 : BuildCreateJoinRoomPayload(*ctx, payload, reply.details());
             }
         } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
                    pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A) {
             shadnet::JoinRoomReply reply;
             if (reply.ParseFromString(proto) && reply.has_details()) {
-                request_data = pr.a_variant ? BuildCreateJoinRoomPayloadA(*ctx, reply.details())
-                                            : BuildCreateJoinRoomPayload(*ctx, reply.details());
+                request_data =
+                    pr.a_variant ? BuildCreateJoinRoomPayloadA(*ctx, payload, reply.details())
+                                 : BuildCreateJoinRoomPayload(*ctx, payload, reply.details());
             }
         } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_LEAVE_ROOM) {
             shadnet::LeaveRoomReply reply;
@@ -201,26 +203,26 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
                 QueueMatching2DeadForRoomPeers(
                     *ctx, static_cast<OrbisNpMatching2RoomId>(reply.room_id()),
                     ORBIS_NP_MATCHING2_SIGNALING_ERROR_TERMINATED_BY_MYSELF);
-                request_data = BuildLeaveRoomPayload(*ctx, reply);
+                request_data = BuildLeaveRoomPayload(*ctx, payload, reply);
             }
         } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_WORLD_INFO_LIST) {
             shadnet::GetWorldInfoListReply reply;
             if (reply.ParseFromString(proto)) {
-                request_data = BuildGetWorldInfoListPayload(*ctx, reply);
+                request_data = BuildGetWorldInfoListPayload(payload, reply);
             }
         } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_SEARCH_ROOM ||
                    pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_SEARCH_ROOM_A) {
             shadnet::SearchRoomReply reply;
             if (reply.ParseFromString(proto)) {
-                request_data = pr.a_variant ? BuildSearchRoomPayloadA(*ctx, reply)
-                                            : BuildSearchRoomPayload(*ctx, reply);
+                request_data = pr.a_variant ? BuildSearchRoomPayloadA(payload, reply)
+                                            : BuildSearchRoomPayload(payload, reply);
             }
         } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_DATA_EXTERNAL_LIST ||
                    pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_DATA_EXTERNAL_LIST_A) {
             shadnet::GetRoomDataExternalListReply reply;
             if (reply.ParseFromString(proto)) {
-                request_data = pr.a_variant ? BuildGetRoomDataExternalListPayloadA(*ctx, reply)
-                                            : BuildGetRoomDataExternalListPayload(*ctx, reply);
+                request_data = pr.a_variant ? BuildGetRoomDataExternalListPayloadA(payload, reply)
+                                            : BuildGetRoomDataExternalListPayload(payload, reply);
             }
         } else if (pr.req_event ==
                        ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_ROOM_MEMBER_DATA_EXTERNAL_LIST ||
@@ -229,17 +231,16 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
             shadnet::GetRoomMemberDataExternalListReply reply;
             if (reply.ParseFromString(proto)) {
                 request_data = pr.a_variant
-                                   ? BuildGetRoomMemberDataExternalListPayloadA(*ctx, reply)
-                                   : BuildGetRoomMemberDataExternalListPayload(*ctx, reply);
+                                   ? BuildGetRoomMemberDataExternalListPayloadA(payload, reply)
+                                   : BuildGetRoomMemberDataExternalListPayload(payload, reply);
             }
         } else if (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_GET_USER_INFO_LIST) {
             shadnet::GetUserInfoListReply reply;
             if (reply.ParseFromString(proto)) {
-                request_data = pr.a_variant ? BuildGetUserInfoListPayloadA(*ctx, reply)
-                                            : BuildGetUserInfoListPayload(*ctx, reply);
+                request_data = pr.a_variant ? BuildGetUserInfoListPayloadA(payload, reply)
+                                            : BuildGetUserInfoListPayload(payload, reply);
             }
         }
-        ctx->request_payload_override = nullptr;
     }
 
     PendingEvent ev{};
@@ -256,12 +257,15 @@ void DispatchRequestComplete(const PendingRequest& pr, ShadNet::ErrorType error,
     ScheduleEvent(std::move(ev));
 
     if (error_code == 0 && (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM ||
-                            pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A)) {
-        StartMatching2SignalingForRoomPeers(*ctx, ctx->room_id);
-    } else if (error_code == 0 &&
-               (pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM ||
-                pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM_A)) {
-        StartMatching2SignalingForRoomPeers(*ctx, ctx->room_id);
+                            pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_JOIN_ROOM_A ||
+                            pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM ||
+                            pr.req_event == ORBIS_NP_MATCHING2_REQUEST_EVENT_CREATE_JOIN_ROOM_A)) {
+        OrbisNpMatching2RoomId joined_room_id = 0;
+        {
+            std::lock_guard lock(ctx->mutex);
+            joined_room_id = ctx->room_id;
+        }
+        StartMatching2SignalingForRoomPeers(*ctx, joined_room_id);
     }
 }
 
@@ -341,8 +345,7 @@ void BuildMemberUpdate(CallbackPayload& p, const RoomCache& rc, const MemberCach
 }
 
 void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
-    ContextObject* ctx =
-        ContextManager::Instance().Get(static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
+    auto ctx = ContextManager::Instance().Get(static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
     if (!ctx) {
         return;
     }
@@ -353,59 +356,65 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
 
     auto payload_owner = std::make_shared<CallbackPayload>();
     CallbackPayload& p = *payload_owner;
+    OrbisNpMatching2ContextId ev_ctx_id = 0;
+    bool a_variant = false;
+    bool queue_member_dead = false;
 
-    switch (event) {
-    case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_JOINED: {
-        auto room_it = ctx->room_cache.find(room_id);
-        if (room_it == ctx->room_cache.end()) {
-            return;
-        }
-        MemberCache& mc = room_it->second.members[member_id];
-        mc = MemberCache{};
-        mc.member_id = member_id;
-        mc.team_id = static_cast<OrbisNpMatching2TeamId>(n.member_team_id);
-        mc.nat_type = static_cast<OrbisNpMatching2NatType>(n.member_nat_type);
-        mc.flag_attr = n.member_flag_attr;
-        mc.group_id = static_cast<OrbisNpMatching2RoomGroupId>(n.member_group_id);
-        mc.join_date = n.member_join_date;
-        mc.addr = IpStringToAddr(n.member_addr);
-        mc.port = Libraries::Net::sceNetHtons(static_cast<u16>(n.member_port));
-        SetNpId(mc.np_id, n.member_npid);
-        mc.account_id = static_cast<Libraries::Np::OrbisNpAccountId>(n.member_account_id);
-        mc.platform = static_cast<Libraries::Np::OrbisNpPlatformType>(n.member_platform);
-        for (const auto& a : n.member_bin_attrs) {
-            MemberBinCache& b = mc.bins[a.attr_id];
-            b.id = static_cast<OrbisNpMatching2AttributeId>(a.attr_id);
-            b.data = a.data;
-        }
+    {
+        std::lock_guard lock(ctx->mutex);
+        ev_ctx_id = ctx->ctx_id;
+        a_variant = ctx->a_variant;
 
-        PeerInfo pi{};
-        pi.member_id = member_id;
-        pi.addr = mc.addr;
-        pi.port = mc.port;
-        SetNpOnlineId(pi.online_id, n.member_npid);
-        ctx->peers[member_id] = pi;
+        switch (event) {
+        case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_JOINED: {
+            auto room_it = ctx->room_cache.find(room_id);
+            if (room_it == ctx->room_cache.end()) {
+                return;
+            }
+            MemberCache& mc = room_it->second.members[member_id];
+            mc = MemberCache{};
+            mc.member_id = member_id;
+            mc.team_id = static_cast<OrbisNpMatching2TeamId>(n.member_team_id);
+            mc.nat_type = static_cast<OrbisNpMatching2NatType>(n.member_nat_type);
+            mc.flag_attr = n.member_flag_attr;
+            mc.group_id = static_cast<OrbisNpMatching2RoomGroupId>(n.member_group_id);
+            mc.join_date = n.member_join_date;
+            mc.addr = IpStringToAddr(n.member_addr);
+            mc.port = Libraries::Net::sceNetHtons(static_cast<u16>(n.member_port));
+            SetNpId(mc.np_id, n.member_npid);
+            mc.account_id = static_cast<Libraries::Np::OrbisNpAccountId>(n.member_account_id);
+            mc.platform = static_cast<Libraries::Np::OrbisNpPlatformType>(n.member_platform);
+            for (const auto& a : n.member_bin_attrs) {
+                MemberBinCache& b = mc.bins[a.attr_id];
+                b.id = static_cast<OrbisNpMatching2AttributeId>(a.attr_id);
+                b.data = a.data;
+            }
 
-        BuildMemberUpdate(p, room_it->second, mc, cause, ctx->a_variant);
-        break;
-    }
-    case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_LEFT: {
-        auto room_it = ctx->room_cache.find(room_id);
-        if (room_it == ctx->room_cache.end()) {
-            return;
+            PeerInfo pi{};
+            pi.member_id = member_id;
+            pi.addr = mc.addr;
+            pi.port = mc.port;
+            SetNpOnlineId(pi.online_id, n.member_npid);
+            ctx->peers[member_id] = pi;
+
+            BuildMemberUpdate(p, room_it->second, mc, cause, a_variant);
+            break;
         }
-        auto mem_it = room_it->second.members.find(member_id);
-        if (mem_it == room_it->second.members.end()) {
-            return;
+        case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_LEFT: {
+            auto room_it = ctx->room_cache.find(room_id);
+            if (room_it == ctx->room_cache.end()) {
+                return;
+            }
+            auto mem_it = room_it->second.members.find(member_id);
+            if (mem_it == room_it->second.members.end()) {
+                return;
+            }
+            BuildMemberUpdate(p, room_it->second, mem_it->second, cause, a_variant);
+            queue_member_dead = true;
+            room_it->second.members.erase(mem_it);
+            ctx->peers.erase(member_id);
+            break;
         }
-        BuildMemberUpdate(p, room_it->second, mem_it->second, cause, ctx->a_variant);
-        QueueMatching2SignalingEvent(*ctx, room_id, member_id,
-                                     ORBIS_NP_MATCHING2_SIGNALING_EVENT_DEAD,
-                                     ORBIS_NP_MATCHING2_SIGNALING_ERROR_TERMINATED_BY_PEER);
-        room_it->second.members.erase(mem_it);
-        ctx->peers.erase(member_id);
-        break;
-    }
     case ORBIS_NP_MATCHING2_ROOM_EVENT_KICKEDOUT: {
         p.room_update = std::make_unique<OrbisNpMatching2RoomUpdate>();
         OrbisNpMatching2RoomUpdate& u = *p.room_update;
@@ -537,12 +546,19 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
         LOG_WARNING(Lib_NpMatching2, "unhandled room event {:#x}", n.event);
         return;
     }
+    }
+
+    if (queue_member_dead) {
+        QueueMatching2SignalingEvent(*ctx, room_id, member_id,
+                                     ORBIS_NP_MATCHING2_SIGNALING_EVENT_DEAD,
+                                     ORBIS_NP_MATCHING2_SIGNALING_ERROR_TERMINATED_BY_PEER);
+    }
 
     LOG_DEBUG(Lib_NpMatching2, "RoomEvent ctx={} room={} event={:#x} cause={}", n.ctx_id, n.room_id,
               n.event, n.event_cause);
 
     OrbisNpMatching2Event fired_event = event;
-    if (ctx->a_variant) {
+    if (a_variant) {
         switch (event) {
         case ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_JOINED:
             fired_event = ORBIS_NP_MATCHING2_ROOM_EVENT_MEMBER_JOINED_A;
@@ -560,7 +576,7 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
 
     PendingEvent ev{};
     ev.type = PendingEvent::ROOM_EVENT_CB;
-    ev.ctx_id = ctx->ctx_id;
+    ev.ctx_id = ev_ctx_id;
     ev.fire_at = std::chrono::steady_clock::now();
     ev.room_id = room_id;
     ev.room_event = fired_event;
@@ -574,30 +590,36 @@ void HandleRoomEvent(const ShadNet::NotifyRoomEvent& n) {
 }
 
 void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
-    ContextObject* ctx =
-        ContextManager::Instance().Get(static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
+    auto ctx = ContextManager::Instance().Get(static_cast<OrbisNpMatching2ContextId>(n.ctx_id));
     if (!ctx) {
         return;
     }
 
     const auto room_id = static_cast<OrbisNpMatching2RoomId>(n.room_id);
     const auto src_member_id = static_cast<OrbisNpMatching2RoomMemberId>(n.src_member_id);
-    const MemberCache* src_member = nullptr;
-    const auto room_it = ctx->room_cache.find(room_id);
-    if (room_it != ctx->room_cache.end()) {
-        const auto member_it = room_it->second.members.find(src_member_id);
-        if (member_it != room_it->second.members.end()) {
-            src_member = &member_it->second;
+    MemberCache src_member_copy{};
+    bool found_src = false;
+    bool a_variant = false;
+    OrbisNpMatching2ContextId ev_ctx_id = 0;
+    {
+        std::lock_guard lock(ctx->mutex);
+        a_variant = ctx->a_variant;
+        ev_ctx_id = ctx->ctx_id;
+        const auto room_it = ctx->room_cache.find(room_id);
+        if (room_it != ctx->room_cache.end()) {
+            const auto member_it = room_it->second.members.find(src_member_id);
+            if (member_it != room_it->second.members.end()) {
+                src_member_copy = member_it->second;
+                found_src = true;
+            }
         }
     }
 
-    MemberCache fallback_src{};
-    if (!src_member) {
-        fallback_src.member_id = src_member_id;
-        SetNpId(fallback_src.np_id, n.src_npid);
-        fallback_src.account_id = static_cast<Libraries::Np::OrbisNpAccountId>(n.src_account_id);
-        fallback_src.platform = static_cast<Libraries::Np::OrbisNpPlatformType>(n.src_platform);
-        src_member = &fallback_src;
+    if (!found_src) {
+        src_member_copy.member_id = src_member_id;
+        SetNpId(src_member_copy.np_id, n.src_npid);
+        src_member_copy.account_id = static_cast<Libraries::Np::OrbisNpAccountId>(n.src_account_id);
+        src_member_copy.platform = static_cast<Libraries::Np::OrbisNpPlatformType>(n.src_platform);
     }
 
     std::vector<OrbisNpMatching2RoomMemberId> dst_members;
@@ -607,18 +629,18 @@ void HandleRoomMessage(const ShadNet::NotifyRoomMessage& n) {
     }
 
     auto payload_owner = std::make_shared<CallbackPayload>();
-    void* data = BuildRoomMessagePayload(*payload_owner, ctx->a_variant,
+    void* data = BuildRoomMessagePayload(*payload_owner, a_variant,
                                          static_cast<OrbisNpMatching2CastType>(n.cast_type),
-                                         dst_members, src_member, n.msg);
+                                         dst_members, &src_member_copy, n.msg);
 
     PendingEvent ev{};
     ev.type = PendingEvent::ROOM_MESSAGE_CB;
-    ev.ctx_id = ctx->ctx_id;
+    ev.ctx_id = ev_ctx_id;
     ev.fire_at = std::chrono::steady_clock::now();
     ev.room_id = room_id;
     ev.src_member_id = src_member_id;
-    ev.msg_event = ctx->a_variant ? ORBIS_NP_MATCHING2_ROOM_MSG_EVENT_MESSAGE_A
-                                  : ORBIS_NP_MATCHING2_ROOM_MSG_EVENT_MESSAGE;
+    ev.msg_event = a_variant ? ORBIS_NP_MATCHING2_ROOM_MSG_EVENT_MESSAGE_A
+                             : ORBIS_NP_MATCHING2_ROOM_MSG_EVENT_MESSAGE;
     ev.message_data = data;
     ev.request_payload_owner = std::move(payload_owner);
     ScheduleEvent(std::move(ev));
@@ -741,7 +763,7 @@ void MmContextStart(OrbisNpMatching2ContextId ctx_id) {
     req.set_ctx_id(ctx_id);
     MmSubmitRequest(ctx_id, 0, ORBIS_NP_MATCHING2_CONTEXT_EVENT_STARTED, MmCommand::ContextStart,
                     MakeProtoPayload(req));
-    if (ContextObject* ctx = ContextManager::Instance().Get(ctx_id)) {
+    if (auto ctx = ContextManager::Instance().Get(ctx_id)) {
         SendMatching2StunPing(*ctx);
     }
 }
@@ -766,13 +788,13 @@ s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId 
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
 
-    ContextObject* ctx = ContextManager::Instance().Get(ctx_id);
+    auto ctx = ContextManager::Instance().Get(ctx_id);
     if (!ctx) {
         LOG_ERROR(Lib_NpMatching2, "MmSubmitRequest({}): invalid ctx={}", static_cast<u16>(cmd),
                   ctx_id);
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
-    const RequestCallbackInfo request_cb = ConsumeRequestCallback(ctx);
+    const RequestCallbackInfo request_cb = ConsumeRequestCallback(*ctx);
     if (IsMatching2BackendDisabled() && !IsContextLifecycleEvent(req_event)) {
         LOG_INFO(Lib_NpMatching2,
                  "MmSubmitRequest: matching2 backend disabled; failing ctx={} reqId={} "
@@ -794,9 +816,7 @@ s32 MmSubmitRequest(OrbisNpMatching2ContextId ctx_id, OrbisNpMatching2RequestId 
             world->set_rooms_num(0);
             world->set_room_members_num(0);
             request_payload_owner = std::make_shared<CallbackPayload>();
-            ctx->request_payload_override = request_payload_owner.get();
-            request_data = BuildGetWorldInfoListPayload(*ctx, reply);
-            ctx->request_payload_override = nullptr;
+            request_data = BuildGetWorldInfoListPayload(*request_payload_owner, reply);
             error_code = ORBIS_OK;
         }
 

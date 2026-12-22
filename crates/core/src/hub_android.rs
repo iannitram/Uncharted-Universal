@@ -10,7 +10,7 @@
 //! to a paired Android device. Game dumps, keys, saves, and driver pipeline caches remain
 //! forbidden via [`bundle::is_forbidden`].
 
-use crate::bundle::{self, sha256_hex, Bundle, Kind};
+use crate::bundle::{self, Bundle, Kind};
 use crate::error::{Error, Result};
 use crate::games::Game;
 use crate::platform::Os;
@@ -121,7 +121,8 @@ fn regular_file_in_tree(root: &Path, rel_path: &str) -> Result<()> {
 }
 
 /// Computes `(byte_len, lowercase_sha256_hex)` for a regular file on disk, refusing symlinks
-/// and non-regular entries.
+/// and non-regular entries. Streams the file in 64 KiB chunks via
+/// [`crate::game_download::sha256_file`].
 pub fn sha256_file(path: &Path) -> Result<(u64, String)> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|err| Error::Hub(format!("missing file {}: {err}", path.display())))?;
@@ -131,8 +132,10 @@ pub fn sha256_file(path: &Path) -> Result<(u64, String)> {
             path.display()
         )));
     }
-    let bytes = std::fs::read(path)?;
-    Ok((bytes.len() as u64, sha256_hex(&bytes)))
+    crate::game_download::sha256_file(path).map_err(|err| match err {
+        Error::Hub(msg) => Error::Hub(msg),
+        other => Error::Hub(format!("failed to hash {}: {other}", path.display())),
+    })
 }
 
 impl ApkArtifact {
@@ -521,6 +524,7 @@ impl AndroidHubManifest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bundle::sha256_hex;
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -701,5 +705,22 @@ mod tests {
         assert_eq!(ids.len(), 3);
         assert_eq!(labels.len(), 3);
         assert_eq!(paths.len(), 3);
+    }
+
+    #[test]
+    fn sha256_file_streams_large_payload_across_multiple_chunks() {
+        let root = temp_dir("streaming-sha256");
+        // 192 KiB spans three full 64 KiB streaming read buffers in game_download::sha256_file.
+        let payload: Vec<u8> = (0..(192 * 1024))
+            .map(|i| ((i * 31 + 17) % 251) as u8)
+            .collect();
+        let apk_path = root.join("large.apk");
+        std::fs::write(&apk_path, &payload).unwrap();
+
+        let (size, digest) = sha256_file(&apk_path).unwrap();
+        assert_eq!(size, payload.len() as u64);
+        assert_eq!(digest, sha256_hex(&payload));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

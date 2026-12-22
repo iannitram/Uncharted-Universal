@@ -9,7 +9,8 @@
 
 use crate::display::{DisplayAdaptation, DisplayError, DisplayMetrics, DisplayState};
 use crate::driver::{
-    open_validated_driver, DriverLoaderProbe, DriverMode, DriverValidationError, TurnipDriverConfig,
+    open_validated_driver, select_driver_for_gpu, DriverLoaderProbe, DriverMode,
+    DriverValidationError, MaliVulkanCaps, TurnipDriverConfig,
 };
 use crate::game::{local_game_files_complete, DownloadPhase, FirstBootDecision, FirstBootState};
 pub use crate::game::{AndroidGame, FIRST_BOOT_DOWNLOAD_PROMPT};
@@ -21,6 +22,8 @@ use std::path::Path;
 pub const DEFAULT_PACKAGE_NAME: &str = AndroidGame::U1.application_id();
 pub const MIN_SUPPORTED_ANDROID_API: u32 = 33;
 pub const TARGET_ANDROID_API: u32 = 35;
+/// Required OS memory page size in bytes for FEXCore guest execution (`#853`, Finding 2).
+pub const REQUIRED_PAGE_SIZE_BYTES: i64 = 4096;
 
 /// Launch parameters supplied by Android `NativeActivity` / app preferences.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +32,8 @@ pub struct AndroidLaunchConfig {
     pub package_name: String,
     pub min_sdk_version: u32,
     pub target_sdk_version: u32,
+    /// Detected OS memory page size in bytes (must equal [`REQUIRED_PAGE_SIZE_BYTES`]).
+    pub page_size_bytes: i64,
     /// M9 invariant: thin APKs must never bundle game assets.
     pub bundled_game_assets: bool,
     /// Whether prepared per-game files are already present on device storage.
@@ -49,6 +54,7 @@ impl AndroidLaunchConfig {
             package_name: game.application_id().to_owned(),
             min_sdk_version: MIN_SUPPORTED_ANDROID_API,
             target_sdk_version: TARGET_ANDROID_API,
+            page_size_bytes: REQUIRED_PAGE_SIZE_BYTES,
             bundled_game_assets: false,
             game_files_present: false,
             display: DisplayMetrics::default(),
@@ -66,11 +72,17 @@ impl AndroidLaunchConfig {
             package_name: game.application_id().to_owned(),
             min_sdk_version: MIN_SUPPORTED_ANDROID_API,
             target_sdk_version: TARGET_ANDROID_API,
+            page_size_bytes: REQUIRED_PAGE_SIZE_BYTES,
             bundled_game_assets: false,
             game_files_present: false,
             display: DisplayMetrics::default(),
             driver: TurnipDriverConfig::system_mali(),
         }
+    }
+
+    pub fn with_page_size_bytes(mut self, page_size_bytes: i64) -> Self {
+        self.page_size_bytes = page_size_bytes;
+        self
     }
 
     pub fn with_display(mut self, width: u32, height: u32) -> Self {
@@ -92,7 +104,7 @@ impl AndroidLaunchConfig {
         )
     }
 
-    /// Updates `game_files_present` by inspecting `u1data`/`u2data`/`u3data` + manifest under `app_storage_dir`.
+    /// Updates `game_files_present` by inspecting `u1data`/`u2data`/`u3data`, `manifest.json`, and `.installed` under `<app_storage_dir>/games/{u1,u2,u3}`.
     pub fn check_local_game_files(mut self, app_storage_dir: &Path) -> Self {
         self.game_files_present = local_game_files_complete(app_storage_dir, self.game);
         self
@@ -102,6 +114,10 @@ impl AndroidLaunchConfig {
 /// Errors that prevent launching the Slint Android APK UI or Vulkan runtime.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootstrapError {
+    UnsupportedPageSize {
+        detected: i64,
+        required: i64,
+    },
     MissingPackageName,
     PackageGameMismatch {
         game: AndroidGame,
@@ -136,6 +152,10 @@ impl From<DriverValidationError> for BootstrapError {
 impl fmt::Display for BootstrapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UnsupportedPageSize { detected, required } => write!(
+                f,
+                "unsupported OS page size {detected} bytes ({required} bytes required for FEXCore)"
+            ),
             Self::MissingPackageName => write!(f, "Android package name must be non-empty"),
             Self::PackageGameMismatch {
                 game,
@@ -167,6 +187,20 @@ impl fmt::Display for BootstrapError {
 }
 
 impl std::error::Error for BootstrapError {}
+
+/// Validates that the detected OS memory page size equals [`REQUIRED_PAGE_SIZE_BYTES`] (4096).
+///
+/// Rejects 16 KB kernels, other non-4K sizes, and invalid (`<= 0`) `sysconf(_SC_PAGESIZE)` results.
+pub const fn validate_page_size(page_size: i64) -> Result<(), BootstrapError> {
+    if page_size == REQUIRED_PAGE_SIZE_BYTES {
+        Ok(())
+    } else {
+        Err(BootstrapError::UnsupportedPageSize {
+            detected: page_size,
+            required: REQUIRED_PAGE_SIZE_BYTES,
+        })
+    }
+}
 
 /// Bootstrapped Android APK session holding the validated Vulkan driver handle, gamepad router,
 /// Stage 7.04 first-boot download hook, and Stage 7.07 M21 display adaptation state.
@@ -270,6 +304,7 @@ pub fn bootstrap_session<P: DriverLoaderProbe>(
     config: &AndroidLaunchConfig,
     probe: &mut P,
 ) -> Result<AndroidApkSession<P::Handle>, BootstrapError> {
+    validate_page_size(config.page_size_bytes)?;
     if config.package_name.trim().is_empty() {
         return Err(BootstrapError::MissingPackageName);
     }
@@ -316,8 +351,21 @@ pub struct AndroidApkFfiSession {
     inner: AndroidApkSession<()>,
 }
 
+/// FFI capability bitmask flags mirroring `BbAndroidVulkanCaps` for `uncharted_apk_session_create`.
+pub const VK_CAP_DYNAMIC_RENDERING: u32 = 1 << 0;
+pub const VK_CAP_SYNCHRONIZATION2: u32 = 1 << 1;
+pub const VK_CAP_TIMELINE_SEMAPHORE: u32 = 1 << 2;
+pub const VK_CAP_BUFFER_DEVICE_ADDRESS: u32 = 1 << 3;
+pub const VK_CAP_SWAPCHAIN_EXT: u32 = 1 << 4;
+pub const VK_CAPS_MALI_REQUIRED_MASK: u32 = VK_CAP_DYNAMIC_RENDERING
+    | VK_CAP_SYNCHRONIZATION2
+    | VK_CAP_TIMELINE_SEMAPHORE
+    | VK_CAP_BUFFER_DEVICE_ADDRESS
+    | VK_CAP_SWAPCHAIN_EXT;
+
 struct FfiBootstrapProbe {
     driver_name: String,
+    mali_caps: Option<MaliVulkanCaps>,
 }
 
 impl DriverLoaderProbe for FfiBootstrapProbe {
@@ -329,17 +377,34 @@ impl DriverLoaderProbe for FfiBootstrapProbe {
 
     fn open_custom(
         &mut self,
-        _native_library_dir: &str,
-        _parts: &crate::driver::DriverPathParts,
+        native_library_dir: &str,
+        parts: &crate::driver::DriverPathParts,
     ) -> Result<Self::Handle, String> {
+        if native_library_dir.trim().is_empty()
+            || parts.driver_dir.is_empty()
+            || parts.driver_name.is_empty()
+        {
+            return Err("missing Turnip driver path components".to_owned());
+        }
         Ok(())
     }
 
     fn query_driver_name(&mut self, _handle: &Self::Handle) -> Result<String, String> {
-        Ok(self.driver_name.clone())
+        let trimmed = self.driver_name.trim();
+        if trimmed.is_empty() {
+            return Err("empty Vulkan driver identity".to_owned());
+        }
+        Ok(trimmed.to_owned())
     }
 
     fn close_handle(&mut self, _handle: Self::Handle) {}
+
+    fn query_mali_caps(
+        &mut self,
+        _handle: &Self::Handle,
+    ) -> Option<Result<MaliVulkanCaps, String>> {
+        self.mali_caps.clone().map(Ok)
+    }
 }
 
 unsafe fn cstr_to_str<'a>(ptr: *const core::ffi::c_char) -> Option<&'a str> {
@@ -368,16 +433,25 @@ pub extern "C" fn uncharted_apk_first_boot_prompt_text() -> *const core::ffi::c_
 
 /// Creates and validates an Android thin-APK session from `NativeActivity` / JNI metadata.
 ///
+/// Enforces fail-closed driver validation matching `android/driver_loader.cpp`:
+/// - Qualcomm / Adreno (`0x5143`): requires a bundled/custom Turnip `.so` inside `app_storage_dir`
+///   and a Turnip driver identity (never falls back to stock Adreno).
+/// - ARM / Tensor / Mali (`0x13B5`): validates Vulkan 1.3 and all required `VK_CAP_*` features.
+/// - Unknown GPU vendors fail closed.
+///
 /// # Safety
 /// All non-null string pointers must be valid NUL-terminated UTF-8 C strings.
 #[no_mangle]
 pub unsafe extern "C" fn uncharted_apk_session_create(
     game_id: *const core::ffi::c_char,
     package_name: *const core::ffi::c_char,
-    _native_lib_dir: *const core::ffi::c_char,
-    _app_storage_dir: *const core::ffi::c_char,
+    native_lib_dir: *const core::ffi::c_char,
+    app_storage_dir: *const core::ffi::c_char,
+    turnip_driver_so: *const core::ffi::c_char,
     gpu_vendor_id: u32,
     gpu_driver_name: *const core::ffi::c_char,
+    vk_api_version: u32,
+    vk_caps_flags: u32,
     display_width: u32,
     display_height: u32,
     game_files_present: bool,
@@ -394,18 +468,33 @@ pub unsafe extern "C" fn uncharted_apk_session_create(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| game.application_id());
 
-    let driver_name = cstr_to_str(gpu_driver_name)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("system-vulkan");
+    let native_lib = cstr_to_str(native_lib_dir).map(str::trim).unwrap_or("");
+    let app_storage = cstr_to_str(app_storage_dir).map(str::trim).unwrap_or("");
+    let turnip_so = cstr_to_str(turnip_driver_so).map(str::trim).unwrap_or("");
+    let driver_name = cstr_to_str(gpu_driver_name).map(str::trim).unwrap_or("");
+
+    let turnip_cfg = (!turnip_so.is_empty())
+        .then(|| TurnipDriverConfig::bundled_turnip(native_lib, app_storage, turnip_so));
+
+    let Ok(selected_driver) =
+        select_driver_for_gpu(gpu_vendor_id, driver_name, turnip_cfg.as_ref())
+    else {
+        return core::ptr::null_mut();
+    };
+
+    let mali_caps = (selected_driver.mode == DriverMode::System).then(|| MaliVulkanCaps {
+        vendor_id: gpu_vendor_id,
+        api_version: vk_api_version,
+        dynamic_rendering: (vk_caps_flags & VK_CAP_DYNAMIC_RENDERING) != 0,
+        synchronization2: (vk_caps_flags & VK_CAP_SYNCHRONIZATION2) != 0,
+        timeline_semaphore: (vk_caps_flags & VK_CAP_TIMELINE_SEMAPHORE) != 0,
+        buffer_device_address: (vk_caps_flags & VK_CAP_BUFFER_DEVICE_ADDRESS) != 0,
+        swapchain_extension: (vk_caps_flags & VK_CAP_SWAPCHAIN_EXT) != 0,
+        driver_name: driver_name.to_owned(),
+    });
 
     let mut cfg = AndroidLaunchConfig::for_game_with_system_mali(game);
-    cfg.driver = if gpu_vendor_id == crate::driver::VENDOR_ID_QUALCOMM {
-        TurnipDriverConfig::system_adreno()
-    } else {
-        TurnipDriverConfig::system_mali()
-    };
-    cfg.driver.expected_driver_name = driver_name.to_owned();
+    cfg.driver = selected_driver;
     cfg.package_name = pkg.to_owned();
     cfg.bundled_game_assets = false;
     cfg.game_files_present = game_files_present;
@@ -415,6 +504,7 @@ pub unsafe extern "C" fn uncharted_apk_session_create(
 
     let mut probe = FfiBootstrapProbe {
         driver_name: driver_name.to_owned(),
+        mali_caps,
     };
     match bootstrap_session(&cfg, &mut probe) {
         Ok(session) => Box::into_raw(Box::new(AndroidApkFfiSession { inner: session })),
@@ -611,6 +701,47 @@ mod tests {
         fn close_handle(&mut self, _handle: Self::Handle) {
             self.closed += 1;
         }
+    }
+
+    #[test]
+    fn validate_page_size_accepts_only_4096() {
+        assert_eq!(validate_page_size(4096), Ok(()));
+
+        for bad in [16384, 0, -1, 8192, 65536] {
+            let err = validate_page_size(bad).unwrap_err();
+            assert_eq!(
+                err,
+                BootstrapError::UnsupportedPageSize {
+                    detected: bad,
+                    required: 4096,
+                }
+            );
+            let msg = err.to_string();
+            assert!(msg.contains(&bad.to_string()));
+            assert!(msg.contains("4096"));
+        }
+    }
+
+    #[test]
+    fn bootstrap_fails_closed_on_unsupported_page_size() {
+        let cfg = AndroidLaunchConfig::for_game_with_bundled_turnip(
+            AndroidGame::U1,
+            "/data/app/org.uncharted.universal.u1/lib/arm64",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
+        )
+        .with_page_size_bytes(16384);
+        let mut probe = TestProbe {
+            reported: Ok("Mesa Turnip 26.2.5".to_owned()),
+            closed: 0,
+        };
+        assert_eq!(
+            bootstrap_session(&cfg, &mut probe).err(),
+            Some(BootstrapError::UnsupportedPageSize {
+                detected: 16384,
+                required: 4096,
+            })
+        );
     }
 
     #[test]
@@ -843,25 +974,17 @@ mod tests {
 
     #[test]
     fn all_three_per_game_manifests_have_distinct_ids_labels_and_stage_7_03_contract() {
-        let manifests = [
-            (
-                AndroidGame::U1,
-                include_str!("../manifests/u1/AndroidManifest.xml"),
-            ),
-            (
-                AndroidGame::U2,
-                include_str!("../manifests/u2/AndroidManifest.xml"),
-            ),
-            (
-                AndroidGame::U3,
-                include_str!("../manifests/u3/AndroidManifest.xml"),
-            ),
-        ];
+        let template = include_str!("../AndroidManifest.xml.in");
+        let games = [AndroidGame::U1, AndroidGame::U2, AndroidGame::U3];
 
         let mut seen_ids = HashSet::new();
         let mut seen_labels = HashSet::new();
 
-        for (game, manifest) in manifests {
+        for game in games {
+            let manifest = template
+                .replace("@PACKAGE_NAME@", game.application_id())
+                .replace("@APP_LABEL@", game.app_label())
+                .replace("@GAME_ID@", game.key());
             assert!(seen_ids.insert(game.application_id()));
             assert!(seen_labels.insert(game.app_label()));
             assert!(manifest.contains(&format!("package=\"{}\"", game.application_id())));
@@ -874,6 +997,10 @@ mod tests {
             assert!(manifest.contains("android.hardware.gamepad"));
             assert!(manifest.contains("uncharted_android_apk"));
             assert!(manifest.contains("screenSize"));
+            assert!(!manifest.contains("@PACKAGE_NAME@"));
+            assert!(!manifest.contains("@APP_LABEL@"));
+            assert!(!manifest.contains("@GAME_ID@"));
+            assert!(!manifest.contains("io.github.acnhrecomp"));
         }
 
         assert_eq!(seen_ids.len(), 3);
@@ -947,8 +1074,11 @@ mod tests {
                 c"org.uncharted.universal.u3".as_ptr(),
                 c"/data/app/org.uncharted.universal.u3/lib/arm64".as_ptr(),
                 c"/data/user/0/org.uncharted.universal.u3/files".as_ptr(),
-                0x13B5,
+                core::ptr::null(),
+                crate::driver::VENDOR_ID_ARM,
                 c"Mali-G710".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
                 2208,
                 1840,
                 false,
@@ -977,6 +1107,150 @@ mod tests {
             );
             uncharted_apk_session_disconnect_gamepad(session, 4);
             uncharted_apk_session_destroy(session);
+        }
+    }
+
+    #[test]
+    fn ffi_session_fails_closed_on_adreno_without_turnip_or_stock_fallback() {
+        unsafe {
+            // Missing Turnip path on Qualcomm 0x5143 must fail closed.
+            let missing = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"".as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Mesa Turnip 26.2.5".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(missing.is_null());
+
+            // Turnip path escaping app_storage_dir must fail closed.
+            let escaped = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"/data/local/tmp/libvulkan_freedreno.so".as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Mesa Turnip 26.2.5".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(escaped.is_null());
+
+            // Stock Qualcomm Adreno identity must fail closed even when Turnip path is provided.
+            let stock = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so"
+                    .as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Qualcomm Adreno (TM) 750".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(stock.is_null());
+
+            // Valid bundled Turnip path + Turnip driver identity succeeds.
+            let ok = uncharted_apk_session_create(
+                c"u1".as_ptr(),
+                c"org.uncharted.universal.u1".as_ptr(),
+                c"/data/app/org.uncharted.universal.u1/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so"
+                    .as_ptr(),
+                crate::driver::VENDOR_ID_QUALCOMM,
+                c"Mesa Turnip 26.2.5".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                true,
+            );
+            assert!(!ok.is_null());
+            assert_eq!(uncharted_apk_session_first_boot_decision(ok), 3);
+            uncharted_apk_session_destroy(ok);
+        }
+    }
+
+    #[test]
+    fn ffi_session_fails_closed_on_mali_missing_vk13_caps_and_unknown_gpu() {
+        unsafe {
+            // Mali with Vulkan 1.2 must fail closed.
+            let old_vk = uncharted_apk_session_create(
+                c"u2".as_ptr(),
+                c"org.uncharted.universal.u2".as_ptr(),
+                c"/data/app/org.uncharted.universal.u2/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u2/files".as_ptr(),
+                core::ptr::null(),
+                crate::driver::VENDOR_ID_ARM,
+                c"Mali-G710".as_ptr(),
+                (1u32 << 22) | (2u32 << 12),
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(old_vk.is_null());
+
+            // Mali with Vulkan 1.3 missing any required cap bit must fail closed.
+            for bit in [
+                VK_CAP_DYNAMIC_RENDERING,
+                VK_CAP_SYNCHRONIZATION2,
+                VK_CAP_TIMELINE_SEMAPHORE,
+                VK_CAP_BUFFER_DEVICE_ADDRESS,
+                VK_CAP_SWAPCHAIN_EXT,
+            ] {
+                let incomplete = uncharted_apk_session_create(
+                    c"u2".as_ptr(),
+                    c"org.uncharted.universal.u2".as_ptr(),
+                    c"/data/app/org.uncharted.universal.u2/lib/arm64".as_ptr(),
+                    c"/data/user/0/org.uncharted.universal.u2/files".as_ptr(),
+                    core::ptr::null(),
+                    crate::driver::VENDOR_ID_ARM,
+                    c"Mali-G710".as_ptr(),
+                    crate::driver::VK_API_VERSION_1_3,
+                    VK_CAPS_MALI_REQUIRED_MASK & !bit,
+                    1920,
+                    1080,
+                    false,
+                );
+                assert!(
+                    incomplete.is_null(),
+                    "expected fail-closed when missing cap bit {bit:#x}"
+                );
+            }
+
+            // Unknown GPU vendor must fail closed.
+            let unknown = uncharted_apk_session_create(
+                c"u2".as_ptr(),
+                c"org.uncharted.universal.u2".as_ptr(),
+                c"/data/app/org.uncharted.universal.u2/lib/arm64".as_ptr(),
+                c"/data/user/0/org.uncharted.universal.u2/files".as_ptr(),
+                core::ptr::null(),
+                0x9999,
+                c"UnknownGPU".as_ptr(),
+                crate::driver::VK_API_VERSION_1_3,
+                VK_CAPS_MALI_REQUIRED_MASK,
+                1920,
+                1080,
+                false,
+            );
+            assert!(unknown.is_null());
         }
     }
 }

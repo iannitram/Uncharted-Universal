@@ -117,6 +117,7 @@ static void *allocate(size_t size) {
     return p;
 }
 static void protect(void *p, size_t size, unsigned flags) {
+    if (!size) return;
 #ifdef _WIN32
     DWORD old, mode = PAGE_NOACCESS;
     if (flags & 1) mode = (flags & 2) ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ;
@@ -145,11 +146,14 @@ static ABI __attribute__((noreturn)) void unresolved(uint32_t id, uintptr_t argu
     fflush(NULL);
     runtime_quit(20); /* no destructors: GPU, audio and guest threads are still running */
 }
+static volatile long gpu_exit_prepared;
+static void prepare_gpu_exit_once(void) {
+    if (!__atomic_exchange_n(&gpu_exit_prepared, 1, __ATOMIC_ACQ_REL) && gpu_enabled) bbgpu_prepare_exit();
+}
 void runtime_quit(int code) {
-    static volatile long quitting;
     if (code != 0 && code != 101 && code != 102) runtime_benchmark_crash();
     fflush(NULL);
-    if (!__atomic_exchange_n(&quitting,1,__ATOMIC_ACQ_REL) && gpu_enabled) bbgpu_prepare_exit();
+    prepare_gpu_exit_once();
     fflush(NULL);
 #ifdef _WIN32
     TerminateProcess(GetCurrentProcess(),(UINT)code);
@@ -272,11 +276,12 @@ static void scan_stack(uintptr_t sp) {
  * then costs the dump, never a hung process. BB_NO_CRASH_DUMP=1: none. */
 typedef BOOL (WINAPI *MiniDumpWriteDumpFn)(HANDLE,DWORD,HANDLE,int,const void *,const void *,const void *);
 static MiniDumpWriteDumpFn crash_dump_write;
-static char crash_dump_path[MAX_PATH];
+static char crash_dump_path[PATH_MAX];
 static struct { DWORD thread; EXCEPTION_POINTERS *pointers; BOOL client; } crash_exception;
 static void crash_dump_configure(const char *user) {
-    if (getenv("BB_NO_CRASH_DUMP")) return;
-    snprintf(crash_dump_path,sizeof(crash_dump_path),"%s\\crash.dmp",user);
+    if (getenv("BB_NO_CRASH_DUMP") || !user || !*user) return;
+    int written=snprintf(crash_dump_path,sizeof(crash_dump_path),"%s\\crash.dmp",user);
+    if (written<0 || (size_t)written>=sizeof(crash_dump_path)) { crash_dump_path[0]='\0'; return; }
     HMODULE dbghelp=LoadLibraryA("dbghelp.dll");
     if (dbghelp) crash_dump_write=(MiniDumpWriteDumpFn)(void *)GetProcAddress(dbghelp,"MiniDumpWriteDump");
 }
@@ -291,7 +296,7 @@ static DWORD WINAPI crash_dump_thread(void *unused) {
     return ok ? 0 : 2;
 }
 static void write_crash_dump(EXCEPTION_POINTERS *info) {
-    if (!crash_dump_write) return;
+    if (!crash_dump_write || !crash_dump_path[0]) return;
     crash_exception.thread=GetCurrentThreadId(); crash_exception.pointers=info; crash_exception.client=FALSE;
     HANDLE helper=CreateThread(NULL,0,crash_dump_thread,NULL,0,NULL);
     DWORD code=3;
@@ -299,9 +304,18 @@ static void write_crash_dump(EXCEPTION_POINTERS *info) {
     if (code==0) fprintf(stderr,"Crash dump: %s\n",crash_dump_path);
     else fprintf(stderr,"Crash dump: not written (%s)\n",code==1 ? "cannot create the file" : code==2 ? "dbghelp failed" : "timed out");
 }
-static int fatal_reported;
+static DWORD fatal_reporter_tid;
 static LONG fatal_exception(EXCEPTION_POINTERS *info) {
-    if (__atomic_exchange_n(&fatal_reported,1,__ATOMIC_ACQ_REL)) { Sleep(INFINITE); }
+    const DWORD tid=GetCurrentThreadId();
+    DWORD expected=0;
+    if (!__atomic_compare_exchange_n(&fatal_reporter_tid,&expected,tid,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)) {
+        if (expected==tid) {
+            fflush(NULL);
+            TerminateProcess(GetCurrentProcess(),3);
+            _exit(3);
+        }
+        Sleep(INFINITE);
+    }
     const EXCEPTION_RECORD *record=info->ExceptionRecord;
     const CONTEXT *c=info->ContextRecord;
     char where[MAX_PATH+64];
@@ -319,6 +333,8 @@ static LONG fatal_exception(EXCEPTION_POINTERS *info) {
         fprintf(stderr,"Fault: exception 0x%08lx at %s (%s)\n",record->ExceptionCode,where,thread);
     fprintf(stderr,"  rax=%016llx rbx=%016llx rcx=%016llx rdx=%016llx\n  rsi=%016llx rdi=%016llx rbp=%016llx rsp=%016llx\n",
             c->Rax,c->Rbx,c->Rcx,c->Rdx,c->Rsi,c->Rdi,c->Rbp,c->Rsp);
+    fflush(NULL);
+    runtime_benchmark_crash();
     if (gpu_enabled) bbgpu_dump_guest_writes(info);
     /* rbp chain (guest and host code keep frame pointers). */
     uintptr_t rbp=(uintptr_t)c->Rbp;
@@ -340,7 +356,6 @@ static LONG fatal_exception(EXCEPTION_POINTERS *info) {
     }
     scan_stack((uintptr_t)c->Rsp);
     fflush(NULL);
-    runtime_benchmark_crash();
     write_crash_dump(info);
     fflush(NULL);
     TerminateProcess(GetCurrentProcess(),3);
@@ -585,6 +600,7 @@ static int sfo_value(const char *path, const char *key, char *text, size_t text_
      * before an index derived from it reaches the data. */
     uint32_t keys, values, count;
     memcpy(&keys,data+8,4); memcpy(&values,data+12,4); memcpy(&count,data+16,4);
+    const size_t key_len=strlen(key);
     uint64_t kbase=keys, vbase=values;
     uint64_t entries=(n-20)/16;
     if (count>entries) count=(uint32_t)entries;
@@ -593,19 +609,33 @@ static int sfo_value(const char *path, const char *key, char *text, size_t text_
         uint16_t key_offset, format; uint32_t length, offset;
         memcpy(&key_offset,e,2); memcpy(&format,e+2,2); memcpy(&length,e+4,4); memcpy(&offset,e+12,4);
         uint64_t key_at=kbase+key_offset, val_at=vbase+offset;
-        if (key_at>=n || val_at+length>n || strncmp((const char *)data+key_at,key,n-key_at)) continue;
-        if (format==0x0404 && number && length>=4) { memcpy(number,data+val_at,4); return 1; }
-        if (text && text_size) {
+        if (key_at>=n || key_len>=n-key_at || data[key_at+key_len]!='\0' ||
+            memcmp(data+key_at,key,key_len)!=0) continue;
+        if (val_at>n || length>n-val_at) return 0;
+        if (format==0x0404) {
+            if (!number || length<4) return 0;
+            memcpy(number,data+val_at,4);
+            return 1;
+        }
+        if (format==0x0204 || format==0x0004) {
+            if (!text || !text_size) return 0;
             size_t copy=length<text_size-1 ? length : text_size-1;
             memcpy(text,data+val_at,copy); text[copy]=0;
+            return 1;
         }
-        return 1;
+        return 0;
     }
     return 0;
 }
 static int mapped(Segment *segments, uint64_t count, uint64_t address, uint64_t bytes) {
     for (uint64_t i = 0; i < count; ++i)
         if (address >= segments[i].address && bytes <= segments[i].size &&
+            address - segments[i].address <= segments[i].size - bytes) return 1;
+    return 0;
+}
+static int mapped_readable(const Segment *segments, uint64_t count, uint64_t address, uint64_t bytes) {
+    for (uint64_t i = 0; i < count; ++i)
+        if ((segments[i].flags & 4) && address >= segments[i].address && bytes <= segments[i].size &&
             address - segments[i].address <= segments[i].size - bytes) return 1;
     return 0;
 }
@@ -662,12 +692,40 @@ typedef struct { volatile uint64_t calls, rdi, rsi, rdx, rcx, r8, r15; uint64_t 
 static GuestHook *guest_hooks;
 static size_t guest_hook_count;
 static uint64_t guest_image_size;
+static int safe_read_memory(uint64_t addr, void *dst, size_t len) {
+    if (!addr || !dst || !len || addr > UINT64_MAX - len) return 0;
+#ifdef _WIN32
+    SIZE_T got=0;
+    return ReadProcessMemory(GetCurrentProcess(),(const void *)(uintptr_t)addr,dst,len,&got) && got==len;
+#else
+    struct iovec local={dst,len}, remote={(void *)(uintptr_t)addr,len};
+    return process_vm_readv(getpid(),&local,1,&remote,1,0)==(ssize_t)len;
+#endif
+}
+static int near_image_reachable(uint64_t img_start, uint64_t img_size, uint64_t at, uint64_t alloc_size) {
+    const uint64_t limit=0x7ff00000ull;
+    if (!at || !alloc_size || at>UINT64_MAX-alloc_size || img_size>UINT64_MAX-img_start) return 0;
+    const uint64_t img_end=img_start+img_size;
+    if (at>=img_end) return (at+alloc_size)-img_start<=limit;
+    if (at+alloc_size<=img_start) return img_end-at<=limit;
+    return 0;
+}
+static int rel32_checked(const void *from_end, const void *target, int32_t *out) {
+    const int64_t diff=(int64_t)(uintptr_t)target-(int64_t)(uintptr_t)from_end;
+    if (diff<INT32_MIN || diff>INT32_MAX) return 0;
+    *out=(int32_t)diff;
+    return 1;
+}
+static unsigned char *near_image_memory(size_t size);
 /* A pointer argument into the image (or guest memory the tracker knows) shown as text. */
 static void print_hook_string(const char *name, uint64_t value) {
-    const unsigned char *p=(const unsigned char *)(uintptr_t)value;
-    if (value<(uint64_t)(uintptr_t)image || value>=(uint64_t)(uintptr_t)image+guest_image_size-64) return;
+    if (!image || guest_image_size<64) return;
+    const uint64_t base=(uint64_t)(uintptr_t)image;
+    if (value<base || value-base>guest_image_size-64) return;
+    unsigned char buf[64];
+    if (!safe_read_memory(value,buf,sizeof(buf))) return;
     char text[65]; size_t n=0;
-    while (n<64 && p[n]>=32 && p[n]<127) { text[n]=(char)p[n]; ++n; }
+    while (n<64 && buf[n]>=32 && buf[n]<127) { text[n]=(char)buf[n]; ++n; }
     text[n]=0;
     if (n>=3) printf("    %s -> \"%s\"\n",name,text);
 }
@@ -703,14 +761,18 @@ static void *report_guest_hooks(void *unused) {
 static void *dump_hook_object(void *unused) {
     (void)unused;
     const char *spec=getenv("BB_HOOK_DUMP");
+    if (!spec || !*spec) return NULL;
     char *end;
     const uint64_t offset=strtoull(spec,&end,0);
     const size_t bytes=*end==':' ? (size_t)strtoull(end+1,&end,0) : 0;
-    FILE *f=*end==':' ? fopen(end+1,"wb") : NULL;
+    const char *path=(*end==':' && end[1]) ? end+1 : NULL;
     GuestHook *h=NULL;
     for (size_t i=0;i<guest_hook_count;++i) if (guest_hooks[i].offset==offset) h=&guest_hooks[i];
-    if (!f || !h || !bytes) { printf("BB_HOOK_DUMP: bad specification\n"); return NULL; }
+    if (!h || !bytes || !path) { printf("BB_HOOK_DUMP: bad specification\n"); return NULL; }
     unsigned char *copy=malloc(bytes);
+    if (!copy) { printf("BB_HOOK_DUMP: allocation failed\n"); return NULL; }
+    FILE *f=fopen(path,"wb");
+    if (!f) { free(copy); printf("BB_HOOK_DUMP: cannot open output file\n"); return NULL; }
     const uint64_t before=getenv("BB_HOOK_DUMP_BEFORE") ? strtoull(getenv("BB_HOOK_DUMP_BEFORE"),NULL,0) : 0;
     for (;;) {
 #ifdef _WIN32
@@ -718,14 +780,10 @@ static void *dump_hook_object(void *unused) {
 #else
         usleep(50000);
 #endif
-        const uint64_t object=h->rdi ? h->rdi-before : 0;
-        if (!object) continue;
-#ifdef _WIN32
-        MEMORY_BASIC_INFORMATION info;
-        if (!VirtualQuery((const void *)(uintptr_t)object,&info,sizeof(info)) || info.State!=MEM_COMMIT ||
-            (uint64_t)(uintptr_t)info.BaseAddress+info.RegionSize<object+bytes) continue;
-#endif
-        memcpy(copy,(const void *)(uintptr_t)object,bytes);
+        const uint64_t rdi=h->rdi;
+        if (!rdi || rdi<=before) continue;
+        const uint64_t object=rdi-before;
+        if (!safe_read_memory(object,copy,bytes)) continue;
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC,&now);
         const double t=(double)now.tv_sec+now.tv_nsec/1e9;
@@ -749,20 +807,11 @@ static void install_guest_hooks(Segment *segments, uint64_t ns) {
     if (!spec || !*spec) return;
     enum { MAX_HOOKS=16384, THUNK=80 };
     guest_hooks=calloc(MAX_HOOKS,sizeof(*guest_hooks));
+    if (!guest_hooks) fail("allocation failed");
     uint64_t end_of_image=0;
     for (uint64_t s=0;s<ns;++s) if (segments[s].address+segments[s].size>end_of_image) end_of_image=segments[s].address+segments[s].size;
     guest_image_size=end_of_image;
-    unsigned char *thunks=NULL;
-#ifdef _WIN32
-    /* rel32 jumps: the thunks within 2 GiB of the image. */
-    uint64_t base=((uint64_t)(uintptr_t)image+end_of_image+0xffff)&~(uint64_t)0xffff;
-    for (uint64_t step=0;!thunks && step<(1900ull<<20);step+=1u<<16) {
-        thunks=VirtualAlloc((void *)(uintptr_t)(base+step),(size_t)MAX_HOOKS*THUNK,MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE);
-        if (!thunks && (uint64_t)(uintptr_t)image>step+(2u<<20))
-            thunks=VirtualAlloc((void *)(uintptr_t)(((uint64_t)(uintptr_t)image-step-(2u<<20))&~(uint64_t)0xffff),
-                                (size_t)MAX_HOOKS*THUNK,MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE);
-    }
-#endif
+    unsigned char *thunks=near_image_memory((size_t)MAX_HOOKS*THUNK);
     if (!thunks) fail("BB_GUEST_HOOKS: no thunk memory near the image");
     for (const char *p=spec;*p;) {
         char *end;
@@ -795,9 +844,10 @@ static void install_guest_hooks(Segment *segments, uint64_t ns) {
             t[k++]=0x4c; t[k++]=0x89; t[k++]=0x78; t[k++]=0x30;         /* mov [rax+48], r15 */
             t[k++]=0x58;                                                /* pop rax */
             memcpy(t+k,f,moved); k+=moved;                              /* the moved instructions */
-            int32_t back=(int32_t)((int64_t)(uintptr_t)(f+moved)-(int64_t)(uintptr_t)(t+k+5));
+            int32_t back=0, to=0;
+            if (!rel32_checked(t+k+5,f+moved,&back) || !rel32_checked(f+5,t,&to))
+                fail("BB_GUEST_HOOKS: thunk out of rel32 range");
             t[k++]=0xe9; memcpy(t+k,&back,4); k+=4;                     /* jmp offset+moved */
-            int32_t to=(int32_t)((int64_t)(uintptr_t)t-(int64_t)(uintptr_t)(f+5));
             f[0]=0xe9; memcpy(f+1,&to,4); memset(f+5,0x90,moved-5);
         }
     }
@@ -811,39 +861,37 @@ static void install_guest_hooks(Segment *segments, uint64_t ns) {
  * x64 convention on every host). The thunk keeps the guest's registers and flags, so it also
  * works inside a function. */
 static unsigned char *near_image_memory(size_t size) {
+    if (!image || !size) return NULL;
     unsigned char *memory=NULL;
+    const uint64_t img_start=(uint64_t)(uintptr_t)image;
+    const uint64_t end_of_image=round_page(guest_image_size ? guest_image_size : 1);
+    const uint64_t alloc_size=round_page(size);
+    const uint64_t base=(img_start+end_of_image+(32u<<20)+0xffff)&~(uint64_t)0xffff;
+    const uint64_t below_margin=(alloc_size>(2u<<20) ? alloc_size : (2u<<20));
+    for (uint64_t step=0;!memory && step<(2048ull<<20);step+=1u<<16) {
+        uint64_t above=base+step;
+        uint64_t below=img_start>step+below_margin ? ((img_start-step-below_margin)&~(uint64_t)0xffff) : 0;
+        int ok_above=near_image_reachable(img_start,end_of_image,above,alloc_size);
+        int ok_below=near_image_reachable(img_start,end_of_image,below,alloc_size);
+        if (!ok_above && !ok_below) break;
+        uint64_t candidates[2]={ok_above ? above : 0, ok_below ? below : 0};
+        for (int i=0;i<2 && !memory;++i) {
+            if (!candidates[i]) continue;
 #ifdef _WIN32
-    /* rel32 jumps: within 2 GiB of the image. */
-    uint64_t end_of_image=round_page(guest_image_size ? guest_image_size : 1);
-    uint64_t base=((uint64_t)(uintptr_t)image+end_of_image+(32u<<20)+0xffff)&~(uint64_t)0xffff;
-    for (uint64_t step=0;!memory && step<(1900ull<<20);step+=1u<<16) {
-        memory=VirtualAlloc((void *)(uintptr_t)(base+step),size,MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE);
-        if (!memory && (uint64_t)(uintptr_t)image>step+(2u<<20))
-            memory=VirtualAlloc((void *)(uintptr_t)(((uint64_t)(uintptr_t)image-step-(2u<<20))&~(uint64_t)0xffff),
-                                size,MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE);
-    }
+            void *p=VirtualAlloc((void *)(uintptr_t)candidates[i],size,MEM_RESERVE|MEM_COMMIT,PAGE_EXECUTE_READWRITE);
+            if (p && near_image_reachable(img_start,end_of_image,(uint64_t)(uintptr_t)p,alloc_size)) memory=p;
+            else if (p) VirtualFree(p,0,MEM_RELEASE);
 #else
-    /* Linux fork: the same search with mmap (MAP_FIXED_NOREPLACE never moves existing mappings).
-     * Without this every game callback was skipped on Linux: mouse camera hooks and the U2 camera
-     * focus NaN fix (player-base.cpp:1101 assertions). */
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif
-    uint64_t end_of_image=round_page(guest_image_size ? guest_image_size : 1);
-    uint64_t base=((uint64_t)(uintptr_t)image+end_of_image+(32u<<20)+0xffff)&~(uint64_t)0xffff;
-    for (uint64_t step=0;!memory && step<(1900ull<<20);step+=1u<<16) {
-        uint64_t candidates[2]={base+step,0};
-        if ((uint64_t)(uintptr_t)image>step+(2u<<20))
-            candidates[1]=((uint64_t)(uintptr_t)image-step-(2u<<20))&~(uint64_t)0xffff;
-        for (int i=0;i<2 && !memory;++i) {
-            if (!candidates[i]) continue;
             void *p=mmap((void *)(uintptr_t)candidates[i],size,PROT_READ|PROT_WRITE|PROT_EXEC,
                          MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED_NOREPLACE,-1,0);
             if (p==(void *)(uintptr_t)candidates[i]) memory=p;
             else if (p!=MAP_FAILED) munmap(p,size); /* an old kernel ignoring the flag */
+#endif
         }
     }
-#endif
     return memory;
 }
 /* Linux fork: Uncharted 1 without the collection menu (BB_SKIP_COLLECTION_MENU=1; run.py sets it
@@ -905,14 +953,19 @@ static void patch_collection_skip(uint64_t image_size) {
     unsigned char *flag=t+32;
     size_t k=0;
     int32_t rel;
+    int32_t rel_u1=0, rel_col=0, rel_jmp=0;
     t[k++]=0x80; t[k++]=0x3d; rel=(int32_t)(flag-(t+k+5)); memcpy(t+k,&rel,4); k+=4; t[k++]=0x00; /* cmp byte [flag], 0 */
     t[k++]=0x74; t[k++]=12;                                                                         /* je collection */
     t[k++]=0xc6; t[k++]=0x05; rel=(int32_t)(flag-(t+k+5)); memcpy(t+k,&rel,4); k+=4; t[k++]=0x00; /* mov byte [flag], 0 */
-    t[k++]=0xe9; rel=(int32_t)((int64_t)(uintptr_t)(image+u1)-(int64_t)(uintptr_t)(t+k+4)); memcpy(t+k,&rel,4); k+=4;
-    t[k++]=0xe9; rel=(int32_t)((int64_t)(uintptr_t)(image+collection)-(int64_t)(uintptr_t)(t+k+4)); memcpy(t+k,&rel,4); k+=4;
+    if (!rel32_checked(t+k+5,image+u1,&rel_u1) || !rel32_checked(t+k+10,image+collection,&rel_col) ||
+        !rel32_checked(image+jump+5,t,&rel_jmp)) {
+        printf("Collection menu: thunk out of rel32 range, the menu stays\n");
+        return;
+    }
+    t[k++]=0xe9; memcpy(t+k,&rel_u1,4); k+=4;
+    t[k++]=0xe9; memcpy(t+k,&rel_col,4); k+=4;
     *flag=1;
-    rel=(int32_t)((int64_t)(uintptr_t)t-(int64_t)(uintptr_t)(image+jump+5));
-    memcpy(image+jump+1,&rel,4);
+    memcpy(image+jump+1,&rel_jmp,4);
     printf("Collection menu: skipped once, U1's front end opens first\n");
 }
 /* Finds `pattern` (hex bytes, "??" = any byte) in the executable segments: returns the number of
@@ -1018,9 +1071,12 @@ static void install_game_callbacks(Segment *segments, uint64_t ns, uint64_t imag
                                               0x48,0x8d,0xa4,0x24,0x80,0x00,0x00,0x00};
         memcpy(t+k,restore,sizeof(restore)); k+=sizeof(restore);
         memcpy(t+k,f,c->moved); k+=c->moved;                       /* the moved instructions */
-        int32_t back=(int32_t)((int64_t)(uintptr_t)(f+c->moved)-(int64_t)(uintptr_t)(t+k+5));
+        int32_t back=0, to=0;
+        if (!rel32_checked(t+k+5,f+c->moved,&back) || !rel32_checked(f+5,t,&to)) {
+            printf("Callbacks: %s: thunk out of rel32 range, not installed\n",c->name);
+            continue;
+        }
         t[k++]=0xe9; memcpy(t+k,&back,4); k+=4;
-        int32_t to=(int32_t)((int64_t)(uintptr_t)t-(int64_t)(uintptr_t)(f+5));
         f[0]=0xe9; memcpy(f+1,&to,4); memset(f+5,0x90,c->moved-5);
         used+=(k+15)&~(size_t)15;
         installed[i]=1;
@@ -1071,16 +1127,19 @@ static void patch_eop_tick_wait(uint64_t image_size) {
          * mod 01/10, with or without SIB: 1.00 has [rax+0xa08], US 1.02 [rax+rcx+0xa08]), then a short or
          * near jne past the trap (the assertion is the fall-through) or je to the assertion. The assertion
          * path is dead code ending in the trap; its first 7 bytes become pause; jmp back to the cmp. */
+        unsigned char *const img_end=image+image_size;
         for (unsigned char *c=trap-2;c>image && trap-c<=0x100;--c) {
+            if ((size_t)(img_end-c)<3) continue;
             if ((c[0]&0xf8)!=0x48 || c[1]!=0x83 || ((c[2]>>3)&7)!=7) continue;
             const int mod=c[2]>>6, sib=(c[2]&7)==4;
             if (mod!=1 && mod!=2) continue;
             const int length=3+sib+(mod==2 ? 4 : 1);
+            if ((size_t)(img_end-c)<(size_t)length+3) continue;
             if (c[length]!=0x00) continue;
             unsigned char *j=c+length+1, *target, *after;
             int jne;
             if (j[0]==0x75 || j[0]==0x74) { target=j+2+(int8_t)j[1]; after=j+2; jne=j[0]==0x75; }
-            else if (j[0]==0x0f && (j[1]==0x85 || j[1]==0x84)) {
+            else if ((size_t)(img_end-j)>=6 && j[0]==0x0f && (j[1]==0x85 || j[1]==0x84)) {
                 int32_t d; memcpy(&d,j+2,4); target=j+6+d; after=j+6; jne=j[1]==0x85;
             } else continue;
             unsigned char *path=jne ? after : target;
@@ -1221,7 +1280,8 @@ static void patch_u1_sticky(uint64_t image_size) {
     memcpy(t+k,p,6); k+=6;                               /* push rbp; mov rbp,rsp; push r14 */
     const uint64_t back=(uint64_t)(uintptr_t)(p+6);
     t[k++]=0xff; t[k++]=0x25; memset(t+k,0,4); k+=4; memcpy(t+k,&back,8); k+=8; /* jmp [rip]: p+6 */
-    const int32_t to=(int32_t)((int64_t)(uintptr_t)t-(int64_t)(uintptr_t)(p+5));
+    int32_t to=0;
+    if (!rel32_checked(p+5,t,&to)) { printf("U1 physics: thunk out of rel32 range, not patched\n"); return; }
     p[0]=0xe9; memcpy(p+1,&to,4); p[5]=0x90;
     if (u1_sticky_omega)
         printf("U1 physics: sticky speed %.3f and omega %.3f scale with the step (world step %#" PRIx64 ")\n",
@@ -1313,7 +1373,8 @@ static void patch_job_lock_wait_us(uint64_t image_size) {
     t[k++]=0x74; t[k++]=0x0e;                                           /* jz suspend */
     k+=jump_abs(t+k,done);                                               /* there */
     k+=jump_abs(t+k,suspend_loop);                                       /* suspend as before */
-    const int32_t to=(int32_t)((int64_t)(uintptr_t)t-(int64_t)(uintptr_t)(p+31+5));
+    int32_t to=0;
+    if (!rel32_checked(p+31+5,t,&to)) { printf("Job wait: thunk out of rel32 range, not patched\n"); return; }
     p[31]=0xe9; memcpy(p+32,&to,4);                                     /* replaces test al,al; je */
     memset(p+36,0x90,9);
     printf("Job wait: workers with a render context open wait for a job counter in place for up to %u ms before suspending their job (0x%" PRIx64 ", US)\n",
@@ -1360,7 +1421,8 @@ static void patch_job_lock_wait(uint64_t image_size) {
     t[k++]=0x74; t[k++]=0x0e;                                           /* jz suspend */
     k+=jump_abs(t+k,done);                                               /* acquired */
     k+=jump_abs(t+k,suspend_loop);                                       /* suspend as before */
-    const int32_t to=(int32_t)((int64_t)(uintptr_t)t-(int64_t)(uintptr_t)(p+19+5));
+    int32_t to=0;
+    if (!rel32_checked(p+19+5,t,&to)) { printf("Job wait: thunk out of rel32 range, not patched\n"); return; }
     p[19]=0xe9; memcpy(p+20,&to,4);                                     /* replaces test r12b,r12b; je */
     printf("Job wait: workers with a render context open wait for a job counter in place for up to %u ms before suspending their job (0x%" PRIx64 ")\n",
            job_lock_wait_ms,(uint64_t)at);
@@ -1399,7 +1461,8 @@ static void patch_null_binding_handler(uint64_t image_size) {
             if (16*(patched+1)>4096) return;
             unsigned char *t=thunk+16*patched, *f=image+at+sizeof(head);
             memcpy(t,var->guard,var->guard_len);
-            int32_t to=(int32_t)((int64_t)(uintptr_t)t-(int64_t)(uintptr_t)(f+5));
+            int32_t to=0;
+            if (!rel32_checked(f+5,t,&to)) { printf("Shader bindings: thunk out of rel32 range\n"); continue; }
             f[0]=0xe8; memcpy(f+1,&to,4);                        /* call thunk */
             if (var->tail_len>5) f[5]=0x90;
             printf("Shader bindings: null handler guard at %#" PRIx64 "\n",(uint64_t)(f-image));
@@ -1596,28 +1659,45 @@ void runtime_restart(void) {
 #ifdef _WIN32
     /* Standalone fallback when BB_RESTART_EXIT is unset: re-launch BB_RESTART_COMMAND. */
     const char *command=getenv("BB_RESTART_COMMAND");
-    puts("Runtime: restarting through BB_RESTART_COMMAND");
     if (!command || !*command) { fputs("runtime_restart: BB_RESTART_COMMAND is not set\n",stderr); runtime_quit(1); }
     char *line=_strdup(command);
+    if (!line) { fputs("runtime_restart: allocation failed\n",stderr); runtime_quit(1); }
+    puts("Runtime: restarting through BB_RESTART_COMMAND");
+    prepare_gpu_exit_once();
+    fflush(NULL);
     /* Same output handles: a launcher reading the game's log keeps reading the new launch. */
     STARTUPINFOA startup={.cb=sizeof(startup),.dwFlags=STARTF_USESTDHANDLES,
                           .hStdInput=GetStdHandle(STD_INPUT_HANDLE),.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE),
                           .hStdError=GetStdHandle(STD_ERROR_HANDLE)};
     PROCESS_INFORMATION process;
-    if (!line || !CreateProcessA(NULL,line,NULL,NULL,TRUE,0,NULL,NULL,&startup,&process)) {
+    if (!CreateProcessA(NULL,line,NULL,NULL,TRUE,0,NULL,NULL,&startup,&process)) {
+        free(line);
         fprintf(stderr,"runtime_restart: CreateProcess failed (%lu)\n",GetLastError()); runtime_quit(1);
     }
+    free(line);
     CloseHandle(process.hThread); CloseHandle(process.hProcess);
     runtime_quit(0);
 #else
-    syscall(SYS_close_range, 3u, ~0u, 0u);
     const char *command=getenv("BB_RESTART_COMMAND");
-    if (command && *command) {
+    const int has_cmd=(command && *command);
+    const int has_self=(g_argv && g_argv[0]);
+    if (!has_cmd && !has_self) {
+        fputs("runtime_restart: BB_RESTART_COMMAND is not set\n",stderr);
+        runtime_quit(1);
+    }
+    prepare_gpu_exit_once();
+    fflush(NULL);
+    syscall(SYS_close_range, 3u, ~0u, 0u);
+    if (has_cmd) {
         puts("Runtime: restarting through BB_RESTART_COMMAND");
+        fflush(NULL);
         execl("/bin/sh", "sh", "-c", command, (char *)NULL);
     }
-    puts("Runtime: restarting current executable");
-    if (g_argv && g_argv[0]) execv("/proc/self/exe", g_argv);
+    if (has_self) {
+        puts("Runtime: restarting current executable");
+        fflush(NULL);
+        execv("/proc/self/exe", g_argv);
+    }
     perror("runtime_restart: exec");
     _exit(1);
 #endif
@@ -1714,7 +1794,8 @@ int main(int argc, char **argv) {
 #endif
         char sfo[4096], id[16]="";
         snprintf(sfo,sizeof(sfo),"%s/sce_sys/param.sfo",app0);
-        if (sfo_value(sfo,"INSTALL_DIR_SAVEDATA",id,sizeof(id),NULL) || sfo_value(sfo,"TITLE_ID",id,sizeof(id),NULL))
+        if ((sfo_value(sfo,"INSTALL_DIR_SAVEDATA",id,sizeof(id),NULL) && id[0]) ||
+            (sfo_value(sfo,"TITLE_ID",id,sizeof(id),NULL) && id[0]))
             runtime_savedata_configure(id);
         char serial[16]="", title[128]="", version[16]="";
         sfo_value(sfo,"TITLE_ID",serial,sizeof(serial),NULL);
@@ -1819,7 +1900,7 @@ int main(int argc, char **argv) {
         segments[i].address = read64(f);
         segments[i].size = read64(f);
         segments[i].flags = read64(f);
-        if (segments[i].address > size || segments[i].size > size - segments[i].address ||
+        if (!segments[i].size || segments[i].address > size || segments[i].size > size - segments[i].address ||
             segments[i].address % page_size || segments[i].flags > 7) fail("bad segment");
     }
     if (fread(names, 128, import_count, f) != import_count) fail("truncated import names");
@@ -1838,6 +1919,9 @@ int main(int argc, char **argv) {
         if (!mapped(segments,ns,modules[m].init,1) || (modules[m].tls_module && !mapped(segments,ns,modules[m].tls_address,modules[m].tls_memsz)))
             fail("unmapped module metadata");
     if (module_count && !mapped(segments,ns,procparam,64)) fail("unmapped procparam");
+    if (linked && main_tls[2] && (main_tls[1] ? !mapped_readable(segments,ns,main_tls[0],main_tls[1])
+                                              : !mapped(segments,ns,main_tls[0],0)))
+        fail("unmapped eboot TLS metadata");
     for (uint64_t i=0;i<import_count;++i) {
         if (!bindings[i]) continue;
         if (!mapped(segments,ns,bindings[i],1)) fail("unmapped native export");
@@ -1874,8 +1958,11 @@ int main(int argc, char **argv) {
         char title[128]="Bloodborne", serial[16]="UNKNOWN", sfo[4096];
         uint32_t attributes=0;
         snprintf(sfo,sizeof(sfo),"%s/sce_sys/param.sfo",app0 ? app0 : ".");
-        sfo_value(sfo,"TITLE",title,sizeof(title),NULL);
-        sfo_value(sfo,"TITLE_ID",serial,sizeof(serial),NULL);
+        char sfo_title[128]="", sfo_serial[16]="";
+        if (sfo_value(sfo,"TITLE",sfo_title,sizeof(sfo_title),NULL) && sfo_title[0])
+            memcpy(title,sfo_title,sizeof(title));
+        if (sfo_value(sfo,"TITLE_ID",sfo_serial,sizeof(sfo_serial),NULL) && sfo_serial[0])
+            memcpy(serial,sfo_serial,sizeof(serial));
         sfo_value(sfo,"ATTRIBUTE",NULL,0,&attributes);
         uint64_t sdk=0;
         if (procparam) memcpy(&sdk,image+procparam+16,8); /* procparam: size, magic, count, sdk_version */

@@ -11,32 +11,17 @@
 #include <string>
 #include "bbport_settings.h"
 #include "core/emulator_settings.h"
+#include "portable.h"
 
 static u32 g_test_display_refresh_hz = 144;
 u32 BbDisplayRefreshHz() {
     return g_test_display_refresh_hz;
 }
 
-static void SetEnv(const char* key, const char* value) {
-#ifdef _WIN32
-    if (_putenv_s(key, value) != 0) std::abort();
-#else
-    if (setenv(key, value, 1) != 0) std::abort();
-#endif
-}
-
-static void UnsetEnv(const char* key) {
-#ifdef _WIN32
-    if (_putenv_s(key, "") != 0) std::abort();
-#else
-    if (unsetenv(key) != 0) std::abort();
-#endif
-}
-
 static void ClearMenuEnv() {
     for (const char* k : {"BB_DEVICE_PROFILE", "BB_VBLANK_HZ", "BB_FPS_LIMIT", "BB_STEREO_MODE",
                           "BB_UPSCALER", "BB_UPSCALE_PRESET", "BB_FRAME_GEN", "BB_RENDER_RES"}) {
-        UnsetEnv(k);
+        bb_test_unsetenv(k);
     }
 }
 
@@ -103,7 +88,7 @@ int main() {
     }
     assert(f);
     std::fclose(f);
-    SetEnv("BB_CONFIG", path.c_str());
+    bb_test_setenv("BB_CONFIG", path.c_str());
     ClearMenuEnv();
 
     auto& s = Get();
@@ -186,10 +171,10 @@ int main() {
     assert(!StereoNeedsRestart());
 
     // 7. Environment overrides and profile constraint enforcement on Load().
-    SetEnv("BB_DEVICE_PROFILE", "amd-handheld");
-    SetEnv("BB_VBLANK_HZ", "60");
-    SetEnv("BB_FPS_LIMIT", "0");
-    SetEnv("BB_STEREO_MODE", "sbs"); // disallowed on Handheld -> clamped to Off
+    bb_test_setenv("BB_DEVICE_PROFILE", "amd-handheld");
+    bb_test_setenv("BB_VBLANK_HZ", "60");
+    bb_test_setenv("BB_FPS_LIMIT", "0");
+    bb_test_setenv("BB_STEREO_MODE", "sbs"); // disallowed on Handheld -> clamped to Off
     Load();
     assert(s.device_profile == ProfileHandheld);
     assert(s.vblank_hz == 60);
@@ -229,7 +214,7 @@ int main() {
     assert(EmulatorSettings.GetVblankFrequency() == 30);
 
     ClearMenuEnv();
-    UnsetEnv("BB_CONFIG");
+    bb_test_unsetenv("BB_CONFIG");
     std::filesystem::remove(path);
     std::printf("gfx-menu-profiles-test: all checks passed\n");
     return 0;

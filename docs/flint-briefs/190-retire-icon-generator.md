@@ -20,7 +20,7 @@ Status: verify, then delete one unused generator. Stop and ask the owner if the 
 ## Steps
 
 1. Confirm no caller: `git grep -n -E "make_uncharted_icon|uncharted_art" -- ':!Research'`. Record the output. If anything other than the script and docs calls it, stop and report.
-2. Render the script to the scratchpad, not the repo: `python3 packaging/windows/make_uncharted_icon.py /tmp/claude-1000/-home-deck--claude-spares-spare-Ekg2EA/a5db0825-cc6a-4054-99f7-50b5afbfeb40/scratchpad/uncharted.ico /tmp/claude-1000/-home-deck--claude-spares-spare-Ekg2EA/a5db0825-cc6a-4054-99f7-50b5afbfeb40/scratchpad/uncharted.png`. Compare with `crates/core/data/icons/uncharted.png` by eye, and by byte comparison if the encoder gives identical bytes. Record the result.
+2. Render the script to the scratchpad, not the repo: `python3 packaging/windows/make_uncharted_icon.py <scratch>/uncharted.ico <scratch>/uncharted.png`. Compare with `crates/core/data/icons/uncharted.png` by eye, and by byte comparison if the encoder gives identical bytes. Record the result.
 3. If the render does not match the shipped icon, stop. Do not delete. The script may be the only record of the icon's design. Report the difference and ask the owner.
 4. If there is no caller and the render matches, or the owner has agreed to remove it: `git rm packaging/windows/make_uncharted_icon.py`.
 5. Run `cargo test -p uncharted_core artwork` to confirm the artwork tests still pass.

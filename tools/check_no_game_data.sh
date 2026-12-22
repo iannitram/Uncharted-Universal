@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
-# Teaching guide — What it does: Fails when a folder, an .app, an .ipa, a .zip or a .tar.gz/.tgz holds what looks like game data.
+# Teaching guide — What it does: Fails when a folder, an .app, an .AppDir, an .ipa, a .zip or a .tar.gz/.tgz holds what looks like game data.
 # How it fits: Called by packaging/macos/bundle.sh, packaging/windows/package.sh; coordinates with standard library / OS primitives.
 # What to read next: tools/check_no_game_data.sh and build.sh.
-# Fails when a folder, an .app, an .ipa, a .zip or a .tar.gz/.tgz holds what looks like game data
+# Fails when a folder, an .app, an .AppDir, an .ipa, a .zip or a .tar.gz/.tgz holds what looks like game data
 # (decision #23: no game files in the repo, a package, a commit or CI). Usage:
 #
-#     bash tools/check_no_game_data.sh <directory | .app | .ipa | .zip | .tar.gz | .tgz>...
+#     bash tools/check_no_game_data.sh <directory | .app | .AppDir | .ipa | .zip | .tar.gz | .tgz>...
 #
 # Only generic patterns, nothing taken from a dump: PlayStation 4 package and executable
 # containers by their format magic (SELF, PKG), names that only game dumps carry (.self, .prx,
@@ -16,7 +16,7 @@
 set -euo pipefail
 max_file=${MAX_FILE_BYTES:-67108864}
 max_total=${MAX_TOTAL_BYTES:-536870912}
-(($# > 0)) || { echo "usage: check_no_game_data.sh <directory | .app | .ipa | .zip | .tar.gz | .tgz>..." >&2; exit 2; }
+(($# > 0)) || { echo "usage: check_no_game_data.sh <directory | .app | .AppDir | .ipa | .zip | .tar.gz | .tgz>..." >&2; exit 2; }
 # A missing tool must never read as a clean tree, so check for each one first.
 for tool in find od wc tr basename mktemp; do
     command -v "$tool" >/dev/null || { echo "game data check: needs $tool" >&2; exit 2; }
@@ -110,7 +110,7 @@ for target in "$@"; do
                 tar_extract "$target" "$dest"
                 scan "$dest" "$target"
                 ;;
-            *) fail "$target: not a directory, .app, .ipa, .zip, .tar.gz or .tgz" ;;
+            *) fail "$target: not a directory, .app, .AppDir, .ipa, .zip, .tar.gz or .tgz" ;;
         esac
     else
         fail "$target: no such file or directory"

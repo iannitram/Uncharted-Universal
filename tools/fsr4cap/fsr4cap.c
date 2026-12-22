@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 /* Teaching guide — What it does: bbport: fsr4cap.exe — runs AMD's FSR 4 upscaler DLL through the FidelityFX API on D3D12 (under Wine/Proton with)...
  * How it fits: Called by CLI/launcher/build entry points; coordinates with windows.h, d3d12.h.
  * What to read next: tools/check_no_game_data.sh and build.sh. */
@@ -17,6 +17,7 @@
 #define _WINDOWS
 #include <windows.h>
 #include <d3d12.h>
+#include <io.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -45,6 +46,14 @@ static ID3D12GraphicsCommandList* list;
 static ID3D12Fence* fence;
 static UINT64 fence_value;
 static HANDLE fence_event;
+
+// Returns a pointer just past the last path separator in `buf`, or `buf` if none is present.
+static char* DirTail(char* buf) {
+    char* sep = strrchr(buf, '\\');
+    char* fwd = strrchr(buf, '/');
+    if (fwd && (!sep || fwd > sep)) sep = fwd;
+    return sep ? sep + 1 : buf;
+}
 
 static void Submit(void) {
     CHECK(ID3D12GraphicsCommandList_Close(list));
@@ -165,12 +174,17 @@ static void Message(uint32_t type, const wchar_t* message) {
 
 int main(int argc, char** argv) {
     // Proton does not pass the console through: log next to the exe.
-    char log_path[MAX_PATH];
-    GetModuleFileNameA(NULL, log_path, MAX_PATH);
-    strcpy(strrchr(log_path, '\\') + 1, "fsr4cap.log");
-    freopen(log_path, "w", stdout);
-    setvbuf(stdout, NULL, _IONBF, 0);
-    *stderr = *stdout;
+    char log_path[MAX_PATH] = {0};
+    DWORD ln = GetModuleFileNameA(NULL, log_path, MAX_PATH);
+    if (ln == 0 || ln >= MAX_PATH) log_path[0] = '\0';
+    char* log_tail = DirTail(log_path);
+    snprintf(log_tail, sizeof(log_path) - (size_t)(log_tail - log_path), "fsr4cap.log");
+    if (freopen(log_path, "w", stdout)) {
+        setvbuf(stdout, NULL, _IONBF, 0);
+        fflush(stderr);
+        _dup2(_fileno(stdout), _fileno(stderr));
+        setvbuf(stderr, NULL, _IONBF, 0);
+    }
     const char* want = argc > 1 ? argv[1] : "FSR4";
     uint32_t rw = 1280, rh = 720, ow = 1920, oh = 1080;
     int frames = argc > 4 ? atoi(argv[4]) : 4;
@@ -188,10 +202,12 @@ int main(int argc, char** argv) {
     fence_event = CreateEventA(NULL, FALSE, FALSE, NULL);
 
     // Record everything the upscaler does with the device (capture/ next to the exe).
-    char capture_dir[MAX_PATH];
-    GetModuleFileNameA(NULL, capture_dir, MAX_PATH);
+    char capture_dir[MAX_PATH] = {0};
+    DWORD cn = GetModuleFileNameA(NULL, capture_dir, MAX_PATH);
+    if (cn == 0 || cn >= MAX_PATH) capture_dir[0] = '\0';
+    char* cap_tail = DirTail(capture_dir);
     // Test runs with pseudo-random inputs (verify.sh) record next to, not over, the captures.
-    snprintf(strrchr(capture_dir, '\\') + 1, 64, "%scapture_%ux%u_%ux%u",
+    snprintf(cap_tail, sizeof(capture_dir) - (size_t)(cap_tail - capture_dir), "%scapture_%ux%u_%ux%u",
              argc > 5 && strcmp(argv[5], "noise") == 0 ? "noise_" : "", rw, rh, ow, oh);
     CaptureInstall(device, list, capture_dir);
 
@@ -321,12 +337,16 @@ int main(int argc, char** argv) {
         Submit();
         uint8_t* data;
         CHECK(ID3D12Resource_Map(rb, 0, NULL, (void**)&data));
-        char path[MAX_PATH];
-        GetModuleFileNameA(NULL, path, MAX_PATH);
-        snprintf(strrchr(path, '\\') + 1, 64, "output_%ux%u.raw", ow, oh);
+        char path[MAX_PATH] = {0};
+        DWORD pn = GetModuleFileNameA(NULL, path, MAX_PATH);
+        if (pn == 0 || pn >= MAX_PATH) path[0] = '\0';
+        char* out_tail = DirTail(path);
+        snprintf(out_tail, sizeof(path) - (size_t)(out_tail - path), "output_%ux%u.raw", ow, oh);
         FILE* f = fopen(path, "wb");
         for (UINT y = 0; f && y < oh; ++y) fwrite(data + (size_t)y * pitch, 1, (size_t)ow * 8, f);
         if (f) fclose(f);
+        ID3D12Resource_Unmap(rb, 0, NULL);
+        ID3D12Resource_Release(rb);
         printf("output written to %s\n", path);
     }
     printf("%d frames done\n", frames);

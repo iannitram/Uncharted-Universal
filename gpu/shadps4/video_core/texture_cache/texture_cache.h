@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -179,18 +180,8 @@ public:
         // Every texture binding comes here; the mutex (shared with the fault handlers of the
         // guest threads) was ~3% of the GPU thread. Flags are read atomically: an invalidation
         // racing with this check races the same way with the locked path.
-        if (!BbToggle::Disabled(BbToggle::UpdateImageFastPath)) {
-            const Image& image = slot_images[image_id];
-            const u32 flags = std::atomic_ref<u32>(const_cast<u32&>(reinterpret_cast<const u32&>(image.flags)))
-                                  .load(std::memory_order_acquire);
-            constexpr u32 Dirty = static_cast<u32>(ImageFlagBits::Dirty);
-            constexpr u32 Registered = static_cast<u32>(ImageFlagBits::Registered);
-            if ((flags & (Dirty | Registered)) == Registered &&
-                !has_backing_writes.load(std::memory_order_acquire) &&
-                image.track_addr == image.guest_begin && image.track_addr_end == image.guest_end &&
-                image.lru_touched_tick == gc_tick) {
-                return;
-            }
+        if (!BbToggle::Disabled(BbToggle::UpdateImageFastPath) && IsUpToDate(image_id)) {
+            return;
         }
         std::scoped_lock lock{mutex};
         ApplyBackingWrites();
@@ -234,6 +225,12 @@ public:
         auto& image = slot_images[id];
         TouchImage(image);
         return image;
+    }
+    [[nodiscard]] Image& GetImageNoTouch(ImageId id) {
+        return slot_images[id];
+    }
+    [[nodiscard]] const Image& GetImageNoTouch(ImageId id) const {
+        return slot_images[id];
     }
 
     /// Retrieves the image view with the specified id.
@@ -285,6 +282,7 @@ public:
     }
     /// Returns meta type if the specified address is a metadata surface.
     std::optional<MetaType> IsMeta(VAddr address) const {
+        std::scoped_lock lock{mutex};
         auto it = surface_metas.find(address);
         if (it != surface_metas.end()) {
             return it->second.type;
@@ -294,6 +292,7 @@ public:
 
     /// Returns true if a slice of the specified metadata surface has been cleared.
     bool IsMetaCleared(VAddr address, u32 slice) const {
+        std::scoped_lock lock{mutex};
         const auto& it = surface_metas.find(address);
         if (it != surface_metas.end()) {
             return it.value().clear_mask & (1u << slice);
@@ -303,6 +302,7 @@ public:
 
     /// Clears all slices of the specified metadata surface.
     bool ClearMeta(VAddr address) {
+        std::scoped_lock lock{mutex};
         auto it = surface_metas.find(address);
         if (it != surface_metas.end()) {
             it.value().clear_mask = u32(-1);
@@ -314,6 +314,7 @@ public:
 
     /// Updates the state of a slice of the specified metadata surface.
     bool TouchMeta(VAddr address, u32 slice, bool is_clear) {
+        std::scoped_lock lock{mutex};
         auto it = surface_metas.find(address);
         if (it != surface_metas.end()) {
             if (is_clear) {
@@ -336,8 +337,22 @@ public:
     void ForEachImageInRegion(VAddr cpu_addr, size_t size, Func&& func) {
         using FuncReturn = typename std::invoke_result<Func, ImageId, Image&>::type;
         static constexpr bool BOOL_BREAK = std::is_same_v<FuncReturn, bool>;
-        ImageIds images;
-        ForEachPage(cpu_addr, size, [this, &images, cpu_addr, size, func](u64 page) {
+        ImageIds visited;
+        std::unordered_set<ImageId> visited_set;
+        const auto mark_visited = [&](ImageId image_id) -> bool {
+            if (!visited_set.empty()) {
+                return visited_set.insert(image_id).second;
+            }
+            if (std::ranges::find(visited, image_id) != visited.end()) {
+                return false;
+            }
+            visited.push_back(image_id);
+            if (visited.size() == 32) {
+                visited_set.insert(visited.begin(), visited.end());
+            }
+            return true;
+        };
+        ForEachPage(cpu_addr, size, [this, &mark_visited, cpu_addr, size, &func](u64 page) {
             const auto it = page_table.find(page);
             if (it == nullptr) {
                 if constexpr (BOOL_BREAK) {
@@ -348,14 +363,12 @@ public:
             }
             for (const ImageId image_id : *it) {
                 Image& image = slot_images[image_id];
-                if (image.flags & ImageFlagBits::Picked) {
-                    continue;
-                }
                 if (!image.Overlaps(cpu_addr, size)) {
                     continue;
                 }
-                image.flags |= ImageFlagBits::Picked;
-                images.push_back(image_id);
+                if (!mark_visited(image_id)) {
+                    continue;
+                }
                 if constexpr (BOOL_BREAK) {
                     if (func(image_id, image)) {
                         return true;
@@ -368,9 +381,6 @@ public:
                 return false;
             }
         });
-        for (const ImageId image_id : images) {
-            slot_images[image_id].flags &= ~ImageFlagBits::Picked;
-        }
     }
 
 private:
@@ -477,7 +487,7 @@ private:
     /// Enqueues `image_id` for linear or tiny readback when eligible.
     void QueueDownloadIfNeeded(ImageId image_id, const Image& image);
     PageTable page_table;
-    std::recursive_mutex mutex;
+    mutable std::recursive_mutex mutex;
     const ImageIds* protected_image_ids = nullptr;
     /// gow3 (#138): under `mutex`. GPU-modified images hold the written data themselves.
     void ApplyBackingWrites();

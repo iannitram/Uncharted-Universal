@@ -42,14 +42,11 @@ pub(crate) const MODE_CREATE: u32 = 4;
 pub(crate) const MODE_CREATE2: u32 = 32;
 pub(crate) const SLOTS: usize = 16;
 
-/// `OrbisSaveDataParam`: title[128], subtitle[128], detail[1024], user_param u32, pad,
-/// mtime i64, reserved[32].
-pub(crate) const PARAM_SIZE: usize = 1328;
-const TITLE: (usize, usize) = (0, 128);
-const SUBTITLE: (usize, usize) = (128, 128);
-const DETAIL: (usize, usize) = (256, 1024);
-const USER_PARAM: usize = 1280;
-const MTIME: usize = 1288;
+pub(crate) use uncharted_core::saves::PARAM_SIZE;
+use uncharted_core::saves::{
+    param_text, PARAM_DETAIL as DETAIL, PARAM_FILE, PARAM_MTIME as MTIME,
+    PARAM_SUBTITLE as SUBTITLE, PARAM_TITLE as TITLE, PARAM_USER_PARAM as USER_PARAM,
+};
 
 /// The guest's `OrbisSaveDataParam`, byte for byte (it is what `param.bin` holds).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -60,10 +57,8 @@ impl Param {
         Self([0; PARAM_SIZE])
     }
 
-    fn text(&self, (at, len): (usize, usize)) -> String {
-        let field = &self.0[at..at + len];
-        let end = field.iter().position(|&b| b == 0).unwrap_or(len);
-        String::from_utf8_lossy(&field[..end]).into_owned()
+    fn text(&self, field: (usize, usize)) -> String {
+        param_text(&self.0, field)
     }
 
     /// `snprintf(field, len, "%.*s", size, data)`: at most `size` bytes up to a NUL, cut to
@@ -115,13 +110,13 @@ fn write_param(meta: &str, param: &Param) -> std::io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     copy.set_mtime(now);
-    fs::write(Path::new(meta).join("param.bin"), copy.0)
+    fs::write(Path::new(meta).join(PARAM_FILE), copy.0)
 }
 
 /// `param.bin` of `meta`: zeros for a missing file, a short file fills what it has, and the
 /// time is the file's own. Callers use whatever there is, as the C reader's did.
 pub(crate) fn read_param(meta: &str) -> Param {
-    let path = Path::new(meta).join("param.bin");
+    let path = Path::new(meta).join(PARAM_FILE);
     let mut param = Param::zero();
     let Ok(mut file) = fs::File::open(&path) else {
         return param;
@@ -745,53 +740,4 @@ impl Store {
     pub(crate) fn writing(&self) -> usize {
         self.slots.iter().flatten().filter(|s| s.writable).count()
     }
-}
-
-/// The Bloodborne "sound hack" (rainvmaker, from the Diegolix29 shadPS4 fork): the game data
-/// save carries a flag at 0x204E of `userdata0010`; with it clear, parts of the game's audio
-/// (e.g. the player's weapon sounds) never play. It is set before the game reads the save.
-/// `BB_SOUND_HACK=0` leaves saves untouched. Returns the lines to print.
-pub(crate) fn bloodborne_sound_hack(store: &Store, disabled: bool) -> Vec<String> {
-    const IDS: [&str; 8] = [
-        "CUSA00207",
-        "CUSA00208",
-        "CUSA00299",
-        "CUSA00900",
-        "CUSA01363",
-        "CUSA03014",
-        "CUSA03023",
-        "CUSA03173",
-    ];
-    let mut lines = Vec::new();
-    if disabled || !IDS.contains(&store.title_id()) {
-        return lines;
-    }
-    let users = format!("{}/savedata", store.user);
-    let Ok(read) = fs::read_dir(&users) else {
-        return lines;
-    };
-    for item in read.flatten() {
-        let name = item.file_name();
-        let Some(name) = name.to_str().filter(|n| !n.starts_with('.')) else {
-            continue;
-        };
-        let path = format!("{users}/{name}/{}/SPRJ0005/userdata0010", store.title_id());
-        let Ok(mut file) = fs::OpenOptions::new().read(true).write(true).open(&path) else {
-            continue;
-        };
-        let mut old = [0u8; 1];
-        let read_ok =
-            file.seek(SeekFrom::Start(0x204E)).is_ok() && file.read_exact(&mut old).is_ok();
-        if read_ok
-            && old[0] != 1
-            && file.seek(SeekFrom::Start(0x204E)).is_ok()
-            && file.write_all(&[1]).is_ok()
-        {
-            lines.push(format!(
-                "Runtime: Bloodborne sound flag set in {path} (was {})",
-                old[0]
-            ));
-        }
-    }
-    lines
 }

@@ -68,6 +68,7 @@ pub fn classify_android_gpu(vendor_id: u32, device_or_driver_name: &str) -> Andr
     }
     if contains_ascii_case_insensitive(device_or_driver_name, "mali")
         || contains_ascii_case_insensitive(device_or_driver_name, "immortalis")
+        || contains_word_ascii_case_insensitive(device_or_driver_name, "arm")
     {
         return AndroidGpuFamily::Mali;
     }
@@ -263,6 +264,16 @@ impl TurnipDriverConfig {
 
     /// Verifies the reported Vulkan driver identity, refusing empty names or stock fallback.
     pub fn verify_reported_driver(&self, reported_name: &str) -> Result<(), DriverValidationError> {
+        self.verify_reported_driver_with_caps(reported_name, None)
+    }
+
+    /// Verifies the reported Vulkan driver identity, optionally using probed system Vulkan caps
+    /// (for ARM/Mali/Immortalis/`0x13B5` system drivers, matching `android/driver_loader.cpp` `#683`).
+    pub fn verify_reported_driver_with_caps(
+        &self,
+        reported_name: &str,
+        caps: Option<&MaliVulkanCaps>,
+    ) -> Result<(), DriverValidationError> {
         let reported = reported_name.trim();
         if reported.is_empty() {
             return Err(DriverValidationError::EmptyReportedDriver);
@@ -275,13 +286,33 @@ impl TurnipDriverConfig {
                     reported: reported.to_owned(),
                 });
             }
-        } else if !self.expected_driver_name.is_empty()
-            && !contains_ascii_case_insensitive(reported, &self.expected_driver_name)
-        {
-            return Err(DriverValidationError::DriverIdentityMismatch {
-                expected: self.expected_driver_name.clone(),
-                reported: reported.to_owned(),
-            });
+        } else if !self.expected_driver_name.is_empty() {
+            let expect_mali =
+                classify_android_gpu(0, &self.expected_driver_name) == AndroidGpuFamily::Mali;
+            if expect_mali {
+                let vendor_id = caps.map_or(0, |c| c.vendor_id);
+                let caps_name = caps
+                    .filter(|c| !c.driver_name.is_empty())
+                    .map_or(reported, |c| c.driver_name.as_str());
+                let reported_is_adreno =
+                    classify_android_gpu(0, reported) == AndroidGpuFamily::Adreno;
+                let is_mali = !reported_is_adreno
+                    && (classify_android_gpu(vendor_id, reported) == AndroidGpuFamily::Mali
+                        || caps.is_some_and(|c| {
+                            classify_android_gpu(c.vendor_id, caps_name) == AndroidGpuFamily::Mali
+                        }));
+                if !is_mali {
+                    return Err(DriverValidationError::DriverIdentityMismatch {
+                        expected: self.expected_driver_name.clone(),
+                        reported: reported.to_owned(),
+                    });
+                }
+            } else if !contains_ascii_case_insensitive(reported, &self.expected_driver_name) {
+                return Err(DriverValidationError::DriverIdentityMismatch {
+                    expected: self.expected_driver_name.clone(),
+                    reported: reported.to_owned(),
+                });
+            }
         }
         Ok(())
     }
@@ -423,30 +454,46 @@ pub fn open_validated_driver<P: DriverLoaderProbe>(
         }
     };
 
-    if let Err(err) = cfg.verify_reported_driver(&reported) {
+    if reported.trim().is_empty() {
         probe.close_handle(handle);
-        return Err(err);
+        return Err(DriverValidationError::EmptyReportedDriver);
     }
 
-    if cfg.mode == DriverMode::System {
-        if let Some(caps_res) = probe.query_mali_caps(&handle) {
-            let caps = match caps_res {
-                Ok(caps) => caps,
-                Err(reason) => {
-                    probe.close_handle(handle);
-                    return Err(DriverValidationError::MaliUnsupportedCapability(reason));
-                }
-            };
+    if cfg.mode != DriverMode::System {
+        if let Err(err) = cfg.verify_reported_driver(&reported) {
+            probe.close_handle(handle);
+            return Err(err);
+        }
+    } else {
+        let caps = match probe.query_mali_caps(&handle) {
+            Some(Ok(caps)) => Some(caps),
+            Some(Err(reason)) => {
+                probe.close_handle(handle);
+                return Err(DriverValidationError::MaliUnsupportedCapability(reason));
+            }
+            None => None,
+        };
+
+        if let Err(err) = cfg.verify_reported_driver_with_caps(&reported, caps.as_ref()) {
+            probe.close_handle(handle);
+            return Err(err);
+        }
+
+        if let Some(ref caps) = caps {
             let caps_name = if caps.driver_name.is_empty() {
                 reported.as_str()
             } else {
                 caps.driver_name.as_str()
             };
-            if classify_android_gpu(caps.vendor_id, caps_name) == AndroidGpuFamily::Mali {
+            let family = classify_android_gpu(caps.vendor_id, caps_name);
+            if family == AndroidGpuFamily::Mali {
                 if let Err(err) = caps.validate() {
                     probe.close_handle(handle);
                     return Err(err);
                 }
+            } else if family == AndroidGpuFamily::Adreno && !cfg.expected_driver_name.is_empty() {
+                probe.close_handle(handle);
+                return Err(DriverValidationError::TurnipRequiredForAdreno);
             }
         }
     }
@@ -468,15 +515,19 @@ fn _assert_c_driver_config_non_null_mode(cfg: &CDriverConfig) -> Result<DriverMo
 #[allow(dead_code)]
 pub type OpaqueDriverHandle = *mut c_void;
 
+fn has_parent_dir_segment(path: &str) -> bool {
+    path.split('/').any(|seg| seg == "..")
+}
+
 fn split_driver_path(app_storage_dir: &str, custom_driver_so: &str) -> Option<(String, String)> {
     if app_storage_dir.is_empty() || custom_driver_so.is_empty() {
         return None;
     }
-    if custom_driver_so.contains("..") {
-        return None;
-    }
     let storage_prefix = app_storage_dir.trim_end_matches('/');
     if storage_prefix.is_empty() {
+        return None;
+    }
+    if has_parent_dir_segment(custom_driver_so) {
         return None;
     }
     let rest = custom_driver_so.strip_prefix(storage_prefix)?;
@@ -487,9 +538,12 @@ fn split_driver_path(app_storage_dir: &str, custom_driver_so: &str) -> Option<(S
     if slash + 1 >= custom_driver_so.len() {
         return None;
     }
+    let name = &custom_driver_so[slash + 1..];
+    if name.is_empty() || name == "." || name == ".." {
+        return None;
+    }
     let dir = custom_driver_so[..=slash].to_owned();
-    let name = custom_driver_so[slash + 1..].to_owned();
-    Some((dir, name))
+    Some((dir, name.to_owned()))
 }
 
 fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
@@ -500,6 +554,25 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
     let n = needle.as_bytes();
     h.windows(n.len())
         .any(|window| window.eq_ignore_ascii_case(n))
+}
+
+fn contains_word_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    if haystack.is_empty() || needle.is_empty() {
+        return false;
+    }
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    for i in 0..=h.len() - n.len() {
+        let left_ok = i == 0 || !h[i - 1].is_ascii_alphabetic();
+        let right_ok = i + n.len() == h.len() || !h[i + n.len()].is_ascii_alphabetic();
+        if left_ok && right_ok && h[i..i + n.len()].eq_ignore_ascii_case(n) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -591,8 +664,8 @@ mod tests {
     fn bundled_and_custom_turnip_validate_paths_and_succeed() {
         let cfg = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
         );
         let mut probe = MockProbe::turnip_ok();
         let opened = open_validated_driver(&cfg, &mut probe).expect("bundled turnip should pass");
@@ -604,16 +677,16 @@ mod tests {
         assert_eq!(
             probe.last_parts,
             Some(DriverPathParts {
-                driver_dir: "/data/user/0/org.uncharted.universal/files/drivers/".to_owned(),
+                driver_dir: "/data/user/0/org.uncharted.universal.u1/files/drivers/".to_owned(),
                 driver_name: "libvulkan_freedreno.so".to_owned(),
-                tmp_dir: "/data/user/0/org.uncharted.universal/files/adrenotools_tmp".to_owned(),
+                tmp_dir: "/data/user/0/org.uncharted.universal.u1/files/adrenotools_tmp".to_owned(),
             })
         );
 
         let custom = TurnipDriverConfig::custom_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files/",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u1/files/",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
             "TURNIP",
         );
         let mut probe2 = MockProbe::turnip_ok();
@@ -624,8 +697,8 @@ mod tests {
     fn custom_turnip_fails_closed_on_stock_adreno_fallback() {
         let cfg = TurnipDriverConfig::custom_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u2/files",
+            "/data/user/0/org.uncharted.universal.u2/files/drivers/libvulkan_freedreno.so",
             "turnip",
         );
         let mut probe = MockProbe {
@@ -650,8 +723,8 @@ mod tests {
     fn custom_mode_rejects_bad_packaging_and_escaped_paths_before_opening() {
         let mut no_legacy = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u3/files",
+            "/data/user/0/org.uncharted.universal.u3/files/drivers/libvulkan_freedreno.so",
         );
         no_legacy.use_legacy_packaging = false;
         let mut probe = MockProbe::turnip_ok();
@@ -662,14 +735,14 @@ mod tests {
         assert_eq!(probe.open_custom_calls, 0);
 
         for bad_so in [
-            "/data/user/0/org.uncharted.universal/files_evil/libvulkan_freedreno.so",
-            "/data/user/0/org.uncharted.universal/files/../libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u3/files_evil/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u3/files/../libvulkan_freedreno.so",
             "/data/local/tmp/libvulkan_freedreno.so",
             "",
         ] {
             let cfg = TurnipDriverConfig::bundled_turnip(
                 "/data/app/lib/arm64",
-                "/data/user/0/org.uncharted.universal/files",
+                "/data/user/0/org.uncharted.universal.u3/files",
                 bad_so,
             );
             assert_eq!(
@@ -738,8 +811,8 @@ mod tests {
 
         let turnip = TurnipDriverConfig::bundled_turnip(
             "/data/app/lib/arm64",
-            "/data/user/0/org.uncharted.universal/files",
-            "/data/user/0/org.uncharted.universal/files/drivers/libvulkan_freedreno.so",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
         );
         assert_eq!(
             select_driver_for_gpu(VENDOR_ID_QUALCOMM, "Adreno 750", Some(&turnip)),
@@ -898,5 +971,232 @@ mod tests {
         assert_eq!(mali_tuning.upload_ring_mb, 256);
         assert!(mali_tuning.prefer_rgba8_swapchain);
         assert_eq!(android_vulkan_tuning(VENDOR_ID_QUALCOMM).upload_ring_mb, 64);
+    }
+
+    #[test]
+    fn issue_683_strict_storage_boundary_and_dotdot_segments() {
+        let mut probe = MockProbe::turnip_ok();
+
+        // Trailing slashes on app_storage_dir are stripped cleanly.
+        let trailing = TurnipDriverConfig::bundled_turnip(
+            "/data/app/lib/arm64",
+            "/data/user/0/org.uncharted.universal.u1/files///",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/libvulkan_freedreno.so",
+        );
+        let parts = trailing
+            .validate_preconditions()
+            .expect("trailing slashes on storage dir should be allowed")
+            .expect("custom/bundled returns path parts");
+        assert_eq!(
+            parts.tmp_dir,
+            "/data/user/0/org.uncharted.universal.u1/files/adrenotools_tmp"
+        );
+
+        // Filename containing ".." (not a parent directory segment) is allowed.
+        let dotdot_filename = TurnipDriverConfig::bundled_turnip(
+            "/data/app/lib/arm64",
+            "/data/user/0/org.uncharted.universal.u1/files",
+            "/data/user/0/org.uncharted.universal.u1/files/drivers/lib..so",
+        );
+        let opened = open_validated_driver(&dotdot_filename, &mut probe)
+            .expect("filename containing '..' should be allowed");
+        assert_eq!(opened.handle, 2);
+        assert_eq!(
+            probe.last_parts.as_ref().map(|p| p.driver_name.as_str()),
+            Some("lib..so")
+        );
+
+        let before_calls = probe.open_custom_calls;
+        // Sibling-prefix escape, empty/root-only storage dirs, and ".." segments are rejected.
+        for (storage, driver_so) in [
+            (
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files_evil/libvulkan_freedreno.so",
+            ),
+            (
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files",
+            ),
+            (
+                "",
+                "/data/user/0/org.uncharted.universal.u1/files/libvulkan.so",
+            ),
+            ("/", "/libvulkan.so"),
+            ("///", "/libvulkan.so"),
+            (
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/../libvulkan_freedreno.so",
+            ),
+            (
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/drivers/../libvulkan_freedreno.so",
+            ),
+            (
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/..",
+            ),
+            (
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/.",
+            ),
+            (
+                "/data/user/0/org.uncharted.universal.u1/files",
+                "/data/user/0/org.uncharted.universal.u1/files/drivers/",
+            ),
+        ] {
+            let cfg = TurnipDriverConfig::bundled_turnip("/data/app/lib/arm64", storage, driver_so);
+            assert_eq!(
+                open_validated_driver(&cfg, &mut probe).unwrap_err(),
+                DriverValidationError::InvalidCustomDriverPath,
+                "expected InvalidCustomDriverPath for storage={storage:?} driver_so={driver_so:?}"
+            );
+        }
+        assert_eq!(probe.open_custom_calls, before_calls);
+    }
+
+    #[test]
+    fn issue_683_word_boundary_arm_classification_rejects_false_positives() {
+        assert_eq!(classify_android_gpu(0, "ARM"), AndroidGpuFamily::Mali);
+        assert_eq!(classify_android_gpu(0, "arm"), AndroidGpuFamily::Mali);
+        assert_eq!(
+            classify_android_gpu(0, "ARM Mali-G710"),
+            AndroidGpuFamily::Mali
+        );
+        assert_eq!(classify_android_gpu(0, "ARM-G715"), AndroidGpuFamily::Mali);
+        assert_eq!(
+            classify_android_gpu(0, "Immortalis-G715"),
+            AndroidGpuFamily::Mali
+        );
+        assert_eq!(
+            classify_android_gpu(VENDOR_ID_ARM, "Vendor Driver"),
+            AndroidGpuFamily::Mali
+        );
+
+        // Words merely containing "arm" as a substring must NOT classify as Mali.
+        for non_arm in ["farm", "alarm", "FarmGPU", "AlarmRender", "armor", "warm"] {
+            assert_eq!(
+                classify_android_gpu(0, non_arm),
+                AndroidGpuFamily::Unknown,
+                "{non_arm:?} must not match ARM"
+            );
+        }
+    }
+
+    #[test]
+    fn issue_683_system_mali_accepts_arm_immortalis_vendor_id_and_rejects_adreno() {
+        let mali_cfg = TurnipDriverConfig::system_mali();
+
+        // ARM driverName without literal "mali" substring succeeds.
+        let mut arm_caps = valid_mali_g710_caps();
+        arm_caps.driver_name = "ARM".to_owned();
+        let mut arm_probe = MockProbe {
+            allow_system: true,
+            reported_driver: Some("ARM".to_owned()),
+            mali_caps: Some(Ok(arm_caps)),
+            ..MockProbe::default()
+        };
+        let opened_arm = open_validated_driver(&mali_cfg, &mut arm_probe)
+            .expect("system_mali should accept ARM driverName");
+        assert_eq!(opened_arm.reported_name, "ARM");
+
+        // Immortalis-G715 driverName without literal "mali" substring succeeds.
+        let mut imm_caps = valid_mali_g710_caps();
+        imm_caps.driver_name = "Immortalis-G715".to_owned();
+        let mut imm_probe = MockProbe {
+            allow_system: true,
+            reported_driver: Some("Immortalis-G715".to_owned()),
+            mali_caps: Some(Ok(imm_caps)),
+            ..MockProbe::default()
+        };
+        let opened_imm = open_validated_driver(&mali_cfg, &mut imm_probe)
+            .expect("system_mali should accept Immortalis-G715");
+        assert_eq!(opened_imm.reported_name, "Immortalis-G715");
+
+        // Generic driverName backed by ARM vendor ID 0x13B5 succeeds.
+        let mut vid_caps = valid_mali_g710_caps();
+        vid_caps.vendor_id = VENDOR_ID_ARM;
+        vid_caps.driver_name = "Proprietary Vulkan Driver".to_owned();
+        let mut vid_probe = MockProbe {
+            allow_system: true,
+            reported_driver: Some("Proprietary Vulkan Driver".to_owned()),
+            mali_caps: Some(Ok(vid_caps)),
+            ..MockProbe::default()
+        };
+        let opened_vid = open_validated_driver(&mali_cfg, &mut vid_probe)
+            .expect("system_mali should accept 0x13B5 vendor ID");
+        assert_eq!(opened_vid.reported_name, "Proprietary Vulkan Driver");
+
+        // Adreno stock fallback is still rejected even if caps report 0x13B5 or Qualcomm.
+        let mut adreno_caps = valid_mali_g710_caps();
+        adreno_caps.vendor_id = VENDOR_ID_QUALCOMM;
+        adreno_caps.driver_name = "Qualcomm Adreno 750".to_owned();
+        let mut adreno_probe = MockProbe {
+            allow_system: true,
+            reported_driver: Some("Qualcomm Adreno 750".to_owned()),
+            mali_caps: Some(Ok(adreno_caps)),
+            ..MockProbe::default()
+        };
+        assert_eq!(
+            open_validated_driver(&mali_cfg, &mut adreno_probe).unwrap_err(),
+            DriverValidationError::DriverIdentityMismatch {
+                expected: "mali".to_owned(),
+                reported: "Qualcomm Adreno 750".to_owned(),
+            }
+        );
+        assert_eq!(adreno_probe.close_calls, 1);
+
+        // Spoofed generic name with Qualcomm vendor ID is rejected under system_mali().
+        let mut spoofed_caps = valid_mali_g710_caps();
+        spoofed_caps.vendor_id = VENDOR_ID_QUALCOMM;
+        spoofed_caps.driver_name = "Adreno 750".to_owned();
+        let mut spoofed_probe = MockProbe {
+            allow_system: true,
+            reported_driver: Some("Generic Vulkan".to_owned()),
+            mali_caps: Some(Ok(spoofed_caps)),
+            ..MockProbe::default()
+        };
+        assert_eq!(
+            open_validated_driver(&mali_cfg, &mut spoofed_probe).unwrap_err(),
+            DriverValidationError::DriverIdentityMismatch {
+                expected: "mali".to_owned(),
+                reported: "Generic Vulkan".to_owned(),
+            }
+        );
+        assert_eq!(spoofed_probe.close_calls, 1);
+
+        // Non-Mali expected_driver_name in system mode still refuses Qualcomm stock fallback.
+        let mut sys_expected = TurnipDriverConfig::system_adreno();
+        sys_expected.expected_driver_name = "vulkan".to_owned();
+        let mut sys_adreno_caps = valid_mali_g710_caps();
+        sys_adreno_caps.vendor_id = VENDOR_ID_QUALCOMM;
+        sys_adreno_caps.driver_name = "Qualcomm Adreno Vulkan".to_owned();
+        let mut sys_adreno_probe = MockProbe {
+            allow_system: true,
+            reported_driver: Some("Qualcomm Adreno Vulkan".to_owned()),
+            mali_caps: Some(Ok(sys_adreno_caps)),
+            ..MockProbe::default()
+        };
+        assert_eq!(
+            open_validated_driver(&sys_expected, &mut sys_adreno_probe).unwrap_err(),
+            DriverValidationError::TurnipRequiredForAdreno
+        );
+        assert_eq!(sys_adreno_probe.close_calls, 1);
+
+        // "farm" / "alarm" must not pass system_mali() validation.
+        for bogus in ["farm", "alarm"] {
+            let mut bogus_probe = MockProbe {
+                allow_system: true,
+                reported_driver: Some(bogus.to_owned()),
+                ..MockProbe::default()
+            };
+            assert_eq!(
+                open_validated_driver(&mali_cfg, &mut bogus_probe).unwrap_err(),
+                DriverValidationError::DriverIdentityMismatch {
+                    expected: "mali".to_owned(),
+                    reported: bogus.to_owned(),
+                }
+            );
+            assert_eq!(bogus_probe.close_calls, 1);
+        }
     }
 }

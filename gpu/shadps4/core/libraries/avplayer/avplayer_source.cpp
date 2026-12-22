@@ -7,7 +7,6 @@
 #include "core/libraries/avplayer/avplayer_error.h"
 #include "core/libraries/avplayer/avplayer_file_streamer.h"
 #include "core/libraries/avplayer/avplayer_source.h"
-#include "core/libraries/videodec/video_utils.h"
 #include "core/memory.h"
 
 #include <magic_enum/magic_enum.hpp>
@@ -17,9 +16,13 @@ extern "C" {
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 #include <libavutil/mathematics.h>
+#include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
+
+#define VIDEODEC_ENABLE_FFMPEG_UTILS 1
+#include "core/libraries/videodec/video_utils.h"
 
 #include "bbport_movie.h"
 #include "common/support/avdec.h"
@@ -82,7 +85,7 @@ bool AvPlayerSource::Init(const AvPlayerInitData& init_data, std::string_view pa
             return false;
         }
     } else {
-        // bbport: guest paths are translated by the port's file system (runtime_file.c).
+        // bbport: guest paths are translated by the Rust runtime file layer (crates/runtime/src/file.rs).
         char host[1024];
         if (runtime_file_translate(std::string(path).c_str(), host, sizeof(host)) != 0) {
             LOG_ERROR(Lib_AvPlayer, "Cannot translate guest path {}", path);
@@ -240,10 +243,14 @@ bool AvPlayerSource::Start() {
         return false;
     }
     if (m_video_stream_index) {
-        const auto stream_index = m_streams[m_video_stream_index.value()].ffmpeg_index;
+        const auto stream_index = m_video_stream_index.value();
+        if (m_avformat_context == nullptr || stream_index < 0 ||
+            static_cast<u32>(stream_index) >= m_avformat_context->nb_streams) {
+            LOG_ERROR(Lib_AvPlayer, "Invalid video stream index {}.", stream_index);
+            return false;
+        }
         const auto stream = m_avformat_context->streams[stream_index];
-        avformat_seek_file(m_avformat_context.get(), m_video_stream_index.value(), 0, 0,
-                           stream->duration, 0);
+        avformat_seek_file(m_avformat_context.get(), stream_index, 0, 0, stream->duration, 0);
         const auto decoder = avcodec_find_decoder(stream->codecpar->codec_id);
         if (decoder == nullptr) {
             return false;
@@ -262,16 +269,20 @@ bool AvPlayerSource::Start() {
         }
         const auto pitch = Common::AlignUp<u32>(m_video_codec_context->width, 64);
         const auto height = Common::AlignUp<u32>(m_video_codec_context->height, 16);
-        const auto size = (pitch * height * 3) / 2;
+        const auto size = (static_cast<u64>(pitch) * height * 3) / 2;
         for (u64 index = 0; index < m_max_num_video_framebuffers; ++index) {
             m_video_buffers.Push(GuestBuffer(m_memory_replacement, 0x100, size, true));
         }
     }
     if (m_audio_stream_index) {
-        const auto stream_index = m_streams[m_audio_stream_index.value()].ffmpeg_index;
+        const auto stream_index = m_audio_stream_index.value();
+        if (m_avformat_context == nullptr || stream_index < 0 ||
+            static_cast<u32>(stream_index) >= m_avformat_context->nb_streams) {
+            LOG_ERROR(Lib_AvPlayer, "Invalid audio stream index {}.", stream_index);
+            return false;
+        }
         const auto stream = m_avformat_context->streams[stream_index];
-        avformat_seek_file(m_avformat_context.get(), m_audio_stream_index.value(), 0, 0,
-                           stream->duration, 0);
+        avformat_seek_file(m_avformat_context.get(), stream_index, 0, 0, stream->duration, 0);
         const auto decoder = avcodec_find_decoder(stream->codecpar->codec_id);
         if (decoder == nullptr) {
             return false;
@@ -437,8 +448,8 @@ u64 AvPlayerSource::DurationMillis() const {
         if (stream_index.value() < 0) {
             return;
         }
-        const auto index = m_streams[stream_index.value()].ffmpeg_index;
-        if (index >= m_streams.size()) {
+        const auto index = static_cast<u32>(stream_index.value());
+        if (index >= m_avformat_context->nb_streams) {
             return;
         }
         const auto stream = m_avformat_context->streams[index];
@@ -559,16 +570,20 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
                     m_state.OnWarning(ORBIS_AVPLAYER_ERROR_WAR_LOOPING_BACK);
                     avio_seek(m_avformat_context->pb, 0, SEEK_SET);
                     if (m_video_stream_index.has_value()) {
-                        const auto index = m_streams[m_video_stream_index.value()].ffmpeg_index;
-                        const auto stream = m_avformat_context->streams[index];
-                        avformat_seek_file(m_avformat_context.get(), index, 0, 0, stream->duration,
-                                           0);
+                        const auto index = m_video_stream_index.value();
+                        if (index >= 0 && static_cast<u32>(index) < m_avformat_context->nb_streams) {
+                            const auto stream = m_avformat_context->streams[index];
+                            avformat_seek_file(m_avformat_context.get(), index, 0, 0,
+                                               stream->duration, 0);
+                        }
                     }
                     if (m_audio_stream_index.has_value()) {
-                        const auto index = m_streams[m_audio_stream_index.value()].ffmpeg_index;
-                        const auto stream = m_avformat_context->streams[index];
-                        avformat_seek_file(m_avformat_context.get(), index, 0, 0, stream->duration,
-                                           0);
+                        const auto index = m_audio_stream_index.value();
+                        if (index >= 0 && static_cast<u32>(index) < m_avformat_context->nb_streams) {
+                            const auto stream = m_avformat_context->streams[index];
+                            avformat_seek_file(m_avformat_context.get(), index, 0, 0,
+                                               stream->duration, 0);
+                        }
                     }
                     continue;
                 } else {
@@ -609,35 +624,26 @@ void AvPlayerSource::DemuxerThread(std::stop_token stop) {
 }
 
 AvPlayerSource::AVFramePtr AvPlayerSource::ConvertVideoFrame(const AVFrame& frame) {
-    auto nv12_frame = AVFramePtr{av_frame_alloc(), &ReleaseAVFrame};
-    nv12_frame->best_effort_timestamp = frame.best_effort_timestamp;
-    nv12_frame->pts = frame.pts;
-    nv12_frame->pkt_dts = frame.pkt_dts < 0 ? 0 : frame.pkt_dts;
-    nv12_frame->format = AV_PIX_FMT_NV12;
-    nv12_frame->width = frame.width;
-    nv12_frame->height = frame.height;
-    nv12_frame->sample_aspect_ratio = frame.sample_aspect_ratio;
-    nv12_frame->crop_top = frame.crop_top;
-    nv12_frame->crop_bottom = frame.crop_bottom;
-    nv12_frame->crop_left = frame.crop_left;
-    nv12_frame->crop_right = frame.crop_right;
-
-    av_frame_get_buffer(nv12_frame.get(), 0);
-
-    if (m_sws_context == nullptr) {
-        m_sws_context =
-            SWSContextPtr(sws_getContext(frame.width, frame.height, AVPixelFormat(frame.format),
-                                         nv12_frame->width, nv12_frame->height, AV_PIX_FMT_NV12,
-                                         SWS_FAST_BILINEAR, nullptr, nullptr, nullptr),
-                          &ReleaseSWSContext);
-    }
-    const auto res = sws_scale(m_sws_context.get(), frame.data, frame.linesize, 0, frame.height,
-                               nv12_frame->data, nv12_frame->linesize);
-    if (res < 0) {
-        LOG_ERROR(Lib_AvPlayer, "Could not convert to NV12: {}", av_err2str(res));
+    int err = 0;
+    AVFrame* nv12_frame = Videodec::ConvertFrameToNV12(
+        frame,
+        [&](int sw, int sh, int sfmt, int dw, int dh, int dfmt, int sflags) -> SwsContext* {
+            const SwsParams params{sw, sh, sfmt, dw, dh, dfmt, sflags};
+            if (m_sws_context == nullptr || m_sws_params != params) {
+                m_sws_context.reset();
+                m_sws_context = SWSContextPtr(
+                    Videodec::CreateSwsContext(sw, sh, sfmt, dw, dh, dfmt, sflags),
+                    &ReleaseSWSContext);
+                m_sws_params = m_sws_context ? params : SwsParams{};
+            }
+            return m_sws_context.get();
+        },
+        &err);
+    if (!nv12_frame) {
+        LOG_ERROR(Lib_AvPlayer, "Could not convert to NV12: {}", av_err2str(err));
         return AVFramePtr{nullptr, &ReleaseAVFrame};
     }
-    return nv12_frame;
+    return AVFramePtr{nv12_frame, &ReleaseAVFrame};
 }
 
 static u64 FrameTimestampMillis(const AVFrame& frame, AVRational time_base) {
@@ -662,7 +668,7 @@ Frame AvPlayerSource::PrepareVideoFrame(GuestBuffer buffer, const AVFrame& frame
     auto p_buffer = buffer.GetBuffer();
     Videodec::CopyNV12Data(p_buffer, buffer.Size(), frame);
 
-    const auto stream_index = m_streams[m_video_stream_index.value()].ffmpeg_index;
+    const auto stream_index = m_video_stream_index.value();
     const auto stream = m_avformat_context->streams[stream_index];
     const auto timestamp = FrameTimestampMillis(frame, stream->time_base);
 
@@ -670,7 +676,7 @@ Frame AvPlayerSource::PrepareVideoFrame(GuestBuffer buffer, const AVFrame& frame
     const auto pitch = Common::AlignUp<u32>(frame.width, 64);
     const auto height = Common::AlignUp<u32>(frame.height, 16);
     Core::Memory::Instance()->InvalidateMemory(reinterpret_cast<VAddr>(p_buffer),
-                                               (width * height * 3) / 2);
+                                               (static_cast<u64>(pitch) * height * 3) / 2);
 
     return Frame{
         .buffer = std::move(buffer),
@@ -802,7 +808,7 @@ Frame AvPlayerSource::PrepareAudioFrame(GuestBuffer buffer, const AVFrame& frame
     const auto size = frame.ch_layout.nb_channels * frame.nb_samples * sizeof(u16);
     std::memcpy(p_buffer, frame.data[0], size);
 
-    const auto stream_index = m_streams[m_audio_stream_index.value()].ffmpeg_index;
+    const auto stream_index = m_audio_stream_index.value();
     const auto stream = m_avformat_context->streams[stream_index];
     const auto timestamp = FrameTimestampMillis(frame, stream->time_base);
 
@@ -873,6 +879,10 @@ void AvPlayerSource::AudioDecoderThread(std::stop_token stop) {
                 }
                 if (up_frame->format != AV_SAMPLE_FMT_S16) {
                     const auto pcm16_frame = ConvertAudioFrame(*up_frame);
+                    if (pcm16_frame == nullptr) {
+                        m_state.OnError();
+                        return;
+                    }
                     m_audio_frames.Push(PrepareAudioFrame(std::move(buffer.value()), *pcm16_frame));
                 } else {
                     m_audio_frames.Push(PrepareAudioFrame(std::move(buffer.value()), *up_frame));

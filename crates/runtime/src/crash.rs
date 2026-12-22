@@ -219,92 +219,94 @@ pub struct MovbeAccess {
 
 /// Decodes a `MOVBE` with a memory operand at `code` (`regs` in `Rax, Rcx, Rdx, Rbx, Rsp, Rbp,
 /// Rsi, Rdi, R8..R15` order), returning `None` when `code` is not a memory-operand `MOVBE`.
+#[cfg(target_arch = "x86_64")]
 pub fn movbe_decode(code: &[u8], regs: &[u64; 16], rip: u64) -> Option<MovbeAccess> {
-    let mut n = 0usize;
-    let mut size16 = false;
-    while n < 3 && *code.get(n)? == 0x66 {
-        size16 = true;
-        n += 1;
-    }
-    let mut rex = 0u8;
-    if (*code.get(n)? & 0xf0) == 0x40 {
-        rex = *code.get(n)?;
-        n += 1;
-    }
-    if *code.get(n)? != 0x0f || *code.get(n + 1)? != 0x38 {
+    use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
+
+    let mut decoder = Decoder::with_ip(64, code, rip, DecoderOptions::NONE);
+    let ins = decoder.decode();
+    if ins.is_invalid() || ins.mnemonic() != Mnemonic::Movbe {
         return None;
     }
-    let op = *code.get(n + 2)?;
-    if op != 0xf0 && op != 0xf1 {
+    if matches!(ins.segment_prefix(), Register::FS | Register::GS) {
         return None;
     }
-    let is_store = op == 0xf1;
-    n += 3;
-
-    let modrm = *code.get(n)?;
-    n += 1;
-    let mod_bits = modrm >> 6;
-    let rm = (modrm & 7) as usize;
-    if mod_bits == 3 {
-        return None;
-    }
-    let reg = (((modrm >> 3) & 7) | ((rex & 4) << 1)) as usize;
-
-    let mut at = 0u64;
-    let mut rip_relative = false;
-    if rm == 4 {
-        let sib = *code.get(n)?;
-        n += 1;
-        let index = (((sib >> 3) & 7) | ((rex & 2) << 2)) as usize;
-        let base = ((sib & 7) | ((rex & 1) << 3)) as usize;
-        if index != 4 {
-            at = at.wrapping_add(regs[index].wrapping_shl(u32::from(sib >> 6)));
-        }
-        if (sib & 7) == 5 && mod_bits == 0 {
-            let disp = i32::from_le_bytes(code.get(n..n + 4)?.try_into().ok()?);
-            n += 4;
-            at = at.wrapping_add(disp as i64 as u64);
-        } else {
-            at = at.wrapping_add(regs[base]);
-        }
-    } else if rm == 5 && mod_bits == 0 {
-        let disp = i32::from_le_bytes(code.get(n..n + 4)?.try_into().ok()?);
-        n += 4;
-        at = disp as i64 as u64;
-        rip_relative = true;
-    } else {
-        let base = rm | (((rex & 1) as usize) << 3);
-        at = regs[base];
-    }
-
-    if mod_bits == 1 {
-        let disp = *code.get(n)? as i8;
-        n += 1;
-        at = at.wrapping_add(disp as i64 as u64);
-    } else if mod_bits == 2 {
-        let disp = i32::from_le_bytes(code.get(n..n + 4)?.try_into().ok()?);
-        n += 4;
-        at = at.wrapping_add(disp as i64 as u64);
-    }
-
-    if rip_relative {
-        at = at.wrapping_add(rip.wrapping_add(n as u64));
-    }
-
-    let width = if (rex & 8) != 0 {
-        8
-    } else if size16 {
-        2
-    } else {
-        4
+    let (is_store, reg_op) = match (ins.op0_kind(), ins.op1_kind()) {
+        (OpKind::Memory, OpKind::Register) => (true, ins.op1_register()),
+        (OpKind::Register, OpKind::Memory) => (false, ins.op0_register()),
+        _ => return None,
     };
+    let width = match reg_op.size() {
+        2 => 2,
+        4 => 4,
+        8 => 8,
+        _ => return None,
+    };
+    let full_reg = reg_op.full_register();
+    if !full_reg.is_gpr64() {
+        return None;
+    }
+    let reg = full_reg.number();
+    if reg >= regs.len() {
+        return None;
+    }
+
+    let base = ins.memory_base();
+    let index = ins.memory_index();
+    let address = match base {
+        Register::RIP => ins.ip_rel_memory_address(),
+        Register::EIP => u64::from(ins.ip_rel_memory_address() as u32),
+        _ => {
+            let mut at = ins.memory_displacement64();
+            let mut addr32 = false;
+            if base != Register::None {
+                let base_full = base.full_register();
+                if !base_full.is_gpr64() {
+                    return None;
+                }
+                let val = *regs.get(base_full.number())?;
+                if base.is_gpr32() {
+                    addr32 = true;
+                    at = at.wrapping_add(u64::from(val as u32));
+                } else {
+                    at = at.wrapping_add(val);
+                }
+            }
+            if index != Register::None {
+                let index_full = index.full_register();
+                if !index_full.is_gpr64() {
+                    return None;
+                }
+                let val = *regs.get(index_full.number())?;
+                let scaled = if index.is_gpr32() {
+                    addr32 = true;
+                    u64::from(val as u32).wrapping_mul(u64::from(ins.memory_index_scale()))
+                } else {
+                    val.wrapping_mul(u64::from(ins.memory_index_scale()))
+                };
+                at = at.wrapping_add(scaled);
+            }
+            if addr32 {
+                u64::from(at as u32)
+            } else {
+                at
+            }
+        }
+    };
+
     Some(MovbeAccess {
-        len: n,
-        address: at,
+        len: ins.len(),
+        address,
         reg,
         width,
         is_store,
     })
+}
+
+/// Decodes a `MOVBE` with a memory operand at `code` (`None` on non-x86_64 hosts).
+#[cfg(not(target_arch = "x86_64"))]
+pub fn movbe_decode(_code: &[u8], _regs: &[u64; 16], _rip: u64) -> Option<MovbeAccess> {
+    None
 }
 
 /// Formats a Linux fault line into `out` without allocating (async-signal-safe).
@@ -519,9 +521,10 @@ pub fn report_windows_fault_signal_safe(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_arch = "x86_64")]
+    use super::movbe_decode;
     use super::{
-        format_linux_fault, linux_fault_crash_fields, movbe_decode, write_once, write_record,
-        CrashKind,
+        format_linux_fault, linux_fault_crash_fields, write_once, write_record, CrashKind,
     };
     use std::sync::atomic::AtomicBool;
 
@@ -555,6 +558,7 @@ mod tests {
         assert!(!text.chars().any(char::is_control));
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn movbe_decode_handles_widths_sib_rip_and_rejects_register_mod() {
         let mut regs = [0u64; 16];
@@ -570,6 +574,15 @@ mod tests {
         assert_eq!(acc.width, 8);
         assert!(acc.is_store);
 
+        // 32-bit load with SIB disp32 and no base (Register::None): movbe eax, [rdx*2 + 0x40]
+        let load32_sib = [0x0f, 0x38, 0xf0, 0x04, 0x55, 0x40, 0x00, 0x00, 0x00];
+        let acc = movbe_decode(&load32_sib, &regs, 0x4000).unwrap();
+        assert_eq!(acc.len, 9);
+        assert_eq!(acc.address, 0x20 * 2 + 0x40);
+        assert_eq!(acc.reg, 0);
+        assert_eq!(acc.width, 4);
+        assert!(!acc.is_store);
+
         // 16-bit RIP-relative load: 66 0f 38 f0 05 20 00 00 00 -> movbe ax, [rip + 0x20]
         let load16_rip = [0x66, 0x0f, 0x38, 0xf0, 0x05, 0x20, 0x00, 0x00, 0x00];
         let acc = movbe_decode(&load16_rip, &regs, 0x4000).unwrap();
@@ -578,6 +591,29 @@ mod tests {
         assert_eq!(acc.reg, 0);
         assert_eq!(acc.width, 2);
         assert!(!acc.is_store);
+
+        // 32-bit EIP-relative load (0x67 prefix): 67 0f 38 f0 05 20 00 00 00
+        let load32_eip = [0x67, 0x0f, 0x38, 0xf0, 0x05, 0x20, 0x00, 0x00, 0x00];
+        let acc = movbe_decode(&load32_eip, &regs, 0x1_0000_4000).unwrap();
+        assert_eq!(acc.len, 9);
+        assert_eq!(acc.address, 0x4000 + 9 + 0x20);
+        assert_eq!(acc.width, 4);
+        assert!(!acc.is_store);
+
+        // 32-bit address-size masking: 67 0f 38 f0 41 10 -> movbe eax, [ecx + 0x10]
+        regs[1] = 0x1_ffff_fff8;
+        let load32_a32 = [0x67, 0x0f, 0x38, 0xf0, 0x41, 0x10];
+        let acc = movbe_decode(&load32_a32, &regs, 0x5000).unwrap();
+        assert_eq!(acc.len, 6);
+        assert_eq!(acc.address, 0x08);
+        assert_eq!(acc.width, 4);
+        assert!(!acc.is_store);
+
+        // FS/GS segment prefixes must be rejected.
+        let fs_load = [0x64, 0x0f, 0x38, 0xf0, 0x01];
+        let gs_store = [0x65, 0x0f, 0x38, 0xf1, 0x01];
+        assert!(movbe_decode(&fs_load, &regs, 0x5000).is_none());
+        assert!(movbe_decode(&gs_store, &regs, 0x5000).is_none());
 
         // Register-only mod=3 must be rejected.
         let reg_only = [0x0f, 0x38, 0xf0, 0xc1];

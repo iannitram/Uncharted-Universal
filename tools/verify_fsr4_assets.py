@@ -105,8 +105,17 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("BB_FSR4_TIERS") or "1080 2160",
         help="Space-separated resolution tiers to verify (default: '1080 2160')",
     )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="Print the canonical required filenames (one per line) and exit",
+    )
     args = parser.parse_args(argv)
     tiers = tuple(t for t in args.tiers.split() if t)
+    if args.list:
+        for name in expected_files(tiers):
+            print(name)
+        return 0
     errors = verify_dir(Path(args.dir), tiers)
     if errors:
         for err in errors:
