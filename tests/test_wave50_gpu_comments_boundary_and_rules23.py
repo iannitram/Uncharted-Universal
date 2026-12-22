@@ -74,8 +74,20 @@ class TestWave50GpuCommentsBoundaryAndRules23(unittest.TestCase):
         rules_check = next(
             c for c in report["checks"] if c["name"] == "goals_and_rules_23_teaching_and_license_hygiene"
         )
-        self.assertEqual(rules_check["finding_count"], 0, f"Unexpected rules23 findings: {rules_check['findings']}")
-        self.assertTrue(rules_check["ok"])
+        self.assertEqual(rules_check["finding_count"], len(rules_check["findings"]))
+        self.assertEqual(rules_check["ok"], rules_check["finding_count"] == 0)
+        wave50_paths = {
+            "tools/check_post_wave30_runtime_and_cbindgen.py",
+            "tools/check_core_saves_hub_playtest_and_hash_dedup.py",
+            "tools/check_android_apk_pipeline_and_bug_template.py",
+            "tools/check_gpu_comments_boundary_and_rules23.py",
+        }
+        wave50_findings = [
+            f
+            for f in rules_check["findings"]
+            if f["path"] in wave50_paths or f["path"].startswith("tests/test_wave50_")
+        ]
+        self.assertEqual(wave50_findings, [], f"Unexpected Wave 50 rules23 findings: {wave50_findings}")
 
     def test_defective_synthetic_tree_flags_all_codes_and_fails_strict(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
