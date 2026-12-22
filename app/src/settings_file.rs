@@ -62,7 +62,10 @@ pub fn set_extra(path: &Path, key: &str, value: &str) -> io::Result<()> {
         map.insert(key.to_string(), Value::String(value.to_string()));
     }
     let file_name = path.file_name().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "settings path has no file name")
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "settings path has no file name",
+        )
     })?;
     let folder = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => {
