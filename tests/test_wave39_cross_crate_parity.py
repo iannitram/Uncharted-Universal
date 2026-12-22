@@ -58,11 +58,13 @@ class TestPadTokenParity937(unittest.TestCase):
         runtime_names = re.findall(r'\(\s*"([a-z0-9_]+)"\s*,', names_block.group(1))
         self.assertEqual(len(runtime_names), 16, f"Expected 16 NAMES entries, got {runtime_names}")
 
-        extra_tokens = set(re.findall(r'\btoken\s*==\s*"(touchpad_(?:left|right))"', pad_read_src))
+        extra_tokens = set(
+            re.findall(r'\btoken\s*==\s*"(replay|touchpad_(?:left|right))"', pad_read_src)
+        )
         self.assertEqual(
             extra_tokens,
-            {"touchpad_left", "touchpad_right"},
-            "Expected touchpad_left and touchpad_right handling in crates/runtime/src/pad/read.rs",
+            {"replay", "touchpad_left", "touchpad_right"},
+            "Expected replay, touchpad_left, and touchpad_right handling in crates/runtime/src/pad/read.rs",
         )
 
         self.assertEqual(
