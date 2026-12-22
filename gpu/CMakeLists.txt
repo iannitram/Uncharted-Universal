@@ -7,7 +7,7 @@ cmake_minimum_required(VERSION 3.24)
 project(bbgpu LANGUAGES C CXX)
 # Newer libc++ (clang 21+) and libstdc++ (GCC 14+ on Debian 13) no longer include these
 # transitively; shadPS4, sirit and FFX sources rely on them across translation units.
-foreach(header cstdlib cstring cstdio cstdint cmath new limits utility algorithm optional tuple bit vector)
+foreach(header cstdlib cstring cstdio cstdint cstddef cmath new limits utility algorithm optional tuple bit array vector string string_view memory functional span)
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${header}>")
 endforeach()
 if(WIN32)

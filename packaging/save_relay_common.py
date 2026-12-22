@@ -75,8 +75,32 @@ def _open_https_url(url, timeout=90):
     return _HTTPS_OPENER.open(url, timeout=timeout)
 
 
+class _TruncatedDownloadError(OSError):
+    """Raised when an HTTP response closes before delivering its declared Content-Length."""
+
+
+def _expected_content_length(response):
+    headers = getattr(response, "headers", None)
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    raw_encoding = headers.get("Content-Encoding")
+    if raw_encoding and str(raw_encoding).strip().lower() not in ("", "identity"):
+        return None
+    raw_len = headers.get("Content-Length")
+    if raw_len is None:
+        return None
+    try:
+        parsed = int(str(raw_len).strip())
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
+
+
 def _download_bounded(response, dest_path, *, max_bytes=MAX_DOWNLOAD_BYTES):
     """Stream response into dest_path in chunks, enforcing max_bytes and returning lowercase SHA-256."""
+    expected_len = _expected_content_length(response)
+    if max_bytes is not None and expected_len is not None and expected_len > max_bytes:
+        raise ValueError(f"Download exceeded maximum allowed size ({max_bytes} bytes)")
     digest = hashlib.sha256()
     total = 0
     with Path(dest_path).open("wb") as out:
@@ -89,6 +113,10 @@ def _download_bounded(response, dest_path, *, max_bytes=MAX_DOWNLOAD_BYTES):
                 raise ValueError(f"Download exceeded maximum allowed size ({max_bytes} bytes)")
             out.write(chunk)
             digest.update(chunk)
+    if expected_len is not None and total < expected_len:
+        raise _TruncatedDownloadError(
+            f"Truncated download ({total} of {expected_len} bytes received)"
+        )
     return digest.hexdigest()
 
 
@@ -148,13 +176,22 @@ def fetch_verified_asset(
     if log_fn is not None:
         log_fn(f"downloading {url}")
     open_url = _open_https_url if opener is None else opener
+    max_attempts = 3 if opener is None else 1
     with tempfile.TemporaryDirectory(dir=cache) as temp_dir:
         download = Path(temp_dir) / asset_name
-        with open_url(url, timeout=timeout) as response:
+        got = ""
+        for attempt in range(1, max_attempts + 1):
             try:
-                got = _download_bounded(response, download, max_bytes=max_bytes)
-            except ValueError as exc:
-                raise error_cls(str(exc)) from exc
+                with open_url(url, timeout=timeout) as response:
+                    try:
+                        got = _download_bounded(response, download, max_bytes=max_bytes)
+                    except ValueError as exc:
+                        raise error_cls(str(exc)) from exc
+                break
+            except (urllib.error.URLError, TimeoutError, _TruncatedDownloadError):
+                download.unlink(missing_ok=True)
+                if attempt >= max_attempts:
+                    raise
         if not hmac.compare_digest(got, expected):
             raise error_cls(f"Save Relay SHA256 mismatch for {asset_name}")
         download.replace(dest)

@@ -215,7 +215,7 @@ mod apple {
                 Action::Help => panic!("unexpected help"),
             }
 
-            let unknown = parse(&[bad.clone()]);
+            let unknown = parse(std::slice::from_ref(&bad));
             assert!(unknown.is_err());
 
             let bad_title = parse(&[os("--title"), bad]);
