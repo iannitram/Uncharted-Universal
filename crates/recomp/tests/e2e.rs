@@ -373,8 +373,10 @@ fn tcb_load_matches_interpreter() {
     let compiled = run_host(&built.elf, Some(&built.library), &args, &calls);
     assert_eq!(interpreter.code(), Some(0), "{}", interpreter.stderr());
     assert_eq!(compiled.code(), Some(0), "{}", compiled.stderr());
-    assert_ne!(compiled.rax()[0], 0);
-    assert_eq!(compiled.rax(), interpreter.rax());
+    assert_ne!(interpreter.tcb(), 0);
+    assert_ne!(compiled.tcb(), 0);
+    assert_eq!(interpreter.rax(), vec![interpreter.tcb()]);
+    assert_eq!(compiled.rax(), vec![compiled.tcb()]);
 }
 
 #[test]

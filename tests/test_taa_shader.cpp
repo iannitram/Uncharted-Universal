@@ -342,7 +342,7 @@ int main(int argc, char** argv) {
         const auto read_chan=[&](u32 p, u32 c) {
             return ldr ? float(output_u8[p*4+c]) / 255.f : BbTest::Fp16ToFloat(output_u16[p*4+c]);
         };
-        const float max_allowed = ldr ? 1.f : std::max(1.f, scale);
+        const float max_allowed = ldr ? 1.f : (poison_mode == 2 ? 65504.f : std::max(1.f, scale));
         const float tol = ldr ? (2.f / 255.f) : 0.003f;
         for (u32 p=0;p<N;++p) {
             for (u32 c=0;c<3;++c) {
@@ -361,11 +361,13 @@ int main(int argc, char** argv) {
             }
             assert(std::abs(read_chan(p, 3) - 1.f) < (ldr ? 1e-5f : 1e-6f));
         }
-        if (poison_mode != 0) {
-            // Sanitized non-finite pixels collapse to 0 on bypass without poisoning finite neighbors.
-            if (strength <= 0.f) {
-                assert(read_chan(center, 0) == 0.f);
-            }
+        if (poison_mode == 1 && strength <= 0.f) {
+            // Sanitized NaN pixels collapse to 0 on bypass without poisoning finite neighbors.
+            assert(read_chan(center, 0) == 0.f);
+        } else if (poison_mode == 2 && strength <= 0.f) {
+            // +Inf clamps to max finite fp16 (65504 in HDR, 1 in LDR); -Inf clamps to 0.
+            assert(read_chan(center, 0) == (ldr ? 1.f : 65504.f));
+            assert(read_chan(center + 1, 2) == 0.f);
         }
         const float value = read_chan(center, 0);
         if (poison_mode == 0 && !flat && strength>0 && scale==1) {

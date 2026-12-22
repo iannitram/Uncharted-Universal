@@ -130,6 +130,7 @@ int main(int argc, char **argv) {
     }
     bbcpu_recomp_load(bb_image_base); /* a no-op without BB_RECOMP_LIB */
     printf("recompiled %zu\n", bbcpu_recomp_functions());
+    printf("tcb %" PRIx64 "\n", g_tcb[0]);
     static uint8_t scratch[4096];
     for (++i; i < argc; ++i) {
         char *colon = NULL;
