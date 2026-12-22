@@ -93,7 +93,7 @@ def _build_clean_repo(root: Path) -> None:
     _write(
         root,
         "gpu/CMakeLists.txt",
-        "# Clean CMakeLists without legacy src/*.c or probe.c\n",
+        "# Clean CMakeLists without legacy C runtime sources\n",
     )
     _write(
         root,

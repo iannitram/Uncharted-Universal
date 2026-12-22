@@ -265,7 +265,11 @@ def check_917_save_relay_bridge_and_manifest_dedup(root: Path) -> dict[str, Any]
         text = _read_text(root / rel)
         if text is None:
             continue
-        if '"saves_from":"launcher"' in text or "SAVEDATA0" in text:
+        if (
+            '"saves_from":"launcher"' in text
+            or '\\"saves_from\\":\\"launcher\\"' in text
+            or "SAVEDATA0" in text
+        ):
             dup_manifest_files.append(rel)
     if dup_manifest_files:
         findings.append(
