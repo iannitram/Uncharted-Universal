@@ -141,8 +141,9 @@ class TestWave56AppleRecompIosStagingPipelineAndRules(unittest.TestCase):
             self.assertNotIn(_FORBIDDEN_LICENSE, text)
             self.assertIsNone(_TITLE_ID_RE.search(text), f"Forbidden title ID literal in {path}")
             self.assertNotIn(_DVDROOT_TOKEN, text)
-        self.assertNotIn("import subprocess", CHECKER_PATH.read_text(encoding="utf-8"))
-        self.assertNotIn("import subprocess", Path(__file__).read_text(encoding="utf-8"))
+        forbidden_import = "import " + "subprocess"
+        self.assertNotIn(forbidden_import, CHECKER_PATH.read_text(encoding="utf-8"))
+        self.assertNotIn(forbidden_import, Path(__file__).read_text(encoding="utf-8"))
 
     def test_live_repo_non_strict_report_mode(self) -> None:
         self.assertTrue(CHECKER_PATH.is_file())
