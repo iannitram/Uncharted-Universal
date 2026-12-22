@@ -25,7 +25,7 @@ _PEER_430_COMMITS = ("e8d4a6b", "fc5be37", "f0458df", "76781d2")
 _HARDCODED_BYTES_RE = re.compile(
     r"(?:0x[0-9a-fA-F]{2}\s*,\s*){4,}0x[0-9a-fA-F]{2}"
 )
-_FPS_DELTA_RE = re.compile(r"fps_delta_budget\s*[:=]\s*(\d+)")
+_FPS_DELTA_RE = re.compile(r"fps_delta_budget(?:\s*:\s*\w+)?\s*[:=]\s*(\d+)")
 _READBACK_GATES = ("BB_READBACK_SMALL_GATE", "BB_COPY64_EOP_READBACK")
 
 
