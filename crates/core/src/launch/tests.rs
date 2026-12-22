@@ -970,6 +970,7 @@ fn child_runner_passes_patches_cheats_and_mod_overlay_when_present() {
     assert!(install.join("overlay.json").is_file());
 }
 
+#[cfg(unix)]
 #[test]
 fn child_runner_selects_prebaked_boot_res_image_when_present() {
     let mut fx = Fixture::new(&[("BB_GAME_RES", "2560x1440")]);

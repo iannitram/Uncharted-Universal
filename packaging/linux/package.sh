@@ -1,25 +1,48 @@
 #!/usr/bin/env bash
-# Builds out/stage/uncharted-linux, dist/uncharted-linux.tar.gz, and (with appimagetool)
-# the AppImage.
+# Teaching guide — What it does: Linux fork: builds dist/uncharted-linux.tar.gz and the AppImage after `bash build.sh`.
+# How it fits: Called by packaging/windows/dll_imports.py, tests/test_linux_system_libraries.py; coordinates with standard library / OS primitives.
+# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
+# Linux fork: builds dist/uncharted-linux.tar.gz and the AppImage after `bash build.sh`. The
+# AppImage opens uncharted-app, the Rust launcher (roadmap 2.10), with uncharted-universal (the
+# command line Steam shortcuts run: `play u1`) and uncharted-run beside it; the three clean
+# Steam's LD_PRELOAD out of their own environment (crates/core host_env).
+# bin/ holds bb-probe, its GPU library and the libraries a Steam Deck or another distribution may
+# lack (bin/lib). Graphics-driver, glibc and libstdc++ libraries come from the system.
+# LINUX_BUILD (e.g. 0.3.1-linux.4) is written into the package for the launcher's update check.
 set -euo pipefail
+cd -- "$(dirname -- "$0")/../.."
 ROOT=$PWD
 # shellcheck source=packaging/rust_faces.sh
 source packaging/rust_faces.sh
-# shellcheck source=packaging/linux/system_libraries.sh
-source packaging/linux/system_libraries.sh
+[[ -f out/uncharted-run && -f out/bb-probe && -f out/gpu/libbbgpu.so ]] || { echo 'Build first: bash build.sh' >&2; exit 1; }
+
 python=${PYTHON:-python3}
-for f in out/uncharted-run out/bb-probe out/gpu/libbbgpu.so; do
-    [[ -f $f ]] || { echo "Missing $f: run bash build.sh first" >&2; exit 1; }
-done
+
 dest=out/stage/uncharted-linux
-rm -rf -- "$dest"
+rm -rf -- out/stage
 mkdir -p "$dest/bin/gpu" "$dest/bin/lib" "$dest/licenses" "$dest/share/icons/hicolor/256x256/apps"
-for face in "${faces[@]}"; do
-    cp "$faces_dir/$face$exe_suffix" "$dest/$face"
-done
+for face in "${faces[@]}"; do strip --strip-debug -o "$dest/$face" "$faces_dir/$face"; done
 strip --strip-debug -o "$dest/bin/uncharted-run" out/uncharted-run
 strip --strip-debug -o "$dest/bin/bb-probe" out/bb-probe
 strip --strip-debug -o "$dest/bin/gpu/libbbgpu.so" out/gpu/libbbgpu.so
+uncharted_run_dyn=$(readelf -d "$dest/bin/uncharted-run")
+grep -Eq '\(NEEDED\).*\[libbbgpu\.so\]' <<<"$uncharted_run_dyn" || {
+    echo 'bin/uncharted-run does not link libbbgpu.so: rebuild with bash build.sh' >&2
+    exit 1
+}
+# Linux fork: NVIDIA DLSS (DLAA) when packaging/linux/build_dlss.sh has put the bridge and the
+# SDK's DLSS library in out/dlss: next to bb-probe, where vk_dlss.cpp looks for them.
+if [[ -f out/dlss/libbbport_dlss.so ]] && compgen -G 'out/dlss/libnvidia-ngx-dlss.so.*' >/dev/null; then
+    cp out/dlss/libbbport_dlss.so out/dlss/libnvidia-ngx-dlss*.so.* "$dest/bin/"
+    if [[ -f out/dlss/LICENSE-DLSS-SDK.txt ]]; then cp out/dlss/LICENSE-DLSS-SDK.txt "$dest/licenses/"; fi
+    echo 'DLSS: bridge and NVIDIA DLSS libraries packaged'
+fi
+# FSR 4 assets (tools/fetch_fsr4_assets.sh) when present: where vk_fsr4.cpp looks for fsr4_shaders/ by default.
+if [[ -d fsr4_shaders ]]; then cp -r fsr4_shaders "$dest/"; echo 'FSR 4: assets packaged'; fi
+# shellcheck source=packaging/linux/system_libraries.sh
+source packaging/linux/system_libraries.sh
+# The Rust faces load only system libraries (Slint opens X11, Wayland, xkbcommon and GL itself;
+# fontconfig and udev are linked): foreign_needed checks the libraries each names itself.
 for face in "${faces[@]}"; do
     foreign=$(readelf -d "$dest/$face" | foreign_needed)
     [[ -z $foreign ]] || { echo "$face links libraries a player's system may lack: $foreign" >&2; exit 1; }
@@ -33,6 +56,7 @@ ffmpeg=out/ffmpeg-lgpl
 ffmpeg_lib=$ROOT/$ffmpeg/lib
 ffmpeg_libs=()
 non_ffmpeg_bundled=()
+# Use a heredoc rather than `< <(...)`: build.yml runs inside a minimal chroot without /proc (/dev/fd).
 ldd_out=$(LD_LIBRARY_PATH="$ffmpeg_lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd out/uncharted-run out/bb-probe out/gpu/libbbgpu.so | awk '/=> \// {print $1, $3}' | sort -u)
 while read -r name path; do
     [[ -n "${name:-}" ]] || continue
@@ -59,9 +83,8 @@ EOF
 [[ ${#ffmpeg_libs[@]} -gt 0 ]] || { echo 'bb-probe / libbbgpu.so links no FFmpeg library: check ldd output' >&2; exit 1; }
 "$python" -I packaging/licence_check.py ffmpeg "${ffmpeg_libs[@]}" ||
     { echo 'Refusing to package: FFmpeg must be an LGPL-2.1 build (no GPL, version 3 or nonfree parts).' >&2; exit 1; }
-uncharted_run_dyn=$(readelf -d "$dest/bin/uncharted-run")
-grep -Eq '\(NEEDED\).*\[libbbgpu\.so\]' <<<"$uncharted_run_dyn" ||
-    { echo 'bin/uncharted-run does not link libbbgpu.so' >&2; exit 1; }
+# Normalize RPATH/RUNPATH on packaged ELF binaries so neither the tarball nor the AppImage needs
+# LD_LIBRARY_PATH (including transitive deps in bin/lib/) and no build-time path leaks (#803).
 if command -v patchelf >/dev/null 2>&1; then
     patchelf --set-rpath '$ORIGIN/gpu:$ORIGIN/lib:$ORIGIN' "$dest/bin/uncharted-run" "$dest/bin/bb-probe"
     patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN' "$dest/bin/gpu/libbbgpu.so"
@@ -78,9 +101,15 @@ cp LICENSE "$dest/"
 cp README.md "$dest/README.md"
 cp crates/core/data/icons/uncharted.ico "$dest/uncharted.ico"
 cp crates/core/data/icons/uncharted.png "$dest/share/icons/hicolor/256x256/apps/uncharted-linux.png"
+echo "${LINUX_BUILD:-}" > "$dest/LINUX_BUILD"
+# A custom build that must never update itself to an official release (NO_UPDATE_CHECK=1).
+if [[ ${NO_UPDATE_CHECK:-0} == 1 ]]; then : > "$dest/NO_UPDATE_CHECK"; fi
 if [[ -n ${SAVE_RELAY_BIN:-} && -f ${SAVE_RELAY_BIN} ]]; then
     cp "$SAVE_RELAY_BIN" "$dest/save-relay"
     chmod +x "$dest/save-relay"
+    cp packaging/linux/components.lock.json "$dest/components.lock.json"
+    mkdir -p "$dest/save-relay-manifests"
+    cp packaging/save-relay/uncharted-*.json "$dest/save-relay-manifests/"
 else
     "$python" packaging/linux/bundle_relay.py "$dest" out/component-cache
 fi
@@ -107,21 +136,38 @@ cp "$ffmpeg/COPYING.LGPLv2.1" "$dest/licenses/ffmpeg/COPYING.LGPLv2.1"
     echo 'https://github.com/iannitram/Uncharted-Universal/issues. You may replace these shared'
     echo 'libraries with your own build of the same FFmpeg version (same SONAMEs).'
 } > "$dest/licenses/ffmpeg/FFmpeg-NOTICE.txt"
+# The other bundled libraries' own copyright files (Debian keeps them per package). FFmpeg is not
+# a Debian package here: its texts are in licenses/ffmpeg/ (above). A library whose package has no
+# copyright file fails the package step with its name (#302).
 if [[ ${#non_ffmpeg_bundled[@]} -gt 0 ]]; then
     "$python" packaging/licence_check.py linux "$dest/licenses" "${non_ffmpeg_bundled[@]}"
 fi
+# The crates statically linked into the Rust faces.
 "$python" packaging/rust_licences.py "$dest/licenses/rust-crates.txt"
 bash "$ROOT/tools/check_no_game_data.sh" "$dest"
 mkdir -p dist
 tar -C out/stage -czf dist/uncharted-linux.tar.gz uncharted-linux
 bash "$ROOT/tools/check_no_game_data.sh" dist/uncharted-linux.tar.gz
-if command -v appimagetool >/dev/null 2>&1; then
-    appdir=out/stage/uncharted-linux.AppDir
-    rm -rf -- "$appdir"
-    cp -a "$dest" "$appdir"
-    cp packaging/linux/AppRun "$appdir/AppRun"
-    cp packaging/linux/uncharted-linux.desktop "$appdir/uncharted-linux.desktop"
-    cp "$dest/share/icons/hicolor/256x256/apps/uncharted-linux.png" "$appdir/uncharted-linux.png"
-    bash "$ROOT/tools/check_no_game_data.sh" "$appdir"
-    ARCH=x86_64 appimagetool "$appdir" "dist/${APPIMAGE_NAME:-Uncharted-Universal-x86_64.AppImage}"
+
+# The AppImage: the same files in one executable. Saves, settings and generated files go to
+# ~/.local/share/uncharted-linux, since the AppImage itself is read-only. AppRun opens
+# uncharted-app and hands the command line's commands to uncharted-universal.
+appdir=out/stage/Uncharted.AppDir
+cp -a "$dest" "$appdir"
+cp packaging/linux/AppRun "$appdir/AppRun"
+chmod +x "$appdir/AppRun"
+cp packaging/linux/uncharted-linux.desktop "$appdir/"
+cp crates/core/data/icons/uncharted.png "$appdir/uncharted-linux.png"
+cp crates/core/data/icons/uncharted.png "$appdir/.DirIcon"
+bash "$ROOT/tools/check_no_game_data.sh" "$appdir"
+tool=${APPIMAGETOOL:-out/appimagetool-1.9.1}
+if [[ -z ${APPIMAGETOOL:-} && ! -x $tool ]]; then
+    curl -fsSL -o "$tool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+    chmod +x "$tool"
 fi
+[[ -x $tool ]] || { echo "AppImage tool is not executable: $tool" >&2; exit 1; }
+# Extract-and-run: works without FUSE (containers, CI).
+# APPIMAGE_NAME: another file name (a custom build next to the official one).
+appimage=dist/${APPIMAGE_NAME:-Uncharted-x86_64.AppImage}
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$tool" --no-appstream "$appdir" "$appimage" >/dev/null
+ls -lh dist/uncharted-linux.tar.gz "$appimage"
