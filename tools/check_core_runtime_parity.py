@@ -37,6 +37,7 @@ RUNTIME_NAMES_RE = re.compile(
 )
 RUNTIME_NAME_ENTRY_RE = re.compile(r'\(\s*"([a-z0-9_]+)"\s*,')
 TOUCHPAD_TOKEN_RE = re.compile(r'\btoken\s*==\s*"(touchpad_(?:left|right))"')
+SPECIAL_TOKEN_RE = re.compile(r'\btoken\s*==\s*"(replay)"')
 EXPECTED_TOUCHPAD_TOKENS = {"touchpad_left", "touchpad_right"}
 EXPECTED_NAMES_COUNT = 16
 
@@ -114,6 +115,7 @@ def check_pad_tokens(repo_root: Path) -> dict[str, object]:
         }
 
     extra_tokens = set(TOUCHPAD_TOKEN_RE.findall(pad_read_src))
+    special_tokens = set(SPECIAL_TOKEN_RE.findall(pad_read_src))
 
     core_duplicates = sorted(
         {token for token in core_tokens if core_tokens.count(token) > 1}
@@ -122,7 +124,7 @@ def check_pad_tokens(repo_root: Path) -> dict[str, object]:
         {token for token in runtime_names if runtime_names.count(token) > 1}
     )
     core_set = set(core_tokens)
-    runtime_set = set(runtime_names) | extra_tokens
+    runtime_set = set(runtime_names) | extra_tokens | special_tokens
 
     core_only = sorted(core_set - runtime_set)
     runtime_only = sorted(runtime_set - core_set)
