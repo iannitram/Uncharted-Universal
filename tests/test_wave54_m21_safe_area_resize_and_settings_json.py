@@ -69,8 +69,8 @@ class TestWave54M21SafeAreaResizeAndSettingsJson(unittest.TestCase):
         test_text = Path(__file__).read_text(encoding="utf-8")
         self.assertNotIn(_FORBIDDEN_LICENSE, checker_text)
         self.assertNotIn(_FORBIDDEN_LICENSE, test_text)
-        self.assertNotIn("import subprocess", checker_text)
-        self.assertNotIn("import subprocess", test_text)
+        self.assertNotIn("import " + "subprocess", checker_text)
+        self.assertNotIn("import " + "subprocess", test_text)
 
     def test_compute_safe_area_hud_rect_aspects(self) -> None:
         r_6_5 = self.mod.compute_safe_area_hud_rect(1920, 1600)

@@ -94,8 +94,8 @@ class TestWave54BenchmarkAutotuneCrashAndSaves(unittest.TestCase):
         plan_text = _PLAN_PATH.read_text(encoding="utf-8")
         for text in (checker_text, test_text, plan_text):
             self.assertNotIn(_FORBIDDEN_LICENSE, text)
-        self.assertNotIn("import subprocess", checker_text)
-        self.assertNotIn("import subprocess", test_text)
+        self.assertNotIn("import " + "subprocess", checker_text)
+        self.assertNotIn("import " + "subprocess", test_text)
 
         for issue in (173, 166, 165, 1022, 433, 436, 158, 921):
             self.assertIn(f"#{issue}", plan_text)
