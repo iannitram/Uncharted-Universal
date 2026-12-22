@@ -1,16 +1,16 @@
 # Wave Trains Status (Companion Codemap & Roadmap Sync)
 
-> **Purpose:** Authoritative companion codemap and roadmap sync ledger for **Wave Trains 1–12** (`#1149`–`#1159` and stacked Train 12 `swarm/wave42-roadmap-build-train`).
+> **Purpose:** Authoritative companion codemap and roadmap sync ledger for **Wave Trains 1–13** (`#1149`–`#1160` and stacked Train 13 `swarm/wave43-roadmap-build-train`).
 >
 > **Why a companion file?** `ROADMAP.md`, `docs/code-map.md`, `PEERS.md`, and `SPEC.md` are intentionally preserved untouched in automated swarm trains due to their large commit histories and high merge-conflict risk across stacked PRs. Note that `docs/ROADMAP.md` is a redirect pointer to root `ROADMAP.md` (per PR `#292`).
 >
-> **Refs:** `#847`, `#850`, `#851`, `#854`, `#855`, `#930`, `#933`, `#937`, `#938`, `#941`, `#943`, `#827`, `#830`, `#858`, `#882`, `#942`, `#953`, `#940`, `#915`, `#959`, `#872`, `#931`, `#925`, `#841`, `#842`, `#843`, `#845`
+> **Refs:** `#847`, `#850`, `#851`, `#854`, `#855`, `#930`, `#933`, `#937`, `#938`, `#941`, `#943`, `#827`, `#830`, `#858`, `#882`, `#942`, `#953`, `#940`, `#915`, `#959`, `#872`, `#931`, `#925`, `#1014`, `#1000`, `#963`, `#946`, `#944`, `#909`, `#860`, `#841`, `#842`, `#843`, `#845`
 
 ---
 
-## 1. Live Stacked PR Train Index (Trains 1–12)
+## 1. Live Stacked PR Train Index (Trains 1–13)
 
-> **Live CI & Merge Status:** **All open Trains 1–10 confirmed red on CI / 0 PRs merged; Train 11 (`#1159`) just opened** (never merging red PRs).
+> **Live CI & Merge Status:** **All open Trains 1–11 confirmed red on CI / 0 PRs merged; Train 12 (`#1160`) just opened** (never merging red PRs).
 
 | Train | PR | Head Branch | Head SHA | Base Branch | Issues (`Closes` / `Refs`) | Summary |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -25,14 +25,15 @@
 | 9 | [`#1157`](https://github.com/iannitram/Uncharted-Universal/pull/1157) | `swarm/wave39-roadmap-build-train` | `ddaaaf811144651bfe7ed12c45517cf3e3ca9a51` | `swarm/wave38-roadmap-build-train` | `Refs #855, #930, #933, #937, #938, #941, #943` | Host C++ test runner, streaming SHA-256 in `hub_android.rs`, shared MSYS2 deps manifest/installer, status ledger & tests (`android/scripts/run_host_cpp_tests.sh`, `crates/core/src/hub_android.rs`, `packaging/windows/msys2-deps.txt`, `packaging/windows/install_msys2_deps.sh`, `docs/wave-trains-status.md`, `tests/test_wave39_android_cpp_runner.py`, `tests/test_wave39_msys2_deps.py`, `tests/test_wave39_cross_crate_parity.py`) |
 | 10 | [`#1158`](https://github.com/iannitram/Uncharted-Universal/pull/1158) | `swarm/wave40-roadmap-build-train` | `cd877109fb44ae4f71efee7acb25e4a0dd5c76cb` | `swarm/wave39-roadmap-build-train` | `Refs #847, #850, #851, #854, #855, #930, #933, #937, #941, #943` | Android release APK naming guard, `android/README.md` sync, APK no-game-data scanner, core/runtime parity checker, Android release packaging plan, status ledger & tests (`android/scripts/check_apk_release_naming.sh`, `android/README.md`, `tools/check_apk_no_game_data.py`, `tools/check_core_runtime_parity.py`, `docs/android-release-packaging-plan.md`, `docs/wave-trains-status.md`, `tests/test_wave40_apk_game_data_guard.py`, `tests/test_wave40_android_readme_and_layout.py`, `tests/test_wave40_core_runtime_parity.py`, `tests/test_wave40_apk_release_naming.py`) |
 | 11 | [`#1159`](https://github.com/iannitram/Uncharted-Universal/pull/1159) | `swarm/wave41-roadmap-build-train` | `8b83016cfec3e8413f0cd6e23de05da47683063a` | `swarm/wave40-roadmap-build-train` | `Refs #827, #830, #858, #882, #938, #942, #953` | M10 localization coverage checker, `std::os::*` portability rule auditor, runtime hygiene & split `ERRNO` TLS auditor, iOS payload staging & metadata parity plan/checker, status ledger & tests (`tools/check_localization_coverage.py`, `tools/check_std_os_usage.py`, `tools/check_runtime_hygiene.py`, `tools/check_game_metadata_parity.py`, `docs/ios-payload-staging-and-parity-plan.md`, `docs/wave-trains-status.md`, `tests/test_wave41_*.py`) |
+| 12 | [`#1160`](https://github.com/iannitram/Uncharted-Universal/pull/1160) | `swarm/wave42-roadmap-build-train` | `954505655a46f6d7ffbddb6e2fdff24c12b1928f` | `swarm/wave41-roadmap-build-train` | `Refs #940, #915, #959, #872, #931, #925` | M21 display/`ResizeMonitor` & Android drift auditor, runtime intra-crate `extern "C"` FFI & `AppContent` boundary auditor, M19 save-preserving updater wiring auditor & plan, CLI/app duplication auditor, status ledger & tests (`tools/check_display_resize_parity.py`, `tools/check_runtime_intra_ffi.py`, `tools/check_m19_updater_wiring.py`, `tools/check_cli_app_duplication.py`, `docs/m19-updater-wiring-plan.md`, `docs/wave-trains-status.md`, `tests/test_wave42_*.py`) |
 
-**Train 12 (current / staged):** `swarm/wave42-roadmap-build-train` stacked on `swarm/wave41-roadmap-build-train` (`#1159`).
+**Train 13 (current / staged):** `swarm/wave43-roadmap-build-train` stacked on `swarm/wave42-roadmap-build-train` (`#1160`).
 
 ---
 
 ## 2. Code Map Delta (`docs/code-map.md` Sync)
 
-File-by-file module mapping for new or substantially updated files across Trains 1–12:
+File-by-file module mapping for new or substantially updated files across Trains 1–13:
 
 | Module / Area | File Path | Train | Change | Purpose |
 | --- | --- | --- | --- | --- |
@@ -78,10 +79,14 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `tools` | `tools/check_std_os_usage.py` | 11 (`#1159`) | New | `std::os::*` portability rule auditor (`#827`) |
 | `tools` | `tools/check_runtime_hygiene.py` | 11 (`#1159`) | New | Runtime stale reference & split `ERRNO` TLS auditor (`#830`, `#953`) |
 | `tools` | `tools/check_game_metadata_parity.py` | 11 (`#1159`) | New | Cross-platform `Game` metadata, `save_relay.h`, and iOS `Info.plist.in` parity checker (`#858`, `#938`, `#942`) |
-| `tools` | `tools/check_display_resize_parity.py` | 12 (Wave 2) | New | M21 display/`ResizeMonitor` & Android aspect/gamepad/driver drift auditor (`#940`, `#915`) |
-| `tools` | `tools/check_runtime_intra_ffi.py` | 12 (Wave 3) | New | Runtime intra-crate `extern "C"` FFI & `AppContent` boundary auditor (`#959`) |
-| `tools` | `tools/check_m19_updater_wiring.py` | 12 (Wave 4) | New | M19 save-preserving updater wiring auditor (`#872`) |
-| `tools` | `tools/check_cli_app_duplication.py` | 12 (Wave 5) | New | CLI `RuntimeRunner`, `patches.json`, & Steam/Relay duplication auditor (`#931`, `#925`) |
+| `tools` | `tools/check_display_resize_parity.py` | 12 (`#1160`) | New | M21 display/`ResizeMonitor` & Android aspect/gamepad/driver drift auditor (`#940`, `#915`) |
+| `tools` | `tools/check_runtime_intra_ffi.py` | 12 (`#1160`) | New | Runtime intra-crate `extern "C"` FFI & `AppContent` boundary auditor (`#959`) |
+| `tools` | `tools/check_m19_updater_wiring.py` | 12 (`#1160`) | New | M19 save-preserving updater wiring auditor (`#872`) |
+| `tools` | `tools/check_cli_app_duplication.py` | 12 (`#1160`) | New | CLI `RuntimeRunner`, `patches.json`, & Steam/Relay duplication auditor (`#931`, `#925`) |
+| `tools` | `tools/check_probe_retirement.py` | 13 (Wave 2) | New | `src/probe.c` retirement & duplication auditor (`#1014`) |
+| `tools` | `tools/check_shim_settings_and_bbnet.py` | 13 (Wave 3) | New | `bbport_settings` & `bbnet` build-graph divergence auditor (`#1000`, `#963`) |
+| `tools` | `tools/check_recomp_build_and_cli.py` | 13 (Wave 4) | New | `crates/recomp` build, CLI reuse, & iOS `BB_NO_JIT` auditor (`#944`, `#946`, `#860`) |
+| `tools` | `tools/check_pgo_and_gpu_tests.py` | 13 (Wave 5) | New | PGO unmatched-function guard & skipped GPU C++ test-target auditor (`#909`) |
 | `docs` | `docs/shadps4-core-delta.md` | 3 (`#1151`) | Updated | Core delta notes against upstream shadPS4 |
 | `docs` | `docs/shadps4-triage.md` | 4 (`#1152`) | Updated | shadPS4 triage log |
 | `docs` | `docs/apple/metal-peers.md` | 4 (`#1152`) | Updated | Apple Metal peer comparison |
@@ -93,8 +98,9 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `docs` | `PIPELINE.md` | 6 (`#1154`) | Updated | Pipeline overview sync |
 | `docs` | `docs/android-release-packaging-plan.md` | 10 (`#1158`) | New | Android release versioning, signing, and packaging plan (`#854`) |
 | `docs` | `docs/ios-payload-staging-and-parity-plan.md` | 11 (`#1159`) | New | iOS Dropbox payload stager, `save-relay` download FFI, & cross-platform parity plan (`#858`, `#938`, `#942`) |
-| `docs` | `docs/m19-updater-wiring-plan.md` | 12 (Wave 4) | New | M19 save-preserving updater wiring & consolidation plan (`#872`) |
-| `docs` | `docs/wave-trains-status.md` | 8 (`#1156`), 9 (`#1157`), 10 (`#1158`), 11 (`#1159`), 12 | Modified | Companion codemap & roadmap sync ledger updated for Train 8 PR `#1156`, Train 9 PR `#1157`, Train 10 PR `#1158`, Train 11 PR `#1159`, and Train 12 |
+| `docs` | `docs/m19-updater-wiring-plan.md` | 12 (`#1160`) | New | M19 save-preserving updater wiring & consolidation plan (`#872`) |
+| `docs` | `docs/probe-retirement-plan.md` | 13 (Wave 2) | New | Stage 3.17e `src/probe.c` retirement & Rust cutover plan (`#1014`) |
+| `docs` | `docs/wave-trains-status.md` | 8 (`#1156`), 9 (`#1157`), 10 (`#1158`), 11 (`#1159`), 12 (`#1160`), 13 | Modified | Companion codemap & roadmap sync ledger updated for Train 8 PR `#1156`, Train 9 PR `#1157`, Train 10 PR `#1158`, Train 11 PR `#1159`, Train 12 PR `#1160`, and Train 13 |
 | `tests` | `tests/test_wave38_stage_dropbox_game.py` | 8 (`#1156`) | New | Unit tests for `android/scripts/stage_dropbox_game.sh` prepared-dir gate |
 | `tests` | `tests/test_wave38_export_apks.py` | 8 (`#1156`) | New | Unit tests for `android/scripts/export_apks.sh` CI guard & atomic export |
 | `tests` | `tests/test_wave38_parity_guards.py` | 8 (`#1156`) | New | Parity guard unit tests for Train 8 |
@@ -109,16 +115,20 @@ File-by-file module mapping for new or substantially updated files across Trains
 | `tests` | `tests/test_wave41_std_os_usage.py` | 11 (`#1159`) | New | Unit tests for `std::os::*` auditor (`#827`) |
 | `tests` | `tests/test_wave41_runtime_hygiene.py` | 11 (`#1159`) | New | Unit tests for runtime hygiene auditor (`#830`, `#953`) |
 | `tests` | `tests/test_wave41_game_metadata_parity.py` | 11 (`#1159`) | New | Unit tests for game metadata parity checker (`#858`, `#938`, `#942`) |
-| `tests` | `tests/test_wave42_display_resize_parity.py` | 12 (Wave 2) | New | Unit tests for display/resize/Android parity auditor (`#940`, `#915`) |
-| `tests` | `tests/test_wave42_runtime_intra_ffi.py` | 12 (Wave 3) | New | Unit tests for runtime intra-crate FFI auditor (`#959`) |
-| `tests` | `tests/test_wave42_m19_updater_wiring.py` | 12 (Wave 4) | New | Unit tests for M19 updater wiring auditor & plan (`#872`) |
-| `tests` | `tests/test_wave42_cli_app_duplication.py` | 12 (Wave 5) | New | Unit tests for CLI/app duplication auditor (`#931`, `#925`) |
+| `tests` | `tests/test_wave42_display_resize_parity.py` | 12 (`#1160`) | New | Unit tests for display/resize/Android parity auditor (`#940`, `#915`) |
+| `tests` | `tests/test_wave42_runtime_intra_ffi.py` | 12 (`#1160`) | New | Unit tests for runtime intra-crate FFI auditor (`#959`) |
+| `tests` | `tests/test_wave42_m19_updater_wiring.py` | 12 (`#1160`) | New | Unit tests for M19 updater wiring auditor & plan (`#872`) |
+| `tests` | `tests/test_wave42_cli_app_duplication.py` | 12 (`#1160`) | New | Unit tests for CLI/app duplication auditor (`#931`, `#925`) |
+| `tests` | `tests/test_wave43_probe_retirement.py` | 13 (Wave 2) | New | Unit tests for `src/probe.c` retirement auditor & plan (`#1014`) |
+| `tests` | `tests/test_wave43_shim_settings_and_bbnet.py` | 13 (Wave 3) | New | Unit tests for `bbport_settings` & `bbnet` auditor (`#1000`, `#963`) |
+| `tests` | `tests/test_wave43_recomp_build_and_cli.py` | 13 (Wave 4) | New | Unit tests for `crates/recomp` & iOS `BB_NO_JIT` auditor (`#944`, `#946`, `#860`) |
+| `tests` | `tests/test_wave43_pgo_and_gpu_tests.py` | 13 (Wave 5) | New | Unit tests for PGO & GPU C++ test-target auditor (`#909`) |
 
 ---
 
 ## 3. Roadmap & Issue Status Delta (`ROADMAP.md` Sync)
 
-### In Review Across Stacked Trains 1–12
+### In Review Across Stacked Trains 1–13
 
 - **Train 1 (`#1149`):** `Closes #819` (in review); `Refs #1148, #249, #250, #251, #252, #917, #1022`.
 - **Train 2 (`#1150`):** `Closes #824, #829` (in review); `Refs #820, #851`.
@@ -131,7 +141,8 @@ File-by-file module mapping for new or substantially updated files across Trains
 - **Train 9 (`#1157`):** `Refs #855, #930, #933, #937, #938, #941, #943`.
 - **Train 10 (`#1158`):** `Refs #847, #850, #851, #854, #855, #930, #933, #937, #941, #943`.
 - **Train 11 (`#1159`):** `Refs #827, #830, #858, #882, #938, #942, #953` — adds M10 localization coverage checker (`tools/check_localization_coverage.py`), `std::os::*` portability rule auditor (`tools/check_std_os_usage.py`), runtime stale reference & split `ERRNO` TLS auditor (`tools/check_runtime_hygiene.py`), iOS payload staging / `save-relay` download FFI parity plan (`docs/ios-payload-staging-and-parity-plan.md`), cross-platform game metadata parity checker (`tools/check_game_metadata_parity.py`), and `tests/test_wave41_*.py`.
-- **Train 12 (`swarm/wave42-roadmap-build-train`, staged):** `Refs #940, #915, #959, #872, #931, #925` — adds M21 display/`ResizeMonitor` & Android drift auditor (`tools/check_display_resize_parity.py`), runtime intra-crate `extern "C"` FFI & `AppContent` boundary auditor (`tools/check_runtime_intra_ffi.py`), M19 save-preserving updater wiring auditor & plan (`tools/check_m19_updater_wiring.py`, `docs/m19-updater-wiring-plan.md`), CLI/app duplication auditor (`tools/check_cli_app_duplication.py`), and `tests/test_wave42_*.py`.
+- **Train 12 (`#1160`):** `Refs #940, #915, #959, #872, #931, #925` — adds M21 display/`ResizeMonitor` & Android drift auditor (`tools/check_display_resize_parity.py`), runtime intra-crate `extern "C"` FFI & `AppContent` boundary auditor (`tools/check_runtime_intra_ffi.py`), M19 save-preserving updater wiring auditor & plan (`tools/check_m19_updater_wiring.py`, `docs/m19-updater-wiring-plan.md`), CLI/app duplication auditor (`tools/check_cli_app_duplication.py`), and `tests/test_wave42_*.py`.
+- **Train 13 (`swarm/wave43-roadmap-build-train`, staged):** `Refs #1014, #1000, #963, #946, #944, #909, #860` — adds `src/probe.c` retirement & duplication auditor and Stage 3.17e cutover plan (`tools/check_probe_retirement.py`, `docs/probe-retirement-plan.md`), `bbport_settings` & `bbnet` build-graph divergence auditor (`tools/check_shim_settings_and_bbnet.py`), `crates/recomp` build/CLI reuse & iOS `BB_NO_JIT` auditor (`tools/check_recomp_build_and_cli.py`), PGO unmatched-function guard & skipped GPU C++ test-target auditor (`tools/check_pgo_and_gpu_tests.py`), and `tests/test_wave43_*.py`.
 
 ### Already Landed on `main` (prior to Train 8)
 
@@ -194,7 +205,11 @@ Pending spec deltas recorded from issue `#850` (without mutating `SPEC.md` direc
 - **`std::os::*` portability rule audit (`#827`):** Train 11 (`#1159`) Wave 3 adds `tools/check_std_os_usage.py` (and `tests/test_wave41_std_os_usage.py`) classifying `std::os::` usage across `crates/core/src`, `crates/runtime/src`, `app/src`, and `crates/recomp/src` into allowed OS modules, known runtime host-I/O sites, Apple-only exception (`guard.rs`), and unexpected violations.
 - **Runtime hygiene & split `ERRNO` TLS audit (`#830`, `#953`):** Train 11 (`#1159`) Wave 4 adds `tools/check_runtime_hygiene.py` (and `tests/test_wave41_runtime_hygiene.py`) to track stale runtime references and split `ERRNO` TLS patterns.
 - **iOS payload staging & cross-platform metadata parity (`#858`, `#938`, `#942`):** Train 11 (`#1159`) Wave 5 adds `docs/ios-payload-staging-and-parity-plan.md` and `tools/check_game_metadata_parity.py` (with `tests/test_wave41_game_metadata_parity.py`) covering iOS Dropbox payload staging, `save-relay` download FFI, and `Game` metadata / `save_relay.h` / `Info.plist.in` parity.
-- **M21 display/`ResizeMonitor` & Android drift audit (`#940`, `#915`):** Train 12 Wave 2 adds `tools/check_display_resize_parity.py` (and `tests/test_wave42_display_resize_parity.py`) tracking 4-way aspect/resize duplication across `crates/core`, `crates/runtime`, `gpu/shim`, and `android/apk`, plus Android standalone workspace, `PromptStyle` matcher token, `stick_x_held`, and Samsung vendor ID drift.
-- **Runtime intra-crate `extern "C"` FFI & `AppContent` boundary audit (`#959`):** Train 12 Wave 3 adds `tools/check_runtime_intra_ffi.py` (and `tests/test_wave42_runtime_intra_ffi.py`) tracking intra-crate `extern "C"` roundtrips (`services.rs`, `trophy.rs`, `pad/hooks.rs`, `pad/host.rs`), split `AppContent` functions, direct `DIALOGS` mutation in `invitation_term`, and duplicate loader definitions in `abi/host.rs`.
-- **M19 save-preserving updater wiring audit (`#872`):** Train 12 Wave 4 adds `tools/check_m19_updater_wiring.py` and `docs/m19-updater-wiring-plan.md` (with `tests/test_wave42_m19_updater_wiring.py`) tracking M19 save-preserving updater wiring and consolidation.
-- **CLI/app duplication audit (`#931`, `#925`):** Train 12 Wave 5 adds `tools/check_cli_app_duplication.py` (and `tests/test_wave42_cli_app_duplication.py`) tracking `RuntimeRunner`, `patches.json`, and Steam/Relay duplication across CLI and app crates.
+- **M21 display/`ResizeMonitor` & Android drift audit (`#940`, `#915`):** Train 12 (`#1160`) Wave 2 adds `tools/check_display_resize_parity.py` (and `tests/test_wave42_display_resize_parity.py`) tracking 4-way aspect/resize duplication across `crates/core`, `crates/runtime`, `gpu/shim`, and `android/apk`, plus Android standalone workspace, `PromptStyle` matcher token, `stick_x_held`, and Samsung vendor ID drift.
+- **Runtime intra-crate `extern "C"` FFI & `AppContent` boundary audit (`#959`):** Train 12 (`#1160`) Wave 3 adds `tools/check_runtime_intra_ffi.py` (and `tests/test_wave42_runtime_intra_ffi.py`) tracking intra-crate `extern "C"` roundtrips (`services.rs`, `trophy.rs`, `pad/hooks.rs`, `pad/host.rs`), split `AppContent` functions, direct `DIALOGS` mutation in `invitation_term`, and duplicate loader definitions in `abi/host.rs`.
+- **M19 save-preserving updater wiring audit (`#872`):** Train 12 (`#1160`) Wave 4 adds `tools/check_m19_updater_wiring.py` and `docs/m19-updater-wiring-plan.md` (with `tests/test_wave42_m19_updater_wiring.py`) tracking M19 save-preserving updater wiring and consolidation.
+- **CLI/app duplication audit (`#931`, `#925`):** Train 12 (`#1160`) Wave 5 adds `tools/check_cli_app_duplication.py` (and `tests/test_wave42_cli_app_duplication.py`) tracking `RuntimeRunner`, `patches.json`, and Steam/Relay duplication across CLI and app crates.
+- **`src/probe.c` retirement & duplication audit (`#1014`):** Train 13 Wave 2 adds `tools/check_probe_retirement.py`, `docs/probe-retirement-plan.md`, and `tests/test_wave43_probe_retirement.py` tracking remaining duplicated C helpers, pattern scanners, inline `VirtualAlloc` thunks, stale `RestartPlan::RunSh`/deleted-C/`"Bloodborne"` refs, and crate-wide `#![allow(unused_variables)]`.
+- **`bbport_settings` & `bbnet` build-graph divergence audit (`#1000`, `#963`):** Train 13 Wave 3 adds `tools/check_shim_settings_and_bbnet.py` and `tests/test_wave43_shim_settings_and_bbnet.py` tracking `OutputWidths`/`RESOLUTIONS` drift, legacy `vblank_hz == 45`/`StereoAnaglyph`, dead Bloodborne cheat/tweak symbols, unguarded `bbnet` linkage/`bbnet_register(`, dual Windows loader targets, and duplicate `LibAtrac9` build definitions.
+- **`crates/recomp` build, CLI reuse, & iOS `BB_NO_JIT` audit (`#944`, `#946`, `#860`):** Train 13 Wave 4 adds `tools/check_recomp_build_and_cli.py` and `tests/test_wave43_recomp_build_and_cli.py`.
+- **PGO unmatched-function guard & skipped GPU C++ test-target audit (`#909`):** Train 13 Wave 5 adds `tools/check_pgo_and_gpu_tests.py` and `tests/test_wave43_pgo_and_gpu_tests.py`.
