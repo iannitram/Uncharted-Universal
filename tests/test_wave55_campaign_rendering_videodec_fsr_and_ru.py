@@ -46,8 +46,8 @@ class TestWave55CampaignRenderingVideodecFsrAndRu(unittest.TestCase):
         for path in (_CHECKER_PATH, Path(__file__), _PLAN_PATH):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(_FORBIDDEN_LICENSE, text)
-        self.assertNotIn("import subprocess", _CHECKER_PATH.read_text(encoding="utf-8"))
-        self.assertNotIn("import subprocess", Path(__file__).read_text(encoding="utf-8"))
+        self.assertNotIn("import " + "subprocess", _CHECKER_PATH.read_text(encoding="utf-8"))
+        self.assertNotIn("import " + "subprocess", Path(__file__).read_text(encoding="utf-8"))
 
     def test_rdna_black_weapons_duplicate_and_fixed(self) -> None:
         self.assertTrue(self.mod.audit_u2_rdna_black_weapons(self.base["rdna_black_weapons"])["ok"])

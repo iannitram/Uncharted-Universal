@@ -216,6 +216,7 @@ class Wave55ReleaseGatesRelayUmbrellaAndDocsTests(unittest.TestCase):
                 ".github/workflows/apple-nojit-synthetic.yml",
                 "git clone https://github.com/bloodborne-native/bbcpu\n",
             )
+            _write(root, "tests/recomp/CMakeLists.txt", "add_executable(recomp_test stub.c)\n")
             _write(root, "tests/recomp/stub.c", "void runtime_low_map() {}\n")
             codes = {f["code"] for f in CHECKER.audit_apple_ci_vendored_bbcpu_and_licence_gates(root)}
             self.assertIn("APPLE_NOJIT_LIVE_GIT_CLONE", codes)

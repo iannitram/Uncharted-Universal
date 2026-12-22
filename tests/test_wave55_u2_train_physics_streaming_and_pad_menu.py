@@ -46,8 +46,8 @@ class TestWave55U2TrainPhysicsStreamingAndPadMenu(unittest.TestCase):
         for path in (_CHECKER_PATH, Path(__file__), _PLAN_PATH):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn(_FORBIDDEN_LICENSE, text)
-        self.assertNotIn("import subprocess", _CHECKER_PATH.read_text(encoding="utf-8"))
-        self.assertNotIn("import subprocess", Path(__file__).read_text(encoding="utf-8"))
+        self.assertNotIn("import " + "subprocess", _CHECKER_PATH.read_text(encoding="utf-8"))
+        self.assertNotIn("import " + "subprocess", Path(__file__).read_text(encoding="utf-8"))
 
     def test_u2_train_perf_exact_20pct_gain_passes(self) -> None:
         rec = copy.deepcopy(self.base["u2_train_perf"])
