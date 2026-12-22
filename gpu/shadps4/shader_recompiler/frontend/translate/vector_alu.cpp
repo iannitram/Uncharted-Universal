@@ -1080,7 +1080,7 @@ void Translator::V_RCP_F32(const GcnInst& inst) {
 
 void Translator::V_RCP_LEGACY_F32(const GcnInst& inst) {
     const IR::F32 src0{GetSrc<IR::F32>(inst.src[0])};
-    const auto result = ir.FPRecip(src0);
+    const IR::F32 result{ir.FPRecip(src0)};
     const auto inf = ir.FPIsInf(result);
 
     const auto raw_result = ir.BitCast<IR::U32>(result);

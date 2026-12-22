@@ -748,7 +748,7 @@ bool Runtime::IsBufferAccessed(const VideoCore::Buffer* handle, u64 offset, u64 
     if (size == 0) {
         return false;
     }
-    const AddressRange range = {
+    const BarrierAddressRange range = {
         .resource = reinterpret_cast<u64>(handle),
         .range_start = offset,
         .range_end = offset + size - 1,
@@ -765,7 +765,7 @@ void Runtime::AccessBuffer(const VideoCore::Buffer* handle, u64 offset, u64 size
     if (size == 0) {
         return;
     }
-    AddressRange range = {
+    BarrierAddressRange range = {
         .resource = reinterpret_cast<u64>(handle),
         .range_start = offset,
         .range_end = offset + size - 1,

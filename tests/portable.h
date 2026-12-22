@@ -35,6 +35,7 @@
 #include <windows.h>
 #include <direct.h>
 #include <io.h>
+#include <process.h>
 #define bb_mkdtemp(target) bb_test_mkdtemp(target)
 #else
 #include <unistd.h>

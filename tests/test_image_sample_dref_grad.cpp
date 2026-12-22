@@ -139,8 +139,11 @@ int main() {
                                                            ir.Imm32(0.0f), ir.Imm32(0.0f));
         const IR::Value addr2_dref = ir.CompositeConstruct(ir.Imm32(0.01f), ir.Imm32(0.5f),
                                                            ir.Imm32(0.5f), ir.Imm32(0.0f));
-        (void)ir.ImageSampleRaw(image_handle, sampler_handle, addr1_dref, addr2_dref, zero_vec4,
-                                ir.Imm32(0.0f), dref_grad_info);
+        const IR::Value dref_sample = ir.ImageSampleRaw(
+            image_handle, sampler_handle, addr1_dref, addr2_dref, zero_vec4, ir.Imm32(0.0f),
+            dref_grad_info);
+        ir.SetAttribute(IR::Attribute::RenderTarget0,
+                        IR::F32{ir.CompositeExtract(dref_sample, 0)}, 0);
 
         IR::AbstractSyntaxNode block_node{};
         block_node.type = IR::AbstractSyntaxNode::Type::Block;

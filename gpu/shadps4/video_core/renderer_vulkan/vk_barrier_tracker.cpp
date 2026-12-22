@@ -17,13 +17,13 @@ BarrierTracker::BarrierTracker() {
     }
 }
 
-bool BarrierTracker::FindRange(const AddressRange& range, Access access_type) const {
+bool BarrierTracker::FindRange(const BarrierAddressRange& range, Access access_type) const {
     u32 root_index = ComputeRootIndex(range, access_type);
     u32 node_index = FindNode(range, root_index);
     return node_index;
 }
 
-void BarrierTracker::InsertRange(const AddressRange& range, Access access_type) {
+void BarrierTracker::InsertRange(const BarrierAddressRange& range, Access access_type) {
     // If we can just insert the node with no conflicts, we don't have to do anything.
     u32 root_index = ComputeRootIndex(range, access_type);
     u32 node_index = InsertNode(range, root_index);
@@ -44,7 +44,7 @@ void BarrierTracker::InsertRange(const AddressRange& range, Access access_type) 
     bool has_overlap = false;
 
     if (range.range_start < node.address_range.range_start) {
-        AddressRange test_range;
+        BarrierAddressRange test_range;
         test_range.resource = range.resource;
         test_range.range_start = range.range_start;
         test_range.range_end = node.address_range.range_start - 1;
@@ -52,7 +52,7 @@ void BarrierTracker::InsertRange(const AddressRange& range, Access access_type) 
     }
 
     if (range.range_end > node.address_range.range_end && !has_overlap) {
-        AddressRange test_range;
+        BarrierAddressRange test_range;
         test_range.resource = range.resource;
         test_range.range_start = node.address_range.range_end + 1;
         test_range.range_end = range.range_end;
@@ -68,7 +68,7 @@ void BarrierTracker::InsertRange(const AddressRange& range, Access access_type) 
 
     // If there are multiple ranges overlapping the one being inserted, remove them all and insert
     // the merged range.
-    AddressRange merged_range = range;
+    BarrierAddressRange merged_range = range;
     while (node_index) {
         auto& node = nodes[node_index];
         merged_range.range_start =
@@ -122,7 +122,7 @@ void BarrierTracker::FreeNode(u32 node) {
     }
 }
 
-u32 BarrierTracker::FindNode(const AddressRange& range, u32 root_index) const {
+u32 BarrierTracker::FindNode(const BarrierAddressRange& range, u32 root_index) const {
     // Check if the given root is valid at all
     const u64 root_bit = 1ULL << (root_index - 1);
     if (!(root_mask_valid & root_bit)) {
@@ -141,7 +141,7 @@ u32 BarrierTracker::FindNode(const AddressRange& range, u32 root_index) const {
     return 0;
 }
 
-u32 BarrierTracker::InsertNode(const AddressRange& range, u32 root_index) {
+u32 BarrierTracker::InsertNode(const BarrierAddressRange& range, u32 root_index) {
     // Check if the given root is valid at all
     const u64 root_bit = 1ULL << (root_index - 1);
 
