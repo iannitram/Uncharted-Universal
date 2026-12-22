@@ -1008,12 +1008,15 @@ fn pread_bounds_and_eof_edge_cases() {
     #[cfg(target_os = "linux")]
     assert_eq!(pread(fd, 64, i64::MAX), Err(Errno::EINVAL));
     #[cfg(all(unix, not(target_os = "linux")))]
-    assert!(
-        matches!(
-            pread(fd, 64, i64::MAX),
-            Ok(ref buf) if buf.is_empty()
-        ) || pread(fd, 64, i64::MAX) == Err(Errno::EINVAL)
-    );
+    {
+        // Darwin/APFS and FreeBSD return EOVERFLOW (84) when offset + size exceeds OFF_MAX.
+        let at_max = pread(fd, 64, i64::MAX);
+        assert!(
+            matches!(at_max, Ok(ref buf) if buf.is_empty())
+                || matches!(at_max, Err(Errno::EINVAL) | Err(Errno(84))),
+            "unexpected pread(..., i64::MAX) result: {at_max:?}"
+        );
+    }
     assert_eq!(pread(fd, 0, 0), Ok(Vec::new()));
     assert_eq!(lseek(fd, 0, 1), Ok(0));
 

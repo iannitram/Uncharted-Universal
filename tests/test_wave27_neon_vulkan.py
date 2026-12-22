@@ -344,7 +344,9 @@ class Issue989UpscalerPathAndDescriptorTests(unittest.TestCase):
 #include "common/path_util.h"
 
 int main(int, char** argv) {
-    const auto expected = std::filesystem::canonical(argv[0]).parent_path();
+    const auto expected = std::filesystem::exists("/proc/self/exe")
+        ? std::filesystem::canonical(argv[0]).parent_path()
+        : std::filesystem::current_path();
     const auto actual = Common::FS::ExecutableDirectory();
     assert(!actual.empty());
     assert(std::filesystem::equivalent(actual, expected));

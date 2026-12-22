@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import subprocess
 import threading
 
@@ -45,7 +46,13 @@ def calls(folder):
 
 def build_synthetic_runtime(tmp, name="synthetic-runtime"):
     runtime = tmp / name
-    subprocess.run(["rustc", str(RELAY_FIXTURE_SOURCE), "-o", str(runtime)], check=True)
+    rustc = shutil.which("rustc") or "rustc"
+    lld_flags = (
+        ["-C", "linker-features=-lld"]
+        if (os.name == "posix" and not Path("/proc/self/exe").exists())
+        else []
+    )
+    subprocess.run([rustc, *lld_flags, str(RELAY_FIXTURE_SOURCE), "-o", str(runtime)], check=True)
     return runtime
 
 
