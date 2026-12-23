@@ -9,6 +9,7 @@
 #ifndef BB_RECOMP_RC_H
 #define BB_RECOMP_RC_H
 #include "../cpu/cpu_internal.h"
+#include "../cpu/x86_sem.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -80,19 +81,7 @@ static inline uint64_t rc_flags(int kind, uint64_t a, uint64_t b, uint64_t r, in
 static inline int rc_cond(int cc, int kind, uint64_t a, uint64_t b, uint64_t r, int size, int saved_cf,
                           uint64_t cpu_flags) {
     const uint64_t f = rc_flags(kind, a, b, r, size, saved_cf, cpu_flags);
-    const int cf = !!(f & F_CF), zf = !!(f & F_ZF), sf = !!(f & F_SF), of = !!(f & F_OF), pf = !!(f & F_PF);
-    int v;
-    switch (cc >> 1) {
-    case 0: v = of; break;
-    case 1: v = cf; break;
-    case 2: v = zf; break;
-    case 3: v = cf || zf; break;
-    case 4: v = sf; break;
-    case 5: v = pf; break;
-    case 6: v = sf != of; break;
-    default: v = zf || sf != of; break;
-    }
-    return (cc & 1) ? !v : v;
+    return bb_x86_cc_eval(cc, !!(f & F_CF), !!(f & F_ZF), !!(f & F_SF), !!(f & F_OF), !!(f & F_PF));
 }
 
 /* Guest memory: x86 ordering between threads (bb_load/bb_store: acquire/release). The stack too:

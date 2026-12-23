@@ -5,7 +5,7 @@
 //!
 //! `uncharted-universal`: the launcher without its window. The Steam shortcut in Game Mode runs
 //! `uncharted-universal play`; the other commands do what the app's pages do (docs/code-map.md,
-//! Faces). Replaces the command line of `run.py` and, since the release builds ship it (2.10),
+//! Faces). Drives the launcher command line (`crates/core::launch`) and, since the release builds ship it (2.10),
 //! the Windows `Play Uncharted.exe` (the deleted `packaging/windows/play.c`): `play` waits for
 //! the game and returns its exit code, and passes on the arguments after `--`. In the AppImage
 //! it runs as `<AppImage> play u1` (AppRun hands the commands to it). No argument-parsing crate:
@@ -16,6 +16,7 @@
 //! uncharted-universal prepare      <u1|u2|u3> [--dump <folder>]
 //! uncharted-universal update       [<u1|u2|u3>] [--dump <folder>]
 //! uncharted-universal play         <u1|u2|u3> [--keep server|local | --relay-prompt stdio] [-- <runtime arguments>]
+//! uncharted-universal playtest     <route.json> [-- <runtime arguments>]
 //! uncharted-universal steam-add    [<u1|u2|u3>] [--userdata <folder>] [--dump <folder>]
 //! uncharted-universal patches      [<dump folder>] [--patches-dir <folder>]
 //! uncharted-universal hub          serve [--builds <folder>] [--role <hub>] [--port <n>] ...

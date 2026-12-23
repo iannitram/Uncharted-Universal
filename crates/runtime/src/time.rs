@@ -8,7 +8,7 @@
 //!
 //! The guest's `timeval` and `timezone` have an explicit layout (two `int64_t`, two `int32_t`);
 //! host structures never reach the guest. On Windows the zone is the C runtime's offset of
-//! local time from UTC (as `compat_utc_offset` in `src/compat_win.c` computes it) and `dsttime`
+//! local time from UTC (as `crates/runtime/src/os.rs` computes UTC offsets on Windows) and `dsttime`
 //! is 0; elsewhere it is what the host `gettimeofday` reports.
 
 use std::ffi::c_int;
@@ -187,7 +187,7 @@ mod guest {
     use std::ffi::{c_int, CStr};
 
     /// `gettimeofday(value, zone)`: either pointer may be null. A host failure is a `STOP`
-    /// (exit code 21): the guest errno path is not implemented yet.
+    /// (exit code 21): host clock failures abort rather than writing `crate::errno::errno_slot()`.
     pub(super) extern "sysv64" fn gettimeofday(
         value: *mut GuestTimeval,
         zone: *mut GuestTimezone,

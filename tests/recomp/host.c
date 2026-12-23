@@ -16,18 +16,15 @@
  *   scratch HEX             the first 32 bytes of the buffer after that call
  * A guest the interpreter refuses ends the process through bbcpu (STOP: ..., status 30). */
 #include "cpu/bbcpu.h"
+#include "../../apple/vendor/bloodborne-recomp/include/bbrecomp_elf64.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 
-uint64_t bb_image_base;
-
-void *runtime_low_map(size_t size, int prot) {
-    void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-}
+/* Provided by bbcpu's weak default runtime_low_map/bb_image_base (cpu.c). */
+extern uint64_t bb_image_base;
 
 /* What an import slot points at: the guest calls it as a host function (SysV arguments). */
 static uint8_t *g_image;
@@ -41,12 +38,6 @@ static uint64_t host_import(uint64_t a, uint64_t b) {
     return a * 1000 + b + 7;
 }
 
-typedef struct { unsigned char e_ident[16]; uint16_t e_type, e_machine; uint32_t e_version;
-    uint64_t e_entry, e_phoff, e_shoff; uint32_t e_flags; uint16_t e_ehsize, e_phentsize, e_phnum,
-    e_shentsize, e_shnum, e_shstrndx; } Elf64_Ehdr;
-typedef struct { uint32_t p_type, p_flags; uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz,
-    p_align; } Elf64_Phdr;
-
 static uint8_t *map_image(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) { perror(path); exit(2); }
@@ -58,19 +49,11 @@ static uint8_t *map_image(const char *path) {
     if (!data || fread(data, 1, file_size, f) != file_size) { free(data); fclose(f); exit(2); }
     fclose(f);
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)data;
-    if (memcmp(eh->e_ident, "\x7f""ELF", 4) != 0) { free(data); exit(2); }
-    if (eh->e_phnum > 0) {
-        const uint64_t ph_total = (uint64_t)eh->e_phnum * (uint64_t)eh->e_phentsize;
-        if (eh->e_phentsize < sizeof(Elf64_Phdr) || eh->e_phoff > file_size ||
-            ph_total > file_size - eh->e_phoff) {
-            free(data);
-            exit(2);
-        }
-    }
+    if (!bbrecomp_elf64_valid_phdrs(eh, file_size)) { free(data); exit(2); }
     uint64_t end = 0;
     for (int i = 0; i < eh->e_phnum; ++i) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type != 1) continue;
+        if (ph->p_type != PT_LOAD) continue;
         if (ph->p_filesz > ph->p_memsz || ph->p_offset > file_size ||
             ph->p_filesz > file_size - ph->p_offset || ph->p_vaddr > UINT64_MAX - ph->p_memsz) {
             free(data);
@@ -84,9 +67,9 @@ static uint8_t *map_image(const char *path) {
     if (image == MAP_FAILED) { free(data); exit(2); }
     for (int i = 0; i < eh->e_phnum; ++i) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type != 1) continue;
+        if (ph->p_type != PT_LOAD) continue;
         memcpy(image + ph->p_vaddr, data + ph->p_offset, (size_t)ph->p_filesz);
-        if (ph->p_flags & 1) bbcpu_add_guest_code((uintptr_t)image + ph->p_vaddr, ph->p_memsz);
+        if (ph->p_flags & PF_X) bbcpu_add_guest_code((uintptr_t)image + ph->p_vaddr, ph->p_memsz);
     }
     free(data);
     return image;
