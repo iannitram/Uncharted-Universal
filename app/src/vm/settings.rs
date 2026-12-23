@@ -214,23 +214,28 @@ fn card_quality(card: &Card) -> &str {
     }
 }
 
-/// The benchmark results of the cards, from the runtime's `benchmark.json` reports (#173): a
-/// report counts for a card when the run ended well and ran the card's frame rate, resolution
-/// and quality (the cards `pick_for` gives before any step-down). The lowest average of the
-/// matching reports counts, so one good run does not hide a bad one.
+/// The benchmark results of the cards, from the runtime's `benchmark.json` reports (#173, #943):
+/// each report is validated through [`tune::parse_bench_summary`] and counts for a card when the
+/// run ended well and ran the card's frame rate, resolution and quality (the cards `pick_for`
+/// gives before any step-down). The lowest average of the matching reports counts, so one good
+/// run does not hide a bad one.
 pub fn bench_from_reports(report: &HardwareReport, reports: &[Value]) -> Bench {
     let cards = tune::pick_for(report, &Bench::default());
+    let summaries: Vec<tune::BenchSummary> = reports
+        .iter()
+        .filter_map(|r| tune::parse_bench_summary(&r.to_string()).ok())
+        .filter(|s| s.ended == "ok" && s.report.finished)
+        .collect();
     let fps = |card: &Card| {
-        reports
+        let quality = card_quality(card);
+        summaries
             .iter()
-            .filter(|r| r["ended"] == "ok")
-            .filter(|r| {
-                let set = &r["settings"];
-                set["BB_VBLANK_HZ"] == card.frame_rate.as_str()
-                    && set["BB_RESOLUTION"] == card.render_resolution.as_str()
-                    && set["BB_UPSCALE_QUALITY"] == card_quality(card)
+            .filter(|s| {
+                s.vblank_hz.as_deref() == Some(card.frame_rate.as_str())
+                    && s.resolution.as_deref() == Some(card.render_resolution.as_str())
+                    && s.upscale_quality.as_deref() == Some(quality)
             })
-            .filter_map(|r| r["avg_fps"].as_f64())
+            .map(|s| s.report.avg_fps)
             .fold(None, |low: Option<f64>, fps| {
                 Some(low.map_or(fps, |low| low.min(fps)))
             })
