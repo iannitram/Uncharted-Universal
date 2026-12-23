@@ -47,6 +47,7 @@ codified in [../gpu/shim/bbport_core_boundary.h](../gpu/shim/bbport_core_boundar
    - `bbport_focus_fix.h` (aiming autofocus shader center patch)
    - `bbport_video_pacing.h` (60 Hz movie vblank pacing & flip-rate divisor)
    - `bbport_shader_preload.h` (shader cache compatibility identity)
+   - `bbport_page_align.h`, `bbport_shader_env.h`, `bbport_wait.h`
    - `bbport_overlay.h`, `bbport_resize.h`, `bbport_write_log.h`, `bbport_diag.h`
    - `sdl_window.h`, `vertex_input_deny.h`
    - `dlss_bridge/bbport_dlss_bridge.h`
