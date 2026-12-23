@@ -1,6 +1,6 @@
 # Roadmap (Local-Model Execution Edition)
 
-Updated: 2026-12-17 (`main` @ `775c478d` + PR `#1086` — PRs `#1061`–`#1086` merged; Wave 4 cleared `#682`, `#711`–`#713`, `#811`, `#812`, `#815`, `#825`, `#826`, `#831`, `#846`, `#849`, landed `#675` U1 movie scaling fix + `#806` bug template/AppRun tests, and pinned upstream-trackable `iannitram/save-relay` @ `a6ce1ee9`; 421/421 own-code files annotated; audit: `docs/audits/2026-12-15-gemini-audit.md`; file map: `docs/code-map.md`)
+Updated: 2026-12-22 (`main` @ `eafb3804dd97` + Wave Trains 1–51 / Waves 1–81 — PRs `#1061`–`#1202` merged on `main` (`#1201` Train 5 Waves 71–75 & `#1202` Train 6 Waves 76–77) + stacked Waves 78–81 implementing imported `apple/vendor/{bbcpu,bloodborne-recomp}` `#928`/`#929`, `gpu/third_party/sirit` `OpNClamp` `#845`, `gpu/shadps4` 16-lane Tensor/Mali `LowerWave64BallotPass` `#895` & `bbport:` attribution `#840`–`#843`/`#838`, `PEERS.md` `#847`, and `crates/runtime::errno` Orbis/FreeBSD `0x8002_0000` + `GUEST_ERRNO` unification `#953`; file map: `docs/code-map.md`)
 
 ## How a Small Local Model (~30B Qwen) Uses This Roadmap
 
