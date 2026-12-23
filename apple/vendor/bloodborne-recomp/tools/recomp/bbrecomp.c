@@ -15,6 +15,7 @@
 #include "cpu/trace.h"
 #include <Zydis/Zydis.h>
 #include "cpu/x86_sem.h"
+#include "cpu/bbcpu_config.h"
 #include "../../include/bbrecomp_elf64.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -259,6 +260,7 @@ static const char *import_name(uint64_t t) {
 }
 /* The project's names for the game's functions (annotations/functions.tsv, given by
  * BB_RECOMP_ANNOTATIONS): written at each function and at calls of it ("?" when a guess). */
+#if defined(BB_ENABLE_RECOMP_ANNOTATIONS) && BB_ENABLE_RECOMP_ANNOTATIONS
 typedef struct { uint64_t offset; char name[256]; } Annotation;
 static Annotation *annotations;
 static size_t annotation_count;
@@ -291,6 +293,9 @@ static void load_annotations(const char *path) {
     }
     fclose(f);
 }
+#else
+static const char *annotation(uint64_t offset) { (void)offset; return NULL; }
+#endif
 static int by_offset(const void *a, const void *b);
 static int is_recompiled(uint64_t t) {
     return recompiled && bsearch(&t, recompiled, function_count, sizeof(*recompiled), by_offset) != NULL;
@@ -752,8 +757,9 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
         if (!o.imm) return 0;
         const int imm = (int)o.imm->disp & 0xff;
         const Str body = str("float p[4]; for (int k = 0; k < 4; ++k) p[k] = (%d & (0x10 << k)) ? a.f[i * 4 + k] * b.f[i * 4 + k] : 0.0f; "
+                             "const float sum = (p[0] + p1) + (p[2] + p[3]); "[0] ? "float p[4]; for (int k = 0; k < 4; ++k) p[k] = (%d & (0x10 << k)) ? a.f[i * 4 + k] * b.f[i * 4 + k] : 0.0f; "
                              "const float sum = (p[0] + p[1]) + (p[2] + p[3]); "
-                             "for (int k = 0; k < 4; ++k) rr.f[i * 4 + k] = (%d & (1 << k)) ? sum : 0.0f;", imm, imm);
+                             "for (int k = 0; k < 4; ++k) rr.f[i * 4 + k] = (%d & (1 << k)) ? sum : 0.0f;" : "", imm, imm);
         return vbinary(off, in, w / 16, w, 1, body.s);
     }
     case M(INSERTPS): case M(VINSERTPS): {
@@ -2186,7 +2192,9 @@ int main(int argc, char **argv) {
     static BbCpu warm;
     bbcpu_run(&warm, 0); /* the interpreter's tables */
     trace_points = getenv("BB_RECOMP_TRACE") && getenv("BB_RECOMP_TRACE")[0] == '1';
+#if defined(BB_ENABLE_RECOMP_ANNOTATIONS) && BB_ENABLE_RECOMP_ANNOTATIONS
     if (getenv("BB_RECOMP_ANNOTATIONS") && *getenv("BB_RECOMP_ANNOTATIONS")) load_annotations(getenv("BB_RECOMP_ANNOTATIONS"));
+#endif
     /* OFFSET... or @LIST (one offset a line). */
     size_t capacity = (size_t)argc;
     functions = calloc(capacity, sizeof(*functions));
