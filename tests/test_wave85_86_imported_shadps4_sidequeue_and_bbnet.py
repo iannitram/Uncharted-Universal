@@ -35,16 +35,17 @@ def _write_clean_fixture(root: Path) -> None:
             "void DownloadOnSideQueue(SideQueue& side) { side.SubmitCopy(1); }\n"
             "void ReadBackOnFaultThread(SideQueue& side) { side.SubmitCopy(2); }\n"
             "void ExecuteLanding(SideQueue& side) { side.SubmitCopy(3); }\n"
-            "void BufferCache::UploadCopies(size_t total_size_bytes) {\n"
+            "const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::BufferCopy> copies, size_t total_size_bytes) {\n"
             "    if (!BbToggle::Disabled(BbToggle::DeferredUploads)) {\n"
-            "        if (total_size_bytes < 1048576) { return; }\n"
+            "        if (total_size_bytes < 1048576) { return nullptr; }\n"
             "    }\n"
+            "    return arena;\n"
             "}\n"
         ),
         auditor.GPU_CMAKELISTS: (
             "# System dialogs and trophies stay in crates/runtime (src/services.rs, src/trophy.rs);\n"
             "list(FILTER BBNET_SOURCES EXCLUDE REGEX\n"
-            '    "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/|np_trophy|trophy_ui")\n'
+            '    "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")\n'
         ),
         auditor.BBPORT_MOVIE_H: (
             "#pragma once\n"
@@ -93,10 +94,11 @@ class Wave85To86ImportedShadps4AndBbnetTests(unittest.TestCase):
         src = (REPO_ROOT / auditor.BUFFER_CACHE_CPP).read_text(encoding="utf-8")
         self.assertGreaterEqual(src.count("side.SubmitCopy("), 3)
 
-    def test_07_live_cmake_excludes_np_trophy_and_trophy_ui(self) -> None:
+    def test_07_live_cmake_excludes_dialogs_and_has_no_dead_trophy_tokens(self) -> None:
         src = (REPO_ROOT / auditor.GPU_CMAKELISTS).read_text(encoding="utf-8")
-        self.assertIn("np_trophy", src)
-        self.assertIn("trophy_ui", src)
+        self.assertIn("np_sns_facebook_dialog|np_profile_dialog/|np_commerce/", src)
+        self.assertNotIn("np_trophy", src)
+        self.assertNotIn("trophy_ui", src)
         self.assertNotIn("System dialogs stay in the C runtime", src)
 
     def test_08_live_bbport_movie_references_rust_core_modules(self) -> None:
@@ -191,21 +193,31 @@ class Wave85To86ImportedShadps4AndBbnetTests(unittest.TestCase):
             rules = {f["rule"] for f in auditor.audit_repo(root)["findings"]}
             self.assertIn("buffer_cache_missing_bbport_markers", rules)
 
-    def test_19_detects_cmake_missing_trophy_exclusion(self) -> None:
+    def test_19_detects_cmake_dead_trophy_token_and_missing_dialog_exclusion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_clean_fixture(root)
             p = root / auditor.GPU_CMAKELISTS
-            p.write_text(p.read_text(encoding="utf-8").replace("|np_trophy|trophy_ui", ""), encoding="utf-8")
+            p.write_text(
+                p.read_text(encoding="utf-8").replace(
+                    "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/",
+                    "np_trophy|trophy_ui",
+                ),
+                encoding="utf-8",
+            )
             rules = {f["rule"] for f in auditor.audit_repo(root)["findings"]}
-            self.assertIn("cmake_bbnet_missing_trophy_exclusion", rules)
+            self.assertIn("cmake_bbnet_missing_dialog_exclusion", rules)
+            self.assertIn("cmake_bbnet_dead_trophy_token", rules)
 
     def test_20_detects_cmake_stale_c_runtime_comment(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_clean_fixture(root)
             p = root / auditor.GPU_CMAKELISTS
-            p.write_text("# System dialogs stay in the C runtime;\nlist(FILTER BBNET_SOURCES EXCLUDE REGEX \"np_trophy|trophy_ui\")\n", encoding="utf-8")
+            p.write_text(
+                '# System dialogs stay in the C runtime;\nlist(FILTER BBNET_SOURCES EXCLUDE REGEX "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")\n',
+                encoding="utf-8",
+            )
             rules = {f["rule"] for f in auditor.audit_repo(root)["findings"]}
             self.assertIn("cmake_bbnet_stale_c_runtime_comment", rules)
 

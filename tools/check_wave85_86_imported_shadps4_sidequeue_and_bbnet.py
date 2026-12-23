@@ -144,7 +144,7 @@ def audit_repo(repo_root: Path) -> dict[str, Any]:
                     "#967",
                 )
             )
-        upload_body = _extract_method_body(bc_clean, "void BufferCache::UploadCopies(")
+        upload_body = _extract_method_body(bc_clean, "const Buffer* BufferCache::UploadCopies(")
         if upload_body is None:
             findings.append(
                 _finding(
@@ -177,12 +177,21 @@ def audit_repo(repo_root: Path) -> dict[str, Any]:
 
     if (repo_root / GPU_CMAKELISTS).is_file():
         cmake_raw = (repo_root / GPU_CMAKELISTS).read_text(encoding="utf-8", errors="replace")
-        if "np_trophy" not in cmake_raw or "trophy_ui" not in cmake_raw:
+        if "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/" not in cmake_raw:
             findings.append(
                 _finding(
-                    "cmake_bbnet_missing_trophy_exclusion",
+                    "cmake_bbnet_missing_dialog_exclusion",
                     GPU_CMAKELISTS,
-                    "gpu/CMakeLists.txt BBNET_SOURCES filter must exclude np_trophy and trophy_ui.",
+                    "gpu/CMakeLists.txt BBNET_SOURCES filter must exclude np_sns_facebook_dialog, np_profile_dialog/, and np_commerce/.",
+                    "#839",
+                )
+            )
+        if "np_trophy" in cmake_raw or "trophy_ui" in cmake_raw:
+            findings.append(
+                _finding(
+                    "cmake_bbnet_dead_trophy_token",
+                    GPU_CMAKELISTS,
+                    "gpu/CMakeLists.txt must not reference deleted np_trophy or trophy_ui files (#983).",
                     "#839",
                 )
             )
