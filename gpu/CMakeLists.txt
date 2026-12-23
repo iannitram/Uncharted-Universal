@@ -299,7 +299,7 @@ file(GLOB_RECURSE BBNET_SOURCES CONFIGURE_DEPENDS ${BB_SHADPS4_NET_DIR}/core/lib
 # System dialogs and trophies stay in crates/runtime (src/services.rs, src/trophy.rs);
 # their shadPS4 versions need the emulator's UI layers (#839).
 list(FILTER BBNET_SOURCES EXCLUDE REGEX
-    "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/|np_trophy|trophy_ui")
+    "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")
 find_package(nlohmann_json CONFIG REQUIRED)
 add_library(bbnet STATIC ${BBNET_SOURCES} "${SHADNET_PROTO_OUT}/shadnet.pb.cc" bbnet/bbnet_glue.cpp)
 target_include_directories(bbnet PRIVATE shim "${BB_SHADPS4_NET_DIR}" "${BB_SHADPS4_NET_DIR}/shadnet" "${SHADNET_PROTO_OUT}"
