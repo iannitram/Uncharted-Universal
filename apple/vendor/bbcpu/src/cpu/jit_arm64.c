@@ -27,7 +27,21 @@ uint64_t bbcpu_jit_epoch(void) {
     return __atomic_load_n(&jit_epoch, __ATOMIC_ACQUIRE);
 }
 
-#if defined(__aarch64__) && defined(__APPLE__)
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+#ifndef BB_NO_JIT
+#if !defined(__aarch64__) || !defined(__APPLE__) || TARGET_OS_IPHONE
+/* iOS and non-Apple-arm64 hosts: runtime executable code emission is unavailable, so BB_NO_JIT
+ * compiles only the lightweight fallback stubs while guest code runs recompiled or interpreted (#928). */
+#define BB_NO_JIT 1
+#else
+#define BB_NO_JIT 0
+#endif
+#endif
+
+#if !BB_NO_JIT
+#include "x86_sem.h"
 #include <libkern/OSCacheControl.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -35,17 +49,6 @@ uint64_t bbcpu_jit_epoch(void) {
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/ucontext.h>
-#if defined(__APPLE__)
-#include <TargetConditionals.h>
-#endif
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-/* iOS (proof of concept): apps cannot make code at run time, so the translator stays off and
- * guest code the recompiled library does not cover is interpreted. */
-#define BB_NO_JIT 1
-#define pthread_jit_write_protect_np(enabled) ((void)(enabled))
-#else
-#define BB_NO_JIT 0
-#endif
 
 #define M(name) ZYDIS_MNEMONIC_##name
 
@@ -678,20 +681,13 @@ static int arm_cc(int cc) {
 static int8_t cc_of[ZYDIS_MNEMONIC_MAX_VALUE + 1];
 static int8_t cc_kind[ZYDIS_MNEMONIC_MAX_VALUE + 1];
 static void init_cc(void) {
-    static const int jcc[16] = {M(JO), M(JNO), M(JB), M(JNB), M(JZ), M(JNZ), M(JBE), M(JNBE),
-                                M(JS), M(JNS), M(JP), M(JNP), M(JL), M(JNL), M(JLE), M(JNLE)};
-    static const int setcc[16] = {M(SETO), M(SETNO), M(SETB), M(SETNB), M(SETZ), M(SETNZ),
-                                  M(SETBE), M(SETNBE), M(SETS), M(SETNS), M(SETP), M(SETNP),
-                                  M(SETL), M(SETNL), M(SETLE), M(SETNLE)};
-    static const int cmovcc[16] = {M(CMOVO), M(CMOVNO), M(CMOVB), M(CMOVNB), M(CMOVZ),
-                                   M(CMOVNZ), M(CMOVBE), M(CMOVNBE), M(CMOVS), M(CMOVNS),
-                                   M(CMOVP), M(CMOVNP), M(CMOVL), M(CMOVNL), M(CMOVLE),
-                                   M(CMOVNLE)};
     memset(cc_of, -1, sizeof(cc_of));
-    for (int i = 0; i < 16; ++i) {
-        cc_of[jcc[i]] = (int8_t)i; cc_kind[jcc[i]] = 1;
-        cc_of[setcc[i]] = (int8_t)i; cc_kind[setcc[i]] = 2;
-        cc_of[cmovcc[i]] = (int8_t)i; cc_kind[cmovcc[i]] = 3;
+    for (int m = 0; m <= ZYDIS_MNEMONIC_MAX_VALUE; ++m) {
+        const int cc = bb_x86_cc_of(m);
+        if (cc < 0) continue;
+        const char *s = ZydisMnemonicGetString((ZydisMnemonic)m);
+        cc_of[m] = (int8_t)cc;
+        cc_kind[m] = (!s || s[0] == 'j') ? 1 : (s[0] == 's' ? 2 : 3);
     }
 }
 
@@ -2867,6 +2863,7 @@ int bbcpu_handle_alignment_fault(void *context) {
 }
 
 #else
+#ifdef BB_HAVE_BBCPU
 int bbcpu_fault_guest_regs(void *context, BbGuestRegs *regs) {
     (void)context; (void)regs; return 0;
 }
@@ -2878,6 +2875,7 @@ int bbcpu_handle_alignment_fault(void *context) {
     (void)context;
     return 0;
 }
+#endif
 int bbcpu_jit_run(BbCpu *cpu, uint64_t stop) {
     (void)cpu;
     (void)stop;
