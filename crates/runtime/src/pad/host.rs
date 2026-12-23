@@ -121,10 +121,7 @@ pub trait Host: Send {
     fn prompts_controller(&mut self, device: i32);
     /// The scripted menu and camera path of `BB_BENCHMARK` (`benchmark_run`), when one is on.
     fn benchmark_pad(&self) -> Option<crate::benchmark_run::BenchmarkPad> {
-        let mut out = crate::benchmark_run::BenchmarkPad::default();
-        // SAFETY: a writable `BenchmarkPad`.
-        let owned = unsafe { crate::benchmark_run::uncharted_benchmark_pad(&mut out) } != 0;
-        owned.then_some(out)
+        crate::benchmark_run::current_pad()
     }
 }
 

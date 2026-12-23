@@ -669,16 +669,16 @@ pub struct Bound {
 
 impl Host for Bound {
     fn user_dir(&self) -> Vec<u8> {
-        // runtime_file.c's default when nothing was bound or it returned null.
-        let default = b"user".to_vec();
+        // Read crate::file::user_dir() directly when no C callback was bound (#959), preserving
+        // runtime_trophy_bind overrides for C probe callers.
         let Some(user_dir) = self.user_dir else {
-            return default;
+            return crate::file::user_dir().to_bytes().to_vec();
         };
         // SAFETY: the loader bound runtime_file_user_dir, which takes nothing and returns null
         // or a NUL-terminated string that stays valid.
         let dir = unsafe { user_dir() };
         if dir.is_null() {
-            return default;
+            return crate::file::user_dir().to_bytes().to_vec();
         }
         // SAFETY: non-null and NUL-terminated (above).
         unsafe { CStr::from_ptr(dir) }.to_bytes().to_vec()

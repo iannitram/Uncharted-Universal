@@ -417,6 +417,16 @@ pub extern "C" fn uncharted_benchmark_note_gameplay() {
     }
 }
 
+/// Safe intra-crate pad sample when `BB_BENCHMARK` is active, avoiding raw-pointer FFI (#959).
+pub fn current_pad() -> Option<BenchmarkPad> {
+    if !ACTIVE.load(Ordering::Acquire) {
+        return None;
+    }
+    let mut guard = session();
+    let run = guard.as_mut()?;
+    Some(run.pad(now_us()).into())
+}
+
 /// Fills `out` and returns 1 when the benchmark owns this pad read; 0 (and `out` untouched)
 /// when no benchmark is on.
 ///
@@ -424,15 +434,14 @@ pub extern "C" fn uncharted_benchmark_note_gameplay() {
 /// `out` is null or points to a writable [`BenchmarkPad`].
 #[no_mangle]
 pub unsafe extern "C" fn uncharted_benchmark_pad(out: *mut BenchmarkPad) -> i32 {
-    if !ACTIVE.load(Ordering::Acquire) || out.is_null() {
+    if out.is_null() {
         return 0;
     }
-    let mut guard = session();
-    let Some(run) = guard.as_mut() else {
+    let Some(pad) = current_pad() else {
         return 0;
     };
     // SAFETY: non-null, and the caller guarantees it is writable.
-    unsafe { out.write(run.pad(now_us()).into()) };
+    unsafe { out.write(pad) };
     1
 }
 

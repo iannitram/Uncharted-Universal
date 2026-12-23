@@ -843,25 +843,9 @@ pub fn shortcut_for(game: Option<Game>, exe: &Path) -> Shortcut {
 }
 
 /// The Steam user folders under `userdata` (`userdata/<account id>`, digits, never `0`),
-/// sorted: `user_configs` in `bbport_steam.py`.
+/// sorted: delegates directly to [`uncharted_core::setup::steam_users`] (#942).
 pub fn user_dirs(userdata: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = fs::read_dir(userdata)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|name| {
-                        !name.is_empty() && name != "0" && name.bytes().all(|b| b.is_ascii_digit())
-                    })
-        })
-        .collect();
-    dirs.sort();
-    dirs
+    uncharted_core::setup::steam_users(userdata)
 }
 
 /// The library images for `game` cut from the dump folder; a picture the folder lacks is left out.
@@ -939,45 +923,10 @@ fn steam_add(args: &[String], ctx: &Ctx) -> Done {
     Ok(out)
 }
 
-/// Whether Steam is running on this machine: `steam` in `/proc` on Linux, `tasklist` on
-/// Windows (`steam_running` in `bbport_steam.py`), `pgrep steam_osx` on a Mac.
+/// Whether Steam is running on this machine: delegates directly to
+/// [`uncharted_core::setup::steam_running`] (#942).
 pub fn steam_running() -> bool {
-    if cfg!(target_os = "windows") {
-        Command::new("tasklist")
-            .args(["/FI", "IMAGENAME eq steam.exe", "/NH"])
-            .stdin(Stdio::null())
-            .output()
-            .map(|out| {
-                String::from_utf8_lossy(&out.stdout)
-                    .to_ascii_lowercase()
-                    .contains("steam.exe")
-            })
-            .unwrap_or(false)
-    } else if cfg!(target_os = "macos") {
-        Command::new("pgrep")
-            .args(["-x", "steam_osx"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-    } else {
-        fs::read_dir("/proc")
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .bytes()
-                    .all(|b| b.is_ascii_digit())
-            })
-            .any(|entry| {
-                fs::read_to_string(entry.path().join("comm"))
-                    .is_ok_and(|comm| comm.trim() == "steam")
-            })
-    }
+    uncharted_core::setup::steam_running()
 }
 
 // ---- patches ----

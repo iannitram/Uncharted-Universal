@@ -237,6 +237,57 @@ pub fn is_synced(game: Game, rel_path: &str) -> bool {
         && !last.starts_with(".save-relay-")
 }
 
+/// Relative paths under `save_root` accepted by `accept` (invoked with `/` relative paths),
+/// sorted for deterministic backup and update verification (#941). Returns an empty list when
+/// `save_root` does not exist.
+pub fn synced_files_matching(
+    save_root: &Path,
+    mut accept: impl FnMut(&str) -> bool,
+) -> Result<Vec<PathBuf>> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        accept: &mut dyn FnMut(&str) -> bool,
+        out: &mut Vec<PathBuf>,
+    ) -> Result<()> {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                walk(root, &path, accept, out)?;
+            } else if kind.is_file() {
+                let relative = path
+                    .strip_prefix(root)
+                    .map_err(|e| Error::Io(e.to_string()))?;
+                let rel = relative
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                if accept(&rel) {
+                    out.push(relative.to_path_buf());
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(save_root, save_root, &mut accept, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+/// Relative paths under `save_root` that participate in save sync ([`is_synced`]), sorted (#941).
+pub fn synced_files(game: Game, save_root: &Path) -> Result<Vec<PathBuf>> {
+    synced_files_matching(save_root, |rel| is_synced(game, rel))
+}
+
 /// The save-relay manifest of one game, on one line, with `saves_from` "launcher" so save-relay
 /// refuses to run for these games without `--saves-dir` and can never sync the wrong folder (the
 /// `totk` manifest of iannitram/totk-native is the model; format 1, docs/manifest.md of

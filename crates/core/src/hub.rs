@@ -271,17 +271,9 @@ pub fn format_pairing_code(code: &str) -> Result<String> {
 }
 
 /// The code as the player typed it on the client: six digits, with any spaces or dashes dropped.
+/// Delegates to [`crate::setup::pairing_code`] so core, hub, and CLI share one validator (#942).
 pub fn parse_pairing_code(input: &str) -> Result<String> {
-    let code: String = input
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect();
-    if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(Error::Hub(
-            "the pairing code must contain six digits".into(),
-        ));
-    }
-    Ok(code)
+    crate::setup::pairing_code(input)
 }
 
 fn valid_device_name(name: &str) -> bool {

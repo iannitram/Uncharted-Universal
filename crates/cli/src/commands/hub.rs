@@ -356,29 +356,13 @@ pub struct PairPlan {
     pub peers: PathBuf,
 }
 
-#[cfg(feature = "hub")]
 fn parse_pairing_code(typed: &str) -> std::result::Result<String, Outcome> {
-    uncharted_core::hub::parse_pairing_code(typed).map_err(|_| {
+    uncharted_core::setup::pairing_code(typed).map_err(|_| {
         Outcome::usage(
             "hub",
             &format!("the pairing code is six digits, not '{typed}'"),
         )
     })
-}
-
-#[cfg(not(feature = "hub"))]
-fn parse_pairing_code(typed: &str) -> std::result::Result<String, Outcome> {
-    let code: String = typed
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect();
-    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(Outcome::usage(
-            "hub",
-            &format!("the pairing code is six digits, not '{typed}'"),
-        ));
-    }
-    Ok(code)
 }
 
 pub fn pair_plan(args: &[String], ctx: &Ctx) -> std::result::Result<PairPlan, Outcome> {

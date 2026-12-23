@@ -17,37 +17,7 @@ use std::path::{Path, PathBuf};
 /// How many backups `update` keeps.
 pub const KEEP: usize = 10;
 
-/// Copy the files under `dir` that sync (`saves::is_synced`, by their path relative to
-/// `save_root` with `/`) into `folder` at the same relative paths.
-fn copy_synced(game: Game, save_root: &Path, folder: &Path, dir: &Path) -> Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_synced(game, save_root, folder, &path)?;
-        } else if kind.is_file() {
-            let relative = path
-                .strip_prefix(save_root)
-                .map_err(|e| Error::Io(e.to_string()))?;
-            let rel = relative
-                .components()
-                .map(|part| part.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            if saves::is_synced(game, &rel) {
-                let destination = folder.join(relative);
-                if let Some(parent) = destination.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::copy(&path, &destination)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Copy every synced file (`saves::is_synced`) under `save_root` into `<backups>/<stamp>/`
+/// Copy every synced file ([`saves::synced_files_matching`]) under `save_root` into `<backups>/<stamp>/`
 /// and return that folder. An existing `<backups>/<stamp>` is `Error::Saves("backup <stamp> exists")`
 /// and nothing is written; a missing `save_root` is `Error::Saves("no save folder at <save_root>")`.
 pub fn backup_saves(game: Game, save_root: &Path, backups: &Path, stamp: &str) -> Result<PathBuf> {
@@ -62,7 +32,13 @@ pub fn backup_saves(game: Game, save_root: &Path, backups: &Path, stamp: &str) -
         return Err(Error::Saves(format!("backup {stamp} exists")));
     }
     fs::create_dir_all(&folder)?;
-    copy_synced(game, save_root, &folder, save_root)?;
+    for relative in saves::synced_files_matching(save_root, |rel| saves::is_synced(game, rel))? {
+        let destination = folder.join(&relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(save_root.join(&relative), &destination)?;
+    }
     Ok(folder)
 }
 
