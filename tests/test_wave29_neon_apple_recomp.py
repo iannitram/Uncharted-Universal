@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Wave 29 Neon regression tests for Apple recomp macOS/Unix gating, shared c_flags, games.json, and IPA checks (#945, #947, #926, #927).
+# How it fits: Executed by tools/ci_unittest.py against crates/recomp and apple/ packaging scripts.
+# What to read next: crates/recomp/build.rs and crates/recomp/src/lib.rs.
 """Wave 29 Neon regression tests for issues #945, #947, #926, and #927."""
 
 from __future__ import annotations
@@ -40,11 +44,12 @@ class TestWave29Issue945MacOnlyGating(unittest.TestCase):
     def test_lib_rs_gates_host_modules_on_macos(self) -> None:
         lib_rs = (ROOT / "crates/recomp/src/lib.rs").read_text(encoding="utf-8")
         self.assertNotIn('#![cfg(all(target_vendor = "apple", target_arch = "aarch64"))]', lib_rs)
-        for mod_name in ("c_flags", "guard", "pipeline", "tools"):
+        for mod_name in ("c_flags", "pipeline", "tools"):
             self.assertIn(
                 f'#[cfg(all(target_os = "macos", target_arch = "aarch64"))]\npub mod {mod_name};',
                 lib_rs,
             )
+        self.assertIn("#[cfg(unix)]\npub mod guard;", lib_rs)
 
     def test_main_and_tests_gate_on_macos(self) -> None:
         for rel in (
@@ -62,12 +67,13 @@ class TestWave29Issue945MacOnlyGating(unittest.TestCase):
         self.assertIn('z.compile("uu_zydis");', build_rs)
         self.assertIn('b.compile("uu_bbcpu");', build_rs)
 
+        bbcpu_idx = build_rs.index('b.compile("uu_bbcpu");')
         gate_idx = build_rs.index('if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos")')
         vendor_env_idx = build_rs.index('println!("cargo:rustc-env=UU_RECOMP_VENDOR=')
         tools_env_idx = build_rs.index('println!("cargo:rustc-env=UU_RECOMP_TOOLS_DIR=')
-        lib_env_idx = build_rs.index('println!("cargo:rustc-env=UU_RECOMP_LIB_DIR=')
 
-        self.assertLess(lib_env_idx, gate_idx)
+        self.assertNotIn("UU_RECOMP_LIB_DIR", build_rs)
+        self.assertLess(bbcpu_idx, gate_idx)
         self.assertLess(gate_idx, vendor_env_idx)
         self.assertLess(gate_idx, tools_env_idx)
 

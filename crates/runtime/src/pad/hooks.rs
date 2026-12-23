@@ -463,26 +463,15 @@ static U3_FOCUS_RESET_102: [u8; 53] = join(&[
     &CC8,
 ]);
 
-#[cfg(uncharted_loader)]
-mod fiber {
-    extern "C" {
-        /// `runtime_fiber.c`: sets this thread's `runtime_ndgi_open`.
-        pub fn runtime_ndgi_set(open: i32);
-    }
-}
-
 /// Render command contexts (ndgi), from Mevlock's dev fork: Begin and End keep a per-thread
 /// flag, set while a job worker has a context open (`runtime_ndgi_open`, cleared too when a
-/// fiber leaves the thread, `runtime_fiber.c`), used by the job wait patch in `probe.c`. A
+/// fiber leaves the thread, `fiber.rs`), used by the job wait patch in `loader/hooks.rs`. A
 /// context records its worker at Begin (+0xe810) and asserts the same one at End. One site each
 /// in all three games.
 fn ndgi_open(open: bool) {
-    #[cfg(uncharted_loader)]
-    // SAFETY: sets a thread-local flag in the C runtime.
-    unsafe {
-        fiber::runtime_ndgi_set(i32::from(open))
-    };
-    #[cfg(not(uncharted_loader))]
+    #[cfg(any(target_os = "linux", windows))]
+    crate::fiber::runtime_ndgi_set(i32::from(open));
+    #[cfg(not(any(target_os = "linux", windows)))]
     let _ = open;
 }
 unsafe extern "win64" fn ndgi_begin(_: u64, _: u64, _: u64, _: u64, _: *const GuestRegs) {
@@ -1096,5 +1085,16 @@ mod u1_dt_tests {
         // High FPS (>200 FPS, 4 ms frames) stays positive and below 5 ms.
         let high = s.next(0.004);
         assert!(high > 0.002 && high <= 0.005, "got {high}");
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn ndgi_open_toggles_thread_local_fiber_flag_directly() {
+        ndgi_open(false);
+        assert_eq!(crate::fiber::runtime_ndgi_is_open(), 0);
+        ndgi_open(true);
+        assert_eq!(crate::fiber::runtime_ndgi_is_open(), 1);
+        ndgi_open(false);
+        assert_eq!(crate::fiber::runtime_ndgi_is_open(), 0);
     }
 }

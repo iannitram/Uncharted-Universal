@@ -22,7 +22,7 @@ path = "src/main.rs"
 uncharted_core = { path = "../core" }
 serde_json = "1"
 
-# Compiles the vendored C (apple/vendor: bbcpu, Zydis) and the host tools with the target's
-# toolchain. MIT or Apache-2.0, build-time only.
-[build-dependencies]
+# Compiles the vendored C (apple/vendor: bbcpu, Zydis) and the host tools on Apple targets only.
+# MIT or Apache-2.0, build-time only (Refs #944).
+[target.'cfg(target_vendor = "apple")'.build-dependencies]
 cc = "1"

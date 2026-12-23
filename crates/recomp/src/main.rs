@@ -27,7 +27,7 @@ mod apple {
     use uncharted_core::games::Game;
     use uncharted_core::link::recomp_inputs;
     use uncharted_core::prepare::prepare_recomp_input;
-    use uncharted_recomp::guard::{check_output_dir, resolve};
+    use uncharted_recomp::guard::{check_output_dir, expand_home, resolve};
     use uncharted_recomp::pipeline::{run, Request};
 
     const DEFAULT_GAME_DIR: &str = "~/Games/shadps4 games/CUSA02320";
@@ -46,14 +46,6 @@ mod apple {
     enum Action {
         Help,
         Run(Args),
-    }
-
-    fn expand_home_path(path: &Path, home: Option<&Path>) -> PathBuf {
-        match (path.strip_prefix("~"), home) {
-            (Ok(rest), Some(home)) if rest.as_os_str().is_empty() => home.to_path_buf(),
-            (Ok(rest), Some(home)) => home.join(rest),
-            _ => path.to_path_buf(),
-        }
     }
 
     fn parse(args: &[OsString]) -> Result<Action, String> {
@@ -125,10 +117,14 @@ mod apple {
 
     fn go(args: &Args) -> Result<(), String> {
         let home = std::env::var_os("HOME").map(PathBuf::from);
-        let game_dir = expand_home_path(&args.game_dir, home.as_deref());
+        let expand = |path: &Path| match path.to_str() {
+            Some(text) => expand_home(text, home.as_deref()),
+            None => path.to_path_buf(),
+        };
+        let game_dir = expand(&args.game_dir);
         let key = args.game.key();
         let out_default = PathBuf::from(format!("~/Games/Uncharted-Universal/recomp-out/{key}"));
-        let out = expand_home_path(args.out.as_deref().unwrap_or(&out_default), home.as_deref());
+        let out = expand(args.out.as_deref().unwrap_or(&out_default));
         // Resolve game_dir before reading so the kernel cannot follow a different symlink target.
         let game_dir = resolve(&game_dir).map_err(|e| format!("{}: {e}", game_dir.display()))?;
         // The folder is checked before anything is read, let alone written.

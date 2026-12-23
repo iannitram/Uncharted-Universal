@@ -16,18 +16,23 @@
 //! `UU_BBCPU_RECORD_SENTINEL`, `UU_BBCPU_THREAD_SENTINEL` or `UU_BBCPU_FRAME_BASE` (decimal or
 //! 0x-hex) when building to move one; the defaults are bbcpu's.
 
+#[cfg(target_vendor = "apple")]
 use std::env;
+#[cfg(target_vendor = "apple")]
 use std::fs;
+#[cfg(target_vendor = "apple")]
 use std::path::{Path, PathBuf};
+#[cfg(target_vendor = "apple")]
 use std::process::Command;
 
+#[cfg(target_vendor = "apple")]
+#[path = "src/api_version.rs"]
+mod api_version;
+#[cfg(target_vendor = "apple")]
 #[path = "src/c_flags.rs"]
 mod c_flags;
 
-/// The `BB_RECOMP_API_VERSION` the vendored generator and loader were written for (upstream's
-/// `tools/recomp/bbcpu_api`).
-const EXPECTED_API_VERSION: &str = "4";
-
+#[cfg(target_vendor = "apple")]
 const MARKERS: [(&str, &str); 4] = [
     ("UU_BBCPU_SENTINEL_BASE", "BBCPU_SENTINEL_BASE"),
     ("UU_BBCPU_RECORD_SENTINEL", "BBCPU_RECORD_SENTINEL"),
@@ -35,6 +40,7 @@ const MARKERS: [(&str, &str); 4] = [
     ("UU_BBCPU_FRAME_BASE", "BBCPU_FRAME_BASE"),
 ];
 
+#[cfg(target_vendor = "apple")]
 fn sources(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
@@ -49,6 +55,7 @@ fn sources(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     found
 }
 
+#[cfg(target_vendor = "apple")]
 fn parse_address(name: &str, value: &str) -> u64 {
     let parsed = match value.strip_prefix("0x") {
         Some(hex) => u64::from_str_radix(hex, 16),
@@ -57,9 +64,8 @@ fn parse_address(name: &str, value: &str) -> u64 {
     parsed.unwrap_or_else(|_| panic!("{name}={value}: not an address"))
 }
 
-fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=src/c_flags.rs");
+#[cfg(target_vendor = "apple")]
+fn build_apple() {
     let apple_arm64 = env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple")
         && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64");
     if !apple_arm64 {
@@ -82,10 +88,11 @@ fn main() {
             rest.trim_end_matches(|c: char| c == 'u' || c.is_whitespace())
                 .to_string()
         });
+    let expected = api_version::API_VERSION.to_string();
     assert_eq!(
         version.as_deref(),
-        Some(EXPECTED_API_VERSION),
-        "the vendored recompiler expects BB_RECOMP_API_VERSION {EXPECTED_API_VERSION}"
+        Some(expected.as_str()),
+        "the vendored recompiler expects BB_RECOMP_API_VERSION {expected}"
     );
 
     let zydis = vendor.join("zydis");
@@ -136,8 +143,6 @@ fn main() {
     }
     b.files(sources(&bbcpu.join("cpu"), &["c", "S"]));
     b.compile("uu_bbcpu");
-
-    println!("cargo:rustc-env=UU_RECOMP_LIB_DIR={}", out.display());
 
     // Host driver modules, vendor header env var, and host tools are macOS-only.
     // An iOS build gets libuu_zydis.a and libuu_bbcpu.a and returns before these.
@@ -193,4 +198,12 @@ fn main() {
             .unwrap_or_else(|e| panic!("{name}: cannot run the C compiler: {e}"));
         assert!(status.success(), "{name}: the C compiler failed");
     }
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/api_version.rs");
+    println!("cargo:rerun-if-changed=src/c_flags.rs");
+    #[cfg(target_vendor = "apple")]
+    build_apple();
 }

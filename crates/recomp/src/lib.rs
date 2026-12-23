@@ -17,16 +17,36 @@
 //! ([`pipeline::Summary`]). Nothing here ever reads a game file in a test: the tests run on
 //! authored synthetic code (`tests/recomp/`).
 //!
-//! On every other target the crate is empty, so Linux, Windows and Android builds do not see it.
+//! `API_VERSION` is exported on every host, and [`guard`] compiles and runs its unit tests on
+//! every Unix host (`#827`).
+mod api_version;
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod c_flags;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[cfg(unix)]
 pub mod guard;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod pipeline;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod tools;
 
-/// The `BB_RECOMP_API_VERSION` of the vendored bbcpu and generator (`build.rs` checks it).
-#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
-pub const API_VERSION: u32 = 4;
+pub use api_version::API_VERSION;
+
+#[cfg(test)]
+mod tests {
+    use super::API_VERSION;
+
+    #[test]
+    fn api_version_matches_vendored_bbcpu_rc_header() {
+        let rc = include_str!("../../../apple/vendor/bbcpu/src/recomp/rc.h");
+        let version = rc
+            .lines()
+            .find_map(|line| line.strip_prefix("#define BB_RECOMP_API_VERSION "))
+            .map(|rest| {
+                rest.trim_end_matches(|c: char| c == 'u' || c.is_whitespace())
+                    .to_string()
+            });
+        let expected = API_VERSION.to_string();
+        assert_eq!(version.as_deref(), Some(expected.as_str()));
+    }
+}

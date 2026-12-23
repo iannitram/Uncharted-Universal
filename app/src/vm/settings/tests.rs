@@ -384,8 +384,16 @@ fn benchmarks_match_their_card() {
     let run = |card: &Card, fps: f64, ended: &str| {
         json!({
             "game": "u2",
+            "seconds": 90,
             "ended": ended,
             "avg_fps": fps,
+            "frame_ms": {
+                "p50": 16.0,
+                "p95": 19.0,
+                "p99": 22.0,
+            },
+            "vram_peak_mib": 4096,
+            "stalls_over_40ms": 0,
             "settings": {
                 "BB_VBLANK_HZ": card.frame_rate,
                 "BB_RESOLUTION": card.render_resolution,
@@ -393,8 +401,13 @@ fn benchmarks_match_their_card() {
             },
         })
     };
+    let mut unreached = run(&cards.balanced60, 61.0, "ok");
+    unreached["reached_gameplay"] = json!(false);
     let reports = [
         run(&cards.handheld30, 33.0, "ok"),
+        run(&cards.handheld30, 0.0, "ok"),
+        unreached,
+        run(&cards.balanced60, 59.0, "no_gameplay"),
         run(&cards.max, 58.0, "ok"),
         run(&cards.max, 52.0, "ok"),
         run(&cards.max, 10.0, "crash"),
