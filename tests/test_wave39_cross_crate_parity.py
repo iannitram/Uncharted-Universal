@@ -1,4 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Cross-crate static parity guards for pad tokens (#937), game executables (#938), save sync (#941), and benchmark validation (#943).
+# How it fits: Executed by tools/ci_unittest.py to verify crates/core, crates/runtime, android/apk, and app/ stay aligned.
+# What to read next: crates/core/src/tune.rs and app/src/vm/settings.rs.
 """Cross-crate static parity guards for audit issues #937, #938, #941, and #943.
 
 Pure Python stdlib, cross-platform (no bash or toolchain dependency).
@@ -117,10 +120,9 @@ class TestSavesBackupUpdateParity941(unittest.TestCase):
 class TestTuneSettingsParity943(unittest.TestCase):
     """#943: tune::parse_bench_summary (added in PR #1153) and app/src/vm/settings.rs parity.
 
-    Allowlisted pre-refactor state on stacked Train 8/9:
-      app/src/vm/settings.rs::bench_from_reports has not yet been switched from raw JSON
-      lookups to tune::parse_bench_summary. This guard verifies that the shared helper and
-      the three card-matching env keys stay aligned without failing on the pre-refactor caller.
+    Verifies tune::parse_bench_summary extracts BB_VBLANK_HZ, BB_RESOLUTION, and
+    BB_UPSCALE_QUALITY and that app/src/vm/settings.rs::bench_from_reports delegates
+    directly to tune::parse_bench_summary (#943).
     """
 
     MATCH_KEYS = ("BB_VBLANK_HZ", "BB_RESOLUTION", "BB_UPSCALE_QUALITY")
@@ -146,8 +148,9 @@ class TestTuneSettingsParity943(unittest.TestCase):
     def test_settings_vm_uses_same_card_matching_keys_and_upscaler_labels(self) -> None:
         settings_src = _read("app/src/vm/settings.rs")
 
-        for key in self.MATCH_KEYS:
-            self.assertIn(f'"{key}"', settings_src, f"app/src/vm/settings.rs missing key {key}")
+        self.assertIn("tune::parse_bench_summary(", settings_src)
+        for field in ("s.vblank_hz", "s.resolution", "s.upscale_quality"):
+            self.assertIn(field, settings_src, f"app/src/vm/settings.rs missing {field}")
         for upscaler in ("fsr411", "xess"):
             self.assertIn(f'"{upscaler}"', settings_src, f"app/src/vm/settings.rs missing upscaler {upscaler}")
 
