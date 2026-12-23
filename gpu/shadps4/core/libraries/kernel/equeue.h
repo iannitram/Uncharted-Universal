@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <bit>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -24,7 +26,7 @@ struct EqueueEvent;
 
 struct OrbisKernelBintime {
     s64 sec;
-    s64 frac;
+    u64 frac;
 };
 
 using OrbisKernelUseconds = u32;
@@ -115,7 +117,7 @@ struct EqueueEvent {
         if (data != nullptr) {
             auto event_data = std::bit_cast<OrbisVideoOutEventData>(event.data);
             auto event_hint_raw = reinterpret_cast<u64>(data);
-            auto event_hint = static_cast<OrbisVideoOutEventHint>(event_hint_raw);
+            auto event_hint = std::bit_cast<OrbisVideoOutEventHint>(event_hint_raw);
             if (event_hint.event_id == event.ident && event.ident != 0xfe) {
                 auto time = Common::FencedRDTSC();
                 auto counter = event_data.count;
@@ -140,7 +142,7 @@ private:
     bool is_triggered = false;
 };
 
-class EqueueInternal {
+class EqueueInternal : public std::enable_shared_from_this<EqueueInternal> {
     struct SmallTimer {
         OrbisKernelEvent event;
         std::chrono::steady_clock::time_point added;
@@ -155,6 +157,7 @@ public:
         return m_name;
     }
 
+    void Close();
     bool AddEvent(EqueueEvent& event);
     bool ScheduleEvent(u64 id, s16 filter,
                        void (*callback)(OrbisKernelEqueue, const OrbisKernelEvent&));
@@ -169,27 +172,33 @@ public:
         return !m_small_timers.empty();
     }
     bool RemoveSmallTimer(u64 id) {
-        if (HasSmallTimer()) {
-            std::scoped_lock lock{m_mutex};
-            return m_small_timers.erase(id) > 0;
+        std::scoped_lock lock{m_mutex};
+        const bool removed = m_small_timers.erase(id) > 0;
+        if (removed) {
+            ++m_small_timer_generation;
+            m_cond.notify_all();
         }
-        return false;
+        return removed;
     }
-
-    int WaitForSmallTimer(OrbisKernelEvent* ev, int num, u32 micros);
 
     bool EventExists(u64 id, s16 filter);
 
 private:
+    int CollectTriggeredEventsLocked(
+        OrbisKernelEvent* ev, int num, std::chrono::steady_clock::time_point now,
+        std::chrono::steady_clock::time_point& next_small_timer_deadline);
+
     OrbisKernelEqueue m_handle;
     std::string m_name;
     std::mutex m_mutex;
     std::vector<EqueueEvent> m_events;
     std::condition_variable m_cond;
     std::unordered_map<u64, SmallTimer> m_small_timers;
+    u64 m_small_timer_generation = 0;
+    bool m_closed = false;
 };
 
-EqueueInternal* GetEqueue(OrbisKernelEqueue eq);
+std::shared_ptr<EqueueInternal> GetEqueue(OrbisKernelEqueue eq);
 u64 PS4_SYSV_ABI sceKernelGetEventData(const OrbisKernelEvent* ev);
 
 void RegisterEventQueue(Core::Loader::SymbolsResolver* sym);

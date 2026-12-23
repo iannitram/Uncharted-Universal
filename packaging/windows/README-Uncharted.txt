@@ -1,72 +1,86 @@
-Uncharted: The Nathan Drake Collection for Windows
-===================================================
+Uncharted: The Nathan Drake Collection for Windows (Uncharted-Universal)
+========================================================================
 
 A native port: the original PS4 game code runs directly on Windows. No game files are
-included. You need your own decrypted dump of the collection (CUSA02343, CUSA02320, ...;
-the folder with eboot.bin, big2-ps4_Shipping.elf, big3-ps4_Shipping.elf, sce_sys,
-u1data, u2data, u3data).
+included. You need your own decrypted v1.00 (01.00) base dump of the collection
+(CUSA02320, CUSA02343, CUSA02344, or CUSA02826; the folder with eboot.bin,
+big2-ps4_Shipping.elf, big3-ps4_Shipping.elf, sce_sys, u1data, u2data, u3data).
 
 Requirements
 - Windows 10 (1903 or later) or Windows 11, 64-bit.
 - A Vulkan 1.3 graphics card with a current driver.
 - About 8 GB of free memory (RAM + page file).
-  Nothing else: Python and the libraries are inside this folder.
+- No Python installation is needed: uncharted-app.exe and uncharted-universal.exe are
+  self-contained native binaries.
 
 Starting
-- uncharted-app.exe opens the launcher: pick a game and continue where you left off.
+- uncharted-app.exe opens the controller-first Slint launcher (keyboard and mouse work too).
 - uncharted-universal.exe is the same launcher without a window, for Steam and shortcuts:
-  "uncharted-universal.exe play u1" (u2, u3) starts a game and waits for it, and
-  "uncharted-universal.exe steam-add" adds the games to your Steam library with artwork.
-  "uncharted-universal.exe help" lists the other commands.
-- Play page -> "Add to Steam" adds the collection to your Steam library, with its cover
-  from your game folder. "Desktop shortcut" puts it on the desktop.
-- Your own covers: put u1.jpg, u2.jpg and u3.jpg (and a wide collection_banner.jpg for the
-  top of the Play page) in a folder named art next to uncharted-app.exe. Updates keep it.
-- Display page -> Frame rate: 60 FPS as on PS4, or 120 FPS. Gameplay keeps its normal speed
-  and the cutscene videos still play at 60. Higher rates are experimental. Above your
-  display's refresh rate use the Mailbox or Immediate presentation.
-- Display page -> Anti-aliasing: TAA, AMD FSR 3.1, AMD FSR 4, NVIDIA DLSS (DLAA) or Intel XeSS smooth the
-  games' 1920x1080 picture with their own motion vectors, before their post-processing.
-  DLSS needs a GeForce RTX. Upscaling to a larger window or screen stays with FSR 1.
-- Display page -> Frame generation: AMD FSR 3 Frame Generation (any GPU, 2x) or NVIDIA DLSS
-  Frame Generation (GeForce RTX 40: 2x, RTX 50: up to 4x) shows frames made between two of the
-  game's: 60 FPS becomes 120 (or 240). Use the Mailbox or Immediate presentation and a display
-  with that refresh rate. Menus and cutscene videos are shown as they are.
-- Controls page: keyboard, mouse and controller work together, all remappable.
-  Defaults: WASD move, mouse look, left button fire (R2), right button aim (L2), Space Cross,
-  C Circle, F Square, E Triangle, Q/G L1/R1, Left Shift/V L3/R3, arrows and wheel d-pad,
-  Escape/Enter Options, Tab touchpad. The cursor stays in the game window; hold Left Alt to
-  free it. Insert opens the in-game settings menu. Bindings are saved in input.ini.
-  Raw mouse (Uncharted 1 and 2, US 1.02): aiming, the camera in cover and fast turns follow the
-  mouse directly, not through the right stick's top speed. It is off until you switch it on
-  (Controls page, with its own aim sensitivity); it needs the 1.02 update folder.
-- Trophies: the three games' trophy lists are read from sce_sys\trophy\trophy01-03.trp in the game
-  folder. A trophy the game awards shows as a notice at the top of the screen and on the launcher's
-  Trophies page (BB_TROPHY_POPUP=0 in Advanced -> Environment hides the notice). Earned trophies
-  are kept in user\trophy\ with the saves, one list per game.
+  "uncharted-universal.exe play u1" (u2, u3) syncs saves, starts the game, and syncs on exit;
+  "uncharted-universal.exe steam-add" adds the collection to your Steam library with artwork;
+  "uncharted-universal.exe setup" runs guided first-time setup in the console;
+  "uncharted-universal.exe report" writes a redacted bug-report bundle;
+  "uncharted-universal.exe help" lists all commands.
 
-Data
-- Saves and shader caches: user\ next to uncharted-app.exe (the launcher can pick another folder).
-- Launcher options: %APPDATA%\uncharted-launcher. Generated files (prepared game image): out\.
-- The log of the last run: user\last_run.log (the launcher's Log page shows it live).
+Launcher screens (uncharted-app.exe)
+- Continue: opens on the latest save of the game you last played with one button to sync
+  and play, plus quick switching between Uncharted 1, 2, and 3.
+- First run: guided setup to point the launcher at your v1.00 dump (or pair with a home
+  build hub), prepare games, add to Steam, and sign in to Save Relay.
+- Saves: browse save slots per game and resolve Save Relay conflicts side by side.
+- Settings: choose your device profile, render resolution (up to 4K) and frame-rate cap
+  (30 or 60 FPS), anti-aliasing/upscaling (TAA, AMD FSR 3.1, AMD FSR 4, NVIDIA DLSS/DLAA,
+  Intel XeSS) and frame generation (AMD FSR 3 or NVIDIA DLSS on RTX 40/50), controller
+  button prompts (auto-detected or manual Xbox, PlayStation, Nintendo Switch Pro/Joy-Con,
+  or keyboard/mouse), language, and Save Relay account sign-in.
+- Fleet: view paired home devices, their build/patch level, last sync, and free space,
+  with a warning when a device's build differs from the latest save.
+- Trophies: view each game's trophy list and earned progress (read from
+  sce_sys\trophy\trophy01-03.trp in your dump; earned trophies are stored alongside your
+  saves, with an in-game unlock notice).
+- About: version, build, and licence details.
+- After-crash screen: opens automatically over Continue if a game crashes, letting you
+  copy a redacted log or write a bug-report bundle for GitHub.
 
-Updates
-- The launcher looks for a new version when it starts and offers it on the left: Update
-  downloads it, closes the launcher, installs it over this folder and opens it again.
-  Saves, settings, input.ini and out\ are kept. Advanced page -> Updates turns the check off
-  or runs it now.
+Controls
+- Keyboard, mouse, and controllers (Xbox, PlayStation, Nintendo Switch Pro / Joy-Con, and
+  generic gamepads) work together and are remappable via input.ini.
+- Keyboard/mouse defaults: WASD move, mouse look, left click fire (R2), right click aim
+  (L2), Space Cross, C Circle, F Square, E Triangle, Q/G L1/R1, Left Shift/V L3/R3,
+  arrows and wheel d-pad, Escape/Enter Options, Tab touchpad. Hold Left Alt to free the
+  cursor from the game window. Insert opens the in-game graphics menu.
+
+Data and saves
+- Saves and user data: %LOCALAPPDATA%\uncharted-universal\user\ by default (if a legacy
+  user\ folder already exists next to an install, it is used in place).
+- Prepared installs, backups, and logs (including last_run.log):
+  %LOCALAPPDATA%\uncharted-universal\.
+- Launcher settings and paired-device config: %APPDATA%\uncharted-universal\.
+- Custom artwork: place u1.jpg, u2.jpg, and u3.jpg in your artwork folder or run
+  "uncharted-universal.exe generate-art".
+
+Shared saves (Save Relay)
+Save Relay ships beside the launcher with its own Microsoft Visual C++ runtime
+(vcruntime140.dll, see licenses\), so no separate Visual C++ Redistributable is needed.
+Sign in to Save Relay directly from the launcher's first-run setup or Settings page
+(credentials are stored in Windows Credential Manager, never in a plain-text file or log),
+or run "uncharted-universal.exe setup relay". Once configured, Play pulls your selected
+slot before starting each game and pushes after it quits. While offline, your saves stay
+available locally and sync on the next connected play. If local and remote saves diverge,
+the launcher shows both saves side by side so you can pick which one to keep.
 
 Known problems
-- Uncharted 3, Cartagena square (chapter 2): at high frame rates the game could close with
-  "GPU crash: the graphics device was lost". Fixed in 0.3. If it still happens, set Frame
-  rate to 60 on the Display page.
+- Uncharted 3, Cartagena square (chapter 2): if you hit a GPU device-lost error, keep the
+  frame rate at 60 FPS in Settings.
 - Uncharted 3: green or black shapes can flash for one frame on some characters (also in
-  shadPS4). Not fixed yet.
-
-Port by SuperMedo.
-
-Shared saves
-Save Relay v1.0.0-rc.3 ships beside the launcher with its own copy of Microsoft's Visual C++ runtime (vcruntime140.dll, see licenses\), so the Visual C++ Redistributable is not needed. Once configured, Play syncs your selected slot before starting each game and after it quits. Without setup or while offline, your saves stay available locally. Until launcher sign-in is available, use the bundled save-relay.exe setup. A console Play session shows both sides of a conflict. The launcher leaves an unanswered conflict pending.
+  shadPS4).
 
 Licence and source offer
-This project is licensed under the GNU General Public License, version 2 only (GPL-2.0-only; see LICENSE). Third-party library licence texts are in licenses\. Complete corresponding source code is available at https://github.com/iannitram/Uncharted-Universal (and for any bundled GPL/LGPL components, from the upstream packages named in licenses\). bin\ holds FFmpeg's avcodec, avformat, avutil, swresample and swscale DLLs, built from the unmodified FFmpeg release source under the LGPL version 2.1 or later, without GPL, version 3 or nonfree parts. licenses\ffmpeg\ holds their licence, a notice, and where to get their source.
+This project is licensed under the GNU General Public License, version 2 only
+(GPL-2.0-only; see LICENSE). Third-party library licence texts are in licenses\. Complete
+corresponding source code is available at https://github.com/iannitram/Uncharted-Universal
+(and for any bundled GPL/LGPL components, from the upstream packages named in licenses\).
+bin\ holds FFmpeg's avcodec, avformat, avutil, swresample and swscale DLLs, built from the
+unmodified FFmpeg release source under the LGPL version 2.1 or later, without GPL, version
+3 or nonfree parts. licenses\ffmpeg\ holds their licence, a notice, and where to get their
+source.

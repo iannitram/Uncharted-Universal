@@ -5,13 +5,13 @@
 //! The snippet fuzz: authored encodings (tests/recomp/encodings.txt) through `uu-bbrecomp
 //! --snippets`, compiled, then each one run from random states through the interpreter and
 //! through its generated C (`uu-fuzz-recomp`). Zero mismatches, zero crashes.
-#![cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 mod common;
 
 use common::{temp_dir, tests_recomp};
 use std::process::Command;
-use uncharted_recomp::tools;
+use uncharted_recomp::{c_flags, tools};
 
 #[test]
 fn generated_c_matches_the_interpreter_instruction_by_instruction() {
@@ -55,19 +55,8 @@ fn generated_c_matches_the_interpreter_instruction_by_instruction() {
     let library = work.join("libsnippets.dylib");
     let mut compile = Command::new("clang");
     compile
-        .args([
-            "-dynamiclib",
-            "-std=gnu11",
-            "-O1",
-            "-Wno-unused-label",
-            "-Wno-unused-variable",
-        ])
-        .args([
-            "-ffp-contract=off",
-            "-fno-strict-aliasing",
-            "-DZYDIS_STATIC_BUILD",
-            "-DZYCORE_STATIC_BUILD",
-        ])
+        .arg("-dynamiclib")
+        .args(c_flags::clang_c_args("-O1", false))
         .args(
             tools::include_dirs()
                 .iter()

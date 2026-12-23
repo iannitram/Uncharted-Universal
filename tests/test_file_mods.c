@@ -12,9 +12,6 @@
 #include "../crates/runtime/include/uncharted_runtime.h"
 #include <assert.h>
 #include "portable.h"
-#ifndef _WIN32
-#include <sys/stat.h>
-#endif
 
 /* With the C runtime linked (build.sh), the GPU library's settings menu restarts through
  * probe.c and every exit ends through it: neither happens here. */
@@ -57,12 +54,12 @@ int main(void) {
     char root[BB_TEST_PATH_MAX] = "/tmp/bbport-mod-files-XXXXXX"; /* mkdtemp's template */
     assert(bb_mkdtemp(root));
     char game[BB_TEST_PATH_MAX + 64], user[BB_TEST_PATH_MAX + 64];
-    char source[BB_TEST_PATH_MAX + 64], link[BB_TEST_PATH_PATH_MAX];
+    char source[BB_TEST_PATH_MAX + 64], link[BB_TEST_PATH_MAX + 64];
     snprintf(game, sizeof(game), "%s/game", root);
     snprintf(user, sizeof(user), "%s/user", root);
     snprintf(source, sizeof(source), "%s/mod.dcx", root);
     snprintf(link, sizeof(link), "%s/game/asset.dcx", root);
-    assert(!mkdir(game, 0755));
+    assert(!bb_mkdir(game));
     FILE *f = fopen(source, "w");
     assert(f && fputs("modded", f) >= 0 && !fclose(f));
     assert(!bb_test_link(source, link));

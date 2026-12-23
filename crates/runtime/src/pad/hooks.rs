@@ -318,11 +318,13 @@ unsafe extern "win64" fn u1_joypad_sticks_102(
 /// build's registers.
 unsafe extern "win64" fn u2_sticks_r14(_: u64, _: u64, image: u64, r14: u64, _: *const GuestRegs) {
     sticks(r14, &U23_100_AIM);
+    // SAFETY: `image` is the mapped U2 1.00 executable for this matched hook site.
     unsafe { super::u2sniper::on_frame(image, 1) };
 }
 unsafe extern "win64" fn u2_sticks_r12(_: u64, _: u64, image: u64, _: u64, regs: *const GuestRegs) {
     // SAFETY: the thunk's frame.
     sticks(unsafe { (*regs).r12 }, &U23_102_AIM);
+    // SAFETY: `image` is the mapped U2 1.02 executable for this matched hook site.
     unsafe { super::u2sniper::on_frame(image, 0) };
 }
 unsafe extern "win64" fn u3_sticks_r13(_: u64, _: u64, _: u64, _: u64, regs: *const GuestRegs) {
@@ -547,6 +549,7 @@ unsafe fn u2_chapter_activate(task: u64, image: u64, apply: u64, code: &[u8]) {
         );
         return;
     }
+    // SAFETY: callers only pass addresses inside the live guest task or weapon-set structs.
     let read32 = |address: u64| unsafe { (address as *const u32).read_unaligned() };
     // SAFETY: the task object and its data (+0x50, flags at +0xd0 there).
     let (data, flags, set) = unsafe {
@@ -743,6 +746,7 @@ unsafe extern "win64" fn u1_frame_time(_: u64, _: u64, _: u64, _: u64, regs: *co
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .next(raw);
+    // SAFETY: `dt_ptr` points to the thunk's saved `xmm0` slot, writable until this callback returns.
     unsafe { dt_ptr.write_unaligned(smoothed) };
 }
 

@@ -31,6 +31,7 @@ constexpr bool MovieShader(uint64_t hash) {
 
 struct SafeRect {
     uint32_t x = 0, y = 0, width = 0, height = 0;
+    bool operator==(const SafeRect&) const = default;
 };
 
 struct Transform {
@@ -47,6 +48,28 @@ constexpr bool IsSixteenByNine(uint32_t width, uint32_t height) {
     const uint64_t tall = uint64_t(height) * 16u;
     const uint64_t diff = wide > tall ? wide - tall : tall - wide;
     return diff * 100u <= tall;
+}
+
+// Largest centered rectangle of aspect_w:aspect_h fitting inside container_w x container_h.
+// Uses overflow-safe 64-bit integer math matching crates/core/src/aspect.rs (fit_rect).
+constexpr SafeRect FitRect(uint32_t container_w, uint32_t container_h,
+                           uint32_t aspect_w, uint32_t aspect_h) {
+    if (container_w == 0 || container_h == 0 || aspect_w == 0 || aspect_h == 0) {
+        return {};
+    }
+    const uint64_t cw = container_w;
+    const uint64_t ch = container_h;
+    const uint64_t aw = aspect_w;
+    const uint64_t ah = aspect_h;
+    const bool pillarbox = cw * ah >= ch * aw;
+    const uint32_t width = pillarbox ? uint32_t(ch * aw / ah) : container_w;
+    const uint32_t height = pillarbox ? container_h : uint32_t(cw * ah / aw);
+    return {(container_w - width) / 2u, (container_h - height) / 2u, width, height};
+}
+
+// Centered 16:9 HUD/menu safe area inside screen_w x screen_h (matches aspect::safe_area).
+constexpr SafeRect SafeArea(uint32_t screen_w, uint32_t screen_h) {
+    return FitRect(screen_w, screen_h, 16u, 9u);
 }
 
 // Anchors 16:9 UI/HUD/menu/pause/map coordinates inside the centered 16:9 safe area of
@@ -75,13 +98,6 @@ inline Transform Anchor(uint32_t guest_width, uint32_t guest_height,
         {float(output_width) / float(src_w), float(output_height) / float(src_h)},
         {0.0f, 0.0f},
     };
-}
-
-inline std::array<float, 2> Scale(uint32_t guest_width, uint32_t guest_height,
-                                uint32_t output_width, uint32_t output_height,
-                                bool native_coordinates) {
-    return {float(output_width) / float(native_coordinates ? 1920 : guest_width),
-            float(output_height) / float(native_coordinates ? 1080 : guest_height)};
 }
 
 } // namespace Vulkan::UiComposition

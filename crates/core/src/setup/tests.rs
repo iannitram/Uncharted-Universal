@@ -322,6 +322,124 @@ fn install_pulled_keeps_the_device_owned_folders() {
 }
 
 #[test]
+fn install_pulled_refuses_incomplete_transfer_marker() {
+    let temp = Temp::new();
+    let install = temp.0.join("installs").join("u1");
+    let staged = temp.0.join("pull").join("u1");
+    write(&install.join("install.json"), b"old");
+    write(&install.join("saves").join("SAVEDATA01"), b"save");
+    write(&staged.join("install.json"), b"new");
+    write(&staged.join(".uu-transfer-incomplete"), b"in-progress");
+
+    let err = install_pulled(&staged, &install).unwrap_err();
+    assert!(matches!(err, Error::Hub(msg) if msg.contains("incomplete")));
+    assert_eq!(fs::read(install.join("install.json")).unwrap(), b"old");
+    assert_eq!(
+        fs::read(install.join("saves").join("SAVEDATA01")).unwrap(),
+        b"save"
+    );
+    assert!(staged.exists());
+}
+
+#[test]
+fn install_pulled_refuses_when_staged_already_has_device_owned_folder() {
+    let temp = Temp::new();
+    let install = temp.0.join("installs").join("u1");
+    let staged = temp.0.join("pull").join("u1");
+    write(&install.join("install.json"), b"old");
+    write(&install.join("saves").join("keep.sav"), b"player-save");
+    write(&staged.join("install.json"), b"new");
+    write(&staged.join("saves").join("unexpected.sav"), b"staged-save");
+
+    let err = install_pulled(&staged, &install).unwrap_err();
+    assert!(matches!(err, Error::Io(msg) if msg.contains("already exists")));
+    // Player's existing saves must remain intact and never be deleted.
+    assert_eq!(
+        fs::read(install.join("saves").join("keep.sav")).unwrap(),
+        b"player-save"
+    );
+    assert_eq!(
+        fs::read(staged.join("saves").join("unexpected.sav")).unwrap(),
+        b"staged-save"
+    );
+}
+
+#[test]
+fn install_pulled_rolls_back_device_owned_folders_on_failure() {
+    // Conflict on a later DEVICE_OWNED entry (logs) must roll back earlier moved saves.
+    let temp = Temp::new();
+    let install = temp.0.join("installs").join("u1");
+    let staged = temp.0.join("pull").join("u1");
+    write(&install.join("install.json"), b"old");
+    write(&install.join("saves").join("keep.sav"), b"player-save");
+    write(&install.join("logs").join("old.log"), b"old-log");
+    write(&staged.join("install.json"), b"new");
+    write(&staged.join("logs").join("conflict.log"), b"conflict");
+
+    let err = install_pulled(&staged, &install).unwrap_err();
+    assert!(matches!(err, Error::Io(msg) if msg.contains("already exists")));
+    assert_eq!(
+        fs::read(install.join("saves").join("keep.sav")).unwrap(),
+        b"player-save"
+    );
+    assert_eq!(
+        fs::read(install.join("logs").join("old.log")).unwrap(),
+        b"old-log"
+    );
+    assert!(!staged.join("saves").exists());
+
+    // On Unix (non-root), a rename(install, old) failure also rolls back moved saves.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let temp2 = Temp::new();
+        let parent = temp2.0.join("locked-installs");
+        let install2 = parent.join("u1");
+        let staged2 = temp2.0.join("pull").join("u1");
+        write(&install2.join("install.json"), b"old");
+        write(&install2.join("saves").join("keep.sav"), b"player-save");
+        write(&staged2.join("install.json"), b"new");
+        // Make parent read-only so moving saves into staged succeeds, then renaming install2 fails.
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+        let res = install_pulled(&staged2, &install2);
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
+        if res.is_err() {
+            assert_eq!(
+                fs::read(install2.join("saves").join("keep.sav")).unwrap(),
+                b"player-save"
+            );
+            assert!(!staged2.join("saves").exists());
+        }
+    }
+}
+
+#[test]
+fn install_pulled_does_not_clobber_dotted_sibling_names() {
+    let temp = Temp::new();
+    let installs = temp.0.join("installs");
+    let install = installs.join("u1.v2");
+    let sibling = installs.join("u1.replaced");
+    let staged = temp.0.join("pull").join("u1.v2");
+    write(&install.join("install.json"), b"old");
+    write(&install.join("saves").join("keep.sav"), b"save");
+    write(&sibling.join("important.txt"), b"do-not-delete");
+    write(&staged.join("install.json"), b"new");
+
+    install_pulled(&staged, &install).unwrap();
+    assert_eq!(fs::read(install.join("install.json")).unwrap(), b"new");
+    assert_eq!(
+        fs::read(install.join("saves").join("keep.sav")).unwrap(),
+        b"save"
+    );
+    // Path::with_extension("replaced") would have deleted u1.replaced; OsString suffix preserves it.
+    assert_eq!(
+        fs::read(sibling.join("important.txt")).unwrap(),
+        b"do-not-delete"
+    );
+    assert!(!installs.join("u1.v2.replaced").exists());
+}
+
+#[test]
 fn install_all_pulled_takes_each_game_the_hub_sent() {
     let temp = Temp::new();
     let dirs = temp.dirs();

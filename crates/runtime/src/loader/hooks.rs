@@ -6,7 +6,7 @@
 //! [`super`] (moving `src/probe.c`'s patching helpers into Rust for 3.17).
 
 use super::{convoy_sink_enabled, find_pattern, Segment, CONVOY_SINK_PATCH, CONVOY_SINK_PATTERN};
-use crate::patch_util::{host, write_code};
+use crate::patch_util::{self, write_code};
 use iced_x86::{Code, Decoder, DecoderOptions, MemorySize, Mnemonic, OpKind, Register};
 use std::ffi::CStr;
 use std::sync::atomic::Ordering;
@@ -15,24 +15,7 @@ use std::sync::atomic::Ordering;
 pub fn near_image_memory(image_base: u64, image_size: u64, size: usize) -> Option<u64> {
     let page_mask = 0xfffu64;
     let end_of_image = (image_size.max(1) + page_mask) & !page_mask;
-    let base = (image_base + end_of_image + (32u64 << 20) + 0xffff) & !0xffffu64;
-    let max_step = 1900u64 << 20;
-    let mut step = 0u64;
-    while step < max_step {
-        if let Some(addr) = host::map(base + step, size, true) {
-            return Some(addr);
-        }
-        if image_base > step + (2u64 << 20) {
-            let below = (image_base - step - (2u64 << 20)) & !0xffffu64;
-            if below != 0 {
-                if let Some(addr) = host::map(below, size, true) {
-                    return Some(addr);
-                }
-            }
-        }
-        step += 1u64 << 16;
-    }
-    None
+    patch_util::alloc_near_image(image_base, end_of_image, size, true, 32u64 << 20)
 }
 
 /// Rewrites `mov rax, gs:[0]` (`65 48 8b 04 25 00 00 00 00`) in executable segments to read
@@ -581,17 +564,24 @@ mod tests {
         assert_eq!(prologue_bytes(&[0x90, 0x90, 0x90, 0x90, 0x90]), 0);
     }
 
-    static SEEN_ARG0: AtomicU64 = AtomicU64::new(0);
-    static SEEN_BASE: AtomicU64 = AtomicU64::new(0);
-
-    unsafe extern "win64" fn test_cb(rdi: u64, _rsi: u64, image: u64, _r14: u64, _regs: *const u8) {
-        SEEN_ARG0.store(rdi, Ordering::Relaxed);
-        SEEN_BASE.store(image, Ordering::Relaxed);
-    }
-
     #[test]
     fn callback_thunk_calls_host_and_returns() {
-        let code_mem = host::map(0x2_0000_0000, 4096, true).expect("map test code");
+        static SEEN_ARG0: AtomicU64 = AtomicU64::new(0);
+        static SEEN_BASE: AtomicU64 = AtomicU64::new(0);
+
+        unsafe extern "win64" fn test_cb(
+            rdi: u64,
+            _rsi: u64,
+            image: u64,
+            _r14: u64,
+            _regs: *const u8,
+        ) {
+            SEEN_ARG0.store(rdi, Ordering::Relaxed);
+            SEEN_BASE.store(image, Ordering::Relaxed);
+        }
+
+        let code_mem =
+            crate::patch_util::host::map(0x2_0000_0000, 4096, true).expect("map test code");
         // Function at code_mem: `mov rax, rdi; add rax, 1; ret` (8 bytes: 48 89 f8 48 83 c0 01 c3)
         let func = [0x48u8, 0x89, 0xf8, 0x48, 0x83, 0xc0, 0x01, 0xc3];
         write_code(code_mem, &func);
@@ -621,7 +611,17 @@ mod tests {
 
     #[test]
     fn callback_thunk_preserves_red_zone_and_rejects_out_of_range_rel32() {
-        let code_mem = host::map(0x2_0100_0000, 4096, true).expect("map test code");
+        unsafe extern "win64" fn noop_cb(
+            _rdi: u64,
+            _rsi: u64,
+            _image: u64,
+            _r14: u64,
+            _regs: *const u8,
+        ) {
+        }
+
+        let code_mem =
+            crate::patch_util::host::map(0x2_0100_0000, 4096, true).expect("map test code");
         // Write 0xdeadbeef_cafebabe into `[rsp - 8]` (SysV red zone), then add/ret:
         //   48 b8 be ba fe ca ef be ad de  movabs rax, 0xdeadbeefcafebabe
         //   48 89 44 24 f8                 mov [rsp - 8], rax  (5 bytes -> hooked here)
@@ -642,13 +642,13 @@ mod tests {
                 hook_site,
                 code_mem,
                 5,
-                test_cb as *const () as usize,
+                noop_cb as *const () as usize,
             )
         };
         assert_eq!(rejected, 0);
 
         let used = unsafe {
-            emit_callback_thunk(thunk, hook_site, code_mem, 5, test_cb as *const () as usize)
+            emit_callback_thunk(thunk, hook_site, code_mem, 5, noop_cb as *const () as usize)
         };
         assert!(used > 0);
         let f: unsafe extern "sysv64" fn() -> u64 =

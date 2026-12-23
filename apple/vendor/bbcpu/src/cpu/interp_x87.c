@@ -66,14 +66,28 @@ static void set_compare(BbCpu *cpu, double a, double b, int eflags) {
     }
 }
 
-static int64_t to_int(BbCpu *cpu, double v, int truncate) {
-    if (truncate) return (int64_t)v;
+static double round_x87(BbCpu *cpu, double v, int truncate) {
+    if (truncate) return trunc(v);
     switch ((cpu->fcw >> 10) & 3) {
-    case 0: return (int64_t)nearbyint(v);
-    case 1: return (int64_t)floor(v);
-    case 2: return (int64_t)ceil(v);
-    default: return (int64_t)v;
+    case 0: return nearbyint(v);
+    case 1: return floor(v);
+    case 2: return ceil(v);
+    default: return trunc(v);
     }
+}
+
+static int64_t to_int(BbCpu *cpu, double v, int truncate, int size) {
+    const double r = round_x87(cpu, v, truncate);
+    if (size == 2) {
+        if (r != r || r >= 32768.0 || r < -32768.0) return INT16_MIN;
+        return (int16_t)r;
+    }
+    if (size == 4) {
+        if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
+        return (int32_t)r;
+    }
+    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)r;
 }
 
 /* Arithmetic: kind 0 add, 1 mul, 2 sub, 3 subr, 4 div, 5 divr. */
@@ -147,7 +161,7 @@ int bbcpu_exec_x87(BbCpu *cpu, const BbInsn *in) {
     }
     case M(FIST): case M(FISTP): case M(FISTTP): {
         const BbOp *op = &in->op[0];
-        const int64_t v = to_int(cpu, *st(cpu, 0), m == M(FISTTP));
+        const int64_t v = to_int(cpu, *st(cpu, 0), m == M(FISTTP), op->size);
         bb_store(bbcpu_addr(cpu, in, op), op->size, (uint64_t)v);
         if (m != M(FIST)) fpop(cpu);
         return 1;
@@ -175,7 +189,7 @@ int bbcpu_exec_x87(BbCpu *cpu, const BbInsn *in) {
     case M(FPTAN): *st(cpu, 0) = tan(*st(cpu, 0)); fpush(cpu, 1.0); cpu->fsw &= ~0x400; return 1;
     case M(FPATAN): { const double x = fpop(cpu); *st(cpu, 0) = atan2(*st(cpu, 0), x); return 1; }
     case M(FSCALE): *st(cpu, 0) = ldexp(*st(cpu, 0), (int)trunc(*st(cpu, 1))); return 1;
-    case M(FRNDINT): *st(cpu, 0) = (double)to_int(cpu, *st(cpu, 0), 0); return 1;
+    case M(FRNDINT): *st(cpu, 0) = round_x87(cpu, *st(cpu, 0), 0); return 1;
     case M(F2XM1): *st(cpu, 0) = exp2(*st(cpu, 0)) - 1.0; return 1;
     case M(FYL2X): { const double x = fpop(cpu); *st(cpu, 0) = *st(cpu, 0) * log2(x); return 1; }
     case M(FYL2XP1): { const double x = fpop(cpu); *st(cpu, 0) = *st(cpu, 0) * log2(x + 1.0); return 1; }

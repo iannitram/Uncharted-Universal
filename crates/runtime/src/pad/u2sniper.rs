@@ -136,6 +136,7 @@ unsafe fn find_spawner(version: usize, image: u64, sid: u32) -> *mut u8 {
     let b = BUILDS[version];
     // SAFETY: caller ensures `image` is the mapped U2 executable matching `version`.
     let f: SpawnerFind = unsafe { std::mem::transmute((image + b.find) as usize) };
+    // SAFETY: `f` is the validated U2 spawner lookup called with the mapped table pointer.
     unsafe { f((image + b.table) as *const u8, sid) }
 }
 
@@ -143,16 +144,19 @@ unsafe fn spawner_npc(s: *const u8) -> *const u8 {
     if s.is_null() {
         return std::ptr::null();
     }
-    // SAFETY: EntitySpawner layout: +0x30 process handle, +0x38 id.
+    // SAFETY: EntitySpawner layout: +0x30 process handle.
     let h = unsafe { (s.add(0x30) as *const u64).read_unaligned() };
+    // SAFETY: EntitySpawner layout: +0x38 id.
     let id = unsafe { (s.add(0x38) as *const u32).read_unaligned() };
     if h < 0x10000 || id == 0 {
         return std::ptr::null();
     }
+    // SAFETY: `h` is a non-null guest process handle pointer checked above.
     let obj = unsafe { (h as *const u64).read_unaligned() };
     if obj < 0x10000 {
         return std::ptr::null();
     }
+    // SAFETY: guest NPC object layout: +0x44 holds the entity id.
     let oid = unsafe { ((obj + 0x44) as *const u32).read_unaligned() };
     if oid == id {
         obj as *const u8
@@ -167,6 +171,7 @@ unsafe fn npc_alive(version: usize, image: u64, sid: u32) -> bool {
     let mut argv = [u64::from(sid), 0];
     // SAFETY: `image + b.alive` is `DcNpcAliveP`.
     let f: DcNative = unsafe { std::mem::transmute((image + b.alive) as usize) };
+    // SAFETY: `f` is `DcNpcAliveP` called with one symbol id in `argv`.
     unsafe { (f(1, argv.as_mut_ptr()) & 0xff) != 0 }
 }
 
@@ -197,6 +202,7 @@ unsafe fn call_animate(version: usize, image: u64, argc: i32, argv: *mut u64) {
     let b = BUILDS[version];
     // SAFETY: `image + b.animate` is the U2 DC `animate` native.
     let f: DcNative = unsafe { std::mem::transmute((image + b.animate) as usize) };
+    // SAFETY: `f` is the U2 DC `animate` native called with caller-validated `argc`/`argv`.
     unsafe { f(argc, argv) };
 }
 
@@ -205,17 +211,24 @@ unsafe fn call_nav_on(version: usize, image: u64, argc: i32, argv: *mut u64) {
     let b = BUILDS[version];
     // SAFETY: `image + b.nav_on` is `enable-nav-blocker-object`.
     let f: DcNative = unsafe { std::mem::transmute((image + b.nav_on) as usize) };
+    // SAFETY: `f` is `enable-nav-blocker-object` called with caller-validated `argc`/`argv`.
     unsafe { f(argc, argv) };
 }
 
 unsafe fn still_inside_with(ops: &GuestOps) -> Option<(&'static str, f32)> {
     for (sid, name) in THROUGH_GATE {
-        // SAFETY: reads guest spawner and NPC world position at +0x110.
+        // SAFETY: reads guest spawner via `ops.find_spawner` for the mapped U2 image.
         let s = unsafe { (ops.find_spawner)(ops.version, ops.image, sid) };
+        // SAFETY: `s` is either null or a spawner pointer returned by `ops.find_spawner`.
         let n = unsafe { spawner_npc(s) };
-        if n.is_null() || !unsafe { (ops.npc_alive)(ops.version, ops.image, sid) } {
+        if n.is_null() {
             continue;
         }
+        // SAFETY: queries guest alive predicate for `sid` on the mapped U2 image.
+        if !unsafe { (ops.npc_alive)(ops.version, ops.image, sid) } {
+            continue;
+        }
+        // SAFETY: `n` is non-null from `spawner_npc`; +0x110 is the NPC world position.
         let pos = unsafe { (n.add(0x110) as *const [f32; 3]).read_unaligned() };
         if let Some(side) = is_inside_tunnel_plane(pos) {
             return Some((name, side));
@@ -226,6 +239,7 @@ unsafe fn still_inside_with(ops: &GuestOps) -> Option<(&'static str, f32)> {
 
 unsafe fn on_spawn(version: usize, image: u64, argc: u64, argv: u64) {
     let ops = GuestOps::for_build(version, image);
+    // SAFETY: forwards hooked guest spawn arguments with `GuestOps` for the matched U2 build.
     unsafe { on_spawn_with(state(), &ops, argc, argv, fix_on()) };
 }
 
@@ -262,8 +276,10 @@ unsafe fn on_spawn_with(
     if !st.gate_closed {
         let entry = &mut st.moved[idx];
         if entry.spawner == s as usize {
+            // SAFETY: `s` is a non-null spawner returned by `ops.find_spawner`.
             let cur = unsafe { (s as *const [f32; 3]).read_unaligned() };
             if cur == entry.put {
+                // SAFETY: `s` is writable and restores its previously saved spawner position.
                 unsafe { (s as *mut [f32; 3]).write_unaligned(entry.was) };
                 println!("U2 monastery sniper: {name}'s spawner back at its own position (the gate is open)");
             }
@@ -271,10 +287,12 @@ unsafe fn on_spawn_with(
         st.moved[idx] = MovedSpawner::default();
         return;
     }
+    // SAFETY: looks up the bridge post spawner `SID_POST` on the mapped U2 image.
     let post = unsafe { (ops.find_spawner)(ops.version, ops.image, SID_POST) };
     if post.is_null() {
         return;
     }
+    // SAFETY: `s` and `post` are non-null spawners; +0x58 holds the 16-byte level frame id.
     let same_frame = unsafe {
         std::slice::from_raw_parts(s.add(0x58), 16)
             == std::slice::from_raw_parts(post.add(0x58), 16)
@@ -282,7 +300,9 @@ unsafe fn on_spawn_with(
     if !same_frame {
         return;
     }
+    // SAFETY: `s` is a non-null spawner returned by `ops.find_spawner`.
     let cur = unsafe { (s as *const [f32; 3]).read_unaligned() };
+    // SAFETY: `post` is a non-null spawner returned by `ops.find_spawner`.
     let post_pos = unsafe { (post as *const [f32; 3]).read_unaligned() };
     if st.moved[idx].spawner != s as usize || cur != st.moved[idx].put {
         st.moved[idx] = MovedSpawner {
@@ -291,6 +311,7 @@ unsafe fn on_spawn_with(
             put: post_pos,
         };
     }
+    // SAFETY: `s` is writable and relocated to `post_pos` from the same level frame.
     unsafe { (s as *mut [f32; 3]).write_unaligned(post_pos) };
     println!(
         "U2 monastery sniper: {name} spawns behind entrance-tunnel-door-1 after it closed: spawned outside it at zone-sniper-6-1 (Monastery #309 fix)"
@@ -299,6 +320,7 @@ unsafe fn on_spawn_with(
 
 unsafe fn on_animate(version: usize, image: u64, argc: u64, argv: u64) {
     let ops = GuestOps::for_build(version, image);
+    // SAFETY: forwards hooked guest animate arguments with `GuestOps` for the matched U2 build.
     unsafe { on_animate_with(state(), &ops, argc, argv, fix_on()) };
 }
 
@@ -324,6 +346,7 @@ unsafe fn on_animate_with(
     if args[0] as u32 != SID_GATE || args[1] as u32 != SID_CLOSE {
         return;
     }
+    // SAFETY: `ops` refers to the mapped U2 image matching `ops.version`.
     let Some((inside, side)) = (unsafe { still_inside_with(ops) }) else {
         return;
     };
@@ -337,6 +360,7 @@ unsafe fn on_animate_with(
 }
 
 unsafe fn on_blocker(version: usize, image: u64, argc: u64, argv: u64, on: bool) {
+    // SAFETY: forwards hooked guest blocker arguments to `on_blocker_with`.
     unsafe { on_blocker_with(state(), version, image, argc, argv, on) };
 }
 
@@ -360,6 +384,7 @@ unsafe fn on_blocker_with(
         return;
     }
     if on && st.hold && !st.closing {
+        // SAFETY: `argv` is writable and holds at least one `u64` argument.
         unsafe { (argv as *mut u64).write_unaligned(u64::from(SID_HELD)) };
         return;
     }
@@ -372,6 +397,7 @@ unsafe fn on_blocker_with(
 /// Called from the U2 per-frame hook to replay a held gate close once all NPCs have exited.
 pub(super) unsafe fn on_frame(image: u64, version: usize) {
     let ops = GuestOps::for_build(version, image);
+    // SAFETY: caller ensures `image` is the mapped U2 executable matching `version`.
     unsafe { on_frame_with(state(), &ops) };
 }
 
@@ -381,6 +407,7 @@ unsafe fn on_frame_with(st_lock: &Mutex<State>, ops: &GuestOps) {
         if !st.hold || st.version != Some(ops.version) || st.image_base != ops.image {
             return;
         }
+        // SAFETY: `ops` refers to the mapped U2 image matching `ops.version`.
         if unsafe { still_inside_with(ops) }.is_some() {
             return;
         }
@@ -388,6 +415,7 @@ unsafe fn on_frame_with(st_lock: &Mutex<State>, ops: &GuestOps) {
         st.closing = true;
         (st.held_argc, st.held_argv)
     };
+    // SAFETY: replays the held `animate` call and `nav_on` with valid local argv buffers.
     unsafe {
         (ops.animate)(
             ops.version,
@@ -411,6 +439,7 @@ pub(super) unsafe extern "win64" fn spawn_102(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.02 spawn hook.
     unsafe { on_spawn(0, image, rdi, rsi) };
 }
 
@@ -421,6 +450,7 @@ pub(super) unsafe extern "win64" fn spawn_100(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.00 spawn hook.
     unsafe { on_spawn(1, image, rdi, rsi) };
 }
 
@@ -431,6 +461,7 @@ pub(super) unsafe extern "win64" fn animate_102(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.02 gate animate hook.
     unsafe { on_animate(0, image, rdi, rsi) };
 }
 
@@ -441,6 +472,7 @@ pub(super) unsafe extern "win64" fn animate_100(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.00 gate animate hook.
     unsafe { on_animate(1, image, rdi, rsi) };
 }
 
@@ -451,6 +483,7 @@ pub(super) unsafe extern "win64" fn gate_on_102(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.02 gate-close nav-blocker hook.
     unsafe { on_blocker(0, image, rdi, rsi, true) };
 }
 
@@ -461,6 +494,7 @@ pub(super) unsafe extern "win64" fn gate_off_102(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.02 gate-open nav-blocker hook.
     unsafe { on_blocker(0, image, rdi, rsi, false) };
 }
 
@@ -471,6 +505,7 @@ pub(super) unsafe extern "win64" fn gate_on_100(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.00 gate-close nav-blocker hook.
     unsafe { on_blocker(1, image, rdi, rsi, true) };
 }
 
@@ -481,6 +516,7 @@ pub(super) unsafe extern "win64" fn gate_off_100(
     _: u64,
     _: *const GuestRegs,
 ) {
+    // SAFETY: trampoline from the matched U2 1.00 gate-open nav-blocker hook.
     unsafe { on_blocker(1, image, rdi, rsi, false) };
 }
 
@@ -532,6 +568,7 @@ mod tests {
         }
 
         fn spawner_pos(&self) -> [f32; 3] {
+            // SAFETY: `self.spawner` is a 0x70-byte buffer starting with `[f32; 3]`.
             unsafe { (self.spawner.as_ptr() as *const [f32; 3]).read_unaligned() }
         }
 
@@ -579,11 +616,13 @@ mod tests {
     }
 
     unsafe fn mock_animate(_: usize, _: u64, argc: i32, argv: *mut u64) {
+        // SAFETY: caller passes a valid `argv` slice of length `argc`.
         let args = unsafe { std::slice::from_raw_parts(argv, argc as usize) }.to_vec();
         MOCK.with(|m| m.borrow_mut().animate_calls.push((argc, args)));
     }
 
     unsafe fn mock_nav_on(_: usize, _: u64, argc: i32, argv: *mut u64) {
+        // SAFETY: caller passes a valid `argv` slice of length `argc`.
         let args = unsafe { std::slice::from_raw_parts(argv, argc as usize) }.to_vec();
         MOCK.with(|m| m.borrow_mut().nav_on_calls.push((argc, args)));
     }
@@ -631,16 +670,20 @@ mod tests {
     #[test]
     fn spawner_npc_validates_handle_and_matching_id() {
         reset_mock();
+        // SAFETY: `spawner_npc` handles null pointers explicitly.
         assert!(unsafe { spawner_npc(std::ptr::null()) }.is_null());
 
         let mut e = FakeEntity::new([0.0; 3], pos_along_tunnel(3.0), true, 42, [1; 16]);
+        // SAFETY: `e.spawner` matches the guest EntitySpawner layout for this test.
         assert!(!unsafe { spawner_npc(e.spawner.as_ptr()) }.is_null());
 
         e.set_stale_npc_id(99);
+        // SAFETY: `e.spawner` matches the guest EntitySpawner layout for this test.
         assert!(unsafe { spawner_npc(e.spawner.as_ptr()) }.is_null());
 
         e.set_stale_npc_id(42);
         e.clear_handle();
+        // SAFETY: `e.spawner` matches the guest EntitySpawner layout for this test.
         assert!(unsafe { spawner_npc(e.spawner.as_ptr()) }.is_null());
     }
 
@@ -662,6 +705,7 @@ mod tests {
             );
         });
         let ops = mock_ops(0);
+        // SAFETY: `ops` uses thread-local mock entities with valid layouts.
         let res = unsafe { still_inside_with(&ops) };
         assert_eq!(res.map(|(n, _)| n), Some("ai-gt02-bridge-wave1-9"));
 
@@ -673,6 +717,7 @@ mod tests {
                 .unwrap()
                 .set_npc_pos(pos_along_tunnel(-3.0));
         });
+        // SAFETY: `ops` uses thread-local mock entities with valid layouts.
         assert_eq!(unsafe { still_inside_with(&ops) }, None);
     }
 
@@ -691,12 +736,14 @@ mod tests {
 
         // Non-gate animate is ignored.
         let mut other_argv = [u64::from(SID_SNIPER_6), u64::from(SID_CLOSE)];
+        // SAFETY: `other_argv` is writable and holds 2 `u64` entries.
         unsafe { on_animate_with(&st, &ops, 2, other_argv.as_mut_ptr() as u64, true) };
         assert_eq!(other_argv[0], u64::from(SID_SNIPER_6));
         assert!(!st.lock().unwrap().hold);
 
         // Gate close while wave1-8 is inside: held and object arg swapped to SID_HELD.
         let mut close_argv = [u64::from(SID_GATE), u64::from(SID_CLOSE), 0xdead];
+        // SAFETY: `close_argv` is writable and holds 3 `u64` entries.
         unsafe { on_animate_with(&st, &ops, 3, close_argv.as_mut_ptr() as u64, true) };
         assert_eq!(close_argv[0], u64::from(SID_HELD));
         {
@@ -710,11 +757,13 @@ mod tests {
 
         // Subsequent enable-nav-blocker-object is also held while hold is active.
         let mut nav_argv = [u64::from(SID_GATE), 0];
+        // SAFETY: `nav_argv` is writable and holds 2 `u64` entries.
         unsafe { on_blocker_with(&st, 0, TEST_IMAGE, 1, nav_argv.as_mut_ptr() as u64, true) };
         assert_eq!(nav_argv[0], u64::from(SID_HELD));
         assert!(!st.lock().unwrap().gate_closed);
 
         // Frame tick while wave1-8 is still inside does not replay yet.
+        // SAFETY: `ops` uses thread-local mock callbacks for this test.
         unsafe { on_frame_with(&st, &ops) };
         MOCK.with(|m| assert!(m.borrow().animate_calls.is_empty()));
         assert!(st.lock().unwrap().hold);
@@ -727,6 +776,7 @@ mod tests {
                 .unwrap()
                 .set_npc_pos(pos_along_tunnel(-2.5));
         });
+        // SAFETY: `ops` uses thread-local mock callbacks for this test.
         unsafe { on_frame_with(&st, &ops) };
         {
             let guard = st.lock().unwrap();
@@ -750,6 +800,7 @@ mod tests {
             ..State::default()
         });
         let mut argv = [u64::from(SID_GATE), 0];
+        // SAFETY: `argv` is writable and holds 2 `u64` entries.
         unsafe { on_blocker_with(&st, 0, 0x1000, 1, argv.as_mut_ptr() as u64, true) };
         assert_eq!(argv[0], u64::from(SID_HELD));
         assert!(!st.lock().unwrap().gate_closed);
@@ -757,6 +808,7 @@ mod tests {
         // When closing == true (frame hook replay), nav_on is allowed through.
         st.lock().unwrap().closing = true;
         let mut replay_argv = [u64::from(SID_GATE), 0];
+        // SAFETY: `replay_argv` is writable and holds 2 `u64` entries.
         unsafe { on_blocker_with(&st, 0, 0x1000, 1, replay_argv.as_mut_ptr() as u64, true) };
         assert_eq!(replay_argv[0], u64::from(SID_GATE));
         assert!(st.lock().unwrap().gate_closed);
@@ -765,6 +817,7 @@ mod tests {
         // Opening the gate drops the hold.
         st.lock().unwrap().hold = true;
         let mut open_argv = [u64::from(SID_GATE), 0];
+        // SAFETY: `open_argv` is writable and holds 2 `u64` entries.
         unsafe { on_blocker_with(&st, 0, 0x1000, 1, open_argv.as_mut_ptr() as u64, false) };
         let guard = st.lock().unwrap();
         assert!(!guard.hold);
@@ -805,21 +858,25 @@ mod tests {
 
         // sniper-1 spawn clears any stale hold (fight restart).
         let mut s1_argv = [u64::from(SID_SNIPER_1)];
+        // SAFETY: `s1_argv` holds one valid `u64` symbol id.
         unsafe { on_spawn_with(&st, &ops, 1, s1_argv.as_mut_ptr() as u64, true) };
         assert!(!st.lock().unwrap().hold);
 
         // sniper-7 in a different level frame is NOT moved.
         let mut s7_argv = [u64::from(SID_SNIPER_7)];
+        // SAFETY: `s7_argv` holds one valid `u64` symbol id.
         unsafe { on_spawn_with(&st, &ops, 1, s7_argv.as_mut_ptr() as u64, true) };
         MOCK.with(|m| assert_eq!(m.borrow().entities[&SID_SNIPER_7].spawner_pos(), orig_s7));
 
         // sniper-6 in the same level frame with gate closed IS moved to zone-sniper-6-1.
         let mut s6_argv = [u64::from(SID_SNIPER_6)];
+        // SAFETY: `s6_argv` holds one valid `u64` symbol id.
         unsafe { on_spawn_with(&st, &ops, 1, s6_argv.as_mut_ptr() as u64, true) };
         MOCK.with(|m| assert_eq!(m.borrow().entities[&SID_SNIPER_6].spawner_pos(), post_pos));
 
         // Gate opens (checkpoint restart): next sniper-6 spawn restores original position.
         st.lock().unwrap().gate_closed = false;
+        // SAFETY: `s6_argv` holds one valid `u64` symbol id.
         unsafe { on_spawn_with(&st, &ops, 1, s6_argv.as_mut_ptr() as u64, true) };
         MOCK.with(|m| assert_eq!(m.borrow().entities[&SID_SNIPER_6].spawner_pos(), orig_s6));
     }

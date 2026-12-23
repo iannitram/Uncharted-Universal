@@ -14,8 +14,8 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-const MAX_BENCHMARK_SECONDS: u32 = 86_400;
+pub use uncharted_core::games::Game;
+use uncharted_core::run_env::{benchmark_seconds, MAX_BENCHMARK_SECONDS};
 const STALL_THRESHOLD_MS: f64 = 40.0;
 const REPORTED_SETTINGS: &[&str] = &[
     "BB_RESOLUTION",
@@ -55,19 +55,17 @@ pub struct Config {
     pub settings: BTreeMap<String, String>,
 }
 
-fn parse_bounded_seconds(
-    value: &str,
-    whole_err: &'static str,
-    range_err: &'static str,
-) -> io::Result<u32> {
-    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(invalid(whole_err));
-    }
-    let seconds = value.parse::<u32>().map_err(|_| invalid(range_err))?;
-    if seconds == 0 || seconds > MAX_BENCHMARK_SECONDS {
-        return Err(invalid(range_err));
-    }
-    Ok(seconds)
+fn parse_seconds_for(var_name: &str, value: &str) -> io::Result<u32> {
+    benchmark_seconds(value).map_err(|err| {
+        let message = match err {
+            uncharted_core::Error::Launch(msg) if var_name != "BB_BENCHMARK" => {
+                msg.replace("BB_BENCHMARK", var_name)
+            }
+            uncharted_core::Error::Launch(msg) => msg,
+            other => other.to_string(),
+        };
+        io::Error::new(io::ErrorKind::InvalidInput, message)
+    })
 }
 
 impl Config {
@@ -82,21 +80,14 @@ impl Config {
         let Some(value) = benchmark else {
             return Ok(None);
         };
-        let seconds = parse_bounded_seconds(
-            value,
-            "BB_BENCHMARK must be a whole number of seconds",
-            "BB_BENCHMARK must be between 1 and 86400 seconds",
-        )?;
+        let seconds = parse_seconds_for("BB_BENCHMARK", value)?;
 
         let mut gameplay_timeout_seconds = None;
         let mut settings = BTreeMap::new();
         for (key, value) in environment {
             if key == "BB_BENCHMARK_GAMEPLAY_TIMEOUT" {
-                gameplay_timeout_seconds = Some(parse_bounded_seconds(
-                    &value,
-                    "BB_BENCHMARK_GAMEPLAY_TIMEOUT must be a whole number of seconds",
-                    "BB_BENCHMARK_GAMEPLAY_TIMEOUT must be between 1 and 86400 seconds",
-                )?);
+                gameplay_timeout_seconds =
+                    Some(parse_seconds_for("BB_BENCHMARK_GAMEPLAY_TIMEOUT", &value)?);
                 continue;
             }
             if let Some(normalized) = normalize_report_setting(&key, &value) {
@@ -225,34 +216,17 @@ fn parse_dimension(value: &str) -> Option<u32> {
     value.parse().ok()
 }
 
-/// Which title is being benchmarked. The collection's title ID is shared by all three games.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Game {
-    U1,
-    U2,
-    U3,
-}
-
-impl Game {
-    /// The game for `BB_EXE` as `run.py` sets it: `u1`, `u2`, `u3`, or the executable's file name
-    /// (`eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`), with or without a folder.
-    pub fn from_executable(name: &str) -> Option<Self> {
-        let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
-        match file.to_ascii_lowercase().as_str() {
-            "u1" | "eboot.bin" => Some(Self::U1),
-            "u2" | "big2-ps4_shipping.elf" => Some(Self::U2),
-            "u3" | "big3-ps4_shipping.elf" => Some(Self::U3),
-            _ => None,
-        }
-    }
-
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::U1 => "u1",
-            Self::U2 => "u2",
-            Self::U3 => "u3",
-        }
-    }
+/// Resolve the [`uncharted_core::games::Game`] for `BB_EXE` as the Rust launcher passes it:
+/// a game key (`u1`, `u2`, `u3`, case-insensitive) or executable file name (`eboot.bin`,
+/// `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`, case-insensitive), with or without a
+/// leading directory path.
+pub fn game_from_executable(name: &str) -> Option<Game> {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    Game::from_key(file).or_else(|| {
+        Game::ALL
+            .into_iter()
+            .find(|g| g.executable().eq_ignore_ascii_case(file))
+    })
 }
 
 /// Final process outcome recorded in the report.
@@ -410,7 +384,7 @@ impl Report {
             })
             .collect();
         serde_json::to_vec(&serde_json::json!({
-            "game": self.game.as_str(),
+            "game": self.game.key(),
             "seconds": self.seconds,
             "settings": settings,
             "frame_ms": {

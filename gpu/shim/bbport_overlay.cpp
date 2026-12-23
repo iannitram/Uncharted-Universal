@@ -88,8 +88,9 @@ bool initialized = false;
 std::atomic<bool> menu_open{false};
 bool l3_down = false, r3_down = false;
 bool dirty = false; // settings changed while open: saved once no widget is being dragged, and on close
-// The game's text dialog (SetTextEntry), guarded by imgui_mutex.
-bool text_entry_active = false;
+// The game's text dialog (SetTextEntry): prompt/text guarded by imgui_mutex;
+// active flag is atomic because Visible()/CapturesInput() read it lock-free (#793).
+std::atomic<bool> text_entry_active{false};
 std::string text_entry_prompt, text_entry_text;
 float base_scale = 1.0f;
 
@@ -115,6 +116,34 @@ bool memory_budget = false;
 std::atomic<bool> memory_ready{false}; // memory_gpu/allocator/budget are set (end of Init)
 std::chrono::steady_clock::time_point memory_at{};
 double ram_gib = -1.0, ram_total_gib = 0.0, vram_gib = 0.0, vram_total_gib = 0.0;
+
+struct DeviceLocalMemoryBytes {
+    u64 used_bytes = 0;
+    u64 total_bytes = 0;
+};
+
+DeviceLocalMemoryBytes QueryDeviceLocalMemoryBytes() {
+    vk::PhysicalDeviceMemoryBudgetPropertiesEXT budget{};
+    vk::PhysicalDeviceMemoryProperties2 props{.pNext = memory_budget ? &budget : nullptr};
+    memory_gpu.getMemoryProperties2(&props);
+    // Without the extension, count VMA blocks plus the separately allocated sparse arenas.
+    VmaBudget tracked[VK_MAX_MEMORY_HEAPS]{};
+    if (!memory_budget && memory_allocator) {
+        vmaGetHeapBudgets(memory_allocator, tracked);
+    }
+    DeviceLocalMemoryBytes result{
+        .used_bytes = memory_budget ? 0 : Vulkan::Vram::arena_bytes.load(std::memory_order_relaxed),
+        .total_bytes = 0,
+    };
+    for (u32 i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
+        if (props.memoryProperties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
+            result.total_bytes += props.memoryProperties.memoryHeaps[i].size;
+            result.used_bytes +=
+                memory_budget ? budget.heapUsage[i] : tracked[i].statistics.blockBytes;
+        }
+    }
+    return result;
+}
 
 void UpdateMemory() {
     const auto now = std::chrono::steady_clock::now();
@@ -154,24 +183,9 @@ void UpdateMemory() {
     }
 #endif
     if (memory_gpu) {
-        vk::PhysicalDeviceMemoryBudgetPropertiesEXT budget{};
-        vk::PhysicalDeviceMemoryProperties2 props{.pNext = memory_budget ? &budget : nullptr};
-        memory_gpu.getMemoryProperties2(&props);
-        // Without the extension, count VMA blocks plus the separately allocated sparse arenas.
-        VmaBudget tracked[VK_MAX_MEMORY_HEAPS]{};
-        if (!memory_budget && memory_allocator) {
-            vmaGetHeapBudgets(memory_allocator, tracked);
-        }
-        u64 used = memory_budget ? 0 : Vulkan::Vram::arena_bytes.load(std::memory_order_relaxed);
-        u64 total = 0;
-        for (u32 i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
-            if (props.memoryProperties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
-                total += props.memoryProperties.memoryHeaps[i].size;
-                used += memory_budget ? budget.heapUsage[i] : tracked[i].statistics.blockBytes;
-            }
-        }
-        vram_gib = double(used) / GiB;
-        vram_total_gib = double(total) / GiB;
+        const auto mem = QueryDeviceLocalMemoryBytes();
+        vram_gib = double(mem.used_bytes) / GiB;
+        vram_total_gib = double(mem.total_bytes) / GiB;
     }
 }
 
@@ -457,10 +471,10 @@ void Menu() {
                 if (!profile_allowed) {
                     ImGui::TextDisabled("%s", T("— disabled by profile", "— отключено профилем"));
                 } else {
-                    // Linux fork: FSR 4 on a capable GPU without its assets (fsr4_shaders).
-                    const char* fsr4_problem = s.fsr4_problem.load();
-                    const bool no_assets = i == BbSettings::UpscalerFsr4 && fsr4_problem &&
-                                           std::strncmp(fsr4_problem, "assets", 6) == 0;
+                    // Capable GPU without the installed FSR 4 / FSR 4.1.1 assets.
+                    const bool no_assets =
+                        (i == BbSettings::UpscalerFsr4 && s.fsr4_assets_missing.load()) ||
+                        (i == BbSettings::UpscalerFsr411 && s.fsr411_assets_missing.load());
                     ImGui::TextDisabled("%s", no_assets ? T("— files not installed",
                                                             "— файлы не установлены")
                                                         : unsupported);
@@ -1281,7 +1295,8 @@ bool HandleEvent(const SDL_Event& event) {
 
 bool Visible() {
     return initialized &&
-           (menu_open || text_entry_active || BbSettings::Get().show_fps || toast_busy ||
+           (menu_open || text_entry_active.load(std::memory_order_acquire) ||
+            BbSettings::Get().show_fps || toast_busy ||
             resize_banner_active.load(std::memory_order_relaxed));
 }
 
@@ -1319,34 +1334,21 @@ u64 DeviceLocalMemoryMiB() {
     if (at >= 0 && now_ms - at < 1000) {
         return cached.load(std::memory_order_relaxed);
     }
-    vk::PhysicalDeviceMemoryBudgetPropertiesEXT budget{};
-    vk::PhysicalDeviceMemoryProperties2 props{.pNext = memory_budget ? &budget : nullptr};
-    memory_gpu.getMemoryProperties2(&props);
-    VmaBudget tracked[VK_MAX_MEMORY_HEAPS]{};
-    if (!memory_budget && memory_allocator) {
-        vmaGetHeapBudgets(memory_allocator, tracked);
-    }
-    u64 used = memory_budget ? 0 : Vulkan::Vram::arena_bytes.load(std::memory_order_relaxed);
-    for (u32 i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
-        if (props.memoryProperties.memoryHeaps[i].flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
-            used += memory_budget ? budget.heapUsage[i] : tracked[i].statistics.blockBytes;
-        }
-    }
-    const u64 mib = used / (1024 * 1024);
+    const u64 mib = QueryDeviceLocalMemoryBytes().used_bytes / (1024 * 1024);
     cached.store(mib, std::memory_order_relaxed);
     cached_at_ms.store(now_ms, std::memory_order_relaxed);
     return mib;
 }
 
 bool CapturesInput() {
-    return menu_open || text_entry_active;
+    return menu_open || text_entry_active.load(std::memory_order_acquire);
 }
 
 void SetTextEntry(bool active, const std::string& prompt, const std::string& text) {
     std::scoped_lock lock{imgui_mutex};
-    text_entry_active = active;
     text_entry_prompt = prompt;
     text_entry_text = text;
+    text_entry_active.store(active, std::memory_order_release);
 }
 
 // BB_STEREO_PARITY=<offset> (z13 diagnostic): at each present, read the guest byte at image base
@@ -1433,7 +1435,7 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     if (BbSettings::Get().show_fps && !menu_open) {
         FpsCounter();
     }
-    if (text_entry_active) {
+    if (text_entry_active.load(std::memory_order_acquire)) {
         TextEntryBox();
     }
     if (!menu_open) {

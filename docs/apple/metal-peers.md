@@ -1,18 +1,20 @@
 # Apple Metal peers for #408 (2026-11-24)
 
+> **Status note (reconciled per #834):** This survey is the 2026-11-24 pre-`lumen-emu` baseline for `#408`. [`docs/adr/0006-apple-recompiled-metal.md`](../adr/0006-apple-recompiled-metal.md) subsequently chose **Route A (`gs-soft-it/lumen-emu`, Metal-backed Vulkan adapter)** instead of porting `bloodborne-runtime`'s `renderer_metal`, and replaced Xcode cable signing with SideStore unsigned `.ipa`s (`apple/package_ipa.sh`). Treat the `bloodborne-runtime` `renderer_metal` guidance below as **Route B stop-rule fallback context** under `lumen-probe.md`. Canonical Apple peer tracking lives in [`PEERS.md`](../../PEERS.md).
+
 Read-only peer research (Rule 9: nothing submitted upstream). Licences were checked at the pinned commits; re-check each file's SPDX line before vendoring anything.
 
-**Bottom line:** no project offers an Uncharted-tuned Metal renderer that drops into our shadPS4 `gpu/` tree. bloodborne-runtime's `renderer_metal` remains the base. wie-project/PS4Recomp is the only project that renders an Uncharted Collection title on native Metal without Rosetta or JIT. Its Metal driver is the wrong shape for us, but its shader-recompiler patches save real time. gs-soft-it/lumen-emu might remove most of the 159-file reconcile, but nobody has tested that yet.
+**Bottom line (2026-11-24 baseline, pre-Route A decision):** no project offers an Uncharted-tuned Metal renderer that drops into our shadPS4 `gpu/` tree. At the time of this survey, `bloodborne-runtime`'s `renderer_metal` was the Route B base (now superseded by Route A `gs-soft-it/lumen-emu` per ADR 0006; kept as stop-rule fallback context). wie-project/PS4Recomp is the only project that renders an Uncharted Collection title on native Metal without Rosetta or JIT. Its Metal driver is the wrong shape for us, but its shader-recompiler patches save real time. gs-soft-it/lumen-emu might remove most of the 159-file reconcile; see ADR 0006 and `lumen-probe.md` for the active Route A path.
 
 ## Candidates
 
 | Repo (pin) | Licence | Uncharted / ND? | Metal code? | Verdict | Reason |
 |---|---|---|---|---|---|
 | wie-project/PS4Recomp (97d9f6e3) | GPL-2.0; 28 files GPL-2.0-or-later, 12 no SPDX | Yes: U1 "Playable" (CUSA02343, Drake's Fortune only), TLOU-R, U4 notes | Yes, a GNM-level Metal 3/4 driver | **Adopt (recompiler parts) / learn (driver)** | Its portable SRT walker unblocks the #396 arm64 build. Also has wave64 passes, `host_fp_env.h`, and the Neo HTILE fix as a cross-check. |
-| gs-soft-it/lumen-emu (6127cba8) | GPL-2.0-only; tessellator MIT | No | Yes, Metal behind the plain Vulkan C API | **Probe first** | Could sit under our near-stock `renderer_vulkan` and skip the reconcile. Coverage not checked. |
-| Wooloomooloo2/bloodborne_mac_port (eba46328) | GPL-2.0-or-later, all 59 files | No | Yes, 16.4k lines | **Vendor selected files** | Original upstream of the shared Metal files. Take the SPIR-V rewrites, `vk_to_mtl`, blit shaders and fence ordering from here. |
-| braito4/sotc-mac (c4645464) | GPL-2.0 / -or-later; 112 files no SPDX | No | Overlays on bloodborne-runtime | **Cherry-pick** | Generic fixes on our exact base: retained-reference command buffers (a real lifetime bug), index rebase above 4 GiB, upload gather, in-flight cap, RAM-tiered staging. |
-| Huax-1839/bloodborne-macos (c1e85c75) | GPL-2.0-or-later | No | Yes, 21.6k lines | **Vendor small pieces / learn** | Take `mtl_index_expand`, the MSL tiling-header generator and its test. Learn from its zero-copy guest memory design. Needs its own core layer. |
+| gs-soft-it/lumen-emu (6127cba8) | GPL-2.0-only; tessellator MIT | No | Yes, Metal behind the plain Vulkan C API | **Selected Route A (ADR 0006)** | Sits under our near-stock `renderer_vulkan` and skips the 159-file reconcile; see ADR 0006 / `lumen-probe.md`. |
+| Wooloomooloo2/bloodborne_mac_port (eba46328) | GPL-2.0-or-later, all 59 files | No | Yes, 16.4k lines | **Route B fallback: vendor selected files** | Original upstream of the shared Metal files. Take the SPIR-V rewrites, `vk_to_mtl`, blit shaders and fence ordering from here if Route B is triggered. |
+| braito4/sotc-mac (c4645464) | GPL-2.0 / -or-later; 112 files no SPDX | No | Overlays on bloodborne-runtime | **Route B fallback: cherry-pick** | Generic fixes on our exact Route B base: retained-reference command buffers (a real lifetime bug), index rebase above 4 GiB, upload gather, in-flight cap, RAM-tiered staging. |
+| Huax-1839/bloodborne-macos (c1e85c75) | GPL-2.0-or-later | No | Yes, 21.6k lines | **Route B fallback: vendor small pieces / learn** | Take `mtl_index_expand`, the MSL tiling-header generator and its test. Learn from its zero-copy guest memory design. Needs its own core layer. |
 | manjarqo/ps4-native-mac (40062a1a) | GPL-2.0; some files no SPDX | TLOU-R colour, U4 bring-up | Yes (a copy of wie) | **Learn** | `membudget` and pipeline archive ideas, gamma fix. Stale copy: take code from wie. |
 | VladZ97/fifa16_mac_port (c0543c8e) | GPL-2.0-or-later | No | Yes, a Wooloomooloo2 fork | **Learn** | 17 modified files hold a second game's texture and draw fixes. Not diffed yet. |
 | evill33t/bloodborne_mac (bbacb95c) | Mixed; combined runtime **GPL-3.0-or-later** | No | Yes, its own PM4-to-Metal renderer | **Learn; take files one by one only** | GPL-2 files like `tiling.cpp`, `mtl_formats.h` and the MetalFX wrappers are usable. Avoid bbhost and nightwatch. |
@@ -32,7 +34,7 @@ Read-only peer research (Rule 9: nothing submitted upstream). Licences were chec
 
 ## Recommendation
 
-1. **Nothing is more Uncharted-customized than bloodborne-runtime in a form we can vendor.** wie's Uncharted fixes are generic and live in a GNM driver bound to its own runtime. Use them as cross-checks, not code:
+1. **Cross-check Uncharted fixes in wie-project/PS4Recomp** (generic GNM driver bound to its own runtime; use as cross-checks, not code):
    - the Neo HTILE slice size
    - async-compute WAIT_REG_MEM ordering (U4 depth copy)
    - cube T# face ranges
@@ -44,8 +46,8 @@ Read-only peer research (Rule 9: nothing submitted upstream). Licences were chec
    - `compat/host_fp_env.h` (the FTZ constant bug)
 
    Compare each against bloodborne-runtime's `srt.h` first.
-3. **Run a probe of lumen-emu's MetalVulkan adapter before starting the 159-file reconcile.** Build our `gpu/` with it as the static Vulkan provider and list the missing entry points and features (`robustBufferAccess2`, `nullDescriptor` and others). If the gaps are small, this route is the cleanest on licence (GPL-2.0-only) and already has iOS branches.
-4. **If the bloodborne route goes ahead:**
+3. **Active path — Route A (`lumen-emu`, ADR 0006):** build our `gpu/` with `lumen-emu`'s MetalVulkan adapter as the static Vulkan provider and track missing entry points and features (`robustBufferAccess2`, `nullDescriptor` and others) under `lumen-probe.md`. Cleanest on licence (GPL-2.0-only) and already has iOS branches.
+4. **Route B stop-rule fallback only (if Route A is blocked per `lumen-probe.md`):**
    - Take the shared Metal files from Wooloomooloo2 (the canonical upstream), not from bloodborne-runtime.
    - Then apply sotc-mac's generic fixes 1, 2, 3, 4 and 7, with credit.
    - Add Huax's `mtl_index_expand` and its tiling test harness.
@@ -78,5 +80,5 @@ Read-only peer research (Rule 9: nothing submitted upstream). Licences were chec
 ## PEERS.md updates
 
 - Repin wie-project/PS4Recomp from 5b4066404570 to 97d9f6e3f747 and record it as an Uncharted-specific Metal peer.
-- Move the truwa link to macgametest/nathan-drake-collection-macos.
+- Canonical repo name for the renamed truwa launcher repo is `macgametest/nathan-drake-collection-macos` (tracked in `PEERS.md`).
 - Add lumen-emu, Wooloomooloo2, sotc-mac and Huax-1839 rows with the verdicts above.

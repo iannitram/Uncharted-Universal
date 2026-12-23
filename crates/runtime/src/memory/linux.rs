@@ -9,7 +9,8 @@
 //! C ones were `static`: [`runtime_memory_resolve`] hands out their addresses by NID. The
 //! `runtime_memory_*`, `runtime_*_map` and `runtime_disabled_optimizations*` symbols are the
 //! loader's and the GPU library's (`gpu/shim/bbgpu.cpp`). `runtime_fault_recover` is a C
-//! thread-local, which Rust cannot export: it is in `src/runtime_fault.c`.
+//! thread-local, which Rust cannot export: `src/runtime_fault.c` was deleted in PR #495, and it
+//! now lives in `gpu/shim/common/assert.cpp` / `bbgpu_fault_recover` in `gpu/bbgpu.h`.
 
 use super::*;
 use std::ffi::{c_int, c_void};

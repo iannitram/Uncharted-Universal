@@ -184,38 +184,12 @@ fn sync_text(unix: u64) -> String {
     if unix == 0 {
         return "never synced".to_string();
     }
-    let (y, m, d) = civil_from_days((unix / 86_400) as i64);
-    let secs = unix % 86_400;
-    format!(
-        "synced {y:04}-{m:02}-{d:02} {:02}:{:02} UTC",
-        secs / 3_600,
-        secs % 3_600 / 60
-    )
+    format!("synced {}", fleet::format_utc_timestamp(unix))
 }
 
 /// Decimal units, as drives are sold: one decimal of GB from 1 GB up, whole MB below.
 fn free_text(bytes: u64) -> String {
-    const GB: u64 = 1_000_000_000;
-    if bytes >= GB {
-        format!("{:.1} GB free", bytes as f64 / GB as f64)
-    } else {
-        format!("{} MB free", bytes / 1_000_000)
-    }
-}
-
-/// Days since 1970-01-01 to a proleptic Gregorian (year, month, day) (H. Hinnant's
-/// `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m as u32, d as u32)
+    uncharted_core::setup::free_space_text(bytes)
 }
 
 #[cfg(test)]

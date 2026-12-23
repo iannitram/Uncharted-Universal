@@ -37,6 +37,7 @@ public class GameDownload extends Service {
     static final int NOTE = 1;
     static final int DONE_NOTE = 2;
     private static final int JOB_ID = 704;
+    private static final long MAX_TAR_METADATA_BYTES = 1024L * 1024L;
 
     static volatile boolean running;
     static volatile long done;
@@ -172,7 +173,7 @@ public class GameDownload extends Service {
             }
             GameInfo game = GameInfo.forContext(ctx);
             updateStatus("Fetching manifest from Dropbox...", 0, 0);
-            byte[] manifestBytes = fetchDropbox(ctx, game.remoteDir + "/manifest.json", null, 0);
+            byte[] manifestBytes = fetchDropbox(ctx, game.remoteDir + "/manifest.json", null, 0, 0);
             JSONObject manifest = new JSONObject(new String(manifestBytes, StandardCharsets.UTF_8));
             JSONArray files = manifest.getJSONArray("files");
 
@@ -199,11 +200,16 @@ public class GameDownload extends Service {
                 if (parent != null) parent.mkdirs();
 
                 long have = target.isFile() ? target.length() : 0;
+                if (have > size) {
+                    //noinspection ResultOfMethodCallIgnored
+                    target.delete();
+                    have = 0;
+                }
                 done = completed + have;
                 if (have < size || size == 0) {
                     updateStatus("Downloading " + rel + " (" + (done / (1024 * 1024)) + " / "
                             + Math.max(1L, sum / (1024 * 1024)) + " MB)", done, sum);
-                    fetchDropbox(ctx, game.remoteDir + "/" + rel, target, have);
+                    fetchDropbox(ctx, game.remoteDir + "/" + rel, target, have, completed);
                 }
                 if (!sha256.isEmpty()) {
                     updateStatus("Verifying " + rel + "...", sum, sum);
@@ -259,61 +265,92 @@ public class GameDownload extends Service {
         }
     }
 
-    private static byte[] fetchDropbox(Context ctx, String path, File into, long from) throws Exception {
-        String token = DropboxAuth.access(ctx, false);
-        HttpURLConnection c = (HttpURLConnection)
-                new URL("https://content.dropboxapi.com/2/files/download").openConnection();
-        c.setConnectTimeout(20000);
-        c.setReadTimeout(60000);
-        c.setRequestMethod("POST");
-        c.setRequestProperty("Authorization", "Bearer " + token);
-        c.setRequestProperty("Dropbox-API-Arg", new JSONObject().put("path", path).toString());
-        c.setRequestProperty("Content-Type", "application/octet-stream");
-        if (from > 0) {
-            c.setRequestProperty("Range", "bytes=" + from + "-");
-        }
-        int code = c.getResponseCode();
-        if (code >= 400) {
-            InputStream es = c.getErrorStream();
-            String body = es == null ? "" : new String(DropboxAuth.readAll(es), StandardCharsets.UTF_8);
-            c.disconnect();
-            if (code == 409 && body.contains("not_found")) {
-                throw new Fatal("The game files are not in Dropbox yet (" + path.substring(1)
-                        + " in Save Relay's Dropbox app folder).");
+    private static byte[] fetchDropbox(Context ctx, String path, File into, long from, long baseDone) throws Exception {
+        boolean forceRefresh = false;
+        boolean retriedAuth = false;
+        boolean retriedRange = false;
+        long offset = from;
+
+        while (true) {
+            String token = DropboxAuth.access(ctx, forceRefresh);
+            forceRefresh = false;
+            HttpURLConnection c = (HttpURLConnection)
+                    new URL("https://content.dropboxapi.com/2/files/download").openConnection();
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(60000);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            c.setRequestProperty("Dropbox-API-Arg", new JSONObject().put("path", path).toString());
+            c.setRequestProperty("Content-Type", "application/octet-stream");
+            if (offset > 0) {
+                c.setRequestProperty("Range", "bytes=" + offset + "-");
             }
-            if (code == 401) {
-                DropboxAuth.signOut(ctx);
-                throw new Fatal("Dropbox refused the sign-in. Sign in again.");
-            }
-            throw new Fatal("Dropbox answered " + code + (body.isEmpty() ? "" : ": " + body));
-        }
-        if (into == null) {
-            byte[] data = DropboxAuth.readAll(c.getInputStream());
-            c.disconnect();
-            return data;
-        }
-        try (InputStream in = c.getInputStream();
-             FileOutputStream out = new FileOutputStream(into, from > 0 && code == 206)) {
-            byte[] buf = new byte[65536];
-            int n;
-            long lastNotify = done;
-            String label = into.getName();
-            while ((n = in.read(buf)) > 0) {
-                if (Thread.currentThread().isInterrupted()) {
-                    throw new Fatal("Download cancelled");
+            int code = c.getResponseCode();
+            if (code >= 400) {
+                InputStream es = c.getErrorStream();
+                String body = es == null ? "" : new String(DropboxAuth.readAll(es), StandardCharsets.UTF_8);
+                c.disconnect();
+                if (code == 409 && body.contains("not_found")) {
+                    throw new Fatal("The game files are not in Dropbox yet (" + path.substring(1)
+                            + " in Save Relay's Dropbox app folder).");
                 }
-                out.write(buf, 0, n);
-                done += n;
-                if (done - lastNotify >= 2L * 1024 * 1024) {
-                    lastNotify = done;
-                    updateStatus("Downloading " + label + " (" + (done / (1024 * 1024))
+                if (code == 401) {
+                    if (!retriedAuth) {
+                        retriedAuth = true;
+                        forceRefresh = true;
+                        continue;
+                    }
+                    DropboxAuth.signOut(ctx);
+                    throw new Fatal("Dropbox refused the sign-in. Sign in again.");
+                }
+                if (code == 416 && into != null && offset > 0 && !retriedRange) {
+                    //noinspection ResultOfMethodCallIgnored
+                    into.delete();
+                    offset = 0;
+                    retriedRange = true;
+                    done = baseDone;
+                    updateStatus("Downloading " + into.getName() + " (" + (done / (1024 * 1024))
+                            + " / " + Math.max(1L, total / (1024 * 1024)) + " MB)", done, total);
+                    continue;
+                }
+                throw new Fatal("Dropbox answered " + code + (body.isEmpty() ? "" : ": " + body));
+            }
+            if (into == null) {
+                byte[] data = DropboxAuth.readAll(c.getInputStream());
+                c.disconnect();
+                return data;
+            }
+            boolean append = offset > 0 && code == 206;
+            if (!append) {
+                done = baseDone;
+                if (offset > 0) {
+                    updateStatus("Downloading " + into.getName() + " (" + (done / (1024 * 1024))
                             + " / " + Math.max(1L, total / (1024 * 1024)) + " MB)", done, total);
                 }
             }
-        } finally {
-            c.disconnect();
+            try (InputStream in = c.getInputStream();
+                 FileOutputStream out = new FileOutputStream(into, append)) {
+                byte[] buf = new byte[65536];
+                int n;
+                long lastNotify = done;
+                String label = into.getName();
+                while ((n = in.read(buf)) > 0) {
+                    if (Thread.currentThread().isInterrupted()) {
+                        throw new Fatal("Download cancelled");
+                    }
+                    out.write(buf, 0, n);
+                    done += n;
+                    if (done - lastNotify >= 2L * 1024 * 1024) {
+                        lastNotify = done;
+                        updateStatus("Downloading " + label + " (" + (done / (1024 * 1024))
+                                + " / " + Math.max(1L, total / (1024 * 1024)) + " MB)", done, total);
+                    }
+                }
+            } finally {
+                c.disconnect();
+            }
+            return null;
         }
-        return null;
     }
 
     private static void extractTar(File tarFile, File destDir) throws IOException {
@@ -339,27 +376,52 @@ public class GameDownload extends Service {
                 if (!prefix.isEmpty()) {
                     name = prefix + "/" + name;
                 }
-                long size = nextPaxSize >= 0 ? nextPaxSize : parseTarOctal(header, 124, 12);
+                long headerSize = parseTarOctal(header, 124, 12);
+                if (headerSize < 0) {
+                    throw new IOException("Invalid negative tar entry size: " + headerSize);
+                }
                 byte type = header[156];
 
                 if (type == 'L') {
-                    byte[] nameBytes = readExactBytes(in, (int) size);
-                    skipTarPadding(in, size);
+                    if (headerSize > MAX_TAR_METADATA_BYTES) {
+                        throw new IOException("Tar longname header exceeds limit: " + headerSize);
+                    }
+                    byte[] nameBytes = readExactBytes(in, (int) headerSize);
+                    skipTarPadding(in, headerSize);
                     nextLongName = trimNulls(nameBytes);
                     continue;
                 }
                 if (type == 'x') {
-                    byte[] paxBytes = readExactBytes(in, (int) size);
-                    skipTarPadding(in, size);
+                    if (headerSize > MAX_TAR_METADATA_BYTES) {
+                        throw new IOException("Tar PAX header exceeds limit: " + headerSize);
+                    }
+                    byte[] paxBytes = readExactBytes(in, (int) headerSize);
+                    skipTarPadding(in, headerSize);
                     String pax = new String(paxBytes, StandardCharsets.UTF_8);
                     for (String line : pax.split("\n")) {
                         int sp = line.indexOf(' ');
                         if (sp <= 0) continue;
                         String kv = line.substring(sp + 1);
                         if (kv.startsWith("path=")) nextLongName = kv.substring(5);
-                        else if (kv.startsWith("size=")) nextPaxSize = Long.parseLong(kv.substring(5));
+                        else if (kv.startsWith("size=")) {
+                            long parsedSize;
+                            try {
+                                parsedSize = Long.parseLong(kv.substring(5));
+                            } catch (NumberFormatException e) {
+                                throw new IOException("Invalid tar PAX size: " + kv.substring(5), e);
+                            }
+                            if (parsedSize < 0) {
+                                throw new IOException("Invalid negative tar PAX size: " + parsedSize);
+                            }
+                            nextPaxSize = parsedSize;
+                        }
                     }
                     continue;
+                }
+
+                long size = nextPaxSize >= 0 ? nextPaxSize : headerSize;
+                if (size < 0) {
+                    throw new IOException("Invalid negative tar entry size: " + size);
                 }
 
                 if (nextLongName != null) {
@@ -457,24 +519,37 @@ public class GameDownload extends Service {
         return new String(buf, 0, end, StandardCharsets.UTF_8);
     }
 
-    private static long parseTarOctal(byte[] buf, int off, int len) {
+    private static long parseTarOctal(byte[] buf, int off, int len) throws IOException {
         if ((buf[off] & 0x80) != 0) {
+            if (buf[off] != (byte) 0x80) {
+                throw new IOException("Invalid tar base-256 size header");
+            }
             long v = 0;
             for (int i = 1; i < len; i++) {
+                if ((v >>> 55) != 0) {
+                    throw new IOException("Tar base-256 size overflow");
+                }
                 v = (v << 8) | (buf[off + i] & 0xFFL);
             }
             return v;
         }
         long v = 0;
+        boolean seenDigit = false;
         for (int i = off; i < off + len; i++) {
             byte b = buf[i];
             if (b == 0 || b == ' ') {
-                if (v != 0) break;
+                if (seenDigit) break;
                 continue;
             }
-            if (b >= '0' && b <= '7') {
-                v = (v << 3) | (b - '0');
+            if (b < '0' || b > '7') {
+                throw new IOException("Invalid tar octal size digit: " + (b & 0xFF));
             }
+            seenDigit = true;
+            int digit = b - '0';
+            if (v > (Long.MAX_VALUE - digit) / 8) {
+                throw new IOException("Tar octal size overflow");
+            }
+            v = (v << 3) | digit;
         }
         return v;
     }

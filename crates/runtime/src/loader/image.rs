@@ -240,158 +240,29 @@ fn round_page(size: usize, page_size: usize) -> usize {
     (size + page_size - 1) & !(page_size - 1)
 }
 
-#[cfg(target_os = "linux")]
 fn allocate_rw(size: usize) -> Result<*mut u8, String> {
-    let p = crate::memory::abi::runtime_image_map(size, libc::PROT_READ | libc::PROT_WRITE);
-    if !p.is_null() {
-        return Ok(p as *mut u8);
-    }
-    // SAFETY: anonymous private mapping for fallback when `runtime_image_map` declines.
-    let p = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            size,
-            libc::PROT_READ | libc::PROT_WRITE,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-            -1,
-            0,
-        )
-    };
-    if p == libc::MAP_FAILED {
-        Err("mmap allocation failed".into())
-    } else {
-        Ok(p as *mut u8)
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn allocate_rwx(size: usize) -> Result<*mut u8, String> {
-    // SAFETY: anonymous private RWX mapping for import trampoline stubs.
-    let p = unsafe {
-        libc::mmap(
-            std::ptr::null_mut(),
-            size,
-            libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
-            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-            -1,
-            0,
-        )
-    };
-    if p == libc::MAP_FAILED {
-        Err("mmap allocation failed".into())
-    } else {
-        Ok(p as *mut u8)
-    }
-}
-
-#[cfg(target_os = "linux")]
-unsafe fn protect_mem(addr: *mut u8, size: usize, flags: u64) -> Result<(), String> {
-    let mut mode = 0;
-    if (flags & 4) != 0 {
-        mode |= libc::PROT_READ;
-    }
-    if (flags & 2) != 0 {
-        mode |= libc::PROT_WRITE;
-    }
-    if (flags & 1) != 0 {
-        mode |= libc::PROT_EXEC;
-    }
-    // SAFETY: caller guarantees `addr..addr+size` is mapped.
-    if unsafe { libc::mprotect(addr as *mut libc::c_void, size, mode) } != 0 {
-        Err("mprotect failed".into())
-    } else {
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "linux")]
-unsafe fn free_mem(addr: *mut u8, size: usize) {
-    if !addr.is_null() && size > 0 {
-        // SAFETY: caller guarantees `addr..addr+size` was mapped via `mmap`.
-        unsafe {
-            libc::munmap(addr as *mut libc::c_void, size);
-        }
-    }
-}
-
-#[cfg(windows)]
-fn allocate_rw(size: usize) -> Result<*mut u8, String> {
-    use windows_sys::Win32::System::Memory::{
-        VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE,
-    };
+    #[cfg(target_os = "linux")]
+    let low = crate::memory::abi::runtime_image_map(size, libc::PROT_READ | libc::PROT_WRITE);
+    #[cfg(windows)]
     let low = crate::memory::abi::runtime_image_map(size, 3);
     if !low.is_null() {
         return Ok(low as *mut u8);
     }
-    // SAFETY: anonymous VirtualAlloc request.
-    let p = unsafe {
-        VirtualAlloc(
-            std::ptr::null(),
-            size,
-            MEM_RESERVE | MEM_COMMIT,
-            PAGE_READWRITE,
-        )
-    };
-    if p.is_null() {
-        Err("VirtualAlloc allocation failed".into())
-    } else {
-        Ok(p as *mut u8)
-    }
+    crate::patch_util::host::alloc_rw(size)
 }
 
-#[cfg(windows)]
 fn allocate_rwx(size: usize) -> Result<*mut u8, String> {
-    use windows_sys::Win32::System::Memory::{
-        VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE,
-    };
-    // SAFETY: anonymous VirtualAlloc request for import trampolines.
-    let p = unsafe {
-        VirtualAlloc(
-            std::ptr::null(),
-            size,
-            MEM_RESERVE | MEM_COMMIT,
-            PAGE_EXECUTE_READWRITE,
-        )
-    };
-    if p.is_null() {
-        Err("VirtualAlloc allocation failed".into())
-    } else {
-        Ok(p as *mut u8)
-    }
+    crate::patch_util::host::alloc_rwx(size)
 }
 
-#[cfg(windows)]
 unsafe fn protect_mem(addr: *mut u8, size: usize, flags: u64) -> Result<(), String> {
-    use windows_sys::Win32::System::Memory::{
-        VirtualProtect, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS,
-        PAGE_READONLY, PAGE_READWRITE,
-    };
-    let mode = match flags & 7 {
-        0 => PAGE_NOACCESS,
-        1 => PAGE_EXECUTE,
-        4 => PAGE_READONLY,
-        5 => PAGE_EXECUTE_READ,
-        2 | 6 => PAGE_READWRITE,
-        _ => PAGE_EXECUTE_READWRITE,
-    };
-    let mut old = 0u32;
-    // SAFETY: caller guarantees `addr..addr+size` is committed.
-    if unsafe { VirtualProtect(addr as *const _, size, mode, &mut old) } == 0 {
-        Err("VirtualProtect failed".into())
-    } else {
-        Ok(())
-    }
+    // SAFETY: caller guarantees `addr..addr+size` is mapped/committed.
+    unsafe { crate::patch_util::host::protect(addr, size, flags) }
 }
 
-#[cfg(windows)]
-unsafe fn free_mem(addr: *mut u8, _size: usize) {
-    use windows_sys::Win32::System::Memory::{VirtualFree, MEM_RELEASE};
-    if !addr.is_null() {
-        // SAFETY: caller guarantees `addr` is the base returned by `VirtualAlloc`.
-        unsafe {
-            VirtualFree(addr as *mut _, 0, MEM_RELEASE);
-        }
-    }
+unsafe fn free_mem(addr: *mut u8, size: usize) {
+    // SAFETY: caller guarantees `addr..addr+size` was returned by `allocate_rw`/`allocate_rwx`.
+    unsafe { crate::patch_util::host::free(addr, size) }
 }
 
 #[cfg(test)]

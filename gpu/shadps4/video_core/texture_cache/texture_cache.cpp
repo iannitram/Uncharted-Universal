@@ -71,7 +71,7 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     critical_gc_memory = static_cast<u64>(
         std::max<u64>(std::min(device_local_memory - min_vacancy_critical, min_spacing_critical),
                       DEFAULT_CRITICAL_GC_MEMORY));
-    // bbport (from the Bloodborne port): below 8 GB the pressure mark was 40% of the budget
+    // bbport: below 8 GB the pressure mark was 40% of the budget
     // (2.5 GB on an 8 GB laptop card), under what the game holds outside textures: such cards
     // were under pressure all session, evicting textures unused for 5 s and uploading them
     // again. 60% (BB_GC_PRESSURE_PERCENT) leaves the textures of an area room first.
@@ -125,7 +125,7 @@ void TextureCache::ProcessDownloadImages(bool flush_tiny) {
 // writes are now copied back after each use without waiting. BB_TINY_READBACK=0: off.
 bool TextureCache::TinyReadback(const Image& image) {
     static const bool env_enabled = [] {
-        // On for Uncharted 2 (run.py): its aim blur; elsewhere it costs ~13% (U3 square).
+        // On for Uncharted 2 profile: its aim blur; elsewhere it costs ~13% (U3 square).
         const char* env = std::getenv("BB_TINY_READBACK");
         return env && env[0] == '1';
     }();
@@ -775,7 +775,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
         if (exact_fmt && info.pixel_format != image_resolved.info.pixel_format) {
             // Cannot reuse this image as we need the exact requested format.
             image_id = {};
-        } else if (!image_resolved.info.resources.CanContain(info.resources)) {
+        } else if (!image_resolved.info.resources.Contains(info.resources)) {
             // bbport: shadPS4 #4818 by @jute-ado, via Pepin208/uncharted_pc_linux 1d02741
             // The image was clearly picked up wrong.
             FreeImage(image_id);
@@ -821,6 +821,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
 }
 
 ImageId TextureCache::FindImageFromRange(VAddr address, size_t size, bool ensure_valid) {
+    std::scoped_lock lock{mutex};
     ImageIds image_ids;
     ForEachImageInRegion(address, size, [&](ImageId image_id, Image& image) {
         if (image.info.guest_address != address) {
@@ -884,16 +885,18 @@ ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& des
     UpdateImage(image_id);
 
     // Register meta data for this color buffer
-    if (desc.info.meta_info.cmask_addr) {
-        surface_metas.emplace(desc.info.meta_info.cmask_addr,
-                              MetaDataInfo{.type = MetaType::CMask});
-        image.info.meta_info.cmask_addr = desc.info.meta_info.cmask_addr;
-    }
-
-    if (desc.info.meta_info.fmask_addr) {
-        surface_metas.emplace(desc.info.meta_info.fmask_addr,
-                              MetaDataInfo{.type = MetaType::FMask});
-        image.info.meta_info.fmask_addr = desc.info.meta_info.fmask_addr;
+    if (desc.info.meta_info.cmask_addr || desc.info.meta_info.fmask_addr) {
+        std::scoped_lock lock{mutex};
+        if (desc.info.meta_info.cmask_addr) {
+            surface_metas.emplace(desc.info.meta_info.cmask_addr,
+                                  MetaDataInfo{.type = MetaType::CMask});
+            image.info.meta_info.cmask_addr = desc.info.meta_info.cmask_addr;
+        }
+        if (desc.info.meta_info.fmask_addr) {
+            surface_metas.emplace(desc.info.meta_info.fmask_addr,
+                                  MetaDataInfo{.type = MetaType::FMask});
+            image.info.meta_info.fmask_addr = desc.info.meta_info.fmask_addr;
+        }
     }
 
     return image.FindView(desc.view_info, false);
@@ -908,6 +911,7 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
 
     // Register meta data for this depth buffer
     if (desc.info.meta_info.htile_addr) {
+        std::scoped_lock lock{mutex};
         surface_metas.emplace(desc.info.meta_info.htile_addr,
                               MetaDataInfo{.type = MetaType::HTile,
                                            .clear_mask = image.info.meta_info.htile_clear_mask});
@@ -919,6 +923,7 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
     if (desc.info.stencil_addr != 0 &&
         desc.info.stencil_addr != desc.info.guest_address && desc.info.props.has_stencil &&
         desc.info.stencil_size != 0) {
+        std::scoped_lock lock{mutex};
         ImageId stencil_id{};
         // Only an image whose format can hold stencil (or one not given a format yet, as made below)
         // is the stencil attachment, not another image the game keeps at that address. From
@@ -1375,20 +1380,25 @@ void TextureCache::GarbageCollectImages() {
         // gone as far as the decisions below go; counting them evicted more and more.
         const u64 pending = pending_free_bytes.load(std::memory_order_relaxed);
         total_used_memory = total_used_memory > pending ? total_used_memory - pending : 0;
+        const auto compute_room_marks = [](u64 budget, u64 total_used, u64 live_images) {
+            const u64 images = std::min(live_images, total_used);
+            const u64 others = total_used - images;
+            const u64 limit = budget / 100 * 90;
+            u64 room = limit > others ? limit - others : 0;
+            room = std::max<u64>(room, std::max<u64>(512_MB, budget / 5));
+            return std::array<u64, 3>{others + room / 100 * 70, others + room / 100 * 85,
+                                      others + room};
+        };
         if (tight_budget) {
             // Small cards: marks relative to what everything else (buffer arenas, upscaler,
             // swapchain) leaves for images, under the driver's current budget.
             const u64 budget = forced_budget ? forced_budget : budget_now;
             const u64 live_images = Vulkan::Vram::image_bytes.load(std::memory_order_relaxed);
-            const u64 images = std::min(live_images > pending ? live_images - pending : 0,
-                                        total_used_memory);
-            const u64 others = total_used_memory - images;
-            const u64 limit = budget / 100 * 90;
-            u64 room = limit > others ? limit - others : 0;
-            room = std::max<u64>(room, std::max<u64>(512_MB, budget / 5));
-            trigger_gc_memory = others + room / 100 * 70;
-            pressure_gc_memory = others + room / 100 * 85;
-            critical_gc_memory = others + room;
+            const auto [trigger, pressure, critical] = compute_room_marks(
+                budget, total_used_memory, live_images > pending ? live_images - pending : 0);
+            trigger_gc_memory = trigger;
+            pressure_gc_memory = pressure;
+            critical_gc_memory = critical;
         } else if (!instance.IsIntegrated() && budget_now >= 8_GB && LiveMarksOnBigCards()) {
             // bbport: cards of 8 GB and up. The startup marks keep 60% of up to 8 GB free and
             // compare with everything the process holds, and buffers backing guest memory alone
@@ -1398,16 +1408,12 @@ void TextureCache::GarbageCollectImages() {
             // Underground (fork #6). The marks now never give images less room than the small-card
             // rule does under the live budget; the startup marks stay the floor.
             // BB_GC_LIVE_MARKS=0: the startup marks only (A/B).
-            const u64 budget = budget_now;
             const u64 live_images = Vulkan::Vram::image_bytes.load(std::memory_order_relaxed);
-            const u64 images = std::min(live_images, total_used_memory);
-            const u64 others = total_used_memory - images;
-            const u64 limit = budget / 100 * 90;
-            u64 room = limit > others ? limit - others : 0;
-            room = std::max<u64>(room, std::max<u64>(512_MB, budget / 5));
-            trigger_gc_memory = std::max<u64>(base_trigger_gc_memory, others + room / 100 * 70);
-            pressure_gc_memory = std::max<u64>(base_pressure_gc_memory, others + room / 100 * 85);
-            critical_gc_memory = std::max<u64>(base_critical_gc_memory, others + room);
+            const auto [trigger, pressure, critical] =
+                compute_room_marks(budget_now, total_used_memory, live_images);
+            trigger_gc_memory = std::max<u64>(base_trigger_gc_memory, trigger);
+            pressure_gc_memory = std::max<u64>(base_pressure_gc_memory, pressure);
+            critical_gc_memory = std::max<u64>(base_critical_gc_memory, critical);
         }
         // bbport: on integrated GPUs (Steam Deck, Apple Silicon) the usage covers system-memory
         // heaps holding much more than images (buffers backing guest memory), and the startup

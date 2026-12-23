@@ -5,12 +5,13 @@
 # drivers, adapted to the native_probe runtime through shims in shim/.
 cmake_minimum_required(VERSION 3.24)
 project(bbgpu LANGUAGES C CXX)
-# Newer libc++ (clang 21+) no longer includes these transitively; the shadPS4, sirit and FFX
-# sources rely on them (std::abort, _countof, swprintf_s, log2, placement new, ...).
+# Newer libc++ (clang 21+) and libstdc++ (GCC 14+ on Debian 13) no longer include these
+# transitively; shadPS4, sirit and FFX sources rely on them across translation units.
+foreach(header cstdlib cstring cstdio cstdint cstddef cmath new limits utility algorithm optional tuple bit array vector string string_view memory functional span)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${header}>")
+endforeach()
 if(WIN32)
-    foreach(header cstdlib cstring cstdio cstdint cmath cwchar new limits utility algorithm)
-        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${header}>")
-    endforeach()
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include cwchar>")
 endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -184,21 +185,32 @@ if (TARGET ffx_vulkan_fsr3_vk_backend_1_1_4)
     target_compile_options(ffx_vulkan_fsr3_vk_backend_1_1_4 PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include mutex>")
 endif()
 
-# Host shaders -> headers (same scheme as shadPS4's host_shaders/CMakeLists.txt).
+# Host shaders -> headers (single source of truth; unused host_shaders/CMakeLists.txt removed).
 set(SHADER_SRC ${BB_SHADPS4_CORE_DIR}/video_core/host_shaders)
 set(SHADER_INCLUDE ${CMAKE_CURRENT_BINARY_DIR}/include)
 set(SHADER_DIR ${SHADER_INCLUDE}/video_core/host_shaders)
 set(SHADER_HEADERS "")
 function(add_host_shader FILENAME SHADER_NAME)
     set(OUT ${SHADER_DIR}/${SHADER_NAME}.h)
+    set(DEPFILE ${OUT}.d)
     string(TOUPPER ${SHADER_NAME} SYMBOL)
     set(DEFINES ${ARGN})
     list(TRANSFORM DEFINES PREPEND "-D")
-    add_custom_command(OUTPUT ${OUT}
+    add_custom_command(
+        OUTPUT ${OUT}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_DIR}
-        COMMAND ${GLSLANG_COMPILER} --target-env vulkan1.3 -o ${OUT} --vn ${SYMBOL} ${DEFINES} ${SHADER_SRC}/${FILENAME}
-        COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${OUT}" -P ${SHADER_SRC}/AddShaderHeaderInclude.cmake
-        DEPENDS ${SHADER_SRC}/${FILENAME} VERBATIM)
+        COMMAND ${GLSLANG_COMPILER} --target-env vulkan1.3
+                -o ${OUT} --vn ${SYMBOL} --depfile ${DEPFILE}
+                ${DEFINES} ${SHADER_SRC}/${FILENAME}
+        COMMAND ${CMAKE_COMMAND} "-DHEADER_FILE=${OUT}"
+                -P ${SHADER_SRC}/AddShaderHeaderInclude.cmake
+        DEPENDS ${GLSLANG_COMPILER} ${SHADER_SRC}/${FILENAME}
+                ${SHADER_SRC}/AddShaderHeaderInclude.cmake
+        DEPFILE ${DEPFILE}
+        BYPRODUCTS ${DEPFILE}
+        COMMENT "Building host shader ${FILENAME} -> ${OUT}"
+        VERBATIM
+    )
     set(SHADER_HEADERS ${SHADER_HEADERS} ${OUT} PARENT_SCOPE)
 endfunction()
 add_host_shader(color_to_ms_depth.frag color_to_ms_depth_frag)
@@ -284,10 +296,9 @@ add_custom_command(
     DEPENDS "${BB_SHADPS4_NET_DIR}/shadnet/shadnet.proto")
 file(GLOB_RECURSE BBNET_SOURCES CONFIGURE_DEPENDS ${BB_SHADPS4_NET_DIR}/core/libraries/network/*.cpp
     ${BB_SHADPS4_NET_DIR}/core/libraries/np/*.cpp ${BB_SHADPS4_NET_DIR}/shadnet/*.cpp)
-# Trophies and the system dialogs stay in the C runtime; their shadPS4 versions need the
-# emulator's UI layers.
+# System dialogs stay in the C runtime; their shadPS4 versions need the emulator's UI layers.
 list(FILTER BBNET_SOURCES EXCLUDE REGEX
-    "np_trophy|trophy_ui|np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")
+    "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")
 find_package(nlohmann_json CONFIG REQUIRED)
 add_library(bbnet STATIC ${BBNET_SOURCES} "${SHADNET_PROTO_OUT}/shadnet.pb.cc" bbnet/bbnet_glue.cpp)
 target_include_directories(bbnet PRIVATE shim "${BB_SHADPS4_NET_DIR}" "${BB_SHADPS4_NET_DIR}/shadnet" "${SHADNET_PROTO_OUT}"
@@ -337,10 +348,10 @@ target_compile_options(bbgpu PRIVATE -Wno-deprecated-declarations -Wno-missing-f
 if (APPLE)
     target_link_options(bbgpu PRIVATE -Wl,-undefined,dynamic_lookup)
 elseif (NOT WIN32)
-    target_link_options(bbgpu PRIVATE -Wl,--allow-shlib-undefined)
-    if (DEFINED BB_FFMPEG_LGPL_LIB)
-        target_link_options(bbgpu PRIVATE "-Wl,-rpath,\$ORIGIN/../lib")
-    endif()
+    target_link_options(bbgpu PRIVATE -Wl,--allow-shlib-undefined "-Wl,-rpath,\$ORIGIN/../lib:\$ORIGIN")
+    set_target_properties(bbgpu PROPERTIES
+        BUILD_RPATH "\$ORIGIN/../lib;\$ORIGIN"
+        INSTALL_RPATH "\$ORIGIN/../lib;\$ORIGIN")
 endif()
 target_link_libraries(bbgpu PRIVATE ffx-vulkan::portable ffx-vulkan::fsr4-v07-vulkan
     ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
@@ -498,6 +509,10 @@ add_executable(videodec-recovery-test EXCLUDE_FROM_ALL ../tests/test_videodec_re
 target_include_directories(videodec-recovery-test PRIVATE "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(videodec-recovery-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(videodec-bounds-test EXCLUDE_FROM_ALL ../tests/test_videodec_bounds.cpp)
+target_include_directories(videodec-bounds-test PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(videodec-bounds-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
 add_executable(expand-image-test EXCLUDE_FROM_ALL ../tests/test_expand_image.cpp)
 target_include_directories(expand-image-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}")
 # vk_common.h carries clang-only pragmas; GCC (the Linux package build) must not fail on them.
@@ -634,6 +649,11 @@ add_executable(overlay-layout-test EXCLUDE_FROM_ALL ../tests/test_overlay_layout
 target_include_directories(overlay-layout-test PRIVATE .. shim)
 target_compile_options(overlay-layout-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
+add_executable(shim-thread-safety-test EXCLUDE_FROM_ALL ../tests/test_shim_thread_safety.cpp)
+target_include_directories(shim-thread-safety-test PRIVATE shim)
+target_compile_options(shim-thread-safety-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(shim-thread-safety-test PRIVATE Threads::Threads)
+
 add_executable(m21-simulated-windows-test EXCLUDE_FROM_ALL ../tests/test_m21_simulated_windows.cpp)
 target_include_directories(m21-simulated-windows-test PRIVATE .. shim)
 target_compile_options(m21-simulated-windows-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
@@ -726,6 +746,13 @@ target_include_directories(upscaler-latch-test PRIVATE shim "${BB_SHADPS4_CORE_D
 target_compile_options(upscaler-latch-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-unused-variable)
 target_link_libraries(upscaler-latch-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt)
 
+add_executable(fsr411-safety-test EXCLUDE_FROM_ALL
+    ../tests/test_fsr411_safety.cpp
+    ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)
+target_include_directories(fsr411-safety-test PRIVATE "${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411")
+target_compile_options(fsr411-safety-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-missing-field-initializers)
+target_link_libraries(fsr411-safety-test PRIVATE Vulkan::Vulkan)
+
 add_executable(stereo-test EXCLUDE_FROM_ALL
     ../tests/test_stereo.cpp
     ../tests/test_gpu_runtime_stubs.cpp
@@ -775,6 +802,52 @@ target_include_directories(route-a-metal-test PRIVATE "${CMAKE_CURRENT_SOURCE_DI
 target_include_directories(route-a-metal-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(route-a-metal-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 target_link_libraries(route-a-metal-test PRIVATE Boost::headers)
+
+add_executable(clear-snorm-test EXCLUDE_FROM_ALL
+    ../tests/test_clear_snorm.cpp
+    ${BB_SHADPS4_CORE_DIR}/common/number_utils.cpp)
+target_include_directories(clear-snorm-test PRIVATE third_party/half/include)
+target_include_directories(clear-snorm-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(clear-snorm-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+
+add_executable(shader-specialization-test EXCLUDE_FROM_ALL
+    ../tests/test_shader_specialization.cpp)
+target_include_directories(shader-specialization-test PRIVATE shim third_party/gcn/include)
+target_include_directories(shader-specialization-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(shader-specialization-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+target_link_libraries(shader-specialization-test PRIVATE Vulkan::Headers Boost::headers fmt::fmt magic_enum::magic_enum tsl::robin_map)
+
+add_executable(wave9-core-hardening-test EXCLUDE_FROM_ALL
+    ../tests/test_wave9_core_hardening.cpp)
+target_compile_options(wave9-core-hardening-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
+target_link_libraries(wave9-core-hardening-test PRIVATE Threads::Threads)
+
+add_executable(wave9-vk-safety-test EXCLUDE_FROM_ALL
+    ../tests/test_wave9_vk_safety.cpp
+    shim/common/assert.cpp
+    shim/common/logging/log.cpp)
+target_include_directories(wave9-vk-safety-test PRIVATE shim third_party/gcn/include)
+target_include_directories(wave9-vk-safety-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(wave9-vk-safety-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+target_link_libraries(wave9-vk-safety-test PRIVATE Boost::headers fmt::fmt)
+
+add_executable(wave10-shader-ir-test EXCLUDE_FROM_ALL
+    ../tests/test_wave10_shader_ir.cpp
+    shim/common/assert.cpp
+    shim/common/logging/log.cpp)
+target_include_directories(wave10-shader-ir-test PRIVATE shim third_party/gcn/include)
+target_include_directories(wave10-shader-ir-test SYSTEM PRIVATE "${BB_SHADPS4_CORE_DIR}")
+target_compile_options(wave10-shader-ir-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
+target_link_libraries(wave10-shader-ir-test PRIVATE Boost::headers fmt::fmt)
+
+add_executable(wave10-gpu-safety-test EXCLUDE_FROM_ALL
+    ../tests/test_wave10_gpu_safety.cpp
+    ${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411/fsr411.cpp)
+target_include_directories(wave10-gpu-safety-test PRIVATE
+    "${BB_SHADPS4_CORE_DIR}"
+    "${BB_SHADPS4_CORE_DIR}/video_core/renderer_vulkan/fsr411")
+target_compile_options(wave10-gpu-safety-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas -Wno-missing-field-initializers)
+target_link_libraries(wave10-gpu-safety-test PRIVATE Vulkan::Headers)
 
 # bbport: FSR 4 benchmark outside the game (tools/fsr4_bench.cpp): ninja -C out/gpu fsr4-bench.
 add_executable(fsr4-bench EXCLUDE_FROM_ALL tools/fsr4_bench.cpp

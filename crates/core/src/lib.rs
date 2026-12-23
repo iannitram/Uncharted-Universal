@@ -31,6 +31,7 @@ pub mod hub_android;
 pub mod language;
 pub mod launch;
 pub mod launch_settings;
+pub mod launcher_input;
 pub mod link;
 pub mod logs;
 pub mod mods;

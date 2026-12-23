@@ -8,6 +8,7 @@
 
 namespace Libraries::Np::NpMatching2 {
 
+struct CallbackPayload;
 struct ContextObject;
 
 void StartMatching2HandshakeThread();
@@ -25,7 +26,8 @@ void QueueMatching2SignalingEvent(ContextObject& ctx, OrbisNpMatching2RoomId roo
                                   OrbisNpMatching2Event event, s32 error_code);
 
 u32 GetRoomPingUs(const ContextObject& ctx, OrbisNpMatching2RoomId roomId);
-void* BuildSignalingGetPingInfoPayload(ContextObject& ctx, OrbisNpMatching2RoomId roomId);
+void* BuildSignalingGetPingInfoPayload(ContextObject& ctx, CallbackPayload& p,
+                                       OrbisNpMatching2RoomId roomId);
 s32 FillMatching2ConnectionInfo(const ContextObject& ctx, OrbisNpMatching2RoomId roomId,
                                 OrbisNpMatching2RoomMemberId memberId, u32 infoType, void* connInfo,
                                 bool a_variant);

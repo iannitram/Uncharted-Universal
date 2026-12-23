@@ -713,7 +713,7 @@ fn the_guest_stat_is_freebsd_s_layout() {
     assert!(file.nlink >= 1);
     assert!(file.blocks >= 2);
     assert!(file.blksize > 0);
-    assert!(file.mtime.sec > 1_600_000_000);
+    assert!(file.mtime.seconds > 1_600_000_000);
     assert_eq!(file.birthtime, file.ctime);
     assert_eq!(
         (file.uid, file.gid, file.rdev, file.flags, file.gen),
@@ -1008,12 +1008,15 @@ fn pread_bounds_and_eof_edge_cases() {
     #[cfg(target_os = "linux")]
     assert_eq!(pread(fd, 64, i64::MAX), Err(Errno::EINVAL));
     #[cfg(all(unix, not(target_os = "linux")))]
-    assert!(
-        matches!(
-            pread(fd, 64, i64::MAX),
-            Ok(ref buf) if buf.is_empty()
-        ) || pread(fd, 64, i64::MAX) == Err(Errno::EINVAL)
-    );
+    {
+        // Darwin/APFS and FreeBSD return EOVERFLOW (84) when offset + size exceeds OFF_MAX.
+        let at_max = pread(fd, 64, i64::MAX);
+        assert!(
+            matches!(at_max, Ok(ref buf) if buf.is_empty())
+                || matches!(at_max, Err(Errno::EINVAL) | Err(Errno(84))),
+            "unexpected pread(..., i64::MAX) result: {at_max:?}"
+        );
+    }
     assert_eq!(pread(fd, 0, 0), Ok(Vec::new()));
     assert_eq!(lseek(fd, 0, 1), Ok(0));
 
@@ -1036,10 +1039,10 @@ fn pread_bounds_and_eof_edge_cases() {
 #[test]
 fn translate_within_checks_escapes_and_mounts_before_length_limit() {
     let scratch = Scratch::new("path-max-718");
-    let short_host = scratch.root.join("m");
-    fs::create_dir_all(&short_host).unwrap();
+    let _ = &scratch;
+    let short_host = b"m";
     let long_mount = b"/very_long_guest_mount_prefix_for_issue_718_escape_check_60b";
-    assert!(mount(long_mount, bytes(&short_host)));
+    assert!(mount(long_mount, short_host));
 
     // 1. A guest path > PATH_MAX - 1 with a trailing `/../secret` past byte 1023 must still be
     // rejected as EACCES rather than truncated to 1023 bytes before the `..` check.
@@ -1059,7 +1062,7 @@ fn translate_within_checks_escapes_and_mounts_before_length_limit() {
     valid_long_guest.extend(std::iter::repeat_n(b'b', body_len));
     valid_long_guest.extend_from_slice(b"/end");
     assert!(valid_long_guest.len() >= PATH_MAX);
-    let mut expected_host = bytes(&short_host).to_vec();
+    let mut expected_host = short_host.to_vec();
     expected_host.push(b'/');
     expected_host.extend(std::iter::repeat_n(b'b', body_len));
     expected_host.extend_from_slice(b"/end");
@@ -1074,8 +1077,8 @@ fn translate_within_checks_escapes_and_mounts_before_length_limit() {
     {
         fs::write(scratch.user("data/tiny_eof.bin"), [0x5au8; 1024]).unwrap();
         let fd = open(b"/data/tiny_eof.bin", 0, 0).unwrap();
-        let page = 4096usize;
-        // SAFETY: anonymous 2-page reservation where the second page is PROT_NONE.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as usize;
+        // SAFETY: anonymous 2-page reservation where the second OS page is PROT_NONE.
         let base = unsafe {
             libc::mmap(
                 std::ptr::null_mut(),
@@ -1087,12 +1090,12 @@ fn translate_within_checks_escapes_and_mounts_before_length_limit() {
             )
         };
         assert_ne!(base, libc::MAP_FAILED);
-        // SAFETY: guard page immediately after the 4 KiB destination buffer.
+        // SAFETY: guard page immediately after the first writable OS page.
         assert_eq!(
             unsafe { libc::mprotect(base.cast::<u8>().add(page).cast(), page, libc::PROT_NONE) },
             0
         );
-        // SAFETY: the file has 1024 bytes, which fits inside the first writable 4 KiB page.
+        // SAFETY: the file has 1024 bytes, which fits inside the first writable OS page.
         let got = unsafe { read_into(fd, base.cast::<u8>(), 16 * 1024 * 1024, 0) };
         assert_eq!(got, Ok(1024));
         // SAFETY: first 1024 bytes were populated from tiny_eof.bin.
@@ -1122,12 +1125,13 @@ fn configure_applies_bb_mod_overlay_json_to_app0_reads() {
     fs::write(&mod_actor, b"replaced-by-mod").unwrap();
     fs::write(&mod_extra, b"added-by-mod").unwrap();
 
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
     let overlay_path = root.join("overlay.json");
     let overlay_json = format!(
         "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"dvdroot_ps4/u1data/actor.bin\", \"source\": \"{}\" }},\n    {{ \"path\": \"dvdroot_ps4/u1data/extra.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
-        game_dir.display(),
-        mod_actor.display(),
-        mod_extra.display()
+        json_path(&game_dir),
+        json_path(&mod_actor),
+        json_path(&mod_extra)
     );
     fs::write(&overlay_path, overlay_json).unwrap();
     std::env::set_var("BB_MOD_OVERLAY", &overlay_path);
@@ -1166,11 +1170,12 @@ fn mod_overlay_synthesizes_virtual_directories_for_open_stat_fstat_getdents_and_
     let mod_leaf = mod_dir.join("hero.bin");
     fs::write(&mod_leaf, b"virtual-tree-payload").unwrap();
 
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
     let overlay_path = root.join("overlay.json");
     let overlay_json = format!(
         "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"dvdroot_ps4/custom_sub/nested/hero.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
-        game_dir.display(),
-        mod_leaf.display()
+        json_path(&game_dir),
+        json_path(&mod_leaf)
     );
     fs::write(&overlay_path, overlay_json).unwrap();
     std::env::set_var("BB_MOD_OVERLAY", &overlay_path);
@@ -1213,6 +1218,102 @@ fn mod_overlay_synthesizes_virtual_directories_for_open_stat_fstat_getdents_and_
         read_all(b"/app0/dvdroot_ps4/custom_sub/nested/hero.bin"),
         b"virtual-tree-payload"
     );
+
+    let _ = fs::remove_dir_all(&root);
+    drop(guard);
+}
+
+#[test]
+fn mod_overlay_falls_back_to_base_app0_and_rejects_traversal() {
+    let guard = lock(&LOCK);
+    let root = std::env::temp_dir().join(format!(
+        "uu-file-{}-overlay-fallback-traversal",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let game_dir = root.join("game");
+    let user_dir = root.join("user");
+    let mod_dir = root.join("mod-src");
+    fs::create_dir_all(game_dir.join("u1data")).unwrap();
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(game_dir.join("u1data/overridden.bin"), b"base-overridden").unwrap();
+    fs::write(game_dir.join("u1data/untouched.bin"), b"base-untouched").unwrap();
+    fs::write(root.join("secret.txt"), b"outside-app0").unwrap();
+    let mod_file = mod_dir.join("overridden.bin");
+    fs::write(&mod_file, b"mod-overridden").unwrap();
+
+    let traversal_source = mod_dir.join("../secret.txt");
+    let overlay_path = root.join("overlay.json");
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
+    let overlay_json = format!(
+        "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"u1data/overridden.bin\", \"source\": \"{}\" }},\n    {{ \"path\": \"../secret.txt\", \"source\": \"{}\" }},\n    {{ \"path\": \"u1data/bad_source.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
+        json_path(&game_dir),
+        json_path(&mod_file),
+        json_path(&mod_file),
+        json_path(&traversal_source),
+    );
+    fs::write(&overlay_path, overlay_json).unwrap();
+    std::env::set_var("BB_MOD_OVERLAY", &overlay_path);
+    configure(bytes(&game_dir), bytes(&user_dir));
+    std::env::remove_var("BB_MOD_OVERLAY");
+
+    // Overridden file reads from mod source; non-overridden file falls back to base /app0.
+    assert_eq!(read_all(b"/app0/u1data/overridden.bin"), b"mod-overridden");
+    assert_eq!(read_all(b"/app0/u1data/untouched.bin"), b"base-untouched");
+
+    // Guest path traversal is rejected with EACCES even with overlay loaded.
+    assert_eq!(open(b"/app0/../secret.txt", 0, 0), Err(Errno::EACCES));
+    assert_eq!(
+        open(b"/app0/u1data/../../secret.txt", 0, 0),
+        Err(Errno::EACCES)
+    );
+    assert_eq!(stat(b"/app0/../secret.txt"), Err(Errno::EACCES));
+
+    // Malicious overlay entry whose source contains `..` is ignored.
+    assert_eq!(
+        open(b"/app0/u1data/bad_source.bin", 0, 0),
+        Err(Errno::ENOENT)
+    );
+
+    let _ = fs::remove_dir_all(&root);
+    drop(guard);
+}
+
+#[test]
+fn configure_loads_overlay_json_from_app0_when_env_unset_and_respects_bb_mods_0() {
+    let guard = lock(&LOCK);
+    let root = std::env::temp_dir().join(format!(
+        "uu-file-{}-overlay-app0-fallback",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let game_dir = root.join("game");
+    let user_dir = root.join("user");
+    let mod_dir = root.join("mod-src");
+    fs::create_dir_all(game_dir.join("u1data")).unwrap();
+    fs::create_dir_all(&mod_dir).unwrap();
+    fs::write(game_dir.join("u1data/level.bin"), b"base-level").unwrap();
+    let mod_level = mod_dir.join("level.bin");
+    fs::write(&mod_level, b"mod-level").unwrap();
+
+    let json_path = |p: &std::path::Path| p.display().to_string().replace('\\', "\\\\");
+    let overlay_json = format!(
+        "{{\n  \"version\": 1,\n  \"game\": \"{}\",\n  \"files\": [\n    {{ \"path\": \"u1data/level.bin\", \"source\": \"{}\" }}\n  ]\n}}\n",
+        json_path(&game_dir),
+        json_path(&mod_level),
+    );
+    fs::write(game_dir.join("overlay.json"), overlay_json).unwrap();
+
+    std::env::remove_var("BB_MOD_OVERLAY");
+    std::env::remove_var("BB_MODS");
+    configure(bytes(&game_dir), bytes(&user_dir));
+    assert_eq!(read_all(b"/app0/u1data/level.bin"), b"mod-level");
+
+    // BB_MODS=0 disables overlay loading even when <app0>/overlay.json exists.
+    std::env::set_var("BB_MODS", "0");
+    configure(bytes(&game_dir), bytes(&user_dir));
+    std::env::remove_var("BB_MODS");
+    assert_eq!(read_all(b"/app0/u1data/level.bin"), b"base-level");
 
     let _ = fs::remove_dir_all(&root);
     drop(guard);

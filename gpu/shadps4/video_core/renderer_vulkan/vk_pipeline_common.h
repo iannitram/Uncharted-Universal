@@ -7,8 +7,6 @@
 #include "shader_recompiler/runtime_info.h"
 #include "video_core/renderer_vulkan/vk_common.h"
 
-#include <boost/container/small_vector.hpp>
-
 namespace Shader {
 struct Info;
 struct PushData;

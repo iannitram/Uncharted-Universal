@@ -14,22 +14,22 @@ enum class Access : u32 {
     Write = 2,
 };
 
-struct AddressRange {
+struct BarrierAddressRange {
     u64 resource{};
     u64 range_start{};
     u64 range_end{};
 
-    bool Contains(const AddressRange& other) const {
+    bool Contains(const BarrierAddressRange& other) const {
         return resource == other.resource && range_start <= other.range_start &&
                range_end >= other.range_end;
     }
 
-    bool Overlaps(const AddressRange& other) const {
+    bool Overlaps(const BarrierAddressRange& other) const {
         return resource == other.resource && range_end >= other.range_start &&
                range_start <= other.range_end;
     }
 
-    bool operator<(const AddressRange& other) const {
+    bool operator<(const BarrierAddressRange& other) const {
         return (resource < other.resource) ||
                (resource == other.resource && range_start < other.range_start);
     }
@@ -50,7 +50,7 @@ struct BarrierTreeNode {
     u64 header{};
 
     // Address range of the node
-    AddressRange address_range{};
+    BarrierAddressRange address_range{};
 
     void SetRed(bool red) {
         header &= ~1ULL;
@@ -98,10 +98,10 @@ public:
     ~BarrierTracker() = default;
 
     /// Checks whether there is a pending access of a given type
-    bool FindRange(const AddressRange& range, Access access_type) const;
+    bool FindRange(const BarrierAddressRange& range, Access access_type) const;
 
     /// Inserts address range for a given access type
-    void InsertRange(const AddressRange& range, Access access_type);
+    void InsertRange(const BarrierAddressRange& range, Access access_type);
 
     /// Clears the entire structure
     void Clear();
@@ -114,14 +114,14 @@ public:
 private:
     u32 AllocateNode();
     void FreeNode(u32 node);
-    u32 FindNode(const AddressRange& range, u32 root_index) const;
-    u32 InsertNode(const AddressRange& range, u32 root_index);
+    u32 FindNode(const BarrierAddressRange& range, u32 root_index) const;
+    u32 InsertNode(const BarrierAddressRange& range, u32 root_index);
     void RemoveNode(u32 node_index, u32 root_index);
     void RebalancePostInsert(u32 node_index, u32 root_index);
     void RotateLeft(u32 node_index, u32 root_index);
     void RotateRight(u32 node_index, u32 root_index);
 
-    constexpr static u32 ComputeRootIndex(const AddressRange& range, Access access) {
+    constexpr static u32 ComputeRootIndex(const BarrierAddressRange& range, Access access) {
         u64 hash = range.resource * 93887;
         hash ^= (hash >> 16);
         return 1 + (hash % HashTableSize) + (access == Access::Write ? HashTableSize : 0);

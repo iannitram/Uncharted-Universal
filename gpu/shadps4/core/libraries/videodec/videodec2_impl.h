@@ -51,11 +51,11 @@ private:
     /// base. True when written.
     bool WriteMovieCopy(const AVFrame& frame, u64 base);
     /// Normalizes a received frame and emits it into the guest buffer and output info.
-    void EmitFrame(AVFrame* frame, OrbisVideodec2FrameBuffer& frame_buffer,
-                   OrbisVideodec2OutputInfo& output_info);
+    s32 EmitFrame(AVFrame* frame, OrbisVideodec2FrameBuffer& frame_buffer,
+                  OrbisVideodec2OutputInfo& output_info);
     /// Copies a decoded frame into the game's buffer and fills the output info (Decode, Flush).
-    void Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
-                OrbisVideodec2OutputInfo& output_info, u32 height_align = 16);
+    s32 Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
+               OrbisVideodec2OutputInfo& output_info, u32 height_align = 16);
 
 private:
     AVCodecContext* m_codec_context = nullptr;

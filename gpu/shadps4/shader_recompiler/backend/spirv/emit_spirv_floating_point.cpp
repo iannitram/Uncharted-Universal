@@ -230,20 +230,12 @@ Id EmitFPFrexpExp64(EmitContext& ctx, Id value) {
     return ctx.OpBitcast(ctx.U32[1], ctx.OpCompositeExtract(ctx.S32[1], frexp, 1));
 }
 
-Id EmitFPOrdEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFOrdEqual(ctx.U1[1], lhs, rhs);
-}
-
 Id EmitFPOrdEqual32(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdEqual(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPOrdEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdEqual(ctx.U1[1], lhs, rhs);
-}
-
-Id EmitFPUnordEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFUnordEqual(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPUnordEqual32(EmitContext& ctx, Id lhs, Id rhs) {
@@ -254,20 +246,12 @@ Id EmitFPUnordEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFUnordEqual(ctx.U1[1], lhs, rhs);
 }
 
-Id EmitFPOrdNotEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFOrdNotEqual(ctx.U1[1], lhs, rhs);
-}
-
 Id EmitFPOrdNotEqual32(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdNotEqual(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPOrdNotEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdNotEqual(ctx.U1[1], lhs, rhs);
-}
-
-Id EmitFPUnordNotEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFUnordNotEqual(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPUnordNotEqual32(EmitContext& ctx, Id lhs, Id rhs) {
@@ -278,20 +262,12 @@ Id EmitFPUnordNotEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFUnordNotEqual(ctx.U1[1], lhs, rhs);
 }
 
-Id EmitFPOrdLessThan16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFOrdLessThan(ctx.U1[1], lhs, rhs);
-}
-
 Id EmitFPOrdLessThan32(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdLessThan(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPOrdLessThan64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdLessThan(ctx.U1[1], lhs, rhs);
-}
-
-Id EmitFPUnordLessThan16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFUnordLessThan(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPUnordLessThan32(EmitContext& ctx, Id lhs, Id rhs) {
@@ -302,20 +278,12 @@ Id EmitFPUnordLessThan64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFUnordLessThan(ctx.U1[1], lhs, rhs);
 }
 
-Id EmitFPOrdGreaterThan16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFOrdGreaterThan(ctx.U1[1], lhs, rhs);
-}
-
 Id EmitFPOrdGreaterThan32(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdGreaterThan(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPOrdGreaterThan64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdGreaterThan(ctx.U1[1], lhs, rhs);
-}
-
-Id EmitFPUnordGreaterThan16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFUnordGreaterThan(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPUnordGreaterThan32(EmitContext& ctx, Id lhs, Id rhs) {
@@ -326,20 +294,12 @@ Id EmitFPUnordGreaterThan64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFUnordGreaterThan(ctx.U1[1], lhs, rhs);
 }
 
-Id EmitFPOrdLessThanEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFOrdLessThanEqual(ctx.U1[1], lhs, rhs);
-}
-
 Id EmitFPOrdLessThanEqual32(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdLessThanEqual(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPOrdLessThanEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdLessThanEqual(ctx.U1[1], lhs, rhs);
-}
-
-Id EmitFPUnordLessThanEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFUnordLessThanEqual(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPUnordLessThanEqual32(EmitContext& ctx, Id lhs, Id rhs) {
@@ -350,10 +310,6 @@ Id EmitFPUnordLessThanEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFUnordLessThanEqual(ctx.U1[1], lhs, rhs);
 }
 
-Id EmitFPOrdGreaterThanEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFOrdGreaterThanEqual(ctx.U1[1], lhs, rhs);
-}
-
 Id EmitFPOrdGreaterThanEqual32(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdGreaterThanEqual(ctx.U1[1], lhs, rhs);
 }
@@ -362,20 +318,12 @@ Id EmitFPOrdGreaterThanEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFOrdGreaterThanEqual(ctx.U1[1], lhs, rhs);
 }
 
-Id EmitFPUnordGreaterThanEqual16(EmitContext& ctx, Id lhs, Id rhs) {
-    return ctx.OpFUnordGreaterThanEqual(ctx.U1[1], lhs, rhs);
-}
-
 Id EmitFPUnordGreaterThanEqual32(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFUnordGreaterThanEqual(ctx.U1[1], lhs, rhs);
 }
 
 Id EmitFPUnordGreaterThanEqual64(EmitContext& ctx, Id lhs, Id rhs) {
     return ctx.OpFUnordGreaterThanEqual(ctx.U1[1], lhs, rhs);
-}
-
-Id EmitFPIsNan16(EmitContext& ctx, Id value) {
-    return ctx.OpIsNan(ctx.U1[1], value);
 }
 
 Id EmitFPIsNan32(EmitContext& ctx, Id value) {

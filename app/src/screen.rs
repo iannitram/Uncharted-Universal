@@ -17,44 +17,7 @@ use uncharted_core::launch::Keep;
 use uncharted_core::savecard::{SaveCard, SideBySide};
 
 /// What a key, a controller button or a click means to the screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Input {
-    Move(Nav),
-    /// Tab (`back` false) or Shift+Tab.
-    Tab {
-        back: bool,
-    },
-    /// A (Cross), Enter, Space.
-    Activate,
-    /// B (Circle), Esc.
-    Back,
-    /// LB (L1), Page Up.
-    PrevGame,
-    /// RB (R1), Page Down.
-    NextGame,
-    /// Y (Triangle), O.
-    OtherSaves,
-}
-
-impl Input {
-    /// The integer the `.slint` file passes through its `input` callback.
-    pub fn from_code(code: i32) -> Option<Input> {
-        Some(match code {
-            0 => Input::Move(Nav::Up),
-            1 => Input::Move(Nav::Down),
-            2 => Input::Move(Nav::Left),
-            3 => Input::Move(Nav::Right),
-            4 => Input::Tab { back: false },
-            5 => Input::Tab { back: true },
-            6 => Input::Activate,
-            7 => Input::Back,
-            8 => Input::PrevGame,
-            9 => Input::NextGame,
-            10 => Input::OtherSaves,
-            _ => return None,
-        })
-    }
-}
+pub use uncharted_core::launcher_input::Input;
 
 /// A button of the action row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

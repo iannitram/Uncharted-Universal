@@ -126,42 +126,54 @@ int VideoOutDriver::Open(const ServiceThreadParams* params) {
 }
 
 void VideoOutDriver::Close(s32 handle) {
-    std::scoped_lock lock{mutex};
+    auto* port = GetPort(handle);
+    if (!port) {
+        return;
+    }
 
-    // Mark as closed
-    main_port.is_open = false;
-    main_port.flip_rate.store(0, std::memory_order_relaxed);
-    main_port.prev_index = -1;
+    std::vector<Kernel::OrbisKernelEqueue> flip_events;
+    std::vector<Kernel::OrbisKernelEqueue> vblank_events;
+    {
+        std::scoped_lock lock{mutex, port->port_mutex, port->vo_mutex};
 
-    // Clear port information
-    std::memset(main_port.buffer_labels.data(), 0, sizeof(main_port.buffer_labels));
-    std::memset(main_port.groups.data(), 0, sizeof(main_port.groups));
-    std::memset(&main_port.vblank_status, 0, sizeof(main_port.vblank_status));
-    main_port.flip_status = FlipStatus{};
+        // Mark as closed
+        port->is_open = false;
+        port->flip_rate.store(0, std::memory_order_relaxed);
+        port->prev_index = -1;
 
-    // Re-initialize buffers
-    std::memset(main_port.buffer_slots.data(), 0, sizeof(main_port.buffer_slots));
-    for (auto& buffer : main_port.buffer_slots) {
-        buffer.group_index = -1;
+        // Clear port information
+        std::memset(port->buffer_labels.data(), 0, sizeof(port->buffer_labels));
+        std::memset(port->groups.data(), 0, sizeof(port->groups));
+        std::memset(&port->vblank_status, 0, sizeof(port->vblank_status));
+        port->flip_status = FlipStatus{};
+
+        // Re-initialize buffers
+        std::memset(port->buffer_slots.data(), 0, sizeof(port->buffer_slots));
+        for (auto& buffer : port->buffer_slots) {
+            buffer.group_index = -1;
+        }
+
+        flip_events = std::move(port->flip_events);
+        port->flip_events.clear();
+        vblank_events = std::move(port->vblank_events);
+        port->vblank_events.clear();
     }
 
     // Clear events
-    for (auto event : main_port.flip_events) {
+    for (auto event : flip_events) {
         auto equeue = Kernel::GetEqueue(event);
         if (equeue != nullptr) {
             equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Flip),
                                 Kernel::OrbisKernelEvent::Filter::VideoOut);
         }
     }
-    main_port.flip_events.clear();
-    for (auto event : main_port.vblank_events) {
+    for (auto event : vblank_events) {
         auto equeue = Kernel::GetEqueue(event);
         if (equeue != nullptr) {
             equeue->RemoveEvent(static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
                                 Kernel::OrbisKernelEvent::Filter::VideoOut);
         }
     }
-    main_port.vblank_events.clear();
 }
 
 VideoOutPort* VideoOutDriver::GetPort(int handle) {
@@ -173,15 +185,19 @@ VideoOutPort* VideoOutDriver::GetPort(int handle) {
 
 int VideoOutDriver::RegisterBuffers(VideoOutPort* port, s32 startIndex, void* const* addresses,
                                     s32 bufferNum, const BufferAttribute* attribute) {
+    if (addresses == nullptr || attribute == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
     const s32 group_index = port->FindFreeGroup();
     if (group_index >= MaxDisplayBufferGroups) {
         return ORBIS_VIDEO_OUT_ERROR_NO_EMPTY_SLOT;
     }
 
-    if (startIndex + bufferNum > MaxDisplayBuffers || startIndex > MaxDisplayBuffers ||
-        bufferNum > MaxDisplayBuffers) {
+    constexpr s32 max_buffers = static_cast<s32>(MaxDisplayBuffers);
+    if (startIndex < 0 || bufferNum <= 0 || bufferNum > max_buffers ||
+        startIndex > max_buffers - bufferNum) {
         LOG_ERROR(Lib_VideoOut,
-                  "Attempted to register too many buffers startIndex = {}, bufferNum = {}",
+                  "Attempted to register invalid buffer range startIndex = {}, bufferNum = {}",
                   startIndex, bufferNum);
         return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
     }
@@ -244,7 +260,8 @@ int VideoOutDriver::RegisterBuffers(VideoOutPort* port, s32 startIndex, void* co
 }
 
 int VideoOutDriver::UnregisterBuffers(VideoOutPort* port, s32 attributeIndex) {
-    if (attributeIndex >= MaxDisplayBufferGroups || !port->groups[attributeIndex].is_occupied) {
+    if (attributeIndex < 0 || attributeIndex >= static_cast<s32>(MaxDisplayBufferGroups) ||
+        !port->groups[attributeIndex].is_occupied) {
         LOG_ERROR(Lib_VideoOut, "Invalid attribute index {}", attributeIndex);
         return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
     }
@@ -264,7 +281,11 @@ int VideoOutDriver::UnregisterBuffers(VideoOutPort* port, s32 attributeIndex) {
 
 int VideoOutDriver::ChangeBufferAttribute(VideoOutPort* port, s32 attributeIndex,
                                           const BufferAttribute* attribute) {
-    if (attributeIndex >= MaxDisplayBufferGroups || !port->groups[attributeIndex].is_occupied) {
+    if (attribute == nullptr) {
+        return ORBIS_VIDEO_OUT_ERROR_INVALID_ADDRESS;
+    }
+    if (attributeIndex < 0 || attributeIndex >= static_cast<s32>(MaxDisplayBufferGroups) ||
+        !port->groups[attributeIndex].is_occupied) {
         LOG_ERROR(Lib_VideoOut, "Invalid attribute index {}", attributeIndex);
         return ORBIS_VIDEO_OUT_ERROR_INVALID_VALUE;
     }
@@ -568,6 +589,7 @@ void VideoOutDriver::Flip(const Request& req) {
 
     // Update flip status.
     auto* port = req.port;
+    std::vector<Kernel::OrbisKernelEqueue> flip_events;
     {
         std::unique_lock lock{port->port_mutex};
         auto& flip_status = port->flip_status;
@@ -580,10 +602,11 @@ void VideoOutDriver::Flip(const Request& req) {
             --flip_status.gc_queue_num;
         }
         --flip_status.flip_pending_num;
+        flip_events = port->flip_events;
     }
 
     // Trigger flip events for the port.
-    for (auto event : port->flip_events) {
+    for (auto event : flip_events) {
         auto equeue = Kernel::GetEqueue(event);
         if (equeue != nullptr) {
             equeue->TriggerEvent(
@@ -596,7 +619,8 @@ void VideoOutDriver::Flip(const Request& req) {
 
     // Reset prev flip label
     if (port->prev_index != -1) {
-        port->buffer_labels[port->prev_index] = 0;
+        std::atomic_ref<u64>{port->buffer_labels[port->prev_index]}.store(
+            0, std::memory_order_release);
         port->SignalVoLabel();
     }
     // save to prev buf index
@@ -853,28 +877,32 @@ void VideoOutDriver::PresentThread(std::stop_token token) {
             }
         }
 
+        std::vector<Kernel::OrbisKernelEqueue> vblank_events;
+        u64 vblank_event_count = 0;
         {
             // Needs lock here as can be concurrently read by `sceVideoOutGetVblankStatus`
             std::scoped_lock lock{main_port.vo_mutex};
-
-            // Trigger flip events for the port
-            for (auto event : main_port.vblank_events) {
-                auto equeue = Kernel::GetEqueue(event);
-                if (equeue != nullptr) {
-                    equeue->TriggerEvent(
-                        static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
-                        Kernel::OrbisKernelEvent::Filter::VideoOut,
-                        reinterpret_cast<void*>(
-                            static_cast<u64>(OrbisVideoOutInternalEventId::Vblank) |
-                            (vblank_status.count << 16)));
-                }
-            }
+            vblank_events = main_port.vblank_events;
+            vblank_event_count = vblank_status.count;
 
             // Update vblank status
             vblank_status.count++;
             vblank_status.process_time = Libraries::Kernel::sceKernelGetProcessTime();
             vblank_status.tsc = Libraries::Kernel::sceKernelReadTsc();
             main_port.vblank_cv.notify_all();
+        }
+
+        // Trigger vblank events for the port outside vo_mutex to avoid lock-order coupling.
+        for (auto event : vblank_events) {
+            auto equeue = Kernel::GetEqueue(event);
+            if (equeue != nullptr) {
+                equeue->TriggerEvent(
+                    static_cast<u64>(OrbisVideoOutInternalEventId::Vblank),
+                    Kernel::OrbisKernelEvent::Filter::VideoOut,
+                    reinterpret_cast<void*>(
+                        static_cast<u64>(OrbisVideoOutInternalEventId::Vblank) |
+                        (vblank_event_count << 16)));
+            }
         }
 
         if (!immediate_flips || flip_divisor != 1 || movie) {

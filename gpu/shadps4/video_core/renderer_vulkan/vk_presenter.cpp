@@ -17,9 +17,12 @@
 #include "bbgpu.h"
 #include "video_core/renderer_vulkan/vk_temporal_upscaler.h"
 #include "video_core/renderer_vulkan/vk_presenter.h"
+#include "video_core/renderer_vulkan/vk_image_readback.h"
 #include "video_core/renderer_vulkan/vk_low_latency.h"
+#include "video_core/renderer_vulkan/liverpool_to_vk.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
 #include "video_core/renderer_vulkan/vk_vram.h"
+#include "video_core/renderer_vulkan/vk_vram_image.h"
 #include "video_core/texture_cache/image.h"
 
 #include <algorithm>
@@ -96,11 +99,6 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format for
     };
 }
 
-[[nodiscard]] vk::ImageBlit MakeImageBlitStretch(s32 frame_width, s32 frame_height,
-                                                 s32 swapchain_width, s32 swapchain_height) {
-    return MakeImageBlit(frame_width, frame_height, swapchain_width, swapchain_height, 0, 0);
-}
-
 static vk::Rect2D FitImage(s32 frame_width, s32 frame_height, s32 swapchain_width,
                            s32 swapchain_height) {
     if (frame_width > 0 && frame_height > 0 && swapchain_width > 0 && swapchain_height > 0) {
@@ -152,7 +150,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
     fsr_settings.rcas_attenuation =
         static_cast<float>(EmulatorSettings.GetRcasAttenuation() / 1000.f);
 
-    fsr_pass.Create(device, instance.GetAllocator(), num_images);
+    fsr_pass.Create(device, instance.GetAllocator(), num_images, &draw_scheduler);
     // bbport: frames are composed in RGBA8 (what frame generation reads and writes) and
     // blitted into the swapchain's format.
     pp_pass.Create(device, FrameGenerator::ColorFormat);
@@ -367,51 +365,24 @@ void Presenter::RecreateFrame(Frame* frame, u32 width, u32 height) {
                  vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eSampled,
     };
 
-    const VmaAllocationCreateInfo alloc_info = {
-        .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
-        .requiredFlags = 0,
-        .preferredFlags = 0,
-        .pool = VK_NULL_HANDLE,
-        .pUserData = nullptr,
-    };
-
-    VkImage unsafe_image{};
-    VkImageCreateInfo unsafe_image_info = static_cast<VkImageCreateInfo>(image_info);
-
-    VkResult result = vmaCreateImage(instance.GetAllocator(), &unsafe_image_info, &alloc_info,
-                                     &unsafe_image, &frame->allocation, nullptr);
-    if (result != VK_SUCCESS) [[unlikely]] {
-        Vram::failed_allocs.fetch_add(1, std::memory_order_relaxed);
-        Vram::urgent.store(true, std::memory_order_relaxed);
-        VmaAllocationCreateInfo relaxed = alloc_info;
-        relaxed.flags &= ~VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
-        result = vmaCreateImage(instance.GetAllocator(), &unsafe_image_info, &relaxed,
-                                &unsafe_image, &frame->allocation, nullptr);
-        if (result == VK_SUCCESS) {
-            Vram::recovered_allocs.fetch_add(1, std::memory_order_relaxed);
-            LOG_WARNING(Render_Vulkan,
-                        "Presenter: frame {}x{} exceeded device budget, allocated outside budget",
-                        width, height);
-        } else {
-            VmaAllocationCreateInfo host_ci = relaxed;
-            host_ci.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-            result = vmaCreateImage(instance.GetAllocator(), &unsafe_image_info, &host_ci,
-                                    &unsafe_image, &frame->allocation, nullptr);
-            if (result == VK_SUCCESS) {
-                Vram::host_fallbacks.fetch_add(1, std::memory_order_relaxed);
-                LOG_WARNING(Render_Vulkan,
-                            "Presenter: frame {}x{} out of device memory, placed in system memory",
-                            width, height);
-            }
-        }
-    }
-    if (result != VK_SUCCESS) [[unlikely]] {
+    const VkImageCreateInfo unsafe_image_info = static_cast<VkImageCreateInfo>(image_info);
+    const auto alloc = Vram::CreateImageWithFallback(instance.GetAllocator(), unsafe_image_info);
+    if (alloc.path == Vram::ImageAllocPath::RelaxedBudget) {
+        LOG_WARNING(Render_Vulkan,
+                    "Presenter: frame {}x{} exceeded device budget, allocated outside budget",
+                    width, height);
+    } else if (alloc.path == Vram::ImageAllocPath::HostFallback) {
+        Vram::host_fallbacks.fetch_add(1, std::memory_order_relaxed);
+        LOG_WARNING(Render_Vulkan,
+                    "Presenter: frame {}x{} out of device memory, placed in system memory",
+                    width, height);
+    } else if (alloc.vk_result != VK_SUCCESS) [[unlikely]] {
         LOG_CRITICAL(Render_Vulkan, "Failed allocating texture with error {}",
-                     vk::to_string(vk::Result{result}));
+                     vk::to_string(vk::Result{alloc.vk_result}));
         UNREACHABLE();
     }
-    frame->image = vk::Image{unsafe_image};
+    frame->image = vk::Image{alloc.image};
+    frame->allocation = alloc.allocation;
     SetObjectName(device, frame->image, "Frame image #{}", frame->id);
 
     const vk::ImageViewCreateInfo view_info = {
@@ -490,55 +461,25 @@ Frame* Presenter::PrepareLastFrame() {
 }
 
 static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat format) {
-    switch (format) {
-    case Libraries::VideoOut::PixelFormat::A8B8G8R8Srgb:
-        return vk::Format::eR8G8B8A8Srgb;
-    case Libraries::VideoOut::PixelFormat::A8R8G8B8Srgb:
-        return vk::Format::eB8G8R8A8Srgb;
-    case Libraries::VideoOut::PixelFormat::A2R10G10B10:
-    case Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb:
-    case Libraries::VideoOut::PixelFormat::A2R10G10B10Bt2020Pq:
-        return vk::Format::eA2R10G10B10UnormPack32;
-    default:
-        break;
-    }
-    UNREACHABLE_MSG("Unknown format={}", static_cast<u32>(format));
-    return {};
+    return LiverpoolToVK::VideoOutPixelFormat(format, true);
 }
 
 // bbport: raw copy of an image for BB_FRAME_DUMP_TRIGGER, written once the GPU is done.
 static void DumpRaw(const Instance& instance, Scheduler& scheduler, vk::CommandBuffer cmdbuf,
                     vk::Image image, vk::ImageLayout layout, u32 w, u32 h, const char* name,
                     int index) {
-    const VkBufferCreateInfo buffer_ci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                       .size = VkDeviceSize(w) * h * 4,
-                                       .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
-    const VmaAllocationCreateInfo alloc_ci{
-        .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST};
-    VkBuffer buffer{};
-    VmaAllocation allocation{};
-    VmaAllocationInfo info{};
-    if (vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &alloc_ci, &buffer, &allocation,
-                        &info) != VK_SUCCESS) {
-        return;
-    }
-    cmdbuf.copyImageToBuffer(image, layout, buffer,
-                             vk::BufferImageCopy{.imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
-                                                 .imageExtent = {w, h, 1}});
     const char* dir = std::getenv("BB_DUMP_DIR");
     char path[512];
     std::snprintf(path, sizeof(path), "%s/%s_%03d_%ux%u.raw", dir && *dir ? dir : "out/dump", name,
                   index, w, h);
-    scheduler.DeferPriorityOperation([allocator = instance.GetAllocator(), buffer, allocation, info,
-                                      size = buffer_ci.size, file = std::string{path}] {
-        vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
-        if (FILE* f = std::fopen(file.c_str(), "wb")) {
-            std::fwrite(info.pMappedData, 1, size, f);
-            std::fclose(f);
-        }
-        vmaDestroyBuffer(allocator, buffer, allocation);
-    });
+    const u64 size = u64(w) * h * 4;
+    ReadbackImageToHost(instance, scheduler, cmdbuf, image, layout, w, h, size,
+                        [file = std::string{path}](const void* data, u64 read_size) {
+                            if (FILE* f = std::fopen(file.c_str(), "wb")) {
+                                std::fwrite(data, 1, read_size, f);
+                                std::fclose(f);
+                            }
+                        });
 }
 
 Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& attribute,

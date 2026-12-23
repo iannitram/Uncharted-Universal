@@ -19,6 +19,8 @@
 
 #include "bbgpu.h"
 #include "bbport_overlay.h"
+#include "bbport_page_align.h"
+#include "bbport_shader_env.h"
 #include "bbport_copy.h"
 #include "bbport_diag.h"
 #include "bbport_focus_fix.h"
@@ -31,6 +33,7 @@
 #include "bbport_threads.h"
 #include "bbport_toggles.h"
 #include "bbport_video_pacing.h"
+#include "bbport_wait.h"
 #include "bbport_write_log.h"
 #include "vertex_input_deny.h"
 
@@ -50,13 +53,16 @@ inline constexpr const char* const AllowedShimHeaders[] = {
     "bbport_movie.h",
     "bbport_nan_guard.h",
     "bbport_overlay.h",
+    "bbport_page_align.h",
     "bbport_resize.h",
     "bbport_settings.h",
+    "bbport_shader_env.h",
     "bbport_shader_preload.h",
     "bbport_stereo.h",
     "bbport_threads.h",
     "bbport_toggles.h",
     "bbport_video_pacing.h",
+    "bbport_wait.h",
     "bbport_write_log.h",
     "dlss_bridge/bbport_dlss_bridge.h",
     "sdl_window.h",
