@@ -392,7 +392,7 @@ int main(int argc, char **argv) {
                             (unsigned long long)(next + op->mem.disp.value));
                 }
             } else {
-                for (int o = 0; o < ins->operand_count_visible; ++o) {
+                for (int o = 0; o < ins.operand_count_visible; ++o) {
                     const ZydisDecodedOperand *op = &ops[o];
                     if (op->type != ZYDIS_OPERAND_TYPE_MEMORY || op->mem.base != ZYDIS_REGISTER_RIP ||
                         op->mem.index != ZYDIS_REGISTER_NONE)
