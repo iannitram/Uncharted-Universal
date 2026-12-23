@@ -26,19 +26,12 @@ pub mod mutex;
 pub mod rwlock;
 pub mod sema;
 
-/// FreeBSD errno values, as the guest sees them (Rust-only: the host C library has its own).
+/// FreeBSD errno values, re-exported from the shared `crate::errno` module (#953).
 /// cbindgen:ignore
 mod errno {
-    pub const EPERM: u32 = 1;
-    pub const ESRCH: u32 = 3;
-    pub const EDEADLK: u32 = 11;
-    pub const EACCES: u32 = 13;
-    pub const EBUSY: u32 = 16;
-    pub const EINVAL: u32 = 22;
-    pub const ENOSPC: u32 = 28;
-    pub const EAGAIN: u32 = 35;
-    pub const ETIMEDOUT: u32 = 60;
-    pub const ECANCELED: u32 = 85;
+    pub(crate) use crate::errno::{
+        EACCES, EAGAIN, EBUSY, ECANCELED, EDEADLK, EINVAL, ENOSPC, EPERM, ESRCH, ETIMEDOUT,
+    };
 }
 
 /// A guest error: the FreeBSD errno of a failed call.
@@ -46,7 +39,7 @@ type Status = Result<(), u32>;
 
 /// The Orbis kernel's error value for `errno`: `0x8002_0000 | errno`.
 const fn orbis(errno: u32) -> i32 {
-    (0x8002_0000 | errno) as i32
+    crate::errno::orbis(errno)
 }
 
 /// What a `scePthread*` or `sceKernel*` function returns: 0 or the Orbis error.

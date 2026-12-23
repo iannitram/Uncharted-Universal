@@ -21,12 +21,7 @@
 #include "recomp/rc.h"
 #include <dlfcn.h>
 
-uint64_t bb_image_base; /* platform.c in the game: fault reports */
-
-void *runtime_low_map(size_t size, int prot) {
-    void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-}
+extern uint64_t bb_image_base; /* provided weakly by bbcpu cpu.c (#929) */
 
 #define CODE_AT UINT64_C(0x30000000000)
 #define SCRATCH_AT UINT64_C(0x31000000000)
@@ -174,7 +169,7 @@ static int compare(const BbCpu *a, const BbCpu *b, const uint8_t *ma, const uint
     for (int i = 0; i < 16 && n < size - 200; ++i)
         if (memcmp(&a->v[i], &b->v[i], 32))
             n += (size_t)snprintf(out + n, size - n, " ymm%d: interp %016" PRIx64 "%016" PRIx64 "%016" PRIx64 "%016" PRIx64
-                                  " recomp %016" PRIx64 "%016" PRIx64 "%016" PRIx64 "%016" PRIx64 ";", i,
+                                  " recomp %016" PRIx64 "%016" PRIx64 "%016" PRIx64 ";", i,
                                   a->v[i].q[3], a->v[i].q[2], a->v[i].q[1], a->v[i].q[0],
                                   b->v[i].q[3], b->v[i].q[2], b->v[i].q[1], b->v[i].q[0]);
     for (int i = 0; i < SCRATCH && n < size - 100; ++i)

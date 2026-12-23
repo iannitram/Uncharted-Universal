@@ -172,20 +172,30 @@ def check_issue_959(root: Path) -> dict[str, object]:
 def check_issue_953(root: Path) -> dict[str, object]:
     """Audit unified ERRNO TLS slot and isolated NET_ERRNO."""
     errs: list[str] = []
+    er = root / "crates/runtime/src/errno.rs"
     k = root / "crates/runtime/src/kernel.rs"
-    if not k.is_file():
-        errs.append("Missing crates/runtime/src/kernel.rs")
-    elif "static GUEST_ERRNO:" not in _read(k):
-        errs.append("kernel.rs missing GUEST_ERRNO")
     gf = root / "crates/runtime/src/file/guest.rs"
-    if not gf.is_file():
-        errs.append("Missing crates/runtime/src/file/guest.rs")
+    if er.is_file():
+        et = _read(er)
+        if "static GUEST_ERRNO:" not in et or "fn runtime_errno()" not in et:
+            errs.append("errno.rs missing unified GUEST_ERRNO / runtime_errno()")
+        if not k.is_file() or "crate::errno::" not in _read(k):
+            errs.append("kernel.rs missing crate::errno delegation")
+        if not gf.is_file() or "crate::errno::" not in _read(gf):
+            errs.append("file/guest.rs missing crate::errno delegation")
     else:
-        ft = _read(gf)
-        if "fn runtime_errno()" not in ft:
-            errs.append("file/guest.rs missing runtime_errno()")
-        if "static ERRNO:" not in ft:
-            errs.append("file/guest.rs missing ERRNO")
+        if not k.is_file():
+            errs.append("Missing crates/runtime/src/kernel.rs")
+        elif "static GUEST_ERRNO:" not in _read(k):
+            errs.append("kernel.rs missing GUEST_ERRNO")
+        if not gf.is_file():
+            errs.append("Missing crates/runtime/src/file/guest.rs")
+        else:
+            ft = _read(gf)
+            if "fn runtime_errno()" not in ft:
+                errs.append("file/guest.rs missing runtime_errno()")
+            if "static ERRNO:" not in ft:
+                errs.append("file/guest.rs missing ERRNO")
     svc = root / "crates/runtime/src/services.rs"
     if not svc.is_file():
         errs.append("Missing crates/runtime/src/services.rs")

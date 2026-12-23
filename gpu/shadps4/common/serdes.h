@@ -67,6 +67,7 @@ struct Archive {
         return offset >= container.size();
     }
 
+    // bbport: Archive::Remaining(), Reader::CanRead(), and Reader::TryRead() bounds-checked overloads for CacheIdentity::Deserialize (Refs #841).
     [[nodiscard]] size_t Remaining() const {
         return offset <= container.size() ? container.size() - offset : 0;
     }
@@ -123,6 +124,7 @@ struct Writer {
     Archive& ar;
 };
 
+// bbport: Archive::Remaining(), Reader::CanRead(), and Reader::TryRead() bounds-checked overloads for CacheIdentity::Deserialize (Refs #841).
 struct Reader {
     [[nodiscard]] bool CanRead(size_t size) const {
         return ar.Remaining() >= size;

@@ -26,6 +26,7 @@ namespace VideoCore {
 
 namespace {
 
+// bbport: fault-safe custom border-color table read (Uncharted 2 Radeon 780M, Refs #843) and maxLod >= minLod clamping.
 [[nodiscard]] bool TryReadHostRangeNoFault(VAddr addr, void* dst, size_t size) noexcept {
 #ifdef _WIN32
     uintptr_t cur = static_cast<uintptr_t>(addr);
@@ -214,6 +215,7 @@ Sampler::Sampler(const Vulkan::Instance& instance, const AmdGpu::Sampler& sample
         .compareOp = LiverpoolToVK::DepthCompare(sampler.depth_compare_func),
         .minLod = sampler.MinLod(),
         // maxLod below minLod is invalid Vulkan (garbage S#s; from BilalReloaded's port 0.8.0).
+        // bbport: fault-safe custom border-color table read (Uncharted 2 Radeon 780M, Refs #843) and maxLod >= minLod clamping.
         .maxLod = std::max(sampler.MinLod(), sampler.MaxLod()),
         .borderColor = border_color,
         .unnormalizedCoordinates = false, // Handled in shader due to Vulkan limitations.

@@ -20,13 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The ELF64 structures used (macOS has no <elf.h>). */
-typedef struct { unsigned char e_ident[16]; uint16_t e_type, e_machine; uint32_t e_version;
-    uint64_t e_entry, e_phoff, e_shoff; uint32_t e_flags; uint16_t e_ehsize, e_phentsize, e_phnum,
-    e_shentsize, e_shnum, e_shstrndx; } Elf64_Ehdr;
-typedef struct { uint32_t p_type, p_flags; uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz,
-    p_align; } Elf64_Phdr;
-enum { PT_LOAD = 1, PT_GNU_EH_FRAME = 0x6474e550, PF_X = 1 };
+#include "../../include/bbrecomp_elf64.h"
 
 static unsigned char *data;
 static long data_size;
@@ -398,7 +392,7 @@ int main(int argc, char **argv) {
                             (unsigned long long)(next + op->mem.disp.value));
                 }
             } else {
-                for (int o = 0; o < ins.operand_count_visible; ++o) {
+                for (int o = 0; o < ins->operand_count_visible; ++o) {
                     const ZydisDecodedOperand *op = &ops[o];
                     if (op->type != ZYDIS_OPERAND_TYPE_MEMORY || op->mem.base != ZYDIS_REGISTER_RIP ||
                         op->mem.index != ZYDIS_REGISTER_NONE)

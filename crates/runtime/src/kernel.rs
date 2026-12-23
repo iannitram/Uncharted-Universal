@@ -206,9 +206,9 @@ pub fn guest_errno(host: i32) -> i32 {
     }
 }
 
-/// A libkernel error code: `0x80020000` with the guest errno in the low bits.
+/// A libkernel error code: `0x80020000` with the guest errno in the low bits (`crate::errno::orbis`).
 pub const fn kernel_error(guest_errno: i32) -> i32 {
-    (0x8002_0000_u32 | guest_errno as u32) as i32
+    crate::errno::orbis(guest_errno as u32)
 }
 
 /// The host clock behind a guest clock.
@@ -820,26 +820,11 @@ pub fn tsc_frequency() -> u64 {
     hz
 }
 
-/// The guest errno of this thread: `runtime_errno()` in the thread module (loader build), or a
-/// thread-local of this module until the thread module is Rust.
-#[cfg(all(target_arch = "x86_64", uncharted_loader))]
+/// The guest errno of this thread, unified in [`crate::errno::errno_slot`] (`GUEST_ERRNO` /
+/// `runtime_errno()`).
+#[cfg(target_arch = "x86_64")]
 pub(crate) fn errno_slot() -> *mut i32 {
-    extern "C" {
-        fn runtime_errno() -> *mut i32;
-    }
-    // SAFETY: returns this thread's guest errno, valid for the thread's lifetime.
-    unsafe { runtime_errno() }
-}
-
-#[cfg(all(target_arch = "x86_64", not(uncharted_loader)))]
-thread_local! {
-    static GUEST_ERRNO: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
-}
-
-/// The guest errno of this thread (see the loader build's variant).
-#[cfg(all(target_arch = "x86_64", not(uncharted_loader)))]
-pub(crate) fn errno_slot() -> *mut i32 {
-    GUEST_ERRNO.with(std::cell::Cell::as_ptr)
+    crate::errno::errno_slot()
 }
 
 #[cfg(target_arch = "x86_64")]
