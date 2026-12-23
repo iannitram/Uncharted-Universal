@@ -129,6 +129,7 @@ if (bb_vk_found VERSION_LESS BB_VULKAN_HEADERS_MIN)
                         "${BB_VULKAN_HEADERS_MIN} (set BB_VULKAN_HEADERS_MIN to override)")
 endif()
 message(STATUS "Vulkan-Headers ${bb_vk_found} (minimum ${BB_VULKAN_HEADERS_MIN})")
+find_package(Threads REQUIRED)
 find_package(fmt REQUIRED)
 find_package(Boost REQUIRED)
 # bbport (Windows): MSYS2 has no magic_enum/miniz packages; the submodules are used instead.
