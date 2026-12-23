@@ -487,3 +487,28 @@ fn launcher_argv_forms() {
         ]
     );
 }
+
+#[test]
+fn sign_in_nextcloud_and_sign_out_reject_unconfirmed_stdout() {
+    for bad in [
+        b"".as_slice(),
+        b"not json",
+        br#"{}"#,
+        br#"{"command":"setup","data":{"account":"nathan"}}"#,
+        br#"{"ok":null}"#,
+        br#"{"ok":"true"}"#,
+    ] {
+        assert_eq!(
+            decode_sign_in_nextcloud("nathan", true, Some(0), bad),
+            Err(account_invalid()),
+            "nextcloud accepted invalid stdout: {:?}",
+            String::from_utf8_lossy(bad)
+        );
+        assert_eq!(
+            decode_sign_out(true, Some(0), bad),
+            Err(account_invalid()),
+            "sign_out accepted invalid stdout: {:?}",
+            String::from_utf8_lossy(bad)
+        );
+    }
+}

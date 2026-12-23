@@ -30,6 +30,24 @@ use std::ffi::{c_char, c_void, CStr};
 /// cbindgen:ignore
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod host;
+/// cbindgen:ignore
+#[cfg(not(target_arch = "x86_64"))]
+pub(crate) mod host {
+    use std::ffi::{c_int, c_void};
+
+    /// Flushes Rust stdout/stderr and every C output stream (`fflush(NULL)`).
+    #[allow(dead_code)]
+    pub(crate) fn flush() {
+        use std::io::Write;
+        extern "C" {
+            fn fflush(stream: *mut c_void) -> c_int;
+        }
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        // SAFETY: a null stream flushes every C stream; no Rust state is involved.
+        unsafe { fflush(std::ptr::null_mut()) };
+    }
+}
 #[cfg(target_arch = "x86_64")]
 pub mod libc;
 

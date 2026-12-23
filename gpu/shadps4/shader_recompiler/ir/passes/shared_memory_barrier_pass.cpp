@@ -6,6 +6,7 @@
 // https://github.com/bc160201983/Uncharted-The-Nathan-Drake-Collection-PC-port (GPL v2).
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -18,6 +19,7 @@
 #include "shader_recompiler/ir/passes/ir_passes.h"
 #include "shader_recompiler/ir/passes/resource_pass.h"
 #include "shader_recompiler/ir/program.h"
+#include "bbport_shader_env.h"
 #include "shader_recompiler/profile.h"
 
 namespace Shader::Optimization {
@@ -63,7 +65,14 @@ static void EmitBarrierInBlock(IR::Block* block) {
         }
     }
     if (action != BarrierAction::None) {
-        IR::IREmitter ir{*block, --block->end()};
+        auto insert_point = block->end();
+        if (!block->empty()) {
+            const IR::Opcode last_op = block->back().GetOpcode();
+            if (last_op == IR::Opcode::ConditionRef || last_op == IR::Opcode::Epilogue) {
+                --insert_point;
+            }
+        }
+        IR::IREmitter ir{*block, insert_point};
         ir.Barrier();
     }
 }
@@ -103,7 +112,6 @@ static bool IsGroupNonUniform(const IR::U1& cond) {
                    }
                    return true;
                case Op::GetExec:
-               case Op::GetVcc:
                case Op::GetVccLo:
                case Op::GetVccHi:
                case Op::GetScc:
@@ -364,28 +372,18 @@ static void EmitWaveStepBarriers(IR::Program& program) {
 // triangles on every other frame at 60 FPS (2 sub-steps), never on an AMD GPU (wave64).
 // BB_LDS_BARRIERS_MULTIWAVE: unset = the shaders below, 0 = none, 1 = every multi-wave compute
 // shader (Uncharted 3 ran clean with it; not tested in 1 and 2), or hex hashes separated by commas.
+// Uncharted 3's two cloth solvers (Sully's shirt): 1024- and 128-thread groups.
+static constexpr std::array<u64, 2> kDefaultClothSolverHashes{0x1c957b01ULL, 0x809864d3ULL};
+
+template <const char* const& EnvName>
+static bool HasShaderHashInEnv(u64 shader_hash) {
+    static const std::vector<u64> hashes =
+        BbShaderEnv::ParseShaderHashEnv(EnvName, kDefaultClothSolverHashes);
+    return BbShaderEnv::MatchShaderHashList(hashes, shader_hash);
+}
+
 bool MultiwaveLdsBarriers(u64 pgm_hash) {
-    static const std::vector<u64> hashes = [] {
-        std::vector<u64> list;
-        const char* env = std::getenv("BB_LDS_BARRIERS_MULTIWAVE");
-        if (!env) {
-            // Uncharted 3's two cloth solvers (Sully's shirt): 1024- and 128-thread groups.
-            return std::vector<u64>{0x1c957b01ULL, 0x809864d3ULL};
-        }
-        if (env[0] == '1' && env[1] == 0) {
-            return std::vector<u64>{~0ULL};
-        }
-        for (const char* s = env; s && *s;) {
-            char* next{};
-            const u64 hash = std::strtoull(s, &next, 16);
-            if (hash > 1) {
-                list.push_back(hash);
-            }
-            s = next && *next == ',' ? next + 1 : nullptr;
-        }
-        return list;
-    }();
-    return std::ranges::any_of(hashes, [pgm_hash](u64 hash) { return hash == ~0ULL || hash == pgm_hash; });
+    return HasShaderHashInEnv<BbShaderEnv::LdsBarriersMultiwave>(pgm_hash);
 }
 
 // BilalReloaded 17 Oct 2026: shaders whose ifs/loops around the game's own barriers count as uniform
@@ -395,26 +393,7 @@ bool MultiwaveLdsBarriers(u64 pgm_hash) {
 // run that compiled 809864d3 only after the stall. Per shader:
 // BB_LDS_BARRIER_REGIONS = hex hashes separated by commas, 1 = all, 0 = none.
 static bool BarrierRegionShader(u64 pgm_hash) {
-    static const std::vector<u64> hashes = [] {
-        const char* env = std::getenv("BB_LDS_BARRIER_REGIONS");
-        if (!env) {
-            return std::vector<u64>{0x1c957b01ULL, 0x809864d3ULL};
-        }
-        if (env[0] == '1' && env[1] == 0) {
-            return std::vector<u64>{~0ULL};
-        }
-        std::vector<u64> list;
-        for (const char* s = env; s && *s;) {
-            char* next{};
-            const u64 hash = std::strtoull(s, &next, 16);
-            if (hash > 1) {
-                list.push_back(hash);
-            }
-            s = next && *next == ',' ? next + 1 : nullptr;
-        }
-        return list;
-    }();
-    return std::ranges::any_of(hashes, [pgm_hash](u64 hash) { return hash == ~0ULL || hash == pgm_hash; });
+    return HasShaderHashInEnv<BbShaderEnv::LdsBarrierRegions>(pgm_hash);
 }
 
 void SharedMemoryBarrierPass(IR::Program& program, const RuntimeInfo& runtime_info,
@@ -429,7 +408,7 @@ void SharedMemoryBarrierPass(IR::Program& program, const RuntimeInfo& runtime_in
     // Opt-in while untested in Uncharted 1/2 (it did not fix Uncharted 3's flicker). Cached
     // shaders do not record the switch: clear the pipeline cache when changing it.
     static const bool buffer_barriers = [] {
-        const char* env = std::getenv("BB_WAVE_BUFFER_BARRIERS");
+        const char* env = std::getenv(BbShaderEnv::WaveBufferBarriers);
         return env && env[0] == '1';
     }();
     if (buffer_barriers && threadgroup_size == GcnSubgroupSize &&

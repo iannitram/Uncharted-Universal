@@ -1,5 +1,5 @@
 /* Teaching guide — What it does: Retiring C runtime header bridging `src/probe.c` and C harnesses to `crates/runtime/include/uncharted_runtime.h`.
- * How it fits: Called by crates/runtime/c/uncharted_run_main.c, src/probe.c; coordinates with stdint.h, stddef.h.
+ * How it fits: Called by src/probe.c; coordinates with stdint.h, stddef.h.
  * What to read next: crates/runtime/src/loader/entry.rs and docs/code-map.md. */
 #ifndef BB_RUNTIME_H
 #define BB_RUNTIME_H
@@ -14,80 +14,33 @@ typedef bb_jmp_buf sigjmp_buf;
 #else
 #include <setjmp.h>
 #endif
-/* The runtime's own exports (runtime_start, runtime_resolve, runtime_report, runtime_finalize,
- * the TLS and process-param setters, runtime_symbol, runtime_lookup, runtime_import_name and
- * RuntimeExport) are Rust now: crates/runtime/src/abi.rs, declared by its cbindgen header, as are
- * runtime_time_resolve and runtime_rtc_resolve (crates/runtime/src/time.rs and rtc.rs), the
- * content and display modules (runtime_content_*, runtime_display_patch: 3.04), the file layer
- * (runtime_file_configure, _mount, _unmount, _translate, _open, _close, _read, _pread, _write,
- * _lseek, _stat, _fstat, _getdents, _user_dir, _resolve, _report: crates/runtime/src/file.rs, 3.09)
- * and the mutex, semaphore and rwlock resolvers and reports (runtime_mutex_resolve,
- * runtime_sema_report, runtime_sema_waiters, ...: crates/runtime/src/sync.rs, 3.03). The kernel
- * and services modules (runtime_kernel_resolve, runtime_guest_errno, the process clock,
- * runtime_thread_keys_cleanup, runtime_services_resolve: crates/runtime/src/kernel.rs and
- * services.rs, 3.11) are Rust as well. */
+/* Rust runtime ABI exports declared by cbindgen. */
 #include "../crates/runtime/include/uncharted_runtime.h"
 /* Recovery point for speculative guest memory reads on this thread (probe.c fault handler). */
 extern __thread sigjmp_buf *runtime_fault_recover;
 /* Restarts the game (in-game settings menu, render resolution change). */
 void runtime_restart(void);
 #define ABI __attribute__((sysv_abi))
-typedef void (ABI *GuestCallback)(void);
-uintptr_t runtime_memory_resolve(const char *name);
 int runtime_memory_set_dmem(uint32_t mb);
-void runtime_memory_report(void);
-int runtime_memory_is_mapped(uintptr_t address, uint64_t size);
 /* Ends the process: log flushed, shader cache saved, no destructors and (Windows) no DLL detach
  * code (TerminateProcess; ExitProcess could hang in libsrt's detach, and exit()'s destructors
  * waited for the GPU). Every exit of the game and every STOP go through it. */
 __attribute__((noreturn)) void runtime_quit(int code);
-uintptr_t runtime_thread_resolve(const char *name);
-void runtime_thread_report(void);
-void runtime_set_main_tls(const void *data, uint64_t filesz, uint64_t memsz, uint64_t align);
-void runtime_thread_attach_main(void);
-int32_t *runtime_errno(void);
-#define RUNTIME_LOOKUP(table, nid) runtime_lookup(table, sizeof(table)/sizeof(*(table)), nid)
-/* The PS4's floating-point state for guest code on this thread (MXCSR, x87 control word). */
-uint32_t runtime_guest_mxcsr(void);
-void runtime_set_guest_fpu(void);
-/* Guest-visible errno values are FreeBSD's; runtime_guest_errno is Rust (kernel.rs). */
 void *runtime_low_map(size_t size, int prot);
-/* Render resolution: guest-visible scratch memory for the GPU library (bbport_movie.cpp). */
-void *runtime_map_guest_memory(uint64_t size);
 void *runtime_image_map(size_t size, int prot);
 /* Windows: reserves the PS4 user address range as a placeholder (no-op elsewhere). */
 void runtime_memory_reserve(void);
-uintptr_t runtime_pad_resolve(const char *name);
-void runtime_pad_report(void);
 int runtime_pad_tool(int test, int strength);
 int runtime_pad_watch(int seconds);
-/* Save data (Rust: crates/runtime/src/savedata.rs, roadmap 3.06): its functions are declared in
- * uncharted_runtime.h. */
 /* Trophies (Rust: crates/runtime/src/trophy.rs, roadmap 3.05). The loader binds the user folder and
  * the in-game notice (bbgpu_trophy_notify) first, then gives the folder run.py prepared for the
  * running game (scripts/trophies.py). */
 void runtime_trophy_bind(const char *(*user_dir)(void),
                          void (*notify)(int grade, const char *game, const char *name, const void *png, uint64_t png_size));
 void runtime_trophy_configure(const char *dir);
-uintptr_t runtime_trophy_resolve(const char *name);
-/* Benchmark mode (BB_BENCHMARK=<seconds>, #173): Rust (crates/runtime/src/benchmark_run.rs, the
- * loader build; 3.17e retired the C glue src/runtime_benchmark.c). With BB_BENCHMARK unset every
- * call costs one atomic load and changes nothing. active: 1 when benchmark mode runs. start: 1 on,
- * 0 off, -1 BB_BENCHMARK is set but cannot run (printed): exit. saves_dir is the --user folder,
- * where benchmark.json is written. frame: a game frame was presented; exits the process (code 0)
- * when the time is up and the report is written. crash: a fatal fault, writes the report with
- * "crash". The pad schedule is read by the Rust pad module directly (uncharted_benchmark_pad). */
+/* Benchmark mode (BB_BENCHMARK=<seconds>, #173): Rust (crates/runtime/src/benchmark_run.rs). */
 int runtime_benchmark_start(const char *saves_dir);
-int runtime_benchmark_active(void);
-void runtime_benchmark_frame(uint64_t vram_mib);
 void runtime_benchmark_crash(void);
-
-void runtime_thread_attach_host(const char *name);
-uintptr_t runtime_fiber_resolve(const char *name);
-void runtime_fiber_report(void);
-/* For fault reports (no allocation, any thread): the guest thread and fiber running here, or NULL. */
-const char *runtime_thread_name_here(void);
-const char *runtime_fiber_name_here(void);
 /* Host functions the loader runs at the start of matching guest functions (probe.c). The guest
  * code is found by `pattern`, not by a fixed address, so every build of a game is covered that
  * contains it: hex bytes separated by spaces, "??" for a byte that differs between builds

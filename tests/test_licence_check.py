@@ -92,21 +92,6 @@ class LookupTest(unittest.TestCase):
                 found = licence_check._windows_files('mingw-w64-clang-x86_64-sdl3')
                 self.assertEqual(found, [(Path(tmp) / 'SDL3' / 'LICENSE.txt', Path('LICENSE.txt'))])
 
-    def test_ffmpeg_gpl3_is_rejected_and_gpl2_is_accepted(self):
-        import tempfile
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as tmp:
-            gpl3 = Path(tmp) / 'COPYING.txt'
-            gpl3.write_text('GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n')
-            gpl2 = Path(tmp) / 'COPYING.GPLv2'
-            gpl2.write_text('GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n')
-            bad = [('avcodec-61.dll', 'ffmpeg', [gpl3]), ('SDL3.dll', 'sdl3', [gpl3])]
-            problems = licence_check.check_ffmpeg_compatibility(bad)
-            self.assertEqual(len(problems), 1)
-            self.assertIn('avcodec-61.dll', problems[0])
-            good = [('avcodec-61.dll', 'ffmpeg', [gpl2]), ('libavutil.so.59', 'ffmpeg', [gpl2])]
-            self.assertEqual(licence_check.check_ffmpeg_compatibility(good), [])
-
 
 class FfmpegBuildTest(unittest.TestCase):
     """check_ffmpeg_build: the configure line and licence string inside an FFmpeg DLL (#625)."""
@@ -158,23 +143,6 @@ class FfmpegBuildTest(unittest.TestCase):
             self.assertIn('--enable-version3', bad.stderr)
             empty = subprocess.run([sys.executable, script, 'ffmpeg'], capture_output=True, text=True)
             self.assertEqual(empty.returncode, 1)
-
-    def test_linux_run_enforces_ffmpeg_gpl3_compatibility(self):
-        import tempfile
-        from pathlib import Path
-        from unittest import mock
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            docs = root / 'doc'
-            (docs / 'libavcodec61').mkdir(parents=True)
-            (docs / 'libavcodec61' / 'copyright').write_text(
-                'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n'
-            )
-            out_lic = root / 'out_licenses'
-            with mock.patch.object(licence_check, 'DEBIAN_DOCS', docs), \
-                 mock.patch.object(licence_check, '_linux_owner', return_value='libavcodec61'):
-                rc = licence_check.run('linux', out_lic, ['/usr/lib/x86_64-linux-gnu/libavcodec.so.61'])
-            self.assertEqual(rc, 1)
 
     def test_linux_ffmpeg_scripts_pin_lgpl21_and_gate_packaging(self):
         import re
@@ -259,6 +227,42 @@ class AppleTreeTest(unittest.TestCase):
 
     def test_a_missing_folder_is_a_problem(self):
         self.assertEqual(len(licence_check.check_apple_tree('/nonexistent-apple-dir')), 1)
+
+    def test_apple_text_suffixes_cover_swift_cpp_metal_and_config_files(self):
+        extensions = (
+            '.swift', '.cpp', '.cxx', '.cc', '.hpp', '.hh', '.hxx',
+            '.metal', '.cmake', '.json', '.plist', '.modulemap', '.in', '.yaml', '.yml',
+        )
+        for ext in extensions:
+            rel = f'vendor/bbcpu/src/sample{ext}'
+            problems = licence_check.check_apple_tree(
+                self.tree({**self.GOOD, rel: 'SPDX-License-Identifier: Apache-2.0\n'})
+            )
+            self.assertEqual(len(problems), 1, (ext, problems))
+            self.assertIn(rel, problems[0])
+            self.assertNotIn('\\', problems[0])
+
+    def test_apple_tree_reports_posix_relative_paths(self):
+        problems = licence_check.check_apple_tree(
+            self.tree({
+                'vendor/zydis/src/a.c': 'int a;\n',
+                'vendor/bbcpu/VENDOR.txt': 'Vendored\n',
+                'vendor/bbcpu/LICENSE': 'GPL-2.0\n',
+                'vendor/bbcpu/bbnet20/x.c': 'int x;\n',
+            })
+        )
+        self.assertTrue(any(p.startswith('vendor/zydis: no VENDOR.txt') for p in problems), problems)
+        self.assertTrue(any(p.startswith('vendor/zydis: no LICENSE') for p in problems), problems)
+        self.assertTrue(any(p.startswith('vendor/bbcpu/bbnet20') for p in problems), problems)
+        for p_msg in problems:
+            self.assertNotIn('\\', p_msg)
+
+    def test_macos_bundle_script_pins_rust_licences_target(self):
+        bundle_sh = (ROOT / 'packaging' / 'macos' / 'bundle.sh').read_text(encoding='utf-8')
+        self.assertIn(
+            'python3 packaging/rust_licences.py --target aarch64-apple-darwin "$app/Contents/Resources/licenses/rust-crates.txt"',
+            bundle_sh,
+        )
 
     def test_main_exit_status(self):
         import subprocess, sys

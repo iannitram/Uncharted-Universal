@@ -320,7 +320,7 @@ pub fn configure(app0: &[u8], user: &[u8]) {
         // One small leak per call: the loader configures once, and C keeps the pointer.
         USER_ROOT.store(root.into_raw(), Ordering::Release);
     }
-    load_mod_overlay_from_env();
+    load_mod_overlay(app0);
     mount(b"/app0", app0);
     mount(b"/hostapp", app0);
     make_dir(&host_path(user));
@@ -415,12 +415,18 @@ fn parse_overlay_json(text: &str) -> Vec<OverlayEntry> {
                 .filter(|part| !part.is_empty() && *part != ".")
                 .map(str::to_owned)
                 .collect();
-            if !components.is_empty() && !components.iter().any(|c| c == "..") {
+            let source_path = PathBuf::from(&source);
+            let source_safe = !source.is_empty()
+                && !source.split(['/', '\\']).any(|seg| seg == "..")
+                && !source_path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir));
+            if !components.is_empty() && !components.iter().any(|c| c == "..") && source_safe {
                 let normalized = components.join("/");
                 entries.push(OverlayEntry {
                     rel_lower: normalized.to_ascii_lowercase(),
                     components,
-                    source: PathBuf::from(source),
+                    source: source_path,
                 });
             }
         }
@@ -428,9 +434,19 @@ fn parse_overlay_json(text: &str) -> Vec<OverlayEntry> {
     entries
 }
 
-fn load_mod_overlay_from_env() {
-    let loaded = std::env::var_os("BB_MOD_OVERLAY")
+fn load_mod_overlay(app0: &[u8]) {
+    if std::env::var_os("BB_MODS").is_some_and(|v| v == "0") {
+        *lock(&OVERLAY) = Vec::new();
+        return;
+    }
+    let overlay_path = std::env::var_os("BB_MOD_OVERLAY")
         .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let candidate = host_path(app0).join("overlay.json");
+            candidate.is_file().then_some(candidate)
+        });
+    let loaded = overlay_path
         .and_then(|path| fs::read_to_string(path).ok())
         .map(|text| parse_overlay_json(&text))
         .unwrap_or_default();
@@ -1345,13 +1361,8 @@ pub fn lseek(fd: c_int, offset: i64, whence: c_int) -> Result<i64> {
     Ok(file.description.seek(to)? as i64)
 }
 
-/// The FreeBSD `struct timespec`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GuestTimespec {
-    pub sec: i64,
-    pub nsec: i64,
-}
+/// The FreeBSD `struct timespec` (shared with `crate::time`).
+pub use crate::time::GuestTimespec;
 
 /// The FreeBSD `struct stat` the guest reads (120 bytes).
 #[repr(C)]
@@ -1391,7 +1402,10 @@ impl GuestStat {
     #[cfg(unix)]
     fn from_metadata(metadata: &Metadata) -> Self {
         use std::os::unix::fs::MetadataExt;
-        let time = |sec: i64, nsec: i64| GuestTimespec { sec, nsec };
+        let time = |seconds: i64, nanoseconds: i64| GuestTimespec {
+            seconds,
+            nanoseconds,
+        };
         let ctime = time(metadata.ctime(), metadata.ctime_nsec());
         Self {
             dev: metadata.dev() as u32,
@@ -1422,7 +1436,10 @@ impl GuestStat {
                 },
                 Err(_) => 0,
             };
-            GuestTimespec { sec, nsec: 0 }
+            GuestTimespec {
+                seconds: sec,
+                nanoseconds: 0,
+            }
         };
         let size = metadata.len() as i64;
         let ctime = seconds(metadata.created());

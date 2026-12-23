@@ -12,7 +12,6 @@
 //!
 //! The guest file layer ([`crate::file`], roadmap 3.09) keeps one per open guest file.
 
-use std::ffi::{c_char, c_int, c_void, CStr};
 use std::fs::{self, File};
 use std::io::{self, SeekFrom};
 use std::path::Path;
@@ -238,6 +237,20 @@ pub fn random_bytes(buffer: &mut [u8]) -> io::Result<()> {
     getrandom::fill(buffer).map_err(|_| io::Error::other("the OS random source failed"))
 }
 
+/// The host's memory page size in bytes (`sysconf(_SC_PAGESIZE)` on Unix, 4096 elsewhere).
+pub fn page_size() -> u64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: standard POSIX sysconf query.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        u64::try_from(page).ok().filter(|&n| n > 0).unwrap_or(4096)
+    }
+    #[cfg(not(unix))]
+    {
+        4096
+    }
+}
+
 /// Removes `path` and everything under it, as the C shim's `compat_remove_tree` did. A path that
 /// does not exist is success. Each entry is attempted even after a failure, so as much as
 /// possible is removed; the first error is returned. Symbolic links and Windows reparse points
@@ -421,94 +434,6 @@ core::arch::global_asm!(
     "jmp qword ptr [rcx + 72]",
 );
 
-// The C symbols of compat_win.h that this module replaces. They are declared for C in
-// include/uncharted_runtime.h (written by cbindgen, checked by tests/header.rs).
-
-/// errno for a Win32 error code (see [`errno_from_win32`]).
-#[no_mangle]
-pub extern "C" fn compat_errno_from_win32(error: u32) -> c_int {
-    errno_from_win32(error)
-}
-
-/// Seconds east of UTC at `seconds` (see [`utc_offset`]).
-#[no_mangle]
-pub extern "C" fn compat_utc_offset(seconds: i64) -> i64 {
-    utc_offset(seconds)
-}
-
-/// Cryptographic random bytes: 0 on success, -1 on failure.
-///
-/// # Safety
-/// `buffer` must be valid for writes of `size` bytes, or `size` must be 0.
-#[no_mangle]
-pub unsafe extern "C" fn compat_random(buffer: *mut c_void, size: usize) -> c_int {
-    if size == 0 {
-        return 0;
-    }
-    if buffer.is_null() {
-        return -1;
-    }
-    // SAFETY: the caller's contract gives `size` writable bytes at `buffer`.
-    let bytes = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), size) };
-    match random_bytes(bytes) {
-        Ok(()) => 0,
-        Err(_) => -1,
-    }
-}
-
-/// Sleeps for `ns` nanoseconds (see [`sleep_ns`]).
-#[no_mangle]
-pub extern "C" fn compat_sleep_ns(ns: u64) {
-    sleep_ns(ns);
-}
-
-/// Removes the tree at a NUL-terminated UTF-8 `path`: 0 when it is gone or never existed, -1
-/// otherwise (see [`remove_tree`]).
-///
-/// # Safety
-/// `path` must be null or point to a NUL-terminated string that stays valid during the call.
-#[no_mangle]
-pub unsafe extern "C" fn compat_remove_tree(path: *const c_char) -> c_int {
-    if path.is_null() {
-        return -1;
-    }
-    // SAFETY: the caller's contract gives a NUL-terminated string at `path`.
-    let Ok(text) = unsafe { CStr::from_ptr(path) }.to_str() else {
-        return -1;
-    };
-    match remove_tree(Path::new(text)) {
-        Ok(()) => 0,
-        Err(_) => -1,
-    }
-}
-
-/// User (`who` == 0: process; otherwise the calling thread) and kernel CPU time in microseconds,
-/// written to `user_us` and `kernel_us`. 0 on success, -1 on failure.
-///
-/// # Safety
-/// `user_us` and `kernel_us` must each be null or valid for one `int64_t` write.
-#[no_mangle]
-pub unsafe extern "C" fn compat_cpu_times(
-    who: c_int,
-    user_us: *mut i64,
-    kernel_us: *mut i64,
-) -> c_int {
-    if user_us.is_null() || kernel_us.is_null() {
-        return -1;
-    }
-    match cpu_times(who != 0) {
-        Ok((user, kernel)) => {
-            // SAFETY: both pointers are non-null and valid for one i64 write, by the contract.
-            unsafe {
-                user_us.write(user);
-                kernel_us.write(kernel);
-            }
-            0
-        }
-        Err(_) => -1,
-    }
-}
-
 #[cfg(test)]
 mod shim_tests {
     use super::*;
@@ -541,7 +466,6 @@ mod shim_tests {
         assert_eq!(errno_from_win32(87), EINVAL);
         assert_eq!(errno_from_win32(131), EINVAL);
         assert_eq!(errno_from_win32(9999), EIO);
-        assert_eq!(compat_errno_from_win32(5), EACCES);
     }
 
     #[test]
@@ -560,7 +484,6 @@ mod shim_tests {
                 (-14 * 3600..=14 * 3600).contains(&offset),
                 "offset {offset}"
             );
-            assert_eq!(compat_utc_offset(seconds), offset);
         }
     }
 
@@ -572,15 +495,6 @@ mod shim_tests {
         random_bytes(&mut second).unwrap();
         assert!(first.iter().any(|&byte| byte != 0));
         assert_ne!(first, second);
-        let mut empty: [u8; 0] = [];
-        assert_eq!(unsafe { compat_random(empty.as_mut_ptr().cast(), 0) }, 0);
-        assert_eq!(unsafe { compat_random(std::ptr::null_mut(), 4) }, -1);
-        let mut third = [0u8; 16];
-        assert_eq!(
-            unsafe { compat_random(third.as_mut_ptr().cast(), third.len()) },
-            0
-        );
-        assert!(third.iter().any(|&byte| byte != 0));
     }
 
     #[test]
@@ -604,10 +518,6 @@ mod shim_tests {
         fs::write(&file, b"y").unwrap();
         remove_tree(&file).unwrap();
         assert!(!file.exists());
-
-        assert_eq!(unsafe { compat_remove_tree(std::ptr::null()) }, -1);
-        let missing = std::ffi::CString::new(root.to_string_lossy().as_bytes()).unwrap();
-        assert_eq!(unsafe { compat_remove_tree(missing.as_ptr()) }, 0);
     }
 
     #[test]
@@ -617,25 +527,10 @@ mod shim_tests {
             assert!(user >= 0 && kernel >= 0);
             let (thread_user, thread_kernel) = cpu_times(true).unwrap();
             assert!(thread_user >= 0 && thread_kernel >= 0);
-            let (mut user_us, mut kernel_us) = (-1i64, -1i64);
-            assert_eq!(
-                unsafe { compat_cpu_times(1, &mut user_us, &mut kernel_us) },
-                0
-            );
-            assert!(user_us >= 0 && kernel_us >= 0);
         } else {
             let error = cpu_times(false).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::Unsupported);
-            let (mut user_us, mut kernel_us) = (0i64, 0i64);
-            assert_eq!(
-                unsafe { compat_cpu_times(0, &mut user_us, &mut kernel_us) },
-                -1
-            );
         }
-        assert_eq!(
-            unsafe { compat_cpu_times(0, std::ptr::null_mut(), std::ptr::null_mut()) },
-            -1
-        );
     }
 }
 

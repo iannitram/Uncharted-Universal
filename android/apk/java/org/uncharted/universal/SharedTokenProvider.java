@@ -15,15 +15,33 @@ import android.os.Process;
 
 /**
  * Signature-protected ContentProvider exposing this app's Dropbox Save Relay
- * refresh token to sibling apps (Uncharted 1/2/3 and compatible apps like ACNH)
+ * refresh token to sibling apps (Uncharted 1/2/3 and compatible apps)
  * signed with the same signing key, so the player only logs in once per device.
  */
 public final class SharedTokenProvider extends ContentProvider {
+    static final String READ_PERMISSION = "org.uncharted.universal.permission.READ_SHARED_TOKEN";
     static final String[] COLUMNS = {"user", "refresh_token"};
 
     @Override
     public boolean onCreate() {
         return true;
+    }
+
+    private static void enforceAuthorizedCaller(Context ctx) {
+        if (ctx == null) {
+            throw new SecurityException("Provider context unavailable");
+        }
+        int callingUid = Binder.getCallingUid();
+        int myUid = Process.myUid();
+        if (callingUid != myUid) {
+            PackageManager pm = ctx.getPackageManager();
+            if (pm == null || pm.checkSignatures(myUid, callingUid) != PackageManager.SIGNATURE_MATCH) {
+                throw new SecurityException("Caller signature mismatch for SharedTokenProvider");
+            }
+            if (ctx.checkCallingPermission(READ_PERMISSION) != PackageManager.PERMISSION_GRANTED) {
+                throw new SecurityException("Missing required permission: " + READ_PERMISSION);
+            }
+        }
     }
 
     @Override
@@ -34,21 +52,20 @@ public final class SharedTokenProvider extends ContentProvider {
             String[] selectionArgs,
             String sortOrder) {
         Context ctx = getContext();
+        enforceAuthorizedCaller(ctx);
         MatrixCursor cursor = new MatrixCursor(COLUMNS);
-        if (ctx == null || uri == null || !"/dropbox".equals(uri.getPath())) {
+        if (uri == null || !"/dropbox".equals(uri.getPath())) {
             return cursor;
         }
-        int callingUid = Binder.getCallingUid();
-        if (callingUid != Process.myUid()) {
-            int sig = ctx.getPackageManager().checkSignatures(Process.myUid(), callingUid);
-            if (sig != PackageManager.SIGNATURE_MATCH) {
-                return cursor;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            String user = Relay.user(ctx);
+            String refresh = Relay.dropboxRefresh(ctx);
+            if (refresh != null && !refresh.isEmpty()) {
+                cursor.addRow(new Object[]{user == null ? "" : user, refresh});
             }
-        }
-        String user = Relay.user(ctx);
-        String refresh = Relay.dropboxRefresh(ctx);
-        if (refresh != null && !refresh.isEmpty()) {
-            cursor.addRow(new Object[]{user == null ? "" : user, refresh});
+        } finally {
+            Binder.restoreCallingIdentity(identity);
         }
         return cursor;
     }
@@ -60,16 +77,19 @@ public final class SharedTokenProvider extends ContentProvider {
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
-        return null;
+        enforceAuthorizedCaller(getContext());
+        throw new UnsupportedOperationException("SharedTokenProvider is read-only");
     }
 
     @Override
     public int delete(Uri uri, String selection, String[] selectionArgs) {
-        return 0;
+        enforceAuthorizedCaller(getContext());
+        throw new UnsupportedOperationException("SharedTokenProvider is read-only");
     }
 
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
-        return 0;
+        enforceAuthorizedCaller(getContext());
+        throw new UnsupportedOperationException("SharedTokenProvider is read-only");
     }
 }

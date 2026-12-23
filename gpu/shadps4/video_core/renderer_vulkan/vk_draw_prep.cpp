@@ -15,6 +15,7 @@
 #include "video_core/amdgpu/pm4_cmds.h"
 #include "video_core/renderer_vulkan/vk_draw_prep.h"
 #include "video_core/renderer_vulkan/liverpool_to_vk.h"
+#include "video_core/renderer_vulkan/vk_vertex_input.h"
 #include <xxhash.h>
 
 namespace Vulkan {
@@ -126,11 +127,10 @@ void PrepareResources(const Shader::Info& info, PreparedStage& stage, FlatArena&
 /// vertex input path, and the merge of the stream memory into ranges).
 void PrepareVertexInputs(const Shader::Info& vs, const Shader::Gcn::FetchShaderData& fetch,
                          const AmdGpu::Regs& regs, PreparedVertexInputs& out, FlatArena& arena) {
-    using InstanceIdType = Shader::Gcn::VertexAttribute::InstanceIdType;
     thread_local std::vector<vk::VertexInputAttributeDescription2EXT> attributes;
     thread_local std::vector<vk::VertexInputBindingDescription2EXT> bindings;
     thread_local std::vector<AmdGpu::Buffer> buffers;
-    thread_local std::vector<PreparedVertexInputs::Range> ranges, merged;
+    thread_local std::vector<AddressRange> ranges, merged;
     thread_local std::vector<u8> range_index;
     attributes.clear();
     bindings.clear();
@@ -138,54 +138,31 @@ void PrepareVertexInputs(const Shader::Info& vs, const Shader::Gcn::FetchShaderD
     ranges.clear();
     merged.clear();
     range_index.clear();
-    for (const auto& attrib : fetch.attributes) {
-        const auto step_rate = attrib.GetStepRate();
-        const auto buffer = attrib.GetSharp(vs);
-        // The V# may come from user data the guest is still writing: an unknown format leaves
-        // the inputs to the GPU thread, which reads them once the draw is submitted (the
-        // assertion in SurfaceFormat stopped the process here).
-        const vk::Format format =
-            LiverpoolToVK::TrySurfaceFormat(buffer.GetDataFmt(), buffer.GetNumberFmt());
-        if (format == vk::Format::eUndefined &&
-            buffer.GetDataFmt() != AmdGpu::DataFormat::FormatInvalid) {
-            out.valid = false;
-            return;
-        }
-        attributes.push_back({
-            .location = attrib.semantic,
-            .binding = attrib.semantic,
-            .format = format,
-            .offset = 0,
-        });
-        bindings.push_back({
-            .binding = attrib.semantic,
-            .stride = buffer.GetStride(),
-            .inputRate = step_rate == InstanceIdType::None ? vk::VertexInputRate::eVertex
-                                                           : vk::VertexInputRate::eInstance,
-            .divisor = step_rate == InstanceIdType::OverStepRate0 ? regs.vgt_instance_step_rate_0
-                       : step_rate == InstanceIdType::OverStepRate1
-                           ? regs.vgt_instance_step_rate_1
-                           : 1u,
-        });
-        buffers.push_back(buffer);
+    // The V# may come from user data the guest is still writing: an unknown format leaves
+    // the inputs to the GPU thread, which reads them once the draw is submitted (the
+    // assertion in SurfaceFormat stopped the process here).
+    if (!BuildVertexInputDescriptors<vk::VertexInputAttributeDescription2EXT,
+                                     vk::VertexInputBindingDescription2EXT>(
+            fetch.attributes, vs, regs.vgt_instance_step_rate_0, regs.vgt_instance_step_rate_1,
+            attributes, bindings,
+            static_cast<std::vector<vk::VertexInputBindingDivisorDescriptionEXT>*>(nullptr),
+            buffers,
+            [](AmdGpu::DataFormat data_fmt, AmdGpu::NumberFormat num_fmt) {
+                return LiverpoolToVK::TrySurfaceFormat(data_fmt, num_fmt);
+            },
+            false)) {
+        out.valid = false;
+        return;
+    }
+    for (const auto& buffer : buffers) {
         if (buffer.base_address != 0 && buffer.GetSize() > 0) {
             ranges.push_back({buffer.base_address, buffer.base_address + buffer.GetSize()});
         }
     }
-    std::ranges::sort(ranges, {}, &PreparedVertexInputs::Range::base);
-    for (const auto& range : ranges) {
-        if (merged.empty() || merged.back().end < range.base) {
-            merged.push_back(range);
-        } else {
-            merged.back().end = std::max(merged.back().end, range.end);
-        }
-    }
+    MergeAddressRanges(ranges, merged);
     for (const auto& buffer : buffers) {
         if (buffer.base_address != 0 && buffer.GetSize() > 0) {
-            const auto it = std::ranges::find_if(merged, [&](const auto& range) {
-                return buffer.base_address >= range.base && buffer.base_address < range.end;
-            });
-            range_index.push_back(static_cast<u8>(it - merged.begin()));
+            range_index.push_back(static_cast<u8>(FindAddressRangeIndex(merged, buffer.base_address)));
         }
     }
     out.attributes = arena.AppendArray(attributes.data(), attributes.size());

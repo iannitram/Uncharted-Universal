@@ -1,0 +1,62 @@
+# Wave 56 Runtime Convergence & GPU Wave64 / PGO / Vendor Hygiene Plan
+
+> **Train:** Wave Train 26 (`swarm/wave56-roadmap-build-train`, stacked on `swarm/wave55-roadmap-build-train` @ `ed65bbf0ecb93818547a3a70b1c20b55cf658c5f`, PR `#1173`)
+> **Owner:** Neon (Waves 2–3)
+> **License:** `GPL-2.0-only`
+> **Refs:** `#953`, `#959`, `#1014`, `#1000`, `#963`, `#829`, `#827`, `#967`, `#895`, `#909`, `#842`, `#845`, `#843`, `#837`
+
+This plan specifies the concrete remediation designs, invariants, and static-audit contracts for **Wave 56 Wave 2** (runtime convergence, `src/probe.c` retirement leftovers, `bbport_settings` / `BB_ONLINE`, `pad/` `// SAFETY:`, and `std::os::*` portability) and **Wave 56 Wave 3** (GPU `BufferCache` SideQueue, 16-lane Wave64 ballot lowering, `BB_PGO_MAX_UNMATCHED` & full GPU test execution, shadowed `log.h`, `sirit` `OpNClamp`, `bbport:` vendor markers, and `AllowedShimHeaders` delta parity).
+
+---
+
+## 1. Wave 2 — Runtime Convergence, `src/probe.c`, `bbport_settings`, Safety & Portability
+
+**Automated Auditor:** `tools/check_wave56_runtime_errno_ffi_probe_and_shim_settings.py`
+**Unit Test Suite:** `tests/test_wave56_runtime_errno_ffi_probe_and_shim_settings.py`
+
+| Issue | Primary Target Files | Defect / Drift Audited | Target Convergence Design |
+| --- | --- | --- | --- |
+| `#953` | `crates/runtime/src/kernel.rs`, `crates/runtime/src/file.rs`, `crates/runtime/src/file/guest.rs`, `crates/runtime/src/sync.rs` | Duplicate `thread_local!` `ERRNO` / `runtime_errno()` TLS slot in `file/guest.rs` alongside `kernel.rs` `errno_slot()` / `GUEST_ERRNO`, plus 3-way duplicated FreeBSD errno / `0x8002_0000 \| e` / Windows `os::errno_from_win32` mapping tables. | Single canonical `ERRNO` TLS slot (`kernel::errno_slot()` or shared `crates/runtime/src/errno.rs`) and one shared `sce_errno` / `host_errno_to_freebsd` helper imported by `kernel.rs`, `file.rs`, `file/guest.rs`, and `sync.rs`. |
+| `#959` | `crates/runtime/src/services.rs`, `crates/runtime/src/content.rs`, `crates/runtime/src/trophy.rs`, `crates/runtime/src/pad/hooks.rs`, `crates/runtime/src/pad/host.rs`, `crates/runtime/src/abi/host.rs` | Intra-crate `extern "C"` blocks and `#[cfg(not(uncharted_loader))]` stubs disabling `playgo_chunk_count` (`/app0/sce_sys/playgo-chunk.dat`) and `runtime_ndgi_set`; raw-pointer `runtime_savedata_pick`, `UserDirFn` callback indirection in `trophy.rs`, and `uncharted_benchmark_pad` FFI; `libSceAppContent` symbols stranded in `services.rs`; `invitation_term` bypassing `dialog_term(INVITATION)` / `DIALOG_NOT_INITIALIZED`; duplicated 18-module `resolve_chain` vs 12-module `report_modules` tables in `abi/host.rs`. | Direct Rust module calls across `crates/runtime`; move `sceAppContentAddcontMount`, `sceAppContentAddcontEnqueueDownload`, and `sceAppContentDownloadDataGetAvailableSpaceKb` into `content.rs`; route `invitation_term` through `dialog_term(INVITATION)`; drive `resolve_chain` and `report_modules` from a single canonical module descriptor array. |
+| `#1014` | `src/probe.c`, `crates/runtime/src/loader/entry.rs`, `crates/runtime/src/lib.rs`, `crates/runtime/src/services.rs` | Legacy `src/probe.c` (during Stage 3.17e transition) duplicating `\0PSF` `sfo_value`, `BBPATCH2` `apply_patches`, `movbe_decode`, or `bbgpu_fault_recover`, 3 overlapping pattern scanners (`find_masked`, `find_pattern`, `find_unique_pattern`), or inline `VirtualAlloc` loops inside `install_guest_hooks`; `RestartPlan::RunSh` / `execlp("bash", "bash", "run.sh", ...)` and `"Bloodborne"` fallback title in `loader/entry.rs`; crate-wide `#![allow(unused_variables)]` in `lib.rs`; stale `"run.py sets it"` comment in `services.rs`. | Retire duplicated C helpers into Rust / shared `near_image_memory`, unify pattern scanning, remove `RestartPlan::RunSh` and `"Bloodborne"` fallback strings, drop crate-wide `#![allow(unused_variables)]`, and replace stale `"run.py sets it"` commentary. |
+| `#1000` | `gpu/shim/bbport_settings.h`, `gpu/shim/bbport_settings.cpp`, `tests/test_settings_roundtrip.cpp` | 4-entry `OutputWidths[4]` diverging from Rust's 8 `RESOLUTIONS` (`1280x720`, `1600x900`, `1920x1080`, `2560x1440`, `2880x1620`, `3200x1800`, `3840x2160`, `5120x2160`); `vblank_hz == 45`; `StereoAnaglyph = 4` mismatch; `bbport.ini` persistence diverging from `settings.json`; dead Bloodborne 20-entry `Effects[]` tokens (`cheat_no_death`, `cheat_rally_no_decay`, `tweak_no_rally`, `tweak_ragdoll`, `effect_chromatic_aberration`) and dead `model_lod` field. | Align C++ shim table with all 8 canonical `RESOLUTIONS`, remove `vblank_hz == 45` / `StereoAnaglyph = 4` drift, converge persistence on `settings.json`, and strip dead Bloodborne `Effects[]` tokens and `model_lod`. |
+| `#963` | `gpu/CMakeLists.txt`, `build.sh`, `crates/runtime/build.rs` | Unconditional `bbnet` build/link (`OpenSSL`, `protobuf`, `miniupnpc`, `wepoll`, `cpp-httplib`, `np_tus.cpp`) or unconditional `bbnet_register()` when `BB_ONLINE` is `OFF`; duplicate Windows `bb-probe` + `uncharted-run` target definitions (`--disable-high-entropy-va`, `16777216` stack); 3-way duplicated `LibAtrac9` C source lists. | Gate `bbnet` dependencies and `bbnet_register()` behind `option(BB_ONLINE ... OFF)`, collapse duplicate Windows executable targets, and centralize the `LibAtrac9` source list. |
+| `#829` | `crates/runtime/src/pad/hooks.rs`, `crates/runtime/src/pad/u2sniper.rs` | Missing `// SAFETY:` comments immediately preceding `unsafe {` blocks (including `u2sniper::on_frame` and pointer reads/writes in `pad/u2sniper.rs`). | Require a `// SAFETY:` rationale within the 3 preceding non-empty comment lines before every `unsafe {` block. |
+| `#827` | `crates/runtime/src/file.rs`, `crates/runtime/src/file/tests.rs`, `crates/runtime/src/trophy.rs`, `crates/recomp/src/guard.rs` | Direct `std::os::` (`std::os::unix`, `std::os::fd`, `std::os::windows`) imports or paths outside the permitted portability boundary (`crates/runtime/src/os.rs`, `platform`, `steam`). | Route all OS-specific calls through `crates/runtime/src/os.rs`, `platform`, or `steam` boundary modules per `docs/code-map.md:94`. |
+
+### Wave 2 Invariants
+- **Non-strict report mode** (`--repo-root <root>` without `--strict`) always exits `0` with structured JSON (`schema_version == 1`, `wave == 56`, `issues == [953, 959, 1014, 1000, 963, 829, 827]`).
+- **`--strict` mode** exits `1` whenever any audited check records `ok == False`.
+- **Stage 3.17e compatibility:** Absence of `src/probe.c` after deletion is treated as a clean pass for the C-duplication sub-checks of `#1014`, while Rust-side checks (`loader/entry.rs`, `lib.rs`, `services.rs`) continue to enforce cleanup.
+
+---
+
+## 2. Wave 3 — GPU SideQueue, Wave64 16-Lane, PGO / GPU Tests & Vendor Hygiene
+
+**Automated Auditor:** `tools/check_wave56_gpu_sidequeue_wave64_pgo_and_vendor_hygiene.py`
+**Unit Test Suite:** `tests/test_wave56_gpu_sidequeue_wave64_pgo_and_vendor_hygiene.py`
+
+| Issue | Primary Target Files | Defect / Drift Audited | Target Convergence Design |
+| --- | --- | --- | --- |
+| `#967` | `gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp` | `DownloadOnSideQueue`, `ReadBackOnFaultThread`, and `ExecuteLanding` duplicate fence submit/wait blocks; `DownloadOnSideQueue` omits `vk::Result::eErrorDeviceLost` → `Vulkan::DeviceLost(side.device)`; `DeferGuestCopy` duplicates landing setup instead of delegating to `DeferGuestCopyBatch` (or retains dead `guest_part=false` / `gated=false` params); redundant consecutive `!BbToggle::Disabled(BbToggle::DeferredUploads)` checks in `UploadCopies`. | Extract one shared SideQueue submit+wait helper propagating `vk::Result::eErrorDeviceLost` to `Vulkan::DeviceLost(side.device)`, delegate `DeferGuestCopy` to `DeferGuestCopyBatch`, remove dead boolean parameters, and keep a single `DeferredUploads` guard in `UploadCopies`. |
+| `#895` | `gpu/shadps4/shader_recompiler/ir/passes/lower_wave64_pass.cpp` (fallback: `gpu/shadps4/shader_recompiler/frontend/pass/lower_wave64_pass.cpp`, `gpu/shadps4/shader_recompiler/lower_wave64_pass.cpp`) | Hardcoded 32-lane assumptions (`num_threads <= 32`, literal shift `5`, literal mask `31`) break on 16-lane subgroups (Mali-G710 / Tensor G2), where a 64-lane wave spans 4 × 16-bit subgroup ballots. | Parameterize `LowerWave64BallotPass` on `profile.subgroup_size` / `std::countr_zero(profile.subgroup_size)` and emit multi-word ballot packing for 16-lane subgroups. |
+| `#909` | `build.sh`, `gpu/CMakeLists.txt`, `docs/ci-workflows-unblock-patch.md` (optional `.github/workflows/build.yml` & `.github/workflows/check.yml`) | `build.sh` slicing `${tests[@]:0:13}` skips compiled Linux GPU tests; `shader-preload-test` / `shim-boundary-test` marked `EXCLUDE_FROM_ALL`; missing execution of 8 Windows GPU test targets and 3 Android C++ tests (`test_android_vulkan_loader.cpp`, `test_save_relay_bridge.cpp`, `test_save_relay_real.cpp`); missing `BB_PGO_MAX_UNMATCHED` CI budget and 1.0 `pgo/merged.profdata` freshness marker. | Run all Linux GPU tests without slicing, drop `EXCLUDE_FROM_ALL` from CI test targets, run the 8 Windows GPU targets and 3 Android C++ tests, enforce `BB_PGO_MAX_UNMATCHED`, and track `pgo/merged.profdata` freshness. |
+| `#842` | `gpu/shadps4/common/logging/log.h`, `gpu/shim/common/logging/log.h`, `gpu/CMakeLists.txt`, `docs/shadps4-triage.md`, `gpu/VENDOR.txt` | Unguarded `<spdlog/...>` rewrite in shadowed `gpu/shadps4/common/logging/log.h` without `find_package(spdlog)` or `bbport:` marker + provenance entries in `docs/shadps4-triage.md` and `gpu/VENDOR.txt`. | Keep shim shadow explicitly marked with `bbport:` and documented in both `docs/shadps4-triage.md` and `gpu/VENDOR.txt`; forbid unguarded `<spdlog/...>` rewrites when `find_package(spdlog)` is absent. |
+| `#845` | `gpu/third_party/sirit/include/sirit/sirit.h`, `gpu/third_party/sirit/src/instructions/extension.cpp`, `gpu/VENDOR.txt`, `docs/shadps4-triage.md` | Undocumented `sirit` `OpNClamp` / `GLSLstd450NClamp` patch (`5bdb6e6c` / shadPS4 `#5257`). | Require `bbport:` markers on `OpNClamp` / `GLSLstd450NClamp` declarations/definitions and matching provenance entries in `gpu/VENDOR.txt` and `docs/shadps4-triage.md`. |
+| `#843` | `gpu/shadps4/video_core/renderer_vulkan/scene_resolution.h`, `gpu/shadps4/video_core/host_shaders/taa_sharpen.comp`, `gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp`, `gpu/shadps4/video_core/amdgpu/pm4_cmds.h`, `gpu/shadps4/video_core/texture_cache/sampler.h`, `gpu/shadps4/video_core/texture_cache/sampler.cpp`, `docs/shadps4-triage.md`, `gpu/VENDOR.txt` | Missing `bbport:` markers and/or missing `docs/shadps4-triage.md` and `gpu/VENDOR.txt` entries for the 5 locally modified `gpu/shadps4/` areas (6 files counting `sampler.{h,cpp}`). | Annotate each modified file with a `bbport:` marker and catalog every relative path in both `docs/shadps4-triage.md` and `gpu/VENDOR.txt`. |
+| `#837` | `docs/shadps4-core-delta.md`, `gpu/shim/bbport_core_boundary.h` | Drift between `AllowedShimHeaders` in `gpu/shim/bbport_core_boundary.h` and the documented header list in `docs/shadps4-core-delta.md` (specifically checking `bbport_stereo.h`, `bbport_dlss_policy.h`, and `bbport_core_boundary.h` alongside every parsed entry). | Extract every `.h` entry from `AllowedShimHeaders` and enforce 100% presence in `docs/shadps4-core-delta.md`. |
+
+### Wave 3 Invariants
+- **Canonical path handling:** `#895` declares `gpu/shadps4/shader_recompiler/ir/passes/lower_wave64_pass.cpp` as canonical and checks fallback paths cleanly if relocated.
+- **No external tooling or subprocesses:** Pure Python 3 stdlib static parsing only.
+- **Non-strict default exit `0`**, `--strict` exits `1` when any check fails.
+
+---
+
+## 3. Verification Matrix & Hygiene Guarantees
+
+- **Zero `subprocess` imports/calls** in all Wave 56 checkers and unit tests.
+- **Zero literal forbidden license or title-ID tokens** in `.md` or `.py` files (`<TITLE_ID>` used in prose; dynamic construction used if a regex pattern is needed).
+- **Teaching guide headers** occupy lines 1–3 of every `.py` file.
+- **`sys.modules[spec.name] = module` registration** precedes `spec.loader.exec_module(module)` in every test loader.
+- **Live-repo safety:** Every unit test suite runs `--json` without `--strict` against `REPO_ROOT` (`assert rc == 0`, `schema_version == 1`, `wave == 56`, `CHECKER_PATH.is_file()`, `PLAN_DOC_PATH.is_file()`), and runs all `--strict` pass/fail cases against isolated `tempfile.TemporaryDirectory()` fixtures.

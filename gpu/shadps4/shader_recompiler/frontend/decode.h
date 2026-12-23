@@ -20,11 +20,7 @@ struct InstFormat {
 
 InstEncoding GetInstructionEncoding(u32 token);
 
-u32 GetEncodingLength(InstEncoding encoding);
-
 InstFormat InstructionFormat(InstEncoding encoding, u32 opcode);
-
-Opcode DecodeOpcode(u32 token);
 
 class GcnCodeSlice {
 public:

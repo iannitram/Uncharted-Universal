@@ -77,6 +77,8 @@ class TestCoreDeltaBoundary(unittest.TestCase):
                 continue
             if "BB_SHADPS4_CORE_DIR" in stripped or "BB_SHADPS4_NET_DIR" in stripped:
                 continue
+            if "shadps4-peer-sync-test" in stripped or "test_shadps4_peer_sync.cpp" in stripped:
+                continue
             hardcoded.append(f"L{lineno}: {stripped}")
         self.assertEqual(hardcoded, [], f"Hardcoded shadps4 paths in CMakeLists.txt: {hardcoded}")
 

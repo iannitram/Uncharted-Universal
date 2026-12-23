@@ -5,6 +5,7 @@
 // are the ones tools/fsr4cap/extract.py checks against the recorded D3D12 frames.
 
 #include "fsr411.h"
+#include "../vk_fsr4_common.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <vector>
@@ -36,52 +38,47 @@ uint32_t CeilDiv(uint32_t a, uint32_t b) {
     return (a + b - 1) / b;
 }
 
-uint16_t FloatToHalf(float f) {
-    uint32_t x;
-    std::memcpy(&x, &f, 4);
-    const uint32_t sign = (x >> 16) & 0x8000u;
-    int32_t exp = int32_t((x >> 23) & 0xffu) - 127 + 15;
-    uint32_t mant = x & 0x7fffffu;
-    if (exp <= 0) {
-        return uint16_t(sign);
-    }
-    if (exp >= 31) {
-        return uint16_t(sign | 0x7c00u);
-    }
-    // Round to nearest even.
-    uint32_t h = sign | (uint32_t(exp) << 10) | (mant >> 13);
-    const uint32_t rest = mant & 0x1fffu;
-    if (rest > 0x1000u || (rest == 0x1000u && (h & 1u))) {
-        ++h;
-    }
-    return uint16_t(h);
+std::string PathForLog(const std::filesystem::path& path) {
+    const auto u8 = path.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
 }
 
-bool ReadFile(const std::string& path, std::vector<uint8_t>& data) {
+} // namespace
+
+bool ReadFile(const std::filesystem::path& path, std::vector<uint8_t>& data) {
+    data.clear();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        return false;
+    }
     std::ifstream file(path, std::ios::binary | std::ios::ate);
     if (!file) {
         return false;
     }
-    data.resize(size_t(file.tellg()));
-    file.seekg(0);
-    return bool(file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size())));
+    const std::streampos end = file.tellg();
+    if (!file || end < 0) {
+        return false;
+    }
+    const auto size = static_cast<std::streamoff>(end);
+    if (size == 0) {
+        return true;
+    }
+    file.seekg(0, std::ios::beg);
+    if (!file) {
+        return false;
+    }
+    data.resize(static_cast<size_t>(size));
+    if (!file.read(reinterpret_cast<char*>(data.data()), size) || file.gcount() != size) {
+        data.clear();
+        return false;
+    }
+    return true;
 }
 
 // ---- SPIR-V reflection ------------------------------------------------------------------------
 
-struct Binding {
-    uint32_t binding;
-    VkDescriptorType type;
-    std::string name;
-};
-
-struct Reflection {
-    std::string entry = "main";
-    uint32_t local_size[3] = {1, 1, 1};
-    std::vector<Binding> bindings;
-};
-
 bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& error) {
+    out = Reflection{};
     if (words.size() < 5 || words[0] != 0x07230203u) {
         error = "not SPIR-V";
         return false;
@@ -97,57 +94,106 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
         uint32_t id, type, storage;
     };
     std::vector<Var> vars;
-    const auto string_at = [&](size_t start, size_t end) {
-        std::string s;
-        for (size_t i = start; i < end; ++i) {
+    const auto string_at = [&](size_t start, size_t end, std::string& dst) -> bool {
+        dst.clear();
+        if (start >= end || end > words.size()) {
+            return false;
+        }
+        for (size_t idx = start; idx < end; ++idx) {
             for (int k = 0; k < 4; ++k) {
-                const char ch = char((words[i] >> (8 * k)) & 0xffu);
+                const char ch = char((words[idx] >> (8 * k)) & 0xffu);
                 if (!ch) {
-                    return s;
+                    return true;
                 }
-                s.push_back(ch);
+                dst.push_back(ch);
             }
         }
-        return s;
+        return false;
+    };
+    const auto malformed = [&] {
+        error = "malformed SPIR-V";
+        return false;
     };
     for (size_t i = 5; i < words.size();) {
         const uint32_t count = words[i] >> 16, op = words[i] & 0xffffu;
-        if (count == 0 || i + count > words.size()) {
-            error = "malformed SPIR-V";
-            return false;
+        if (count == 0 || count > words.size() - i) {
+            return malformed();
         }
         const uint32_t* w = &words[i];
         switch (op) {
-        case 5: // OpName
-            names[w[1]] = string_at(i + 2, i + count);
+        case 5: { // OpName: target, literal string
+            if (count < 3) {
+                return malformed();
+            }
+            std::string name;
+            if (!string_at(i + 2, i + count, name)) {
+                return malformed();
+            }
+            names[w[1]] = std::move(name);
             break;
-        case 15: // OpEntryPoint: model, id, name
-            out.entry = string_at(i + 3, i + count);
+        }
+        case 15: { // OpEntryPoint: model, id, literal string [, interface...]
+            if (count < 4) {
+                return malformed();
+            }
+            std::string entry;
+            if (!string_at(i + 3, i + count, entry)) {
+                return malformed();
+            }
+            out.entry = std::move(entry);
             break;
-        case 16: // OpExecutionMode LocalSize
-            if (count >= 6 && w[2] == 17) {
+        }
+        case 16: // OpExecutionMode: entry point, mode [, literals...]
+            if (count < 3) {
+                return malformed();
+            }
+            if (w[2] == 17) { // LocalSize
+                if (count < 6 || w[3] == 0 || w[4] == 0 || w[5] == 0) {
+                    return malformed();
+                }
                 out.local_size[0] = w[3];
                 out.local_size[1] = w[4];
                 out.local_size[2] = w[5];
             }
             break;
         case 25: // OpTypeImage: result, sampled type, dim, depth, arrayed, ms, sampled, format
+            if (count < 8) {
+                return malformed();
+            }
             types[w[1]] = {op, w[2], w[3], w[7]};
             break;
-        case 26: // OpTypeSampler
+        case 26: // OpTypeSampler: result
+            if (count < 2) {
+                return malformed();
+            }
             types[w[1]] = {op};
             break;
-        case 30: // OpTypeStruct
+        case 30: // OpTypeStruct: result [, member types...]
+            if (count < 2) {
+                return malformed();
+            }
             types[w[1]] = {op};
             break;
         case 32: // OpTypePointer: result, storage class, type
+            if (count < 4) {
+                return malformed();
+            }
             types[w[1]] = {op, w[2], w[3]};
             break;
-        case 59: // OpVariable: result type, result, storage class
+        case 59: // OpVariable: result type, result, storage class [, initializer]
+            if (count < 4) {
+                return malformed();
+            }
             vars.push_back({w[2], w[1], w[3]});
             break;
-        case 71: // OpDecorate
-            if (count >= 4 && w[2] == 33) {
+        case 71: // OpDecorate: target, decoration [, literals...]
+            if (count < 3) {
+                return malformed();
+            }
+            if (w[2] == 33) { // Binding
+                if (count < 4) {
+                    return malformed();
+                }
                 binding_of[w[1]] = w[3];
             }
             break;
@@ -161,8 +207,10 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
         if (b == binding_of.end()) {
             continue;
         }
-        const Type& ptr = types[v.type];
-        const Type& pointee = types[ptr.b];
+        const auto ptr_it = types.find(v.type);
+        const Type ptr = ptr_it != types.end() ? ptr_it->second : Type{};
+        const auto pointee_it = (ptr.op == 32) ? types.find(ptr.b) : types.end();
+        const Type pointee = pointee_it != types.end() ? pointee_it->second : Type{};
         VkDescriptorType type;
         if (v.storage == 2) {
             type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -184,25 +232,27 @@ bool Reflect(const std::vector<uint32_t>& words, Reflection& out, std::string& e
         const bool seen = std::any_of(out.bindings.begin(), out.bindings.end(),
                                       [&](const Binding& x) { return x.binding == b->second; });
         if (!seen) {
-            std::string name = names[v.id];
+            std::string name;
+            if (const auto name_it = names.find(v.id); name_it != names.end()) {
+                name = name_it->second;
+            }
             if (const size_t u = name.find("_1"); u != std::string::npos && u + 2 == name.size()) {
                 name.resize(u);
             }
-            out.bindings.push_back({b->second, type, name});
+            out.bindings.push_back({b->second, type, std::move(name)});
         }
     }
     return true;
 }
-
-} // namespace
 
 // ---- implementation ---------------------------------------------------------------------------
 
 struct Upscaler::Impl {
     VkPhysicalDevice physical;
     VkDevice device;
-    std::string dir;
+    std::filesystem::path dir;
     std::string error;
+    bool fatal = false;
     VkPhysicalDeviceMemoryProperties memory{};
     VkDeviceSize ubo_align = 256;
     PFN_vkCmdPushDescriptorSetKHR push_descriptors = nullptr;
@@ -246,7 +296,7 @@ struct Upscaler::Impl {
     std::array<double, kPassCount> profile_ms{};
     uint64_t profile_frames = 0;
 
-    Impl(VkPhysicalDevice p, VkDevice d, std::string dir_)
+    Impl(VkPhysicalDevice p, VkDevice d, std::filesystem::path dir_)
         : physical{p}, device{d}, dir{std::move(dir_)} {
         vkGetPhysicalDeviceMemoryProperties(physical, &memory);
         VkPhysicalDeviceProperties props;
@@ -301,21 +351,7 @@ struct Upscaler::Impl {
     }
 
     uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags flags) const {
-        for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
-            const VkMemoryPropertyFlags props = memory.memoryTypes[i].propertyFlags;
-            if ((props & VK_MEMORY_PROPERTY_PROTECTED_BIT) &&
-                !(flags & VK_MEMORY_PROPERTY_PROTECTED_BIT)) {
-                continue;
-            }
-            if ((props & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) &&
-                !(flags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD)) {
-                continue;
-            }
-            if ((bits & (1u << i)) && (props & flags) == flags) {
-                return i;
-            }
-        }
-        return UINT32_MAX;
+        return Fsr4Common::MemoryType(memory, bits, flags);
     }
 
     bool Allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& out) {
@@ -428,16 +464,17 @@ struct Upscaler::Impl {
 
     bool LoadPass(uint32_t index) {
         std::vector<uint8_t> bytes;
-        const std::string path = dir + "/" + set + "/" + kPasses[index] + ".spv";
+        const std::filesystem::path path = dir / set / (std::string(kPasses[index]) + ".spv");
         if (!ReadFile(path, bytes) || bytes.size() % 4) {
-            error = "missing " + path + " (tools/fsr4cap: capture and extract the FSR 4.1.1 assets)";
+            error = "missing " + PathForLog(path) +
+                    " (tools/fsr4cap: capture and extract the FSR 4.1.1 assets)";
             return false;
         }
         std::vector<uint32_t> words(bytes.size() / 4);
         std::memcpy(words.data(), bytes.data(), bytes.size());
         Pass& p = passes[index];
         if (!Reflect(words, p.refl, error)) {
-            error = path + ": " + error;
+            error = PathForLog(path) + ": " + error;
             return false;
         }
         std::vector<VkDescriptorSetLayoutBinding> bindings;
@@ -466,7 +503,7 @@ struct Upscaler::Impl {
         if (vkCreateDescriptorSetLayout(device, &sci, nullptr, &p.set_layout) != VK_SUCCESS ||
             vkCreatePipelineLayout(device, &lci, nullptr, &p.layout) != VK_SUCCESS ||
             vkCreateShaderModule(device, &mci, nullptr, &module) != VK_SUCCESS) {
-            error = path + ": layout or module creation failed";
+            error = PathForLog(path) + ": layout or module creation failed";
             return false;
         }
         VkComputePipelineCreateInfo pci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
@@ -478,7 +515,7 @@ struct Upscaler::Impl {
         const VkResult r = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pci, nullptr, &p.pipeline);
         vkDestroyShaderModule(device, module, nullptr);
         if (r != VK_SUCCESS) {
-            error = path + ": pipeline creation failed (" + std::to_string(int(r)) + ")";
+            error = PathForLog(path) + ": pipeline creation failed (" + std::to_string(int(r)) + ")";
             return false;
         }
         return true;
@@ -507,9 +544,9 @@ struct Upscaler::Impl {
                 return false;
             }
         }
-        if (!ReadFile(dir + "/" + set + "/initializer.bin", initializer_data) ||
-            initializer_data.size() != 131072) {
-            error = "missing or wrong " + dir + "/" + set + "/initializer.bin";
+        const std::filesystem::path init_path = dir / set / "initializer.bin";
+        if (!ReadFile(init_path, initializer_data) || initializer_data.size() != 131072) {
+            error = "missing or wrong " + PathForLog(init_path);
             return false;
         }
         const VkDeviceSize scratch_size = tier2160 ? 83232256u : 20880256u;
@@ -579,6 +616,9 @@ struct Upscaler::Impl {
     }
 
     bool Record(const Frame& f) {
+        if (fatal) {
+            return false;
+        }
         error.clear();
         const uint32_t ow = f.output.width, oh = f.output.height;
         const uint32_t rw = f.render_width, rh = f.render_height;
@@ -593,6 +633,7 @@ struct Upscaler::Impl {
         if (!ready || wanted != set || ow != out_w || oh != out_h) {
             if (!Create(wanted, ow, oh, tier2160)) {
                 Destroy();
+                fatal = true;
                 return false;
             }
         }
@@ -665,7 +706,8 @@ struct Upscaler::Impl {
         const float amount = std::clamp(f.sharpness, 0.0f, 1.0f);
         const float linear = std::exp2(-(2.0f - 2.0f * amount));
         std::memcpy(&rcas.config[0], &linear, 4);
-        rcas.config[1] = uint32_t(FloatToHalf(linear)) | (uint32_t(FloatToHalf(linear)) << 16);
+        rcas.config[1] = uint32_t(Fsr4Common::FloatToHalf(linear)) |
+                         (uint32_t(Fsr4Common::FloatToHalf(linear)) << 16);
         rcas.pre_exposure = pre_exposure;
         std::memcpy(base + 2 * ubo_align, &rcas, sizeof(rcas));
         previous_pre_exposure = pre_exposure;
@@ -725,6 +767,7 @@ struct Upscaler::Impl {
                 else if (n == "CsTensorSizes") buffer(tensor_ubo.buffer, 0, 272);
                 else {
                     error = name + ": unknown resource " + n;
+                    fatal = true;
                     return false;
                 }
                 writes.push_back(w);
@@ -774,13 +817,17 @@ struct Upscaler::Impl {
     }
 };
 
-Upscaler::Upscaler(VkPhysicalDevice physical, VkDevice device, std::string dir)
+Upscaler::Upscaler(VkPhysicalDevice physical, VkDevice device, std::filesystem::path dir)
     : impl{std::make_unique<Impl>(physical, device, std::move(dir))} {}
 
 Upscaler::~Upscaler() = default;
 
 bool Upscaler::Record(const Frame& frame) {
     return impl->Record(frame);
+}
+
+bool Upscaler::Fatal() const noexcept {
+    return impl->fatal;
 }
 
 const std::string& Upscaler::Error() const noexcept {

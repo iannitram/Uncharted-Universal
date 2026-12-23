@@ -60,8 +60,9 @@ check_app() { # <app dir> <device|simulator>
     [ "$archs" = arm64 ] || fail "executable archs are '$archs', not arm64"
     ok "lipo: arm64"
     platforms=$(vtool -show-build "$app/$exe" | awk '$1 == "platform" {print $2}')
-    want=IOS; [ "$kind" = simulator ] && want=IOSSIMULATOR
-    [ "$platforms" = "$want" ] || fail "platform is '$platforms', not $want"
+    want=IOS; want_sdk=iphoneos
+    if [ "$kind" = simulator ]; then want=IOSSIMULATOR; want_sdk=iphonesimulator; fi
+    [ "$platforms" = "$want" ] || fail "platform is '$platforms', not $want ($want_sdk)"
     ok "vtool: platform $want"
     # Only system libraries: any other line (@rpath, a build path, a Homebrew path) is a failure.
     deps=$(otool -L "$app/$exe" | tail -n +2 | awk '{print $1}')

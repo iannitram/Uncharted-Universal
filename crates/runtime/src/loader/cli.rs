@@ -171,6 +171,25 @@ mod tests {
     #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
     #[test]
     fn cpu_only_boot_executes_guest_entry_and_reports_fault_crash_line() {
+        if let Ok(case) = std::env::var("UNCHARTED_CLI_BOOT_CHILD") {
+            let path = std::env::var("UNCHARTED_CLI_BOOT_PATH").unwrap();
+            let args = match case.as_str() {
+                "ret" | "fault" | "noexec" => {
+                    vec![path, "--cpu-only".into(), "--timeout".into(), "5".into()]
+                }
+                other => panic!("unexpected child case: {other}"),
+            };
+            let cmd = parse_args(&args).unwrap();
+            let rc = run_command(cmd);
+            let code = if case == "fault" {
+                99
+            } else {
+                i32::from(rc != 0)
+            };
+            // SAFETY: exits this child test process immediately with the raw exit code.
+            unsafe { libc::_exit(code) };
+        }
+
         fn build_boot(code: &[u8]) -> Vec<u8> {
             let mut raw = Vec::new();
             raw.extend_from_slice(b"BBPROBE2");
@@ -189,81 +208,41 @@ mod tests {
             raw
         }
 
+        // Re-exec the test binary instead of `libc::fork()` so the child starts single-threaded
+        // without inheriting locks held by sibling `cargo test` threads.
+        fn run_child(case: &str, boot_path: &std::path::Path) -> std::process::Output {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "loader::cli::tests::cpu_only_boot_executes_guest_entry_and_reports_fault_crash_line",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env("UNCHARTED_CLI_BOOT_CHILD", case)
+                .env("UNCHARTED_CLI_BOOT_PATH", boot_path)
+                .env("BB_SKIP_CPU_CHECK", "1")
+                .output()
+                .unwrap()
+        }
+
         // Test 1: guest entry returns cleanly via `ret` -> loader reports "entry unexpectedly returned".
         let ret_path =
             std::env::temp_dir().join(format!("uncharted-boot-ret-{}.bin", std::process::id()));
         std::fs::write(&ret_path, build_boot(&[0xc3])).unwrap();
-        let pid_ret = unsafe { libc::fork() };
-        assert!(pid_ret >= 0);
-        if pid_ret == 0 {
-            std::env::set_var("BB_SKIP_CPU_CHECK", "1");
-            let cmd = parse_args(&[
-                ret_path.to_string_lossy().into_owned(),
-                "--cpu-only".into(),
-                "--timeout".into(),
-                "5".into(),
-            ])
-            .unwrap();
-            let code = i32::from(run_command(cmd) != 0);
-            unsafe { libc::_exit(code) };
-        }
-        let mut status_ret: libc::c_int = 0;
-        assert_eq!(
-            unsafe { libc::waitpid(pid_ret, &mut status_ret, 0) },
-            pid_ret
-        );
+        let out_ret = run_child("ret", &ret_path);
         let _ = std::fs::remove_file(&ret_path);
-        assert!(libc::WIFEXITED(status_ret));
-        assert_eq!(libc::WEXITSTATUS(status_ret), 1);
+        assert_eq!(out_ret.status.code(), Some(1));
 
         // Test 2: guest entry executes `xor eax, eax; mov [rax], eax` (fault at guest offset 0x2)
         // -> fault handler emits exactly one `Crash: kind=fault where=0x2 ...` line and exits 139.
         let fault_path =
             std::env::temp_dir().join(format!("uncharted-boot-fault-{}.bin", std::process::id()));
         std::fs::write(&fault_path, build_boot(&[0x31, 0xc0, 0x89, 0x00, 0xc3])).unwrap();
-
-        let mut pipefd = [0 as libc::c_int; 2];
-        assert_eq!(unsafe { libc::pipe(pipefd.as_mut_ptr()) }, 0);
-        let pid_fault = unsafe { libc::fork() };
-        assert!(pid_fault >= 0);
-        if pid_fault == 0 {
-            unsafe {
-                libc::close(pipefd[0]);
-                libc::dup2(pipefd[1], 2);
-                libc::close(pipefd[1]);
-            }
-            std::env::set_var("BB_SKIP_CPU_CHECK", "1");
-            let cmd = parse_args(&[
-                fault_path.to_string_lossy().into_owned(),
-                "--cpu-only".into(),
-                "--timeout".into(),
-                "5".into(),
-            ])
-            .unwrap();
-            let _ = run_command(cmd);
-            unsafe { libc::_exit(99) };
-        }
-        unsafe { libc::close(pipefd[1]) };
-        let mut stderr_bytes = Vec::new();
-        let mut chunk = [0u8; 512];
-        loop {
-            let n = unsafe { libc::read(pipefd[0], chunk.as_mut_ptr().cast(), chunk.len()) };
-            if n <= 0 {
-                break;
-            }
-            stderr_bytes.extend_from_slice(&chunk[..n as usize]);
-        }
-        unsafe { libc::close(pipefd[0]) };
-        let mut status_fault: libc::c_int = 0;
-        assert_eq!(
-            unsafe { libc::waitpid(pid_fault, &mut status_fault, 0) },
-            pid_fault
-        );
+        let out_fault = run_child("fault", &fault_path);
         let _ = std::fs::remove_file(&fault_path);
-        assert!(libc::WIFEXITED(status_fault));
-        assert_eq!(libc::WEXITSTATUS(status_fault), 128 + libc::SIGSEGV);
+        assert_eq!(out_fault.status.code(), Some(128 + libc::SIGSEGV));
 
-        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        let stderr = String::from_utf8_lossy(&out_fault.stderr);
         let crash_lines: Vec<_> = stderr.lines().filter(|l| l.starts_with("Crash:")).collect();
         assert_eq!(crash_lines.len(), 1, "stderr was:\n{stderr}");
         assert!(
@@ -279,25 +258,8 @@ mod tests {
         let non_exec_path =
             std::env::temp_dir().join(format!("uncharted-boot-noexec-{}.bin", std::process::id()));
         std::fs::write(&non_exec_path, &non_exec).unwrap();
-        let pid_noexec = unsafe { libc::fork() };
-        assert!(pid_noexec >= 0);
-        if pid_noexec == 0 {
-            std::env::set_var("BB_SKIP_CPU_CHECK", "1");
-            let cmd_noexec = parse_args(&[
-                non_exec_path.to_string_lossy().into_owned(),
-                "--cpu-only".into(),
-            ])
-            .unwrap();
-            let code = i32::from(run_command(cmd_noexec) != 0);
-            unsafe { libc::_exit(code) };
-        }
-        let mut status_noexec: libc::c_int = 0;
-        assert_eq!(
-            unsafe { libc::waitpid(pid_noexec, &mut status_noexec, 0) },
-            pid_noexec
-        );
+        let out_noexec = run_child("noexec", &non_exec_path);
         let _ = std::fs::remove_file(&non_exec_path);
-        assert!(libc::WIFEXITED(status_noexec));
-        assert_eq!(libc::WEXITSTATUS(status_noexec), 1);
+        assert_eq!(out_noexec.status.code(), Some(1));
     }
 }

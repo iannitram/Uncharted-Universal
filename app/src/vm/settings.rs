@@ -6,8 +6,9 @@
 //! (`core::tune::pick_for`: Handheld 30, Balanced 60, Max quality), "Tune this device", and the
 //! display choices one by one: device profile, frame rate, resolution, upscaler, quality and
 //! frame generation. A card sets all five values at once; a choice row changes one. Every change
-//! is saved straight away ([`SettingsCommand::Save`]), and [`run_settings`] turns the saved
-//! values into what `core::run_env::build_env` starts the game with.
+//! is saved straight away ([`SettingsCommand::Save`]), and
+//! `uncharted_core::launch_settings::run_settings` turns the saved values into what
+//! `core::run_env::build_env` starts the game with.
 //! The raw mouse checkbox and aim sensitivity instead use `input_settings` and `<data>/input.ini`.
 //!
 //! What a choice row offers comes from the hardware report (`tune::upscalers`, `tune::choices`)
@@ -20,9 +21,10 @@ use crate::focus::{Grid, Nav};
 use crate::screen::Input;
 use crate::{input_settings, prompts};
 use serde_json::Value;
+use std::ops::{Deref, DerefMut};
 use uncharted_core::language::{self, Language};
+use uncharted_core::launch_settings::Display;
 use uncharted_core::profile::{self, DeviceProfile};
-use uncharted_core::run_env;
 use uncharted_core::tune::{self, Bench, Card, Cards, Device, Generation, HardwareReport, Vendor};
 
 /// The render resolutions offered: automatic window render size (`"auto"`, M21a) plus 16:9,
@@ -66,20 +68,8 @@ pub const STEREO_MODES: [(&str, &str); 4] = [
 /// yet: [`SettingsVm::new`] fills it with the device's default.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Stored {
-    /// "auto" (detected) or a built-in profile id (`core::profile`).
-    pub device_profile: String,
-    /// "30", "60", ...: `BB_VBLANK_HZ`.
-    pub frame_rate: String,
-    /// "WxH": `BB_RESOLUTION`.
-    pub render_resolution: String,
-    /// The upscaler: off, taa, fsr1, fsr3, fsr4, dlss (`BB_UPSCALER`, `BB_FSR1`).
-    pub anti_aliasing: String,
-    /// A [`PRESETS`] value: `BB_UPSCALE_QUALITY`.
-    pub upscale_preset: String,
-    /// off, fsr3, dlss: `BB_FRAME_GEN`.
-    pub frame_generation: String,
-    /// off, passthrough, side-by-side, top-bottom: `BB_STEREO_MODE` (Uncharted 3 only).
-    pub stereo_mode: String,
+    /// Persisted display fields shared with `uncharted_core::launch_settings`.
+    pub display: Display,
     pub button_prompts: prompts::Choice,
     /// Interface language setting (`""` for Automatic, or a language code).
     pub ui_language: String,
@@ -87,17 +77,34 @@ pub struct Stored {
     pub mouse: input_settings::Settings,
 }
 
+impl Deref for Stored {
+    type Target = Display;
+
+    fn deref(&self) -> &Self::Target {
+        &self.display
+    }
+}
+
+impl DerefMut for Stored {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.display
+    }
+}
+
 impl Stored {
     /// The five display values of a card.
     pub fn with_card(&self, card: &Card) -> Stored {
         Stored {
-            device_profile: self.device_profile.clone(),
-            frame_rate: card.frame_rate.clone(),
-            render_resolution: card.render_resolution.clone(),
-            anti_aliasing: card.anti_aliasing.clone(),
-            upscale_preset: card.upscale_preset.clone(),
-            frame_generation: card.frame_generation.clone(),
-            stereo_mode: self.stereo_mode.clone(),
+            display: Display {
+                device_profile: self.device_profile.clone(),
+                frame_rate: card.frame_rate.clone(),
+                render_resolution: card.render_resolution.clone(),
+                anti_aliasing: card.anti_aliasing.clone(),
+                upscale_preset: card.upscale_preset.clone(),
+                frame_generation: card.frame_generation.clone(),
+                frame_gen_multiplier: self.frame_gen_multiplier,
+                stereo_mode: self.stereo_mode.clone(),
+            },
             button_prompts: self.button_prompts,
             ui_language: self.ui_language.clone(),
             mouse: self.mouse,
@@ -120,6 +127,12 @@ impl Stored {
             Choice::Upscaler => &self.anti_aliasing,
             Choice::Quality => &self.upscale_preset,
             Choice::FrameGeneration => &self.frame_generation,
+            Choice::FrameGenMultiplier => {
+                return self
+                    .frame_gen_multiplier
+                    .map(|m| m.to_string())
+                    .unwrap_or_default()
+            }
             Choice::StereoMode => &self.stereo_mode,
             Choice::ButtonPrompts => return self.button_prompts.id().to_owned(),
             Choice::Language => &self.ui_language,
@@ -144,6 +157,11 @@ impl Stored {
                     input_settings::Settings::new(self.mouse.raw, value.parse().unwrap_or(1.0));
                 return;
             }
+            Choice::FrameGenMultiplier => {
+                self.frame_gen_multiplier =
+                    value.parse::<u32>().ok().filter(|m| (2..=4).contains(m));
+                return;
+            }
             _ => {}
         }
         *match choice {
@@ -155,33 +173,17 @@ impl Stored {
             Choice::FrameGeneration => &mut self.frame_generation,
             Choice::StereoMode => &mut self.stereo_mode,
             Choice::Language => &mut self.ui_language,
-            Choice::RawMouse | Choice::AimSensitivity | Choice::ButtonPrompts => unreachable!(),
+            Choice::RawMouse
+            | Choice::AimSensitivity
+            | Choice::ButtonPrompts
+            | Choice::FrameGenMultiplier => unreachable!(),
         } = value;
     }
 }
 
-pub use uncharted_core::launch_settings::{profile_allows, profile_rate};
-
-/// Convert the app's display values through the shared launch policy.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn run_settings(stored: &Stored, profile: &DeviceProfile) -> run_env::Settings {
-    uncharted_core::launch_settings::run_settings(
-        &uncharted_core::launch_settings::Display {
-            device_profile: stored.device_profile.clone(),
-            frame_rate: stored.frame_rate.clone(),
-            render_resolution: if stored.render_resolution == "auto" {
-                String::new()
-            } else {
-                stored.render_resolution.clone()
-            },
-            anti_aliasing: stored.anti_aliasing.clone(),
-            upscale_preset: stored.upscale_preset.clone(),
-            frame_generation: stored.frame_generation.clone(),
-            stereo_mode: stored.stereo_mode.clone(),
-        },
-        profile,
-    )
-}
+pub use uncharted_core::launch_settings::{
+    detect_packaged_upscalers, profile_allows, profile_rate, PackagedUpscalers,
+};
 
 /// The report for a device not tuned yet: an unknown GPU with no video memory known, so the
 /// cards stay at 1080p without frame generation until the probe says more.
@@ -249,6 +251,7 @@ pub enum Choice {
     Upscaler,
     Quality,
     FrameGeneration,
+    FrameGenMultiplier,
     StereoMode,
     RawMouse,
     AimSensitivity,
@@ -257,13 +260,14 @@ pub enum Choice {
 }
 
 impl Choice {
-    pub const ALL: [Choice; 11] = [
+    pub const ALL: [Choice; 12] = [
         Choice::Profile,
         Choice::FrameRate,
         Choice::Resolution,
         Choice::Upscaler,
         Choice::Quality,
         Choice::FrameGeneration,
+        Choice::FrameGenMultiplier,
         Choice::StereoMode,
         Choice::RawMouse,
         Choice::AimSensitivity,
@@ -279,6 +283,7 @@ impl Choice {
             Choice::Upscaler => "Upscaler",
             Choice::Quality => "Quality",
             Choice::FrameGeneration => "Frame generation",
+            Choice::FrameGenMultiplier => "Frame generation multiplier",
             Choice::StereoMode => "3D stereo (Uncharted 3)",
             Choice::RawMouse => "Raw mouse aiming and cover camera (Uncharted 1 and 2)",
             Choice::AimSensitivity => "Aim sensitivity (raw mouse)",
@@ -296,6 +301,7 @@ impl Choice {
             Choice::Upscaler => "anti_aliasing",
             Choice::Quality => "upscale_preset",
             Choice::FrameGeneration => "frame_generation",
+            Choice::FrameGenMultiplier => "frame_gen_multiplier",
             Choice::StereoMode => "stereo_mode",
             Choice::RawMouse => "mouse_raw",
             Choice::AimSensitivity => "mouse_aim_sensitivity",
@@ -372,6 +378,7 @@ pub struct SettingsVm {
     /// The probe's report; `None` until the device is tuned.
     report: Option<HardwareReport>,
     bench: Bench,
+    packaged: PackagedUpscalers,
     focus: Grid,
     tuning: bool,
     status: String,
@@ -388,6 +395,17 @@ impl SettingsVm {
         detected: &'static DeviceProfile,
         tune: Option<(HardwareReport, Bench)>,
     ) -> SettingsVm {
+        Self::new_with_packaged(stored, detected, tune, detect_packaged_upscalers())
+    }
+
+    /// Construct the page with explicit packaged upscaler availability (for tests or callers
+    /// that already probed `fsr4_411/` and `libxess.dll`).
+    pub fn new_with_packaged(
+        stored: Stored,
+        detected: &'static DeviceProfile,
+        tune: Option<(HardwareReport, Bench)>,
+        packaged: PackagedUpscalers,
+    ) -> SettingsVm {
         let (report, bench) = match tune {
             Some((report, bench)) => (Some(report), bench),
             None => (None, Bench::default()),
@@ -397,6 +415,7 @@ impl SettingsVm {
             detected,
             report,
             bench,
+            packaged,
             focus: Grid::default(),
             tuning: false,
             status: String::new(),
@@ -501,13 +520,35 @@ impl SettingsVm {
             Choice::Upscaler => {
                 let mut offered: Vec<&str> =
                     rules.offered.iter().copied().filter(allowed).collect();
+                let mut extra: Vec<&str> = Vec::new();
+                if self.packaged.fsr411 && allowed(&"fsr411") && !offered.contains(&"fsr411") {
+                    extra.push("fsr411");
+                }
+                if self.packaged.xess && allowed(&"xess") && !offered.contains(&"xess") {
+                    extra.push("xess");
+                }
+                if !extra.is_empty() {
+                    let insert_at = offered
+                        .iter()
+                        .position(|v| *v == "dlss")
+                        .unwrap_or(offered.len());
+                    offered.splice(insert_at..insert_at, extra);
+                }
                 if self.report.is_none() {
                     for known in ["fsr4", "fsr411", "xess", "dlss"] {
                         if self.stored.anti_aliasing == known
                             && allowed(&known)
                             && !offered.contains(&known)
                         {
-                            offered.push(known);
+                            let insert_at = if known == "dlss" {
+                                offered.len()
+                            } else {
+                                offered
+                                    .iter()
+                                    .position(|v| *v == "dlss")
+                                    .unwrap_or(offered.len())
+                            };
+                            offered.insert(insert_at, known);
                         }
                     }
                 }
@@ -532,6 +573,28 @@ impl SettingsVm {
                     }
                 }
                 pairs(offered, frame_generation_label)
+            }
+            Choice::FrameGenMultiplier => {
+                if !profile_allows(profile, "frame_generation", "dlss") {
+                    Vec::new()
+                } else {
+                    let mut mults: Vec<u32> = rules.dlss_multipliers.to_vec();
+                    if self.report.is_none() {
+                        if let Some(saved) = self
+                            .stored
+                            .frame_gen_multiplier
+                            .filter(|m| (2..=4).contains(m))
+                        {
+                            if !mults.contains(&saved) {
+                                mults.push(saved);
+                            }
+                        }
+                    }
+                    mults
+                        .into_iter()
+                        .map(|m| (m.to_string(), format!("{m}x")))
+                        .collect()
+                }
             }
             Choice::StereoMode => pairs(
                 STEREO_MODES.iter().map(|(v, _)| *v).collect(),
@@ -579,6 +642,7 @@ impl SettingsVm {
                 Choice::Resolution => "1920x1080",
                 Choice::Upscaler if value.is_empty() => default_upscaler,
                 Choice::Quality if value.is_empty() => "quality",
+                Choice::FrameGenMultiplier => "2",
                 _ => "off",
             };
             let fallback = if options.iter().any(|(v, _)| v == fallback) {
@@ -775,7 +839,16 @@ impl SettingsVm {
                 ChoiceView {
                     choice: *choice,
                     label: choice.label().to_owned(),
-                    value: at.map_or_else(|| value.to_owned(), |i| options[i].1.clone()),
+                    value: at.map_or_else(
+                        || {
+                            if *choice == Choice::FrameGenMultiplier {
+                                "Off".to_owned()
+                            } else {
+                                value.to_owned()
+                            }
+                        },
+                        |i| options[i].1.clone(),
+                    ),
                     can_prev: at.is_some_and(|i| i > 0),
                     can_next: at.is_some_and(|i| i + 1 < options.len()),
                 }

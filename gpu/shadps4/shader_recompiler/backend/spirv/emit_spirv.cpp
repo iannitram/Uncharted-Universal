@@ -43,7 +43,7 @@ static constexpr spv::ExecutionMode GetInputPrimitiveType(AmdGpu::PrimitiveType 
 static constexpr spv::ExecutionMode GetOutputPrimitiveType(AmdGpu::GsOutputPrimitiveType type) {
     switch (type) {
     case AmdGpu::GsOutputPrimitiveType::PointList:
-        return spv::ExecutionMode::OutputVertices;
+        return spv::ExecutionMode::OutputPoints;
     case AmdGpu::GsOutputPrimitiveType::LineStrip:
         return spv::ExecutionMode::OutputLineStrip;
     case AmdGpu::GsOutputPrimitiveType::TriangleStrip:
@@ -343,7 +343,8 @@ void SetupCapabilities(const Info& info, const Profile& profile, const RuntimeIn
             runtime_info.hw.fs.addr_flags.persp_sample_ena ||
             (!profile.supports_amd_shader_explicit_vertex_parameter &&
              profile.supports_fragment_shader_barycentric &&
-             info.loads.Get(IR::Attribute::BaryCoordSmoothSample))) {
+             (info.loads.GetAny(IR::Attribute::BaryCoordSmoothSample) ||
+              info.loads.GetAny(IR::Attribute::BaryCoordNoPerspSample)))) {
             ctx.AddCapability(spv::Capability::SampleRateShading);
         }
         if (info.loads.GetAny(IR::Attribute::RenderTargetIndex)) {
@@ -707,10 +708,6 @@ void EmitGetExec(EmitContext& ctx) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
 
-void EmitGetVcc(EmitContext& ctx) {
-    UNREACHABLE_MSG("Unreachable instruction");
-}
-
 void EmitGetVccLo(EmitContext& ctx) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
@@ -728,10 +725,6 @@ void EmitSetScc(EmitContext& ctx) {
 }
 
 void EmitSetExec(EmitContext& ctx) {
-    UNREACHABLE_MSG("Unreachable instruction");
-}
-
-void EmitSetVcc(EmitContext& ctx) {
     UNREACHABLE_MSG("Unreachable instruction");
 }
 

@@ -5,6 +5,7 @@
 #include "gpu/shim/bbport_dlss_policy.h"
 #include "gpu/shim/bbport_settings.h"
 #include "gpu/shim/bbport_stereo.h"
+#include "portable.h"
 
 #include <cassert>
 #include <chrono>
@@ -14,20 +15,6 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-
-#ifdef _WIN32
-static void set_env(const char* name, const char* value) {
-    _putenv_s(name, value ? value : "");
-}
-#else
-static void set_env(const char* name, const char* value) {
-    if (value) {
-        setenv(name, value, 1);
-    } else {
-        unsetenv(name);
-    }
-}
-#endif
 
 static void test_parse_stereo_mode() {
     assert(BbSettings::ParseStereoMode(nullptr) == BbSettings::StereoOff);
@@ -61,6 +48,10 @@ static void test_parse_stereo_mode() {
     assert(BbSettings::ParseStereoMode("red-cyan") == BbSettings::StereoAnaglyph);
     assert(BbSettings::ParseStereoMode("4") == BbSettings::StereoAnaglyph);
     assert(BbSettings::ParseStereoMode("Anaglyph") == BbSettings::StereoAnaglyph);
+    assert(BbSettings::ParseStereoMode("RED-CYAN") == BbSettings::StereoAnaglyph);
+    assert(BbSettings::ParseStereoMode("OFF") == BbSettings::StereoOff);
+    assert(BbSettings::ParseStereoMode("5") == BbSettings::StereoOff);
+    assert(BbSettings::ParseStereoMode("-1") == BbSettings::StereoOff);
 }
 
 static void test_stereo_mode_names() {
@@ -77,23 +68,135 @@ static void test_stereo_env_and_ini_roundtrip() {
     const std::string ini_path = "test_stereo_settings.ini";
     std::remove(ini_path.c_str());
 
-    set_env("BB_CONFIG", ini_path.c_str());
-    set_env("BB_STEREO_MODE", "side-by-side");
+    bb_test_setenv("BB_CONFIG", ini_path.c_str());
+    bb_test_setenv("BB_STEREO_MODE", "side-by-side");
     BbSettings::Load();
     assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoSideBySide);
     BbSettings::Save();
 
-    set_env("BB_STEREO_MODE", nullptr);
+    bb_test_setenv("BB_STEREO_MODE", nullptr);
     BbSettings::Get().stereo_mode = BbSettings::StereoOff;
     BbSettings::Load();
     assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoSideBySide);
 
-    set_env("BB_STEREO_MODE", "top-bottom");
+    bb_test_setenv("BB_STEREO_MODE", "top-bottom");
     BbSettings::Load();
     assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoTopBottom);
 
-    set_env("BB_STEREO_MODE", nullptr);
-    set_env("BB_CONFIG", nullptr);
+    bb_test_setenv("BB_STEREO_MODE", nullptr);
+    bb_test_setenv("BB_CONFIG", nullptr);
+    std::remove(ini_path.c_str());
+}
+
+static void test_stereo_set_ini_and_env_parsing() {
+    // #794: INI and BB_STEREO_MODE go through Set("stereo_mode", ...) using the canonical
+    // stereo parser (no off-by-one numbering, full alias/case support, and unrecognized values
+    // ignored instead of clobbering stereo_mode with -1 or StereoOff).
+    const std::string ini_path = "test_stereo_set_parsing.ini";
+    std::remove(ini_path.c_str());
+
+    bb_test_setenv("BB_CONFIG", ini_path.c_str());
+    bb_test_setenv("BB_DEVICE_PROFILE", "desktop");
+
+    struct Case {
+        const char* input;
+        int expected;
+    };
+    const Case valid_cases[] = {
+        {"0", BbSettings::StereoOff},
+        {"off", BbSettings::StereoOff},
+        {"OFF", BbSettings::StereoOff},
+        {"Off", BbSettings::StereoOff},
+        {"1", BbSettings::StereoPassthrough},
+        {"passthrough", BbSettings::StereoPassthrough},
+        {"PASSTHROUGH", BbSettings::StereoPassthrough},
+        {"sequential", BbSettings::StereoPassthrough},
+        {"frame-sequential", BbSettings::StereoPassthrough},
+        {"Frame-Sequential", BbSettings::StereoPassthrough},
+        {"alternate", BbSettings::StereoPassthrough},
+        {"2", BbSettings::StereoSideBySide},
+        {"side-by-side", BbSettings::StereoSideBySide},
+        {"Side-By-Side", BbSettings::StereoSideBySide},
+        {"sbs", BbSettings::StereoSideBySide},
+        {"SBS", BbSettings::StereoSideBySide},
+        {"left-right", BbSettings::StereoSideBySide},
+        {"Left-Right", BbSettings::StereoSideBySide},
+        {"lr", BbSettings::StereoSideBySide},
+        {"LR", BbSettings::StereoSideBySide},
+        {"3", BbSettings::StereoTopBottom},
+        {"top-bottom", BbSettings::StereoTopBottom},
+        {"Top-Bottom", BbSettings::StereoTopBottom},
+        {"tb", BbSettings::StereoTopBottom},
+        {"TB", BbSettings::StereoTopBottom},
+        {"over-under", BbSettings::StereoTopBottom},
+        {"ou", BbSettings::StereoTopBottom},
+        {"OU", BbSettings::StereoTopBottom},
+        {"4", BbSettings::StereoAnaglyph},
+        {"anaglyph", BbSettings::StereoAnaglyph},
+        {"Anaglyph", BbSettings::StereoAnaglyph},
+        {"red-cyan", BbSettings::StereoAnaglyph},
+        {"RED-CYAN", BbSettings::StereoAnaglyph},
+    };
+
+    // 1. INI parsing for all valid numeric values, canonical names, aliases, and mixed case.
+    bb_test_setenv("BB_STEREO_MODE", nullptr);
+    for (const auto& c : valid_cases) {
+        {
+            std::ofstream out(ini_path, std::ios::trunc);
+            out << "stereo_mode=" << c.input << "\n";
+        }
+        BbSettings::Load();
+        assert(BbSettings::Get().stereo_mode.load() == c.expected);
+    }
+
+    // 2. Environment variable (BB_STEREO_MODE) parsing for all valid inputs, overriding INI.
+    {
+        std::ofstream out(ini_path, std::ios::trunc);
+        out << "stereo_mode=anaglyph\n";
+    }
+    for (const auto& c : valid_cases) {
+        bb_test_setenv("BB_STEREO_MODE", c.input);
+        BbSettings::Load();
+        assert(BbSettings::Get().stereo_mode.load() == c.expected);
+    }
+
+    // 3. Unrecognized INI values alone leave stereo_mode at StereoOff (never -1).
+    const char* invalid_inputs[] = {"", "unknown", "bogus", "5", "-1", "3d"};
+    bb_test_setenv("BB_STEREO_MODE", nullptr);
+    for (const char* bad : invalid_inputs) {
+        {
+            std::ofstream out(ini_path, std::ios::trunc);
+            out << "stereo_mode=" << bad << "\n";
+        }
+        BbSettings::Load();
+        assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoOff);
+    }
+
+    // 4. Unrecognized INI values after a valid INI value do not clobber the valid stereo_mode.
+    for (const char* bad : invalid_inputs) {
+        {
+            std::ofstream out(ini_path, std::ios::trunc);
+            out << "stereo_mode=side-by-side\n";
+            out << "stereo_mode=" << bad << "\n";
+        }
+        BbSettings::Load();
+        assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoSideBySide);
+    }
+
+    // 5. Unrecognized BB_STEREO_MODE env values do not clobber a valid INI stereo_mode.
+    {
+        std::ofstream out(ini_path, std::ios::trunc);
+        out << "stereo_mode=anaglyph\n";
+    }
+    for (const char* bad : invalid_inputs) {
+        bb_test_setenv("BB_STEREO_MODE", bad);
+        BbSettings::Load();
+        assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoAnaglyph);
+    }
+
+    bb_test_setenv("BB_STEREO_MODE", nullptr);
+    bb_test_setenv("BB_DEVICE_PROFILE", nullptr);
+    bb_test_setenv("BB_CONFIG", nullptr);
     std::remove(ini_path.c_str());
 }
 
@@ -264,6 +367,7 @@ int main() {
     test_parse_stereo_mode();
     test_stereo_mode_names();
     test_stereo_env_and_ini_roundtrip();
+    test_stereo_set_ini_and_env_parsing();
     test_stereo_eye_rects();
     test_presenter_stereo_resize_and_extent_guards();
     test_stereo_anaglyph_composition();

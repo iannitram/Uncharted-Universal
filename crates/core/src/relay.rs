@@ -132,10 +132,6 @@ fn is_missing_vcruntime(code: Option<i32>) -> bool {
 
 const MISSING_VCRUNTIME: &str = "Save Relay could not load a required DLL. Install the Microsoft Visual C++ x64 Redistributable and retry.";
 
-fn missing_vcruntime_error() -> Error {
-    Error::Launch(MISSING_VCRUNTIME.into())
-}
-
 /// Save Relay's `usage` code: it did not understand the launcher's command line, so the
 /// helper beside the launcher is older than the forms this launcher sends (issue #637).
 const TOO_OLD: &str = "Save Relay is too old for this launcher. Reinstall Uncharted Universal to get the Save Relay it ships with.";
@@ -196,23 +192,108 @@ fn sanitize_multiline(s: &str, max_chars: usize) -> Option<String> {
     }
 }
 
-fn decode(phase: &str, game: Game, slot: u8, code: Option<i32>, stdout: &[u8]) -> Result<Sync> {
-    if is_missing_vcruntime(code) {
-        return Err(missing_vcruntime_error());
+enum ExpectedCommand<'a> {
+    Required(&'a str),
+    Optional(&'a str),
+    Any,
+}
+
+enum Envelope {
+    Ok(Value),
+    /// A JSON `"ok": false` or non-zero process exit not already handled by the shared
+    /// VCRUNTIME, credential-store, `usage`, or network-error mappings.
+    Failed(Option<String>),
+}
+
+struct EnvelopeSpec<'a> {
+    command: ExpectedCommand<'a>,
+    require_success: Option<bool>,
+    map_network_errors: bool,
+    wrap_error: fn(String) -> Error,
+    invalid_error: fn() -> Error,
+}
+
+fn map_shared_error(
+    error_code: Option<&str>,
+    map_network_errors: bool,
+    wrap_error: fn(String) -> Error,
+) -> Option<Error> {
+    if let Some(msg) = credential_store_error_message(error_code) {
+        return Some(wrap_error(msg.into()));
     }
-    let report: Value = serde_json::from_slice(stdout).map_err(|_| invalid())?;
-    if report["command"] != phase {
-        return Err(invalid());
+    if error_code == Some("usage") {
+        return Some(wrap_error(TOO_OLD.into()));
+    }
+    if map_network_errors
+        && matches!(
+            error_code,
+            Some("server_unreachable" | "network_error" | "timeout")
+        )
+    {
+        return Some(wrap_error(
+            "Could not reach the save sync server. Check your connection and try again.".into(),
+        ));
+    }
+    None
+}
+
+fn decode_envelope(spec: EnvelopeSpec<'_>, code: Option<i32>, stdout: &[u8]) -> Result<Envelope> {
+    if is_missing_vcruntime(code) {
+        return Err((spec.wrap_error)(MISSING_VCRUNTIME.into()));
+    }
+    let parsed = serde_json::from_slice::<Value>(stdout);
+    if spec.require_success == Some(false) {
+        let error_code = parsed
+            .as_ref()
+            .ok()
+            .and_then(|report| report["error"]["code"].as_str());
+        if let Some(err) = map_shared_error(error_code, spec.map_network_errors, spec.wrap_error) {
+            return Err(err);
+        }
+        return Ok(Envelope::Failed(error_code.map(str::to_owned)));
+    }
+    let report = parsed.map_err(|_| (spec.invalid_error)())?;
+    let command_ok = match spec.command {
+        ExpectedCommand::Required(expected) => report["command"] == expected,
+        ExpectedCommand::Optional(expected) => {
+            report["command"].is_null() || report["command"] == expected
+        }
+        ExpectedCommand::Any => true,
+    };
+    if !command_ok {
+        return Err((spec.invalid_error)());
     }
     match report["ok"].as_bool() {
+        Some(true) => Ok(Envelope::Ok(report)),
         Some(false) => {
             let error_code = report["error"]["code"].as_str();
-            if let Some(msg) = credential_store_error_message(error_code) {
-                return Err(Error::Launch(msg.into()));
+            if let Some(err) =
+                map_shared_error(error_code, spec.map_network_errors, spec.wrap_error)
+            {
+                return Err(err);
             }
+            Ok(Envelope::Failed(error_code.map(str::to_owned)))
+        }
+        None => Err((spec.invalid_error)()),
+    }
+}
+
+fn decode(phase: &str, game: Game, slot: u8, code: Option<i32>, stdout: &[u8]) -> Result<Sync> {
+    let report = match decode_envelope(
+        EnvelopeSpec {
+            command: ExpectedCommand::Required(phase),
+            require_success: None,
+            map_network_errors: false,
+            wrap_error: Error::Launch,
+            invalid_error: invalid,
+        },
+        code,
+        stdout,
+    )? {
+        Envelope::Ok(report) => report,
+        Envelope::Failed(error_code) => {
             // Provider messages can contain account paths. Only display known local text.
-            let message = match (code, error_code) {
-                (_, Some("usage")) => TOO_OLD,
+            let message = match (code, error_code.as_deref()) {
                 (Some(4), Some("not_set_up")) => {
                     return Ok(Sync::LocalOnly(
                         "Save Relay needs setup; using local saves.",
@@ -227,9 +308,7 @@ fn decode(phase: &str, game: Game, slot: u8, code: Option<i32>, stdout: &[u8]) -
             };
             return Err(Error::Launch(message.into()));
         }
-        Some(true) => (),
-        None => return Err(invalid()),
-    }
+    };
     let data = &report["data"];
     if data["game"] != format!("{}-slot-{slot}", game_id(game)) {
         return Err(invalid());
@@ -403,28 +482,24 @@ pub trait RelaySetup {
 }
 
 fn decode_status(code: Option<i32>, stdout: &[u8]) -> Result<RelayAccountStatus> {
-    if is_missing_vcruntime(code) {
-        return Err(account_error(MISSING_VCRUNTIME));
-    }
-    let report: Value = serde_json::from_slice(stdout).map_err(|_| account_invalid())?;
-    if !report["command"].is_null() && report["command"] != "status" {
-        return Err(account_invalid());
-    }
-    match report["ok"].as_bool() {
-        Some(false) => {
-            let err_code = report["error"]["code"].as_str();
-            if err_code == Some("not_set_up") {
+    match decode_envelope(
+        EnvelopeSpec {
+            command: ExpectedCommand::Optional("status"),
+            require_success: None,
+            map_network_errors: false,
+            wrap_error: Error::Saves,
+            invalid_error: account_invalid,
+        },
+        code,
+        stdout,
+    )? {
+        Envelope::Failed(err_code) => {
+            if err_code.as_deref() == Some("not_set_up") {
                 return Ok(RelayAccountStatus::default());
-            }
-            if let Some(msg) = credential_store_error_message(err_code) {
-                return Err(account_error(msg));
-            }
-            if err_code == Some("usage") {
-                return Err(account_error(TOO_OLD));
             }
             Err(account_error("Save Relay could not check account status."))
         }
-        Some(true) => {
+        Envelope::Ok(report) => {
             let data = &report["data"];
             let service = data["service"].as_str().and_then(CloudService::from_id);
             let account = data["account"].as_str().and_then(|s| sanitize_text(s, 256));
@@ -435,29 +510,17 @@ fn decode_status(code: Option<i32>, stdout: &[u8]) -> Result<RelayAccountStatus>
                 configured,
             })
         }
-        None => Err(account_invalid()),
     }
 }
 
-fn decode_setup_error(stdout: &[u8], fallback: impl FnOnce() -> String) -> Error {
-    if let Ok(report) = serde_json::from_slice::<Value>(stdout) {
-        let err_code = report["error"]["code"].as_str();
-        if let Some(msg) = credential_store_error_message(err_code) {
-            return account_error(msg);
-        }
-        if err_code == Some("usage") {
-            return account_error(TOO_OLD);
-        }
-        if matches!(
-            err_code,
-            Some("server_unreachable" | "network_error" | "timeout")
-        ) {
-            return account_error(
-                "Could not reach the save sync server. Check your connection and try again.",
-            );
-        }
+fn setup_envelope_spec(success: bool) -> EnvelopeSpec<'static> {
+    EnvelopeSpec {
+        command: ExpectedCommand::Any,
+        require_success: Some(success),
+        map_network_errors: true,
+        wrap_error: Error::Saves,
+        invalid_error: account_invalid,
     }
-    account_error(fallback())
 }
 
 fn decode_sign_in_nextcloud(
@@ -466,25 +529,17 @@ fn decode_sign_in_nextcloud(
     code: Option<i32>,
     stdout: &[u8],
 ) -> Result<RelayAccountStatus> {
-    if is_missing_vcruntime(code) {
-        return Err(account_error(MISSING_VCRUNTIME));
-    }
-    let json_failed = serde_json::from_slice::<Value>(stdout)
-        .ok()
-        .is_some_and(|report| report["ok"].as_bool() == Some(false));
-    if !success || json_failed {
-        return Err(decode_setup_error(stdout, || {
-            "Save Relay could not sign in to Nextcloud. Check the address, user and app password."
-                .into()
-        }));
-    }
-    let reported_account = serde_json::from_slice::<Value>(stdout)
-        .ok()
-        .and_then(|report| {
-            report["data"]["account"]
-                .as_str()
-                .and_then(|s| sanitize_text(s, 256))
-        });
+    let report = match decode_envelope(setup_envelope_spec(success), code, stdout)? {
+        Envelope::Ok(report) => report,
+        Envelope::Failed(_) => {
+            return Err(account_error(
+                "Save Relay could not sign in to Nextcloud. Check the address, user and app password.",
+            ));
+        }
+    };
+    let reported_account = report["data"]["account"]
+        .as_str()
+        .and_then(|s| sanitize_text(s, 256));
     Ok(RelayAccountStatus {
         service: Some(CloudService::Nextcloud),
         account: reported_account.or_else(|| sanitize_text(account, 256)),
@@ -498,20 +553,15 @@ fn decode_start_oauth(
     code: Option<i32>,
     stdout: &[u8],
 ) -> Result<RelayChallenge> {
-    if is_missing_vcruntime(code) {
-        return Err(account_error(MISSING_VCRUNTIME));
-    }
-    let report = serde_json::from_slice::<Value>(stdout);
-    let json_failed = report
-        .as_ref()
-        .ok()
-        .is_some_and(|r| r["ok"].as_bool() == Some(false));
-    if !success || json_failed {
-        return Err(decode_setup_error(stdout, || {
-            format!("Save Relay could not start {} sign-in.", service.name())
-        }));
-    }
-    let report = report.map_err(|_| account_invalid())?;
+    let report = match decode_envelope(setup_envelope_spec(success), code, stdout)? {
+        Envelope::Ok(report) => report,
+        Envelope::Failed(_) => {
+            return Err(account_error(format!(
+                "Save Relay could not start {} sign-in.",
+                service.name()
+            )));
+        }
+    };
     let verification_url = report["data"]["verification_url"]
         .as_str()
         .and_then(|s| sanitize_text(s, 1024))
@@ -532,18 +582,10 @@ fn decode_start_oauth(
 }
 
 fn decode_sign_out(success: bool, code: Option<i32>, stdout: &[u8]) -> Result<()> {
-    if is_missing_vcruntime(code) {
-        return Err(account_error(MISSING_VCRUNTIME));
+    match decode_envelope(setup_envelope_spec(success), code, stdout)? {
+        Envelope::Ok(_) => Ok(()),
+        Envelope::Failed(_) => Err(account_error("Save Relay could not sign out.")),
     }
-    let json_failed = serde_json::from_slice::<Value>(stdout)
-        .ok()
-        .is_some_and(|report| report["ok"].as_bool() == Some(false));
-    if !success || json_failed {
-        return Err(decode_setup_error(stdout, || {
-            "Save Relay could not sign out.".into()
-        }));
-    }
-    Ok(())
 }
 
 fn start_failed(e: std::io::Error) -> Error {

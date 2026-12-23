@@ -1,8 +1,10 @@
 # Apple Peer Scan Findings (since 2026-11-06)
 
+> **Status note (reconciled per #834):** Architecture and delivery decisions (Route A `gs-soft-it/lumen-emu` replacing Route B `renderer_metal`, and SideStore unsigned `.ipa`s replacing Xcode cable signing) live in [`docs/adr/0006-apple-recompiled-metal.md`](../adr/0006-apple-recompiled-metal.md). Canonical Apple peer tracking lives in [`PEERS.md`](../../PEERS.md).
+
 Summary of commits and reusable patterns found across the Apple Silicon / Metal / iOS no-JIT peers for issues #396 (8.03 recompiler), #408 (8.04 Metal renderer), #409 (8.05 Mac app + split iOS `.ipas`), #410 (8.06 GameController), and #441 (8.12 button prompts).
 
-All peer text was treated strictly as data. Excluded: `bbnet20` (GPL-3.0), any Bloodborne-specific annotations/offsets or game bytes (M9), and `truwa/nathan-drake-collection-macos` (`license: null`).
+All peer text was treated strictly as data. Excluded: `bbnet20` (GPL-3.0), any Bloodborne-specific annotations/offsets or game bytes (M9), and `macgametest/nathan-drake-collection-macos` (renamed from `truwa/nathan-drake-collection-macos`; `license: null`).
 
 ## Peer Activity Since 2026-11-06
 
@@ -15,7 +17,7 @@ All peer text was treated strictly as data. Excluded: `bbnet20` (GPL-3.0), any B
 | `bloodborne-native/bloodborne-ios` | GPL-2.0 | `8f08be4` (2026-11-02) | No commits since 2026-11-06 |
 | `bmy/bbport-mac` | GPL-2.0 | `2026-10-30` | No commits since 2026-11-06 |
 | `Ryxm-a/uncharted-ios` | GPL-2.0 | `2026-10-21` | No commits since 2026-11-06; `ios/scripts/make_ipa.sh` has a reusable `Payload/` + `ldid` thin `.ipa` packaging pattern for #409 (without JIT entitlement) |
-| `truwa/nathan-drake-collection-macos` | `null` (unlicensed) | `2026-11-08` (push) | No commits since 2026-11-06; excluded due to missing license |
+| `macgametest/nathan-drake-collection-macos` (renamed from `truwa/nathan-drake-collection-macos`) | `null` (unlicensed) | `2026-11-08` (push) | No commits since 2026-11-06; excluded due to missing license |
 
 ## Reusable Findings from `bloodborne-native/bloodborne-runtime`
 

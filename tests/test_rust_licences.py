@@ -34,6 +34,7 @@ def metadata(folder):
         package('cli', 'uncharted_cli', folder, 'GPL-2.0-only', 'bin'),
         package('rt', 'uncharted_runtime', folder, 'GPL-2.0-only'),
         package('core', 'uncharted_core', folder, 'GPL-2.0-only'),
+        package('recomp', 'uncharted_recomp', folder, 'GPL-2.0-only'),
         package('slint', 'slint', folder, 'GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0'),
         package('femtovg', 'femtovg', folder, 'MIT OR Apache-2.0'),
         package('macros', 'slint-macros', folder, kind='proc-macro'),
@@ -50,7 +51,7 @@ def metadata(folder):
     nodes = [{'id': p['id'], 'deps': [{'pkg': d, 'dep_kinds': k} for d, k in deps.get(p['id'], [])]}
              for p in packages]
     return {'packages': packages, 'resolve': {'nodes': nodes},
-            'workspace_members': ['app', 'cli', 'rt', 'core']}
+            'workspace_members': ['app', 'cli', 'rt', 'core', 'recomp']}
 
 
 class RustLicencesTest(unittest.TestCase):

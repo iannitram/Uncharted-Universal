@@ -9,9 +9,69 @@ Also: src/core/libraries/{network,np} and src/shadnet (the shadNet co-op client;
 Also: the port's shim keeps these shadPS4 files (SPDX headers retained):
   gpu/shim/core/libraries/rtc/rtc.h,
   gpu/shim/imgui/invitation_prompt_layer.h, gpu/shim/imgui/shadnet_notifications_layer.h.
-Local changes are marked with "bbport:" comments.
+Local changes are marked with "bbport:" comments (except entries catalogued below without inline markers; see #841, #843, #845).
 Backported from upstream after b4e7ae7 (2026-10-02), recompiler correctness fixes only:
   233562929 V_INTERP_MOV_F32 P10/P20 selectors (#5087), d96278e1e compute shader floating-point
   mode (#5126), e518a6515 S_SUBB_U32 SCC wrap (#5031), 282e5c792 S_ADDC_U32 SCC carry-out (#5030),
   fb6367d29 32-bit literals in the high dword of 64-bit floats (#5114), 94e217781 V_BFM_B32 (#5185),
   d1cb90dbb ADDC (#5200), dd43d1cac V_CVT_PK_U8_F32 (#5194), ef08b1e1f V_ALIGNBIT/ALIGNBYTE (#5186).
+
+Local changes in gpu/shadps4/common/ (#841):
+  gpu/shadps4/common/serdes.h:
+    adds Archive::Remaining(), Reader::CanRead(), and four Reader::TryRead() overloads
+    (including Container auto& and std::string&) for gpu/shim/bbport_shader_preload.h
+    (CacheIdentity::Deserialize). Commits: c595c42b032b49d714b22e38f0997ee13d89916b,
+    aa14fcf584b2313983c64986a5cf47bbf66cb29e (2026-11-24); hardened in
+    5d753035be3a4dc67f03f115a33cd26457609aa1 (2026-12-18).
+  gpu/shadps4/common/logging/log.h:
+    replaces nonportable spdlog basename / to_string_view with Common::Log::basename
+    and rewrites LOG_GENERIC macro parameters to avoid collisions. Commits:
+    45929b2c157fac87971ab28e0596a5ed5696616f, 8d03e59b11fd18a76f98d77d0d0f3e25169c3616,
+    c4035a29da0e470b131acf5fe41bea1992cc1d91, 61a88d580b22976ec292f8cbd422922e3e8d375e,
+    ff440274a33e4dbc1a32e24624b27b8a132f36bf, 590e70b9795233e5e5213021d984b3406a1cb5ee,
+    2bd88270b2c8a56451b2fefb9d69cdcb35bbd569 (2026-11-07).
+  gpu/shadps4/common/slot_vector.h:
+    stable SlotVector reserving address space up front via SlotVectorReservePages /
+    SlotVectorCommitPages / SlotVectorReleasePages (gpu/shim/common/slot_vector_pages.cpp)
+    and AddChunk() so entries never move across insert(). Commit:
+    fddcf621c117ef7204e37d4b2db1ca44df9a0802 (2026-10-10); later touched in
+    b08968834731a42fcffcc0cc97d49554b2b07c6a, 54ccdd239aa769924a50de6b0f54a29b1d5d2dc0.
+  gpu/shadps4/common/lru_cache.h:
+    fixes std::invoke_result to std::invoke_result_t in ForEachItemBelow so early stop
+    works. Commit: 751149262ec0b17c5716b21992fc6175e46738a2 (2026-10-06).
+
+Local additions and changes in gpu/shadps4/video_core/ (#843):
+  gpu/shadps4/video_core/renderer_vulkan/scene_resolution.h:
+    added locally for live scene resolution scaling. Commits:
+    37c8eacb8b8368515ce483fbf95c4aacc24df70c (2026-09-30),
+    bf953964362272e8b565d59b6b62ea0cd757719a (2026-10-03); updated in
+    3a154def96b3e5c31be04cab0855c329920d92c1 (2026-12-18).
+  gpu/shadps4/video_core/host_shaders/taa_sharpen.comp:
+    added locally for TAA sharpening. Commit:
+    bf953964362272e8b565d59b6b62ea0cd757719a (2026-10-03); later touched in
+    5cdabdc01cfcb97bc34270a9335147c8bed5e3e7 (2026-12-18).
+  gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp:
+    push descriptors laid out in recording chunks for deferred recording
+    (IsRecordingDeferred / ReserveRecordData / RecordData). Commit:
+    454d54374985cb2ff19db3dca13f5057c9da2a27 (2026-09-25); later hardened in
+    38e0b970299cb392498bede99552384028d68646, ed5e9704593a15fe86716da1dd6bf4d6f1a05a77.
+  gpu/shadps4/video_core/amdgpu/pm4_cmds.h:
+    extracts TestValue(u32) for the two-stage draw pipeline (BB_DRAW_PIPE). Commit:
+    13486e5af226ff644cdccd6e04b6aefc60250a4c (2026-09-30); later updated in
+    1b0e792a26c2f23514e90a53871e42be382ae699, 163f9c52a36ed156da523aabff1a62d369e62478.
+  gpu/shadps4/video_core/texture_cache/sampler.h:
+    adds extra_lod_bias = 0.0f for scene texture LOD bias while upscaling. Commit:
+    bf953964362272e8b565d59b6b62ea0cd757719a (2026-10-03).
+    Note: gpu/shadps4/video_core/texture_cache/sampler.cpp also carries a null
+    border-color table guard (transparent black, Uncharted 2 on Radeon 780M,
+    5075cd5cefd06214093c47f11ce1af695a5f4969, 2026-10-24, based on BilalReloaded's
+    port 0.4.1) and maxLod >= minLod clamping (3afb661788549e24429fd5c0d46568eefefeb923,
+    2026-11-04, from Mevlock/BilalReloaded 0.8.0).
+
+Local patch in gpu/third_party/sirit/ (#845):
+  gpu/third_party/sirit/include/sirit/sirit.h and
+  gpu/third_party/sirit/src/instructions/extension.cpp:
+    declares OpNClamp and emits GLSLstd450NClamp (ported by hand from
+    shadps4-emu/shadPS4 PR #5257, GCN NaN semantics), called by
+    gpu/shadps4/shader_recompiler/backend/spirv/emit_spirv_floating_point.cpp.
+    Commit: 5bdb6e6c1fde8bf46d460771ee3d78709461dbe8 (2026-10-18).

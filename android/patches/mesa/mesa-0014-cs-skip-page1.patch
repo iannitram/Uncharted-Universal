@@ -11,9 +11,9 @@ went from 7 and 11 faults to none.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  src/freedreno/vulkan/tu_cmd_buffer.cc |  5 +++
- src/freedreno/vulkan/tu_cs.cc         | 48 +++++++++++++++++++++++++++
+ src/freedreno/vulkan/tu_cs.cc         | 56 +++++++++++++++++++++++++++
  src/freedreno/vulkan/tu_cs.h          | 14 +++++++-
- 3 files changed, 66 insertions(+), 1 deletion(-)
+ 3 files changed, 74 insertions(+), 1 deletion(-)
 
 diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
 index e966921617f..90621b67db0 100644
@@ -46,7 +46,7 @@ index eb6f897bab4..ffcf8868b4d 100644
     VkResult result =
        tu_bo_init_new(cs->device, NULL, &new_bo, size * sizeof(uint32_t),
                       (enum tu_bo_alloc_flags)(COND(!cs->writeable,
-@@ -380,6 +384,47 @@ tu_ib2_split_dwords(void)
+@@ -380,6 +384,52 @@ tu_ib2_split_dwords(void)
     return v;
  }
  
@@ -65,20 +65,24 @@ index eb6f897bab4..ffcf8868b4d 100644
 +
 +/* A reservation that would reach into the second page of the BO ends the entry and goes on at
 + * the third page, like a switch to a new BO (CP_COND_REG_EXEC sizes and packets included). */
-+static void
++static VkResult
 +tu_cs_skip_page1(struct tu_cs *cs, uint32_t reserved_size)
 +{
 +   uint32_t *map = (uint32_t *) tu_cs_current_bo(cs)->map;
 +   const uint32_t cond = 3 * cs->cond_stack_depth;
 +   const uint32_t off = cs->cur - map;
 +   if (off >= 2048 || off + reserved_size + cond <= 1024)
-+      return;
++      return VK_SUCCESS;
 +   uint32_t *page = map + 2048;
 +   if (page + reserved_size + cond > cs->end)
-+      return;
++      return VK_SUCCESS;
 +
-+   if (!tu_cs_is_empty(cs))
++   if (!tu_cs_is_empty(cs)) {
++      VkResult result = tu_cs_reserve_entry(cs);
++      if (result != VK_SUCCESS)
++         return result;
 +      tu_cs_add_entry(cs);
++   }
 +   for (uint32_t i = 0; i < cs->cond_stack_depth; i++)
 +      *cs->cond_dwords[i] = cs->cur - cs->cond_dwords[i] - 1;
 +   cs->start = cs->cur = page;
@@ -89,17 +93,21 @@ index eb6f897bab4..ffcf8868b4d 100644
 +      cs->cond_dwords[i] = cs->cur;
 +      tu_cs_emit(cs, RENDER_MODE_CP_COND_REG_EXEC_1_DWORDS(0));
 +   }
++   return VK_SUCCESS;
 +}
 +
  void
  tu_cs_split_entry(struct tu_cs *cs)
  {
-@@ -608,6 +653,9 @@ tu_cs_reserve_space(struct tu_cs *cs, uint32_t reserved_size)
+@@ -608,6 +658,12 @@ tu_cs_reserve_space(struct tu_cs *cs, uint32_t reserved_size)
     if (unlikely(cs->status != VK_SUCCESS))
        return cs->status;
  
-+   if (unlikely(cs->page1_skip) && cs->mode == TU_CS_MODE_GROW && cs->end && tu_page1_skip())
-+      tu_cs_skip_page1(cs, reserved_size);
++   if (unlikely(cs->page1_skip) && cs->mode == TU_CS_MODE_GROW && cs->end && tu_page1_skip()) {
++      VkResult result = tu_cs_skip_page1(cs, reserved_size);
++      if (result != VK_SUCCESS)
++         return result;
++   }
 +
     if (tu_cs_get_space(cs) < reserved_size) {
        if (cs->mode == TU_CS_MODE_EXTERNAL) {
@@ -145,4 +153,3 @@ index 5e2723fc731..4dd925942f4 100644
     }
 -- 
 2.43.0
-

@@ -33,11 +33,11 @@ struct NpAuthRequest {
 static std::vector<NpAuthRequest> g_auth_requests;
 
 s32 CreateNpAuthRequest(bool async) {
-    if (g_active_auth_requests == ORBIS_NP_AUTH_REQUEST_LIMIT) {
+    std::scoped_lock lk{g_auth_request_mutex};
+
+    if (g_active_auth_requests >= ORBIS_NP_AUTH_REQUEST_LIMIT) {
         return ORBIS_NP_AUTH_ERROR_REQUEST_MAX;
     }
-
-    std::scoped_lock lk{g_auth_request_mutex};
 
     s32 req_index = 0;
     while (req_index < g_auth_requests.size()) {
@@ -46,6 +46,7 @@ s32 CreateNpAuthRequest(bool async) {
             // There is no request at this index, set the index to ready then break.
             g_auth_requests[req_index].state = NpAuthRequestState::Ready;
             g_auth_requests[req_index].async = async;
+            g_auth_requests[req_index].result = ORBIS_OK;
             break;
         }
         req_index++;
@@ -53,7 +54,7 @@ s32 CreateNpAuthRequest(bool async) {
 
     if (req_index == g_auth_requests.size()) {
         // There are no requests to replace.
-        NpAuthRequest new_request{NpAuthRequestState::Ready, async, 0};
+        NpAuthRequest new_request{NpAuthRequestState::Ready, async, ORBIS_OK};
         g_auth_requests.emplace_back(new_request);
     }
 
@@ -108,9 +109,9 @@ s32 GetAuthorizationCode(s32 req_id, const OrbisNpAuthGetAuthorizationCodeParame
         return ORBIS_NP_AUTH_ERROR_ABORTED;
     }
 
-    request.state = NpAuthRequestState::Complete;
     if (!g_shadnet_enabled) {
         request.result = ORBIS_NP_ERROR_SIGNED_OUT;
+        request.state = NpAuthRequestState::Complete;
         // If the request is processed in some form, and it's an async request, then it returns OK.
         if (request.async) {
             return ORBIS_OK;
@@ -126,6 +127,8 @@ s32 GetAuthorizationCode(s32 req_id, const OrbisNpAuthGetAuthorizationCodeParame
     if (issuer_id != nullptr) {
         *issuer_id = 100;
     }
+    request.result = ORBIS_OK;
+    request.state = NpAuthRequestState::Complete;
     return ORBIS_OK;
 }
 
@@ -206,9 +209,9 @@ s32 GetIdToken(s32 req_id, const OrbisNpAuthGetIdTokenParameterA* param, s32 fla
         return ORBIS_NP_AUTH_ERROR_ABORTED;
     }
 
-    request.state = NpAuthRequestState::Complete;
     if (!g_shadnet_enabled) {
         request.result = ORBIS_NP_ERROR_SIGNED_OUT;
+        request.state = NpAuthRequestState::Complete;
         // If the request is processed in some form, and it's an async request, then it returns OK.
         if (request.async) {
             return ORBIS_OK;
@@ -221,6 +224,8 @@ s32 GetIdToken(s32 req_id, const OrbisNpAuthGetIdTokenParameterA* param, s32 fla
     // Not sure what values are expected here, so zeroing this for now.
     std::memset(token, 0, sizeof(OrbisNpIdToken));
     std::strncpy(token->token, "TOKEN", 6);
+    request.result = ORBIS_OK;
+    request.state = NpAuthRequestState::Complete;
     return ORBIS_OK;
 }
 
@@ -360,6 +365,7 @@ s32 PS4_SYSV_ABI sceNpAuthDeleteRequest(s32 req_id) {
 
     g_active_auth_requests--;
     g_auth_requests[req_index].state = NpAuthRequestState::None;
+    g_auth_requests[req_index].result = ORBIS_OK;
     return ORBIS_OK;
 }
 

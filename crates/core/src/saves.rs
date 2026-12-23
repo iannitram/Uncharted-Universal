@@ -29,6 +29,30 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// File name of the PS4 save-metadata record inside `<dir>.sce_sys/`.
+pub const PARAM_FILE: &str = "param.bin";
+/// Byte size of `OrbisSaveDataParam` (`title[128]`, `subtitle[128]`, `detail[1024]`,
+/// `user_param: u32`, 4 bytes padding, `mtime: i64`, `reserved[32]`).
+pub const PARAM_SIZE: usize = 1328;
+/// `(offset, len)` of the `title` field in `OrbisSaveDataParam`.
+pub const PARAM_TITLE: (usize, usize) = (0, 128);
+/// `(offset, len)` of the `subtitle` field in `OrbisSaveDataParam`.
+pub const PARAM_SUBTITLE: (usize, usize) = (128, 128);
+/// `(offset, len)` of the `detail` field in `OrbisSaveDataParam`.
+pub const PARAM_DETAIL: (usize, usize) = (256, 1024);
+/// Byte offset of `user_param` (`u32`, little-endian) in `OrbisSaveDataParam`.
+pub const PARAM_USER_PARAM: usize = 1280;
+/// Byte offset of `mtime` (`i64`, little-endian) in `OrbisSaveDataParam`.
+pub const PARAM_MTIME: usize = 1288;
+
+/// Read a NUL-terminated UTF-8 (lossy) text field at `(offset, len)` from a raw `param.bin` buffer.
+pub fn param_text(raw: &[u8], (offset, len): (usize, usize)) -> String {
+    let end = raw.len().min(offset.saturating_add(len));
+    let field = raw.get(offset..end).unwrap_or(&[]);
+    let nul = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    String::from_utf8_lossy(&field[..nul]).into_owned()
+}
+
 /// The prefix of a game's savedata entries (`SAVE_FOLDERS` in `run.py`): `SAVEDATA01` is
 /// Uncharted 1, `SAVEDATA02` Uncharted 2, `SAVEDATA03` Uncharted 3.
 pub fn save_prefix(game: Game) -> &'static str {
@@ -155,7 +179,8 @@ fn move_entry(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+/// Recursively copy a file or directory tree from `from` to `to`.
+pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     if from.is_dir() {
         fs::create_dir_all(to)?;
         for entry in fs::read_dir(from)? {
@@ -487,12 +512,10 @@ pub fn details(user_dir: &Path, game: Game, slot: u8) -> (String, Option<SystemT
         if !is_meta {
             continue;
         }
-        let Ok(raw) = fs::read(meta.join("param.bin")) else {
+        let Ok(raw) = fs::read(meta.join(PARAM_FILE)) else {
             continue;
         };
-        let field = raw.get(256..raw.len().min(256 + 1024)).unwrap_or(&[]);
-        let field = field.split(|b| *b == 0).next().unwrap_or(&[]);
-        text = String::from_utf8_lossy(field).trim().to_owned();
+        text = param_text(&raw, PARAM_DETAIL).trim().to_owned();
         if !text.is_empty() {
             break;
         }

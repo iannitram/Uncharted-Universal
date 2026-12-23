@@ -10,6 +10,8 @@
 #include <string_view>
 
 #include "bbport_dlss_policy.h"
+#include "common/path_util.h"
+#include "video_core/renderer_vulkan/vk_upscaler_common.h"
 #include "video_core/renderer_vulkan/vk_xess.h"
 
 #ifdef _WIN32
@@ -85,20 +87,9 @@ using IsOptimalDriverFn = XessResult (*)(XessContext);
 using LogCallback = void (*)(const char*, int);
 using SetLoggingFn = XessResult (*)(XessContext, int, LogCallback);
 
-std::filesystem::path ExecutableDirectory() {
-    std::error_code error;
-    std::wstring path(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
-    if (length == 0 || length >= path.size()) {
-        return std::filesystem::current_path(error);
-    }
-    path.resize(length);
-    return std::filesystem::path{path}.parent_path();
-}
-
 std::filesystem::path LibraryPath() {
-    return BbDlssPolicy::ResolveLibraryFile(ExecutableDirectory(), std::getenv("BB_XESS_DLL"),
-                                            L"libxess.dll");
+    return BbDlssPolicy::ResolveLibraryFile(Common::FS::ExecutableDirectory(),
+                                            std::getenv("BB_XESS_DLL"), L"libxess.dll");
 }
 
 void XessLog(const char* message, int level) {
@@ -342,16 +333,11 @@ bool Xess::Evaluate(vk::CommandBuffer command, const Frame& frame) {
     if (!impl->available || !impl->feature || !impl->context) {
         return false;
     }
-    const auto image = [](const Resource& r) {
-        const vk::ImageSubresourceRange range{r.aspect, 0, 1, 0, 1};
-        return XessVkImage{r.view, r.image, static_cast<VkImageSubresourceRange>(range),
-                           static_cast<VkFormat>(r.format), r.width, r.height};
-    };
     XessVkExecute params{};
-    params.color = image(frame.color);
-    params.velocity = image(frame.motion);
-    params.depth = image(frame.depth);
-    params.output = image(frame.output);
+    params.color = ToBackendImage<XessVkImage, BackendImageOrder::ViewFirst>(frame.color);
+    params.velocity = ToBackendImage<XessVkImage, BackendImageOrder::ViewFirst>(frame.motion);
+    params.depth = ToBackendImage<XessVkImage, BackendImageOrder::ViewFirst>(frame.depth);
+    params.output = ToBackendImage<XessVkImage, BackendImageOrder::ViewFirst>(frame.output);
     params.jitter_x = frame.jitter_x;
     params.jitter_y = frame.jitter_y;
     params.exposure_scale_value = 1.0f;

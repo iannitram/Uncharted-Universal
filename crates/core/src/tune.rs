@@ -19,9 +19,11 @@
 //! `pick_for` keeps the three cards to them.
 //!
 //! # Benchmark reports (#173)
-//! `parse_bench` reads one `benchmark.json` from `BB_BENCHMARK`, `bench_from` turns one report
-//! per card into the [`Bench`] the cards step down from, and `cards_from` runs probe, bench
-//! and `pick_for` in one call. The per-chapter fixes are `recipe::CHAPTER_FIXES` (#178).
+//! `parse_bench` reads one `benchmark.json` from `BB_BENCHMARK`, `parse_bench_summary` wraps it
+//! with the matched card settings fields so GUI callers can share validation without altering
+//! `BenchReport` (Refs #943), `bench_from` turns one report per card into the [`Bench`] the
+//! cards step down from, and `cards_from` runs probe, bench and `pick_for` in one call. The
+//! per-chapter fixes are `recipe::CHAPTER_FIXES` (#178).
 
 use crate::error::{Error, Result};
 use serde_json::Value;
@@ -321,6 +323,20 @@ pub struct BenchReport {
     pub finished: bool,
 }
 
+/// A validated [`BenchReport`] paired with the `ended` status string and the three `settings`
+/// fields used to match a benchmark run to a display card (Refs #943).
+///
+/// Kept as a separate struct so existing [`BenchReport`] struct literals stay compatible.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BenchSummary {
+    pub report: BenchReport,
+    /// Raw validated `ended` field (`"ok"`, `"crash"`, or `"no_gameplay"`).
+    pub ended: String,
+    pub vblank_hz: Option<String>,
+    pub resolution: Option<String>,
+    pub upscale_quality: Option<String>,
+}
+
 /// Parse one benchmark report. Every key the runtime writes is required and checked for its
 /// type; extra keys are ignored for future runtime versions. A damaged report gives a fixed
 /// error without echoing its contents.
@@ -377,6 +393,25 @@ pub fn parse_bench(json: &str) -> Result<BenchReport> {
         seconds,
         avg_fps,
         finished,
+    })
+}
+
+/// Parse one benchmark report using [`parse_bench`] for full validation, then extract `ended`
+/// and the three card-matching settings fields (`BB_VBLANK_HZ`, `BB_RESOLUTION`,
+/// `BB_UPSCALE_QUALITY`) for GUI callers such as `app/src/vm/settings.rs` (Refs #943).
+pub fn parse_bench_summary(json: &str) -> Result<BenchSummary> {
+    let report = parse_bench(json)?;
+    let damaged = || Error::Launch("The benchmark report is damaged".into());
+    let value: Value = serde_json::from_str(json).map_err(|_| damaged())?;
+    let ended = value["ended"].as_str().ok_or_else(damaged)?.to_owned();
+    let settings = value["settings"].as_object().ok_or_else(damaged)?;
+    let setting_str = |key: &str| settings.get(key).and_then(Value::as_str).map(str::to_owned);
+    Ok(BenchSummary {
+        report,
+        ended,
+        vblank_hz: setting_str("BB_VBLANK_HZ"),
+        resolution: setting_str("BB_RESOLUTION"),
+        upscale_quality: setting_str("BB_UPSCALE_QUALITY"),
     })
 }
 
@@ -446,8 +481,11 @@ pub struct Cards {
 
 /// Pick the settings of the three cards for `device`, stepping a card's preset down when
 /// `bench` shows it missed its frame-rate target (30 for `handheld30`, 60 for the others).
-/// A `Device` has no generation, so this cannot apply #147's rules: the Settings page uses
-/// [`pick_for`], which starts from it.
+///
+/// Legacy pre-#147 picker: a `Device` has no generation, so `pick` cannot apply #147's
+/// upscaler or frame-generation rules (its `anti_aliasing` and `frame_generation` fields are
+/// overwritten by [`pick_for`]). Prefer [`pick_for`] for new callers and the Settings page
+/// (Refs #943).
 pub fn pick(device: &Device, bench: &Bench) -> Cards {
     let anti_aliasing = if device.rtx { "dlss" } else { "fsr3" };
 
@@ -579,4 +617,102 @@ pub fn pick_for(report: &HardwareReport, bench: &Bench) -> Cards {
         }
     }
     cards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_bench(ended: &str, avg_fps: f64, settings: Value) -> String {
+        serde_json::json!({
+            "game": "u2",
+            "seconds": 90,
+            "settings": settings,
+            "frame_ms": {"p50": 16.4, "p95": 19.8, "p99": 24.0},
+            "avg_fps": avg_fps,
+            "vram_peak_mib": 5120,
+            "stalls_over_40ms": 3,
+            "ended": ended,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn parse_bench_summary_valid_ok_and_extracts_settings() {
+        let json = sample_bench(
+            "ok",
+            59.1,
+            serde_json::json!({
+                "BB_VBLANK_HZ": "60",
+                "BB_RESOLUTION": "1280x720",
+                "BB_UPSCALE_QUALITY": "quality",
+            }),
+        );
+        let summary = parse_bench_summary(&json).unwrap();
+        assert_eq!(
+            summary.report,
+            BenchReport {
+                game: "u2".into(),
+                seconds: 90,
+                avg_fps: 59.1,
+                finished: true,
+            }
+        );
+        assert_eq!(summary.ended, "ok");
+        assert_eq!(summary.vblank_hz.as_deref(), Some("60"));
+        assert_eq!(summary.resolution.as_deref(), Some("1280x720"));
+        assert_eq!(summary.upscale_quality.as_deref(), Some("quality"));
+    }
+
+    #[test]
+    fn parse_bench_summary_handles_missing_settings_keys() {
+        let json = sample_bench("ok", 30.0, serde_json::json!({"BB_VBLANK_HZ": "30"}));
+        let summary = parse_bench_summary(&json).unwrap();
+        assert_eq!(summary.vblank_hz.as_deref(), Some("30"));
+        assert_eq!(summary.resolution, None);
+        assert_eq!(summary.upscale_quality, None);
+    }
+
+    #[test]
+    fn parse_bench_summary_rejects_damaged_or_invalid_reports() {
+        let bad_game = serde_json::json!({
+            "game": "u4",
+            "seconds": 90,
+            "settings": {},
+            "frame_ms": {"p50": 16.0, "p95": 18.0, "p99": 20.0},
+            "avg_fps": 60.0,
+            "vram_peak_mib": 1024,
+            "stalls_over_40ms": 0,
+            "ended": "ok",
+        })
+        .to_string();
+        assert!(parse_bench_summary(&bad_game).is_err());
+
+        let zero_ok = sample_bench("ok", 0.0, serde_json::json!({}));
+        assert!(parse_bench_summary(&zero_ok).is_err());
+
+        assert!(parse_bench_summary("{not json").is_err());
+    }
+
+    #[test]
+    fn parse_bench_summary_preserves_no_gameplay_zero_frames() {
+        let json = serde_json::json!({
+            "game": "u2",
+            "seconds": 30,
+            "settings": {"BB_VBLANK_HZ": "60"},
+            "frame_ms": {"p50": 0.0, "p95": 0.0, "p99": 0.0},
+            "avg_fps": 0.0,
+            "vram_peak_mib": 0,
+            "stalls_over_40ms": 0,
+            "ended": "no_gameplay",
+            "frames": 0,
+            "reached_gameplay": false,
+        })
+        .to_string();
+        let summary = parse_bench_summary(&json).unwrap();
+        assert_eq!(summary.ended, "no_gameplay");
+        assert!(!summary.report.finished);
+        assert_eq!(summary.report.avg_fps, 0.0);
+        assert_eq!(summary.vblank_hz.as_deref(), Some("60"));
+    }
 }
