@@ -673,7 +673,7 @@ mod guest {
         }; 8],
     );
 
-    fn dialog_init(i: usize) -> i32 {
+    pub(super) fn dialog_init(i: usize) -> i32 {
         let mut dialogs = lock(&DIALOGS);
         if dialogs[i].initialized {
             return DIALOG_ALREADY_INITIALIZED;
@@ -698,7 +698,7 @@ mod guest {
         0
     }
 
-    fn dialog_status(i: usize) -> i32 {
+    pub(super) fn dialog_status(i: usize) -> i32 {
         lock(&DIALOGS)[i].status
     }
 
@@ -754,10 +754,7 @@ mod guest {
     }
 
     extern "sysv64" fn invitation_term() -> i32 {
-        lock(&DIALOGS)[INVITATION] = Dialog {
-            initialized: false,
-            status: 0,
-        };
+        let _ = dialog_term(INVITATION);
         0
     }
 
@@ -2252,6 +2249,13 @@ mod tests {
                 assert_eq!(open(&[16, 0x8001_0001_u32 as i32, 1, 0]), 0);
                 assert_eq!(status(), 3);
                 assert_eq!(function::<Status>("sceErrorDialogTerminate")(), 0);
+
+                let inv_term: Status = function("sceInvitationDialogTerminate");
+                assert_eq!(inv_term(), 0);
+                assert_eq!(dialog_init(7), 0);
+                assert_eq!(dialog_status(7), 1);
+                assert_eq!(inv_term(), 0);
+                assert_eq!(dialog_status(7), 0);
             }
         }
 
