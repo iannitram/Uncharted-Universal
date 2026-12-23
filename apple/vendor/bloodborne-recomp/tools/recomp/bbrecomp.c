@@ -13,6 +13,9 @@
  * functions into portable C shards compiled by clang into an Apple Silicon library.
  * Read next: apple/vendor/bloodborne-recomp/VENDOR.txt and crates/recomp/src/pipeline.rs. */
 #include "cpu/trace.h"
+#include <Zydis/Zydis.h>
+#include "cpu/x86_sem.h"
+#include "../../include/bbrecomp_elf64.h"
 #include <inttypes.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -22,19 +25,9 @@
 
 #define M(name) ZYDIS_MNEMONIC_##name
 
-void *runtime_low_map(size_t size, int prot) {
-    void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-}
-uint64_t bb_image_base;
+extern uint64_t bb_image_base; /* weak default provided by bbcpu cpu.c (#929) */
 
 /* ---- the image ---- */
-
-typedef struct { unsigned char e_ident[16]; uint16_t e_type, e_machine; uint32_t e_version;
-    uint64_t e_entry, e_phoff, e_shoff; uint32_t e_flags; uint16_t e_ehsize, e_phentsize, e_phnum,
-    e_shentsize, e_shnum, e_shstrndx; } Elf64_Ehdr;
-typedef struct { uint32_t p_type, p_flags; uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz,
-    p_align; } Elf64_Phdr;
 
 static uint64_t base; /* where the image is mapped here */
 static uint64_t image_size;
@@ -42,29 +35,55 @@ static uint64_t image_size;
 static void map_image(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) { perror(path); exit(1); }
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END) != 0) { perror(path); fclose(f); exit(1); }
     const long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    uint8_t *data = malloc((size_t)size);
-    if (!data || fread(data, 1, (size_t)size, f) != (size_t)size) exit(1);
+    if (size < (long)sizeof(Elf64_Ehdr) || fseek(f, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "%s: invalid ELF64 image size\n", path);
+        fclose(f);
+        exit(1);
+    }
+    const size_t file_size = (size_t)size;
+    uint8_t *data = malloc(file_size);
+    if (!data || fread(data, 1, file_size, f) != file_size) {
+        fclose(f);
+        free(data);
+        exit(1);
+    }
     fclose(f);
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)data;
+    if (!bbrecomp_elf64_valid_phdrs(eh, file_size)) {
+        fprintf(stderr, "%s: malformed ELF64 program headers\n", path);
+        free(data);
+        exit(1);
+    }
     uint64_t end = 0;
     for (int i = 0; i < eh->e_phnum; ++i) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type == 1 && ph->p_vaddr + ph->p_memsz > end) end = ph->p_vaddr + ph->p_memsz;
+        if (ph->p_type != PT_LOAD) continue;
+        if (ph->p_filesz > ph->p_memsz || ph->p_offset > file_size ||
+            ph->p_filesz > file_size - ph->p_offset || ph->p_vaddr > UINT64_MAX - ph->p_memsz) {
+            fprintf(stderr, "%s: PT_LOAD segment %d out of bounds\n", path, i);
+            free(data);
+            exit(1);
+        }
+        if (ph->p_vaddr + ph->p_memsz > end) end = ph->p_vaddr + ph->p_memsz;
+    }
+    if (end == 0 || end > UINT64_MAX - UINT64_C(16383)) {
+        fprintf(stderr, "%s: empty or overflowing PT_LOAD span\n", path);
+        free(data);
+        exit(1);
     }
     const uint64_t mapped = (end + 16383) & ~UINT64_C(16383);
-    uint8_t *image = mmap(NULL, mapped, PROT_READ | PROT_WRITE,
+    uint8_t *image = mmap(NULL, (size_t)mapped, PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (image == MAP_FAILED) exit(1);
+    if (image == MAP_FAILED) { free(data); exit(1); }
     base = (uint64_t)(uintptr_t)image;
     image_size = mapped;
     for (int i = 0; i < eh->e_phnum; ++i) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type != 1) continue;
-        memcpy(image + ph->p_vaddr, data + ph->p_offset, ph->p_filesz);
-        if (ph->p_flags & 1) bbcpu_add_guest_code(base + ph->p_vaddr, ph->p_memsz);
+        if (ph->p_type != PT_LOAD) continue;
+        if (ph->p_filesz) memcpy(image + ph->p_vaddr, data + ph->p_offset, (size_t)ph->p_filesz);
+        if (ph->p_flags & PF_X) bbcpu_add_guest_code(base + ph->p_vaddr, ph->p_memsz);
     }
     free(data);
 }
@@ -211,21 +230,14 @@ static int write_op(uint64_t off, const BbInsn *in, const BbOp *op, const char *
     return 0;
 }
 
-static int cc_of(int m) {
-    static const int jcc[16] = {M(JO), M(JNO), M(JB), M(JNB), M(JZ), M(JNZ), M(JBE), M(JNBE),
-                                M(JS), M(JNS), M(JP), M(JNP), M(JL), M(JNL), M(JLE), M(JNLE)};
-    static const int setcc[16] = {M(SETO), M(SETNO), M(SETB), M(SETNB), M(SETZ), M(SETNZ), M(SETBE),
-                                  M(SETNBE), M(SETS), M(SETNS), M(SETP), M(SETNP), M(SETL), M(SETNL),
-                                  M(SETLE), M(SETNLE)};
-    static const int cmovcc[16] = {M(CMOVO), M(CMOVNO), M(CMOVB), M(CMOVNB), M(CMOVZ), M(CMOVNZ),
-                                   M(CMOVBE), M(CMOVNBE), M(CMOVS), M(CMOVNS), M(CMOVP), M(CMOVNP),
-                                   M(CMOVL), M(CMOVNL), M(CMOVLE), M(CMOVNLE)};
-    for (int i = 0; i < 16; ++i) {
-        if (jcc[i] == m) return i;
-        if (setcc[i] == m) return 16 + i;
-        if (cmovcc[i] == m) return 32 + i;
-    }
-    return -1;
+/* Recompiler conditional slot via shared bb_x86_cc_of (#928): 0..15 jcc, 16..31 setcc, 32..47 cmovcc. */
+static int recomp_cond_slot(int m) {
+    const int cc = bb_x86_cc_of(m);
+    if (cc < 0) return -1;
+    const char *name = ZydisMnemonicGetString((ZydisMnemonic)m);
+    if (name && (name[0] == 'j' || name[0] == 'J')) return cc;
+    if (name && (name[0] == 's' || name[0] == 'S')) return 16 + cc;
+    return 32 + cc;
 }
 
 typedef struct { uint64_t start, end; } Range;
@@ -330,7 +342,7 @@ static int translate(Range f, uint64_t off, const BbInsn *in, uint64_t *stats) {
     Str a, b, w;
     if (in->rep || in->repne) return 0;
     if (in->lock || m == M(XADD) || m == M(CMPXCHG)) return translate_atomic(off, in);
-    const int cc = cc_of(m);
+    const int cc = recomp_cond_slot(m);
     if (cc >= 0 && cc < 16) { /* jcc */
         if (d->type != OP_IMM) return 0;
         emit("if (" COND ") ", cc);
@@ -1493,7 +1505,7 @@ static const Insn *path_before(const Insn *list, size_t n, uint64_t off, int *ta
         }
     for (size_t i = 0; i < n; ++i) {
         const BbInsn *x = &list[i].in;
-        const int cc = cc_of(x->mnemonic);
+        const int cc = recomp_cond_slot(x->mnemonic);
         if (((cc >= 0 && cc < 16) || x->mnemonic == M(JMP)) && x->op[0].type == OP_IMM &&
             list[i].off + (uint64_t)x->op[0].disp == off) {
             if (found) return NULL;
@@ -1704,7 +1716,7 @@ static Insn *decode(Function fn, size_t *count) {
                     list = realloc(list, capacity * sizeof(*list));
                 }
                 list[n++] = (Insn){off, *in};
-                const int m = in->mnemonic, cc = cc_of(m);
+                const int m = in->mnemonic, cc = recomp_cond_slot(m);
                 if (((cc >= 0 && cc < 16) || m == M(JMP) || m == M(JRCXZ) || m == M(JECXZ) || m == M(LOOP) ||
                      m == M(LOOPE) || m == M(LOOPNE)) && in->op[0].type == OP_IMM) {
                     const uint64_t t = off + (uint64_t)in->op[0].disp;
@@ -1949,7 +1961,7 @@ static void generate(Function fn, uint64_t *stats) {
         if (falls_to(list, count, i, f) == 1) targets[target_count++] = list[i].off + list[i].in.length;
     for (size_t i = 0; i < count; ++i) {
         const BbInsn *in = &list[i].in;
-        const int cc = cc_of(in->mnemonic);
+        const int cc = recomp_cond_slot(in->mnemonic);
         if (((cc >= 0 && cc < 16) || in->mnemonic == M(JMP)) && in->op[0].type == OP_IMM) {
             const uint64_t t = list[i].off + (uint64_t)in->op[0].disp;
             if (t >= f.start && t < f.end) targets[target_count++] = t;

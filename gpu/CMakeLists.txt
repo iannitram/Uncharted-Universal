@@ -296,7 +296,8 @@ add_custom_command(
     DEPENDS "${BB_SHADPS4_NET_DIR}/shadnet/shadnet.proto")
 file(GLOB_RECURSE BBNET_SOURCES CONFIGURE_DEPENDS ${BB_SHADPS4_NET_DIR}/core/libraries/network/*.cpp
     ${BB_SHADPS4_NET_DIR}/core/libraries/np/*.cpp ${BB_SHADPS4_NET_DIR}/shadnet/*.cpp)
-# System dialogs stay in the C runtime; their shadPS4 versions need the emulator's UI layers.
+# System dialogs and trophies stay in crates/runtime (src/services.rs, src/trophy.rs);
+# their shadPS4 versions need the emulator's UI layers (#839).
 list(FILTER BBNET_SOURCES EXCLUDE REGEX
     "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")
 find_package(nlohmann_json CONFIG REQUIRED)

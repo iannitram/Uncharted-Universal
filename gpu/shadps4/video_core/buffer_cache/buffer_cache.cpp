@@ -107,6 +107,69 @@ struct BufferCache::SideQueue {
         fence = Vulkan::Check(device.createFenceUnique({}));
     }
 
+    // bbport: unified transfer command recording, timeline wait, submit, and device-lost fence wait (#967).
+    bool SubmitCopy(vk::Buffer src, std::span<const vk::BufferCopy> copies, vk::Semaphore timeline,
+                    u64 wait_value, bool slice_for_shutdown = false) {
+        Vulkan::Check(device.resetCommandPool(*pool));
+        Vulkan::Check(cmdbuf.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}));
+        cmdbuf.copyBuffer(src, staging.Handle(),
+                          {static_cast<u32>(copies.size()), copies.data()});
+        const vk::MemoryBarrier2 to_host = {
+            .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
+            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
+            .dstStageMask = vk::PipelineStageFlagBits2::eHost,
+            .dstAccessMask = vk::AccessFlagBits2::eHostRead,
+        };
+        cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &to_host});
+        Vulkan::Check(cmdbuf.end());
+        const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eTransfer;
+        const vk::TimelineSemaphoreSubmitInfo timeline_info = {
+            .waitSemaphoreValueCount = 1,
+            .pWaitSemaphoreValues = &wait_value,
+        };
+        const vk::SubmitInfo submit = {
+            .pNext = &timeline_info,
+            .waitSemaphoreCount = 1,
+            .pWaitSemaphores = &timeline,
+            .pWaitDstStageMask = &wait_stage,
+            .commandBufferCount = 1,
+            .pCommandBuffers = &cmdbuf,
+        };
+        const auto submit_result = queue.submit(submit, *fence);
+        if (submit_result == vk::Result::eErrorDeviceLost) {
+            Vulkan::DeviceLost(device);
+        }
+        Vulkan::Check(submit_result);
+        if (slice_for_shutdown) {
+            // The tick has been reached, so the copy is short. In slices anyway: at shutdown it gets
+            // half a second more.
+            u32 slices_after_stop = 0;
+            for (;;) {
+                const vk::Result result = device.waitForFences(*fence, true, 20'000'000ull);
+                if (result == vk::Result::eSuccess) {
+                    break;
+                }
+                if (result == vk::Result::eErrorDeviceLost) {
+                    Vulkan::DeviceLost(device);
+                }
+                if (result != vk::Result::eTimeout) {
+                    Vulkan::Check(result);
+                }
+                if (land_stopping.load(std::memory_order_acquire) && ++slices_after_stop > 25) {
+                    return false;
+                }
+            }
+        } else {
+            const vk::Result result = device.waitForFences(*fence, true, UINT64_MAX);
+            if (result == vk::Result::eErrorDeviceLost) {
+                Vulkan::DeviceLost(device);
+            }
+            Vulkan::Check(result);
+        }
+        Vulkan::Check(device.resetFences(*fence));
+        return true;
+    }
+
     vk::Device device;
     vk::Queue queue;
     Buffer staging;
@@ -351,36 +414,10 @@ bool BufferCache::DownloadOnSideQueue(VAddr page, u64 length) {
         settle(nullptr);
     } else {
         std::scoped_lock lk{side.mutex};
-        Vulkan::Check(side.device.resetCommandPool(*side.pool));
-        Vulkan::Check(side.cmdbuf.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}));
-        side.cmdbuf.copyBuffer(arena->Handle(), side.staging.Handle(), copies);
-        const vk::MemoryBarrier2 to_host = {
-            .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
-            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-            .dstStageMask = vk::PipelineStageFlagBits2::eHost,
-            .dstAccessMask = vk::AccessFlagBits2::eHostRead,
-        };
-        side.cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &to_host});
-        Vulkan::Check(side.cmdbuf.end());
         // The writing work signalled the timeline already; waiting on it orders its writes
         // before the copy.
-        const vk::Semaphore timeline = scheduler.GetWorkSemaphore()->Handle();
-        const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eTransfer;
-        const vk::TimelineSemaphoreSubmitInfo timeline_info = {
-            .waitSemaphoreValueCount = 1,
-            .pWaitSemaphoreValues = &write_tick,
-        };
-        const vk::SubmitInfo submit = {
-            .pNext = &timeline_info,
-            .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &timeline,
-            .pWaitDstStageMask = &wait_stage,
-            .commandBufferCount = 1,
-            .pCommandBuffers = &side.cmdbuf,
-        };
-        Vulkan::Check(side.queue.submit(submit, *side.fence));
-        Vulkan::Check(side.device.waitForFences(*side.fence, true, UINT64_MAX));
-        Vulkan::Check(side.device.resetFences(*side.fence));
+        side.SubmitCopy(arena->Handle(), copies, scheduler.GetWorkSemaphore()->Handle(),
+                        write_tick);
         side.staging.Invalidate(0, total);
         settle(side.staging.mapped_data.data());
     }
@@ -529,38 +566,7 @@ bool BufferCache::ReadBackOnFaultThread(VAddr device_addr, u64 size) {
     } else {
         auto& side = *side_queue;
         std::scoped_lock lk{side.mutex};
-        Vulkan::Check(side.device.resetCommandPool(*side.pool));
-        Vulkan::Check(side.cmdbuf.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}));
-        side.cmdbuf.copyBuffer(arena->Handle(), side.staging.Handle(), copies);
-        const vk::MemoryBarrier2 to_host = {
-            .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
-            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-            .dstStageMask = vk::PipelineStageFlagBits2::eHost,
-            .dstAccessMask = vk::AccessFlagBits2::eHostRead,
-        };
-        side.cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &to_host});
-        Vulkan::Check(side.cmdbuf.end());
-        const vk::Semaphore timeline = semaphore.Handle();
-        const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eTransfer;
-        const vk::TimelineSemaphoreSubmitInfo timeline_info = {
-            .waitSemaphoreValueCount = 1,
-            .pWaitSemaphoreValues = &fault_tick,
-        };
-        const vk::SubmitInfo submit = {
-            .pNext = &timeline_info,
-            .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &timeline,
-            .pWaitDstStageMask = &wait_stage,
-            .commandBufferCount = 1,
-            .pCommandBuffers = &side.cmdbuf,
-        };
-        Vulkan::Check(side.queue.submit(submit, *side.fence));
-        const vk::Result result = side.device.waitForFences(*side.fence, true, UINT64_MAX);
-        if (result == vk::Result::eErrorDeviceLost) {
-            Vulkan::DeviceLost(side.device);
-        }
-        Vulkan::Check(result);
-        Vulkan::Check(side.device.resetFences(*side.fence));
+        side.SubmitCopy(arena->Handle(), copies, semaphore.Handle(), fault_tick);
         side.staging.Invalidate(0, total);
         settle(side.staging.mapped_data.data());
     }
@@ -933,54 +939,12 @@ bool BufferCache::ExecuteLanding(Landing& landing) {
     }
     {
         std::scoped_lock lk{side.mutex};
-        Vulkan::Check(side.device.resetCommandPool(*side.pool));
-        Vulkan::Check(side.cmdbuf.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}));
-        side.cmdbuf.copyBuffer(landing.buffer, side.staging.Handle(), landing.copies);
-        const vk::MemoryBarrier2 to_host = {
-            .srcStageMask = vk::PipelineStageFlagBits2::eTransfer,
-            .srcAccessMask = vk::AccessFlagBits2::eTransferWrite,
-            .dstStageMask = vk::PipelineStageFlagBits2::eHost,
-            .dstAccessMask = vk::AccessFlagBits2::eHostRead,
-        };
-        side.cmdbuf.pipelineBarrier2({.memoryBarrierCount = 1, .pMemoryBarriers = &to_host});
-        Vulkan::Check(side.cmdbuf.end());
         const vk::Semaphore timeline = scheduler.IsChainTick(landing.tick)
                                            ? scheduler.ChainSemaphore()
                                            : scheduler.GetWorkSemaphore()->Handle();
-        const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eTransfer;
-        const u64 wait_value = landing.tick;
-        const vk::TimelineSemaphoreSubmitInfo timeline_info = {
-            .waitSemaphoreValueCount = 1,
-            .pWaitSemaphoreValues = &wait_value,
-        };
-        const vk::SubmitInfo submit = {
-            .pNext = &timeline_info,
-            .waitSemaphoreCount = 1,
-            .pWaitSemaphores = &timeline,
-            .pWaitDstStageMask = &wait_stage,
-            .commandBufferCount = 1,
-            .pCommandBuffers = &side.cmdbuf,
-        };
-        Vulkan::Check(side.queue.submit(submit, *side.fence));
-        // The tick has been reached, so the copy is short. In slices anyway: at shutdown it gets
-        // half a second more.
-        u32 slices_after_stop = 0;
-        for (;;) {
-            const vk::Result result = side.device.waitForFences(*side.fence, true, 20'000'000ull);
-            if (result == vk::Result::eSuccess) {
-                break;
-            }
-            if (result == vk::Result::eErrorDeviceLost) {
-                Vulkan::DeviceLost(side.device);
-            }
-            if (result != vk::Result::eTimeout) {
-                Vulkan::Check(result);
-            }
-            if (land_stopping.load(std::memory_order_acquire) && ++slices_after_stop > 25) {
-                return false;
-            }
+        if (!side.SubmitCopy(landing.buffer, landing.copies, timeline, landing.tick, true)) {
+            return false;
         }
-        Vulkan::Check(side.device.resetFences(*side.fence));
         if (LandingStatsOn()) {
             const u64 side_ns = NsSince(side_begin);
             const u64 total_ns = NsSince(landing.registered);
@@ -2566,23 +2530,23 @@ const Buffer* BufferCache::UploadCopies(const Buffer* arena, std::span<vk::Buffe
     // bbport: the guest memory is copied into staging on the copy threads, started now in
     // groups of about 1 MiB; submission and guest-visible fences wait for them
     // (Scheduler::WaitHostCopies).
-    if (!BbToggle::Disabled(BbToggle::DeferredUploads) && total_size_bytes < 1_MB) {
-        // Small uploads join the calling thread's batch.
-        for (auto& copy : copies) {
-            SmallGuestCopy({
-                .run = &RunGuestCopy,
-                .context = this,
-                .source = copy.dstOffset,
-                .destination = reinterpret_cast<u64>(staging.mapped + copy.srcOffset),
-                .size = copy.size,
-                .extra = reinterpret_cast<u64>(staging.buffer),
-            });
-            copy.srcOffset += staging.offset;
-            copy.dstOffset -= arena->cpu_addr;
-        }
-        return staging.buffer;
-    }
     if (!BbToggle::Disabled(BbToggle::DeferredUploads)) {
+        if (total_size_bytes < 1_MB) {
+            // Small uploads join the calling thread's batch.
+            for (auto& copy : copies) {
+                SmallGuestCopy({
+                    .run = &RunGuestCopy,
+                    .context = this,
+                    .source = copy.dstOffset,
+                    .destination = reinterpret_cast<u64>(staging.mapped + copy.srcOffset),
+                    .size = copy.size,
+                    .extra = reinterpret_cast<u64>(staging.buffer),
+                });
+                copy.srcOffset += staging.offset;
+                copy.dstOffset -= arena->cpu_addr;
+            }
+            return staging.buffer;
+        }
         struct HostCopy {
             VAddr source;
             u8* destination;
