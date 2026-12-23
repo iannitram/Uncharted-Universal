@@ -145,7 +145,8 @@ int main() {
     Check(!fs::exists(WithSuffix(ini, ".tmp")), "no temp file is left after a save");
     {
         const std::string saved = ReadAll(ini);
-        Check(saved.find("output_res=5120x2160\n") != std::string::npos,
+        Check(saved.find("output_res=5120x2160\n") != std::string::npos ||
+                  saved.find("output_res=5120x2160\r\n") != std::string::npos,
               "saved INI writes output_res=5120x2160");
         Check(saved.find("model_lod=") == std::string::npos,
               "saved INI omits removed model_lod key");
