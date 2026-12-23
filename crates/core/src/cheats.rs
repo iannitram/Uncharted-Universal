@@ -16,7 +16,7 @@
 use crate::bundle::sha256_hex;
 use crate::error::{Error, Result};
 use crate::games::Game;
-use crate::patches::{ByteWrite, PATCHES_MAGIC};
+use crate::patches::{encode_bbpatch2, ByteWrite};
 use crate::prepare::{self, ProgramHeader};
 
 /// A cheat the launcher offers.
@@ -357,16 +357,7 @@ pub fn sync_cheats_bin(
 /// (`BBPATCH2`, base, count, then offset, length and bytes per write, little-endian u64), with
 /// base 0 because cheat offsets are already image offsets (`write_patch_file` in `cheats.py`).
 pub fn to_cheats_bin(writes: &[ByteWrite]) -> Vec<u8> {
-    let mut output = Vec::new();
-    output.extend_from_slice(&PATCHES_MAGIC);
-    output.extend_from_slice(&0u64.to_le_bytes());
-    output.extend_from_slice(&(writes.len() as u64).to_le_bytes());
-    for write in writes {
-        output.extend_from_slice(&write.offset.to_le_bytes());
-        output.extend_from_slice(&(write.bytes.len() as u64).to_le_bytes());
-        output.extend_from_slice(&write.bytes);
-    }
-    output
+    encode_bbpatch2(0, writes)
 }
 
 /// The `BB_CHEATS` value for the cheats switched on in the launcher ("u1:health,u2:ammo"), in

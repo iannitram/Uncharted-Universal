@@ -931,7 +931,7 @@ pub fn select_boot_image(
 /// Compile [`deck_720p_writes`] for `elf` into a loader-ready `BBPATCH2` patch blob (`base = 0`).
 pub fn to_deck_720p_bin(elf: &[u8]) -> Result<Vec<u8>> {
     let writes = deck_720p_writes(elf)?;
-    Ok(crate::cheats::to_cheats_bin(&writes))
+    Ok(crate::patches::encode_bbpatch2(0, &writes))
 }
 
 /// Render-size patch mode to bake statically into a normalized ELF before AOT recompilation.

@@ -607,13 +607,14 @@ fn read_u64(data: &[u8], at: usize) -> Result<u64> {
     ]))
 }
 
-/// `patches.bin` for the loader: `PATCHES_MAGIC`, `EBOOT_BASE` and the count (little-endian
-/// u64), then per write its offset, length and bytes. Pass only writes accepted by [`compile`];
-/// this serializer does not truncate or filter them. An empty `writes` list is valid.
-pub fn to_patches_bin(writes: &[ByteWrite]) -> Vec<u8> {
+/// Encode a `BBPATCH2` binary patch blob: `PATCHES_MAGIC`, `base`, and `writes.len()`
+/// (little-endian u64), then per write its `offset`, `bytes.len()` (little-endian u64), and
+/// raw `bytes`. Shared by [`to_patches_bin`], `cheats::to_cheats_bin`, and
+/// `render_size::to_deck_720p_bin`.
+pub fn encode_bbpatch2(base: u64, writes: &[ByteWrite]) -> Vec<u8> {
     let mut output = Vec::new();
     output.extend_from_slice(&PATCHES_MAGIC);
-    output.extend_from_slice(&EBOOT_BASE.to_le_bytes());
+    output.extend_from_slice(&base.to_le_bytes());
     output.extend_from_slice(&(writes.len() as u64).to_le_bytes());
     for write in writes {
         output.extend_from_slice(&write.offset.to_le_bytes());
@@ -621,6 +622,13 @@ pub fn to_patches_bin(writes: &[ByteWrite]) -> Vec<u8> {
         output.extend_from_slice(&write.bytes);
     }
     output
+}
+
+/// `patches.bin` for the loader: `PATCHES_MAGIC`, `EBOOT_BASE` and the count (little-endian
+/// u64), then per write its offset, length and bytes. Pass only writes accepted by [`compile`];
+/// this serializer does not truncate or filter them. An empty `writes` list is valid.
+pub fn to_patches_bin(writes: &[ByteWrite]) -> Vec<u8> {
+    encode_bbpatch2(EBOOT_BASE, writes)
 }
 
 /// One line of the About page's patch list.
@@ -1254,6 +1262,50 @@ mod tests {
         assert_eq!(&blob[24..32], &3u64.to_le_bytes());
         assert_eq!(&blob[32..40], &2u64.to_le_bytes());
         assert_eq!(&blob[40..], &[0xaa, 0xbb]);
+    }
+
+    #[test]
+    fn encode_bbpatch2_matches_eboot_and_zero_base_layout() {
+        let writes = [
+            ByteWrite {
+                offset: 0x1234,
+                bytes: vec![0x90, 0x90],
+            },
+            ByteWrite {
+                offset: 0x5678,
+                bytes: vec![0xde, 0xad, 0xbe, 0xef],
+            },
+        ];
+
+        for base in [EBOOT_BASE, 0u64] {
+            let blob = encode_bbpatch2(base, &writes);
+            assert_eq!(&blob[0..8], &PATCHES_MAGIC);
+            assert_eq!(u64::from_le_bytes(blob[8..16].try_into().unwrap()), base);
+            assert_eq!(
+                u64::from_le_bytes(blob[16..24].try_into().unwrap()),
+                writes.len() as u64
+            );
+            let mut cursor = 24;
+            for write in &writes {
+                let offset = u64::from_le_bytes(blob[cursor..cursor + 8].try_into().unwrap());
+                let len = u64::from_le_bytes(blob[cursor + 8..cursor + 16].try_into().unwrap());
+                cursor += 16;
+                assert_eq!(offset, write.offset);
+                assert_eq!(len, write.bytes.len() as u64);
+                assert_eq!(&blob[cursor..cursor + write.bytes.len()], &write.bytes[..]);
+                cursor += write.bytes.len();
+            }
+            assert_eq!(cursor, blob.len());
+        }
+
+        assert_eq!(
+            to_patches_bin(&writes),
+            encode_bbpatch2(EBOOT_BASE, &writes)
+        );
+        assert_eq!(
+            crate::cheats::to_cheats_bin(&writes),
+            encode_bbpatch2(0, &writes)
+        );
     }
 
     #[test]
