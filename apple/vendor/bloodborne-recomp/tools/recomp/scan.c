@@ -24,6 +24,12 @@
 
 static unsigned char *data;
 static long data_size;
+
+static void free_scan_data(void) {
+    free(data);
+    data = NULL;
+    data_size = 0;
+}
 static Elf64_Phdr loads[8];
 static int nloads;
 
@@ -277,20 +283,14 @@ int main(int argc, char **argv) {
     const uint64_t file_size = (uint64_t)data_size;
     data = malloc((size_t)file_size);
     if (!data) { fprintf(stderr, "out of memory\n"); fclose(in); return 1; }
-    if (fread(data, 1, (size_t)file_size, in) != (size_t)file_size) { fclose(in); free(data); return 1; }
+    if (fread(data, 1, (size_t)file_size, in) != (size_t)file_size) { fclose(in); free_scan_data(); return 1; }
     fclose(in);
     Elf64_Ehdr eh;
     memcpy(&eh, data, sizeof(eh));
-    if (eh.e_phnum > 0) {
-        if (eh.e_phentsize < sizeof(Elf64_Phdr)) {
-            fprintf(stderr, "invalid e_phentsize\n");
-            return 1;
-        }
-        const uint64_t ph_table_size = (uint64_t)eh.e_phnum * (uint64_t)eh.e_phentsize;
-        if (eh.e_phoff > file_size || ph_table_size > file_size - eh.e_phoff) {
-            fprintf(stderr, "program headers out of bounds\n");
-            return 1;
-        }
+    if (!bbrecomp_elf64_valid_phdrs(&eh, (size_t)file_size)) {
+        fprintf(stderr, "invalid ELF64 header or program headers out of bounds\n");
+        free_scan_data();
+        return 1;
     }
     Elf64_Phdr eh_frame = {0};
     int has_eh_frame = 0;
@@ -301,14 +301,17 @@ int main(int argc, char **argv) {
             ph.p_offset <= file_size && ph.p_filesz <= file_size - ph.p_offset &&
             ph.p_vaddr <= UINT64_MAX - ph.p_filesz)
             loads[nloads++] = ph;
-        if (ph.p_type == PT_GNU_EH_FRAME) {
+        if (ph.p_type == PT_GNU_EH_FRAME &&
+            ph.p_offset <= file_size && ph.p_filesz <= file_size - ph.p_offset) {
             eh_frame = ph;
             has_eh_frame = 1;
         }
     }
-    if (!has_eh_frame) { fprintf(stderr, "no PT_GNU_EH_FRAME\n"); return 1; }
-    if (eh_frame.p_offset > file_size || file_size - eh_frame.p_offset < 12) {
+    if (!has_eh_frame) { fprintf(stderr, "no PT_GNU_EH_FRAME\n"); free_scan_data(); return 1; }
+    const uint64_t eh_avail = eh_frame.p_filesz ? eh_frame.p_filesz : (file_size - eh_frame.p_offset);
+    if (eh_frame.p_offset > file_size || file_size - eh_frame.p_offset < 12 || eh_avail < 12) {
         fprintf(stderr, "truncated .eh_frame_hdr\n");
+        free_scan_data();
         return 1;
     }
 
@@ -317,16 +320,18 @@ int main(int argc, char **argv) {
     const unsigned char *hdr = data + eh_frame.p_offset;
     if (hdr[0] != 1 || hdr[2] != 0x03 || hdr[3] != 0x3b) {
         fprintf(stderr, "unexpected .eh_frame_hdr encodings %#x %#x %#x\n", hdr[1], hdr[2], hdr[3]);
+        free_scan_data();
         return 1;
     }
     uint32_t count;
     memcpy(&count, hdr + 8, 4);
-    if ((uint64_t)count > (file_size - eh_frame.p_offset - 12) / 8) {
+    if ((uint64_t)count > (eh_avail - 12) / 8) {
         fprintf(stderr, ".eh_frame_hdr table out of bounds\n");
+        free_scan_data();
         return 1;
     }
     Function *functions = count ? calloc(count, sizeof(Function)) : NULL;
-    if (count && !functions) { fprintf(stderr, "out of memory\n"); return 1; }
+    if (count && !functions) { fprintf(stderr, "out of memory\n"); free_scan_data(); return 1; }
     uint32_t nfunctions = 0;
     for (uint32_t i = 0; i < count; ++i) {
         int32_t loc, fde_rel;
@@ -345,10 +350,18 @@ int main(int argc, char **argv) {
     nfunctions = discover(&functions, nfunctions, argc > 3 ? argv[3] : NULL);
 
     char path[1024];
-    FILE *out_functions, *out_calls, *out_slots, *out_strings;
+    FILE *out_functions = NULL, *out_calls = NULL, *out_slots = NULL, *out_strings = NULL;
 #define OPEN(var, name)                                                                   \
     snprintf(path, sizeof(path), "%s/" name, argv[2]);                                    \
-    if (!(var = fopen(path, "w"))) { perror(path); return 1; }
+    if (!(var = fopen(path, "w"))) {                                                      \
+        perror(path);                                                                     \
+        if (out_functions) fclose(out_functions);                                         \
+        if (out_calls) fclose(out_calls);                                                 \
+        if (out_slots) fclose(out_slots);                                                 \
+        free(functions);                                                                  \
+        free_scan_data();                                                                 \
+        return 1;                                                                         \
+    }
     OPEN(out_functions, "functions.tsv");
     OPEN(out_calls, "calls.tsv");
     OPEN(out_slots, "slots.tsv");
@@ -416,6 +429,8 @@ int main(int argc, char **argv) {
                 (unsigned long long)undecodable);
     }
     fclose(out_functions); fclose(out_calls); fclose(out_slots); fclose(out_strings);
+    free(functions);
+    free_scan_data();
     printf("%u functions (%u from the unwind tables), %llu instructions, %llu direct calls, %llu string references\n",
            nfunctions, unwound, (unsigned long long)total_instructions, (unsigned long long)total_calls,
            (unsigned long long)total_strings);

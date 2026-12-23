@@ -265,6 +265,26 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
     }
 }
 
+// bbport: shared 64-byte-aligned coalescing of gpu_modified_ranges into staging vk::BufferCopy slices (#967).
+template <typename CopyVec>
+static void AppendCoalescedSideCopy(CopyVec& copies, u64& total, VAddr arena_cpu_addr,
+                                    VAddr start, VAddr end) {
+    if (!copies.empty() &&
+        copies.back().srcOffset + copies.back().size == start - arena_cpu_addr &&
+        copies.back().dstOffset + copies.back().size == total) {
+        copies.back().size += end - start;
+        total += end - start;
+        return;
+    }
+    total = Common::AlignUp(total, 64);
+    copies.push_back(vk::BufferCopy{
+        .srcOffset = start - arena_cpu_addr,
+        .dstOffset = total,
+        .size = end - start,
+    });
+    total += end - start;
+}
+
 bool BufferCache::DownloadOnSideQueue(VAddr page, u64 length) {
     if (!side_queue) {
         return false;
@@ -346,20 +366,7 @@ bool BufferCache::DownloadOnSideQueue(VAddr page, u64 length) {
     u64 total = 0;
     for (const auto& [at, tick] : pages) {
         gpu_modified_ranges.ForEachInRange(at, TRACKER_BYTES_PER_PAGE, [&](VAddr start, VAddr end) {
-            if (!copies.empty() &&
-                copies.back().srcOffset + copies.back().size == start - arena->cpu_addr &&
-                copies.back().dstOffset + copies.back().size == total) {
-                copies.back().size += end - start;
-                total += end - start;
-                return;
-            }
-            total = Common::AlignUp(total, 64);
-            copies.push_back(vk::BufferCopy{
-                .srcOffset = start - arena->cpu_addr,
-                .dstOffset = total,
-                .size = end - start,
-            });
-            total += end - start;
+            AppendCoalescedSideCopy(copies, total, arena->cpu_addr, start, end);
         });
     }
     auto& side = *side_queue;
@@ -416,6 +423,7 @@ bool BufferCache::DownloadOnSideQueue(VAddr page, u64 length) {
         std::scoped_lock lk{side.mutex};
         // The writing work signalled the timeline already; waiting on it orders its writes
         // before the copy.
+        // SideQueue::SubmitCopy propagates vk::Result::eErrorDeviceLost -> Vulkan::DeviceLost(side.device).
         side.SubmitCopy(arena->Handle(), copies, scheduler.GetWorkSemaphore()->Handle(),
                         write_tick);
         side.staging.Invalidate(0, total);
@@ -502,20 +510,7 @@ bool BufferCache::ReadBackOnFaultThread(VAddr device_addr, u64 size) {
     for (const auto& candidate : pages) {
         gpu_modified_ranges.ForEachInRange(
             candidate.at, TRACKER_BYTES_PER_PAGE, [&](VAddr start, VAddr end) {
-                if (!copies.empty() &&
-                    copies.back().srcOffset + copies.back().size == start - arena->cpu_addr &&
-                    copies.back().dstOffset + copies.back().size == total) {
-                    copies.back().size += end - start;
-                    total += end - start;
-                    return;
-                }
-                total = Common::AlignUp(total, 64);
-                copies.push_back(vk::BufferCopy{
-                    .srcOffset = start - arena->cpu_addr,
-                    .dstOffset = total,
-                    .size = end - start,
-                });
-                total += end - start;
+                AppendCoalescedSideCopy(copies, total, arena->cpu_addr, start, end);
             });
     }
     if (total > SideQueue::StagingSize) {
@@ -666,17 +661,95 @@ bool GuardLogNow() {
 }
 } // namespace
 
+u64 BufferCache::NormalizeLandingTick(u64 tick) const {
+    // Write ticks are the writing command buffer's + 1. A chain on its own queue
+    // (Scheduler::BeginChainDispatch) is waited for by its own tick, on its semaphore.
+    if (tick > 1 && scheduler.IsChainTick(tick - 1)) {
+        --tick;
+    }
+    return tick;
+}
+
+void BufferCache::RecordLandingFlushStat() {
+    if (LandingStatsOn()) {
+        std::scoped_lock lk{landing_stats_mutex};
+        ++landing_stats.flushes;
+    }
+}
+
+void BufferCache::SnapshotLandingGuard(Landing& landing, u64 total_bytes) {
+    // Readback guard: the guest bytes now (after any guest part), taken under landing_mutex
+    // so they are ordered with landings and downloads updating queued snapshots.
+    if (!ReadbackGuardEnabled() || total_bytes == 0) {
+        return;
+    }
+    landing.before.resize(total_bytes);
+    bool read = true;
+    for (size_t i = 0; i < landing.copies.size() && read; ++i) {
+        read = memory->TryReadBacking(reinterpret_cast<const void*>(landing.targets[i]),
+                                      landing.before.data() + landing.copies[i].dstOffset,
+                                      landing.copies[i].size);
+    }
+    if (read) {
+        guarded_landings.fetch_add(1, std::memory_order_release);
+    } else {
+        landing.before.clear(); // lands unguarded, as before
+    }
+}
+
+bool BufferCache::EnqueueLandings(std::span<std::shared_ptr<Landing>> landings, bool gated) {
+    if (landings.empty()) {
+        return true;
+    }
+    {
+        std::scoped_lock lk{landing_mutex};
+        if (landing_stop) {
+            return false;
+        }
+        for (size_t i = 0; i < landings.size(); ++i) {
+            auto& landing = landings[i];
+            u64 total = 0;
+            if (!landing->copies.empty()) {
+                const auto& back = landing->copies.back();
+                total = back.dstOffset + back.size;
+            }
+            SnapshotLandingGuard(*landing, total);
+            if (gated && i + 1 == landings.size()) {
+                landing->seq = ++landing_registered_seq;
+                landing_registered.store(landing->seq, std::memory_order_release);
+            } else {
+                landing->seq = landing_registered_seq; // no label waits for intermediate items
+            }
+            landing_queue.push_back(std::move(landing));
+        }
+        if (!landing_thread.joinable()) {
+            landing_thread = std::thread([this] { LandingWorker(); });
+        }
+    }
+    landing_cv.notify_one();
+    return true;
+}
+
 bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part, bool gated) {
-    static const bool enabled = [] {
-        const char* env = std::getenv("BB_SCALAR_COPY64_DEFER");
-        return env && env[0] == '1'; // on for Uncharted 2 profile
-    }();
-    // The raycaster copies (guest_part) are opt-in; the small GPU results the guest reads in place
-    // (ReadBackSmallWrittenBuffers, guest_part false) always land on the landing thread:
-    // waiting for them stopped the GPU thread (U3 Cartagena square 60 -> 36 FPS).
-    if ((guest_part && !enabled) || !side_queue || land_stopping.load(std::memory_order_acquire) || size == 0 ||
-        size > SideQueue::StagingSize / 2 || !memory->IsValidGpuMapping(src, size) ||
-        !memory->IsValidGpuMapping(dst, size)) {
+    // The raycaster copies (guest_part) are opt-in via CanDeferGuestCopy (BB_SCALAR_COPY64_DEFER=1);
+    // in-place small GPU readbacks (guest_part == false && dst == src) always route through
+    // DeferGuestCopyBatch so they never stall the GPU thread (U3 Cartagena square 60 -> 36 FPS, #967).
+    if (!guest_part && dst == src && size <= UINT32_MAX) {
+        if (!IsRangeGpuWritten(src, size)) {
+            return false;
+        }
+        const std::pair<VAddr, u32> single{src, static_cast<u32>(size)};
+        std::vector<std::pair<VAddr, u32>> unhandled;
+        DeferGuestCopyBatch({&single, 1}, gated, unhandled);
+        return unhandled.empty();
+    }
+    if (guest_part) {
+        if (!CanDeferGuestCopy(src, dst, size)) {
+            return false;
+        }
+    } else if (!side_queue || land_stopping.load(std::memory_order_acquire) || size == 0 ||
+               size > SideQueue::StagingSize / 2 || !memory->IsValidGpuMapping(src, size) ||
+               !memory->IsValidGpuMapping(dst, size)) {
         return false;
     }
     const u64 first_block = src >> block_shift;
@@ -705,20 +778,13 @@ bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part
     // follows a drain of the draw pipe), so a write marked for the next tick is in the open
     // command buffer; that one is submitted here, so the tick completes without anybody waiting
     // for something else to submit it.
-    u64 tick = memory_tracker->LatestGpuWriteTick(src, size);
-    // Write ticks are the writing command buffer's + 1. A chain on its own queue
-    // (Scheduler::BeginChainDispatch) is waited for by its own tick, on its semaphore.
-    if (tick > 1 && scheduler.IsChainTick(tick - 1)) {
-        --tick;
-    }
+    u64 tick = NormalizeLandingTick(memory_tracker->LatestGpuWriteTick(src, size));
     if (tick != 0) {
-        tick = std::min(tick, scheduler.CurrentTick());
-        if (tick >= scheduler.CurrentTick()) {
+        const u64 current_tick = scheduler.CurrentTick();
+        tick = std::min(tick, current_tick);
+        if (tick >= current_tick) {
             scheduler.Flush();
-            if (LandingStatsOn()) {
-                std::scoped_lock lk{landing_stats_mutex};
-                ++landing_stats.flushes;
-            }
+            RecordLandingFlushStat();
         }
     }
     if (tick == 0) {
@@ -729,40 +795,7 @@ bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part
     if (guest_part) {
         memory->TryWriteBacking(reinterpret_cast<void*>(dst), reinterpret_cast<const void*>(src), size);
     }
-    {
-        std::scoped_lock lk{landing_mutex};
-        if (landing_stop) {
-            return false;
-        }
-        // Readback guard: the guest bytes now (after the guest part), taken under the lock that
-        // orders them with the landings and downloads updating queued snapshots.
-        if (ReadbackGuardEnabled()) {
-            landing->before.resize(total);
-            bool read = true;
-            for (size_t i = 0; i < landing->copies.size() && read; ++i) {
-                read = memory->TryReadBacking(reinterpret_cast<const void*>(landing->targets[i]),
-                                              landing->before.data() + landing->copies[i].dstOffset,
-                                              landing->copies[i].size);
-            }
-            if (read) {
-                guarded_landings.fetch_add(1, std::memory_order_release);
-            } else {
-                landing->before.clear(); // lands unguarded, as before
-            }
-        }
-        if (gated) {
-            landing->seq = ++landing_registered_seq;
-            landing_registered.store(landing->seq, std::memory_order_release);
-        } else {
-            landing->seq = landing_registered_seq; // no label waits for it
-        }
-        landing_queue.push_back(std::move(landing));
-        if (!landing_thread.joinable()) {
-            landing_thread = std::thread([this] { LandingWorker(); });
-        }
-    }
-    landing_cv.notify_one();
-    return true;
+    return EnqueueLandings({&landing, 1}, gated);
 }
 
 void BufferCache::DeferGuestCopyBatch(std::span<const std::pair<VAddr, u32>> ranges, bool gated,
@@ -808,7 +841,7 @@ void BufferCache::DeferGuestCopyBatch(std::span<const std::pair<VAddr, u32>> ran
             unhandled.emplace_back(address, size);
             continue;
         }
-        const u64 tick = memory_tracker->LatestGpuWriteTick(address, size);
+        const u64 tick = NormalizeLandingTick(memory_tracker->LatestGpuWriteTick(address, size));
         if (tick == 0) {
             unhandled.emplace_back(address, size);
             continue;
@@ -835,6 +868,7 @@ void BufferCache::DeferGuestCopyBatch(std::span<const std::pair<VAddr, u32>> ran
     }
     if (max_tick >= current_tick) {
         scheduler.Flush();
+        RecordLandingFlushStat();
     }
     std::vector<std::shared_ptr<Landing>> landings;
     landings.reserve(batches.size());
@@ -856,27 +890,9 @@ void BufferCache::DeferGuestCopyBatch(std::span<const std::pair<VAddr, u32>> ran
         }
         landings.push_back(std::move(landing));
     }
-    {
-        std::scoped_lock lk{landing_mutex};
-        if (landing_stop) {
-            unhandled.insert(unhandled.end(), ranges.begin(), ranges.end());
-            return;
-        }
-        for (size_t i = 0; i < landings.size(); ++i) {
-            auto& landing = landings[i];
-            if (gated && i + 1 == landings.size()) {
-                landing->seq = ++landing_registered_seq;
-                landing_registered.store(landing->seq, std::memory_order_release);
-            } else {
-                landing->seq = landing_registered_seq;
-            }
-            landing_queue.push_back(std::move(landing));
-        }
-        if (!landing_thread.joinable()) {
-            landing_thread = std::thread([this] { LandingWorker(); });
-        }
+    if (!EnqueueLandings(landings, gated)) {
+        unhandled.insert(unhandled.end(), ranges.begin(), ranges.end());
     }
-    landing_cv.notify_one();
 }
 
 /// Waits for the GPU to reach `tick`, in slices, so that the shutdown can cancel it. False when

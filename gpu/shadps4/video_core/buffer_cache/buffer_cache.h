@@ -321,6 +321,11 @@ private:
     void LandingWorker();
     bool ExecuteLanding(Landing& landing);
     bool WaitLandingTick(u64 tick);
+    /// bbport: shared chain-tick normalization, readback-guard snapshot, and locked landing enqueue (#967).
+    [[nodiscard]] u64 NormalizeLandingTick(u64 tick) const;
+    void RecordLandingFlushStat();
+    void SnapshotLandingGuard(Landing& landing, u64 total_bytes);
+    [[nodiscard]] bool EnqueueLandings(std::span<std::shared_ptr<Landing>> landings, bool gated);
     std::atomic<bool> landing_exited{false};
     /// bbport readback guard (from BilalReloaded's Uncharted port, GPL v2): a landing writes its
     /// GPU bytes only into 64-byte lines the game left as they were when it was registered

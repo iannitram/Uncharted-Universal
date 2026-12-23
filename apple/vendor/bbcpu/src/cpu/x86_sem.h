@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Teaching guide — What it does: Shared x86-64 condition-code and string-instruction semantic helpers.
- * How it fits: Included by interp.c and recomp/rc.h so interpreter and recompiled code agree on CC evaluation.
- * What to read next: apple/vendor/bbcpu/src/recomp/rc.h and apple/vendor/bbcpu/src/cpu/interp.c. */
+ * How it fits: Included by interp.c, jit_arm64.c, record.c, and recomp/rc.h so all backends share one CC/string table.
+ * What to read next: apple/vendor/bbcpu/src/cpu/jit_arm64.c and apple/vendor/bbcpu/src/cpu/interp.c. */
 #ifndef BB_CPU_X86_SEM_H
 #define BB_CPU_X86_SEM_H
 

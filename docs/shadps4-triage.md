@@ -132,10 +132,10 @@ Facts the public table leaves out (game names, comments, origins), for the porte
 | `src/shadnet/client.h` | dropped | Vendored copy predates base; no local additions. |
 | `src/shadnet/shadnet.proto` | dropped | Vendored proto lacks TUS, trophy and LookupOnlineId messages that base has; its extra lines are whitespace/comment variants. |
 | `src/common/serdes.h` | general | `Archive::Remaining()`, `Reader::CanRead()`, and `Reader::TryRead()` bounds-checked overloads for `bbport_shader_preload.h` (`CacheIdentity::Deserialize`, `#841`). |
-| `src/common/logging/log.h` | dropped | Shadowed across all CMake targets by `gpu/shim/common/logging/log.h` (`#841` / `#842`). |
-| `src/video_core/renderer_vulkan/scene_resolution.h` | general | Scene-resolution preset scale and proxy/native coherence helpers (`#843`). |
-| `src/video_core/host_shaders/taa_sharpen.comp` | general | RCAS sharpen compute pass with FP16 `65504.0` clamp on resolved TAA/FSR output (`#843` / `#108`). |
-| `src/video_core/renderer_vulkan/vk_pipeline_common.cpp` | general | Deferred recording chunk packing for push descriptors (`IsRecordingDeferred` / `ReserveRecordData` / `RecordData`, `#843`). |
-| `src/video_core/amdgpu/pm4_cmds.h` | general | `TestValue(u32)` extraction for `BB_DRAW_PIPE` (`#843`). |
-| `src/video_core/texture_cache/sampler.h` & `src/video_core/texture_cache/sampler.cpp` | general | `SamplerKey`, `extra_lod_bias`, `TryReadHostRangeNoFault` null/unmapped border-color guard, and `maxLod >= minLod` clamp (`#843`). |
+| `src/common/logging/log.h` | dropped | Vendored at `gpu/shadps4/common/logging/log.h`; shadowed across all CMake targets by `gpu/shim/common/logging/log.h` and kept fmt-compatible without external logger includes (`#841` / `#842`). |
+| `src/video_core/renderer_vulkan/scene_resolution.h` | general | Vendored at `gpu/shadps4/video_core/renderer_vulkan/scene_resolution.h`: scene-resolution preset scale and proxy/native coherence helpers (`#843`). |
+| `src/video_core/host_shaders/taa_sharpen.comp` | general | Vendored at `gpu/shadps4/video_core/host_shaders/taa_sharpen.comp`: RCAS sharpen compute pass with FP16 `65504.0` clamp on resolved TAA/FSR output (`#843` / `#108`). |
+| `src/video_core/renderer_vulkan/vk_pipeline_common.cpp` | general | Vendored at `gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_common.cpp`: deferred recording chunk packing for push descriptors (`IsRecordingDeferred` / `ReserveRecordData` / `RecordData`, `#843`). |
+| `src/video_core/amdgpu/pm4_cmds.h` | general | Vendored at `gpu/shadps4/video_core/amdgpu/pm4_cmds.h`: `TestValue(u32)` extraction for `BB_DRAW_PIPE` (`#843`). |
+| `src/video_core/texture_cache/sampler.h` & `src/video_core/texture_cache/sampler.cpp` | general | Vendored at `gpu/shadps4/video_core/texture_cache/sampler.h` and `gpu/shadps4/video_core/texture_cache/sampler.cpp`: `SamplerKey`, `extra_lod_bias`, `TryReadHostRangeNoFault` null/unmapped border-color guard, and `maxLod >= minLod` clamp (`#843`). |
 | `src/shader_recompiler/ir/passes/lower_wave64_pass.cpp` | general | 16-lane Google Tensor / Mali-G710 and 32-lane Wave64 `Ballot`/`ReadLane` subgroup lowering (`#895` / `#536`). |

@@ -126,6 +126,7 @@ static void test_elf_and_eh_frame_bounds(void) {
     uint8_t buf[256];
     memset(buf, 0, sizeof(buf));
     memset(&eh, 0, sizeof(eh));
+    memcpy(eh.e_ident, "\x7f""ELF", 4);
     eh.e_phoff = 64;
     eh.e_phnum = 1;
     eh.e_phentsize = sizeof(Elf64_Phdr);
@@ -156,6 +157,7 @@ static void test_elf_and_eh_frame_bounds(void) {
     uint8_t unaligned[512];
     memset(unaligned, 0, sizeof(unaligned));
     memset(&eh, 0, sizeof(eh));
+    memcpy(eh.e_ident, "\x7f""ELF", 4);
     eh.e_phoff = 65; /* intentionally unaligned */
     eh.e_phnum = 2;
     eh.e_phentsize = sizeof(Elf64_Phdr);
@@ -181,6 +183,21 @@ static void test_elf_and_eh_frame_bounds(void) {
     memcpy(unaligned + 328, &zero_count, 4);
     write_file(elf_path, unaligned, sizeof(unaligned));
     CHECK(scan_main(3, argv) == 0);
+    CHECK(data == NULL);
+
+    /* 7. Bad ELF magic rejected by bbrecomp_elf64_valid_phdrs without leaking data (#929) */
+    unaligned[0] = 'B'; unaligned[1] = 'A'; unaligned[2] = 'D'; unaligned[3] = '!';
+    write_file(elf_path, unaligned, sizeof(unaligned));
+    CHECK(scan_main(3, argv) == 1);
+    CHECK(data == NULL);
+
+    /* 8. Out-of-bounds PT_GNU_EH_FRAME p_filesz rejected cleanly without leaking data (#929) */
+    memcpy(unaligned, "\x7f""ELF", 4);
+    ph_eh.p_filesz = 4096;
+    memcpy(unaligned + 65 + sizeof(Elf64_Phdr), &ph_eh, sizeof(ph_eh));
+    write_file(elf_path, unaligned, sizeof(unaligned));
+    CHECK(scan_main(3, argv) == 1);
+    CHECK(data == NULL);
 
     reset_scan_globals();
     ++tests_passed;
