@@ -34,6 +34,7 @@ void Pipeline::BindResources(DescriptorWrites& set_writes,
         return;
     }
 
+    // bbport: deferred recording chunk layout for push descriptors (IsRecordingDeferred / ReserveRecordData / RecordData, Refs #843) and RDNA4 / U-BLACKPIX (#130, #144) descriptor binding trace anchor.
     if (uses_push_descriptors) {
         if (!scheduler.IsRecordingDeferred()) {
             // Record directly rather than via Record([&]) to avoid a TOCTOU race if

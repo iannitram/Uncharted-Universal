@@ -9,7 +9,7 @@ Also: src/core/libraries/{network,np} and src/shadnet (the shadNet co-op client;
 Also: the port's shim keeps these shadPS4 files (SPDX headers retained):
   gpu/shim/core/libraries/rtc/rtc.h,
   gpu/shim/imgui/invitation_prompt_layer.h, gpu/shim/imgui/shadnet_notifications_layer.h.
-Local changes are marked with "bbport:" comments (except entries catalogued below without inline markers; see #841, #843, #845).
+Local changes are marked with "bbport:" comments and catalogued below (#841, #842, #843, #845, #895).
 Backported from upstream after b4e7ae7 (2026-10-02), recompiler correctness fixes only:
   233562929 V_INTERP_MOV_F32 P10/P20 selectors (#5087), d96278e1e compute shader floating-point
   mode (#5126), e518a6515 S_SUBB_U32 SCC wrap (#5031), 282e5c792 S_ADDC_U32 SCC carry-out (#5030),
@@ -75,3 +75,10 @@ Local patch in gpu/third_party/sirit/ (#845):
     shadps4-emu/shadPS4 PR #5257, GCN NaN semantics), called by
     gpu/shadps4/shader_recompiler/backend/spirv/emit_spirv_floating_point.cpp.
     Commit: 5bdb6e6c1fde8bf46d460771ee3d78709461dbe8 (2026-10-18).
+
+Local changes in gpu/shadps4/shader_recompiler/ (#895):
+  gpu/shadps4/shader_recompiler/ir/passes/lower_wave64_pass.cpp:
+    extends LowerWave64BallotPass from hardcoded 32-lane subgroups to both 16-lane
+    (Google Tensor / ARM Valhall Mali-G710, #536) and 32-lane subgroups so 17..64+
+    thread compute workgroups pack 4x16-bit or 2x32-bit ballot masks and broadcast
+    ReadLane slices without LDS scratch collisions.
