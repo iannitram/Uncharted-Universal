@@ -687,6 +687,20 @@ fn put(install_dir: &Path, files: &mut Vec<String>, name: &str, bytes: &[u8]) ->
     Ok(())
 }
 
+/// Resolve `game`'s dump folder from `BB_GAME_DIR_<U1|U2|U3>` (preferred) or shared `BB_GAME_DIR`,
+/// returning `Some((folder, used_own_game_var))`. An empty value counts as not set.
+pub fn env_dump_folder(
+    game: Game,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<(PathBuf, bool)> {
+    let own_key = format!("BB_GAME_DIR_{}", game.key().to_ascii_uppercase());
+    let set = |key: &str| env(key).filter(|value| !value.is_empty());
+    if let Some(folder) = set(&own_key) {
+        return Some((PathBuf::from(folder), true));
+    }
+    set("BB_GAME_DIR").map(|folder| (PathBuf::from(folder), false))
+}
+
 /// The folder a game's dump lives in and the executable file to use there: `BB_GAME_DIR_U1` ..
 /// `_U3` first, else the shared `BB_GAME_DIR` (`locate` in `run.py`), read through `env` so
 /// tests can fake it. A game dumped on its own may hold its executable as that folder's
@@ -694,17 +708,11 @@ fn put(install_dir: &Path, files: &mut Vec<String>, name: &str, bytes: &[u8]) ->
 /// An empty value counts as not set.
 pub fn locate(game: Game, env: impl Fn(&str) -> Option<String>) -> Result<(PathBuf, String)> {
     let own_key = format!("BB_GAME_DIR_{}", game.key().to_ascii_uppercase());
-    let set = |key: &str| env(key).filter(|value| !value.is_empty());
-    let own = set(&own_key);
-    let has_own = own.is_some();
-    let folder = match own.or_else(|| set("BB_GAME_DIR")) {
-        Some(folder) => PathBuf::from(folder),
-        None => {
-            return Err(Error::Env(format!(
-                "{own_key} or BB_GAME_DIR (the game folder, the one with eboot.bin)"
-            )))
-        }
-    };
+    let (folder, has_own) = env_dump_folder(game, env).ok_or_else(|| {
+        Error::Env(format!(
+            "{own_key} or BB_GAME_DIR (the game folder, the one with eboot.bin)"
+        ))
+    })?;
     let name = game.executable();
     // Only a game's own folder: in a collection folder eboot.bin is Uncharted 1, and an
     // incomplete dump without big2/big3 would start Uncharted 1 instead.
