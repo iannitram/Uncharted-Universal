@@ -4,7 +4,7 @@
 // What to read next: gpu/bbgpu.h and gpu/shim/bbgpu.cpp.
 // Ported from BilalReloaded's Uncharted: The Nathan Drake Collection PC port
 // (github.com/bc160201983/Uncharted-The-Nathan-Drake-Collection-PC-port, GPL-2.0-or-later,
-// gpu/shim/gow3_movie.h), for the render resolution patch (scripts/render_res.py).
+// gpu/shim/gow3_movie.h), for the render resolution patch (crates/core/src/render_size.rs).
 // Movie frames at a patched render resolution. Uncharted's movie player reads the decoded frames
 // texel for texel with the display size it renders at (luma W x H, chroma W/2 x H/2 after
 // W * align(H, 64) bytes), assuming movies are as large as the screen; its movies are 1080p and
@@ -12,8 +12,8 @@
 // (shim/videodec2) also writes each frame scaled to the display size into a scratch frame of
 // guest memory, and the texture cache (ImageInfo) reads the planes from there. Without a scratch
 // frame the planes are read as decoded (right colors, 1:1 in a corner).
-// BB_MOVIE_SIZE=<width>x<height> is that display size (run.py, scripts/render_res.py); unset, nothing
-// changes.
+// BB_MOVIE_SIZE=<width>x<height> is that display size (crates/core/src/run_env.rs,
+// crates/core/src/render_size.rs); unset, nothing changes.
 
 #include <cstddef>
 #include <cstdint>

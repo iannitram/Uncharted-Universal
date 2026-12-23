@@ -3,6 +3,7 @@
  * Vector and x87 instructions are in interp_vec.c and interp_x87.c. Flags are computed eagerly. */
 #include "cpu_internal.h"
 #include "trace.h"
+#include "x86_sem.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -109,42 +110,16 @@ static void flags_logic(BbCpu *cpu, uint64_t r, int size) {
 
 static int condition(const BbCpu *cpu, int cc) {
     const uint64_t f = cpu->flags;
-    const int cf = !!(f & F_CF), zf = !!(f & F_ZF), sf = !!(f & F_SF), of = !!(f & F_OF),
-              pf = !!(f & F_PF);
-    int r;
-    switch (cc >> 1) {
-    case 0: r = of; break;
-    case 1: r = cf; break;
-    case 2: r = zf; break;
-    case 3: r = cf || zf; break;
-    case 4: r = sf; break;
-    case 5: r = pf; break;
-    case 6: r = sf != of; break;
-    default: r = zf || sf != of; break;
-    }
-    return (cc & 1) ? !r : r;
+    return bb_x86_cc_eval(cc, (f & F_CF) != 0, (f & F_ZF) != 0, (f & F_SF) != 0,
+                          (f & F_OF) != 0, (f & F_PF) != 0);
 }
 
-/* Condition code of jcc/setcc/cmovcc mnemonics (0 o, 1 no, 2 b, 3 nb, ... 15 nle), or -1. */
-static int cc_of(int mnemonic) {
-    static const int jcc[16] = {M(JO), M(JNO), M(JB), M(JNB), M(JZ), M(JNZ), M(JBE), M(JNBE),
-                                M(JS), M(JNS), M(JP), M(JNP), M(JL), M(JNL), M(JLE), M(JNLE)};
-    static const int setcc[16] = {M(SETO), M(SETNO), M(SETB), M(SETNB), M(SETZ), M(SETNZ),
-                                  M(SETBE), M(SETNBE), M(SETS), M(SETNS), M(SETP), M(SETNP),
-                                  M(SETL), M(SETNL), M(SETLE), M(SETNLE)};
-    static const int cmovcc[16] = {M(CMOVO), M(CMOVNO), M(CMOVB), M(CMOVNB), M(CMOVZ),
-                                   M(CMOVNZ), M(CMOVBE), M(CMOVNBE), M(CMOVS), M(CMOVNS),
-                                   M(CMOVP), M(CMOVNP), M(CMOVL), M(CMOVNL), M(CMOVLE),
-                                   M(CMOVNLE)};
-    for (int i = 0; i < 16; ++i)
-        if (jcc[i] == mnemonic || setcc[i] == mnemonic || cmovcc[i] == mnemonic) return i;
-    return -1;
-}
+/* Condition code tables for jcc/setcc/cmovcc mnemonics via shared x86_sem.h (#928). */
 static int8_t cc_table[ZYDIS_MNEMONIC_MAX_VALUE + 1];
 static int8_t kind_table[ZYDIS_MNEMONIC_MAX_VALUE + 1]; /* 1 jcc, 2 setcc, 3 cmovcc */
 static void init_tables(void) {
     for (int m = 0; m <= ZYDIS_MNEMONIC_MAX_VALUE; ++m) {
-        cc_table[m] = (int8_t)cc_of(m);
+        cc_table[m] = (int8_t)bb_x86_cc_of(m);
         if (cc_table[m] < 0) continue;
         const char *name = ZydisMnemonicGetString((ZydisMnemonic)m);
         kind_table[m] = name[0] == 'j' ? 1 : name[0] == 's' ? 2 : 3;
@@ -265,12 +240,8 @@ static void cpuid(BbCpu *cpu) {
 }
 
 static int string_size(int mnemonic) {
-    switch (mnemonic) {
-    case M(MOVSB): case M(STOSB): case M(LODSB): case M(CMPSB): case M(SCASB): return 1;
-    case M(MOVSW): case M(STOSW): case M(LODSW): case M(CMPSW): case M(SCASW): return 2;
-    case M(MOVSD): case M(STOSD): case M(LODSD): case M(CMPSD): case M(SCASD): return 4;
-    default: return 8;
-    }
+    const int width = bb_x86_string_width(mnemonic);
+    return width ? width : 8;
 }
 
 /* movs/stos/lods/cmps/scas with optional rep prefixes. */
@@ -337,16 +308,8 @@ static void string_op(BbCpu *cpu, const BbInsn *in) {
 }
 
 static int is_string(const BbInsn *in) {
-    switch (in->mnemonic) {
-    case M(MOVSB): case M(MOVSW): case M(MOVSQ): case M(STOSB): case M(STOSW): case M(STOSD):
-    case M(STOSQ): case M(LODSB): case M(LODSW): case M(LODSD): case M(LODSQ): case M(CMPSB):
-    case M(CMPSW): case M(CMPSQ): case M(SCASB): case M(SCASW): case M(SCASD): case M(SCASQ):
-        return 1;
-    case M(MOVSD): case M(CMPSD): /* also SSE instructions: the string forms have no XMM operand */
-        return in->count == 0 || !(in->op[0].type == OP_REG && in->op[0].kind == RK_VEC);
-    default:
-        return 0;
-    }
+    return bb_x86_is_string_mnemonic(
+        in->mnemonic, in->count > 0 && in->op[0].type == OP_REG && in->op[0].kind == RK_VEC);
 }
 
 static void shift(BbCpu *cpu, const BbInsn *in) {
