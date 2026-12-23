@@ -1,6 +1,6 @@
 # Roadmap (Local-Model Execution Edition)
 
-Updated: 2026-12-17 (`main` @ `8f19252a` — `SPEC.md` and `PIPELINE.md` approved `2026-12-16`; Waves 1–3, Upstream `0.3.16` + `spacepepperoni` + `shadPS4` peer sync, `R1.28`, `R1.30`, `R1.32`, `R1.34`, and `R3.01`–`R3.04` software foundation merged into `main` via PRs `#1061`–`#1079`; iOS/iPadOS retired; audit: `docs/audits/2026-12-15-gemini-audit.md`; file map: `docs/code-map.md`)
+Updated: 2026-12-22 (`main` @ `eafb3804dd97` + Wave Trains 1–51 / Waves 1–81 — PRs `#1061`–`#1202` merged on `main` (`#1201` Train 5 Waves 71–75 & `#1202` Train 6 Waves 76–77) + stacked Waves 78–81 implementing imported `apple/vendor/{bbcpu,bloodborne-recomp}` `#928`/`#929`, `gpu/third_party/sirit` `OpNClamp` `#845`, `gpu/shadps4` 16-lane Tensor/Mali `LowerWave64BallotPass` `#895` & `bbport:` attribution `#840`–`#843`/`#838`, `PEERS.md` `#847`, and `crates/runtime::errno` Orbis/FreeBSD `0x8002_0000` + `GUEST_ERRNO` unification `#953`; file map: `docs/code-map.md`)
 
 ## How a Small Local Model (~30B Qwen) Uses This Roadmap
 
@@ -16,14 +16,16 @@ Updated: 2026-12-17 (`main` @ `8f19252a` — `SPEC.md` and `PIPELINE.md` approve
 
 ## Remaining Steps to 1.0 (Ordered, Runnable, Self-Contained)
 
-### Current Build Status Snapshot (2026-12-17, `main` @ `8f19252a`)
+### Current Build Status Snapshot (2026-12-17, `main` @ `775c478d` + PR `#1086` Wave 4 & Save Relay Sync)
 
-- **Merged on `main` (PRs `#1033`–`#1079`):**
+- **Merged on `main` (PRs `#1033`–`#1086`):**
+  - **Wave 4 & Save Relay (`#1081`–`#1086`):** `#1081` (3090 Ti live pass handoff), `#1082` (`Refs #675` U1 intro movie right-edge scaling fix + `tests/test_movie_scaling.cpp`), `#1083` (`Refs #806` `.github/ISSUE_TEMPLATE/bug_report.yml` + `tests/test_apprun.py`), `#1084` (`Closes #849, #846, #831, #825, #826; Refs #671` docs & core metadata polish), `#1085` (`Closes #711, #712, #713, #815, #811, #812` `uu-recomp` + Apple test harness hardening), and `#1086` (`Closes #682; Refs #249, #252, #852` upstream-trackable `iannitram/save-relay` @ `a6ce1ee9` via `packaging/save-relay/upstream.json` + `sync_upstream.py`).
   - **Track 1 DONE:** `R1.01`–`R1.28` (`#1069`), `R1.30` (`#1067`, `#1078` closing `#714`, `#720`, `#876`), `R1.32` (`#1064`, `#1078`), `R1.34` (`#1073` closing `#896`), plus **Upstream `0.3.16`** (`#1062`, `#1063`, `#1068`), **`spacepepperoni`** (`#1068`), and **`shadPS4` peer sync** (`#1066`).
   - **Track 1 PARTIAL (remaining items):** `R1.29` (`#729`, `#1023` closed; `#806`, `#882`, `#821`–`#850` remaining), `R1.31` (`#883`, `#912` closed; `#911` patches + desktop cutover landed in `#1074`, waiting on owner `.github/workflows/build.yml` `bb-probe` removal for `#619` `src/` deletion), `R1.33` (Wave 3 `#667`, `#668`, `#897`, `#899`, `#908` closed in `#1064`; `#155`/`#140` guards in `#1077`; remaining `M8` bugs `#108`, `#128`–`#160` await owner hardware verification).
   - **Track 3 SOFTWARE FOUNDATION DONE:** `R3.01` (`#1070` closing `#863`), `R3.02` (`#1075` closing `#862`, `#875`), `R3.03` (`#1079` closing `#884`, `#886`, `#888`, `#893`, `#894`, `#901`, `#906`), `R3.04` (`#1076` `Refs #859, #860, #252`). Hardware acceptance on Mac (`8.05`, `8.06`, `8.12`, `9.02`) moves to Track 2 (`needs-owner-device`).
   - **Owner-only `.github/workflows/` items:** `#913` (`ci_unittest.py`), `#872` (release `manifest.json`), `#909` (PGO), retiring `apple-ios.yml`, and removing `bb-probe` workflow refs to finish `#911`/`#619`.
-  - **Codebase Annotations:** 419/419 own-code source/test files annotated with Teaching guide headers and synced in `docs/code-map.md`.
+  - **RTX 3090 Ti Windows 11 Live Pass (`f7cf0a52`, NVIDIA driver `621.40`):** **CLOSED** `#153` (overlay checkbox/slider + `bbport.ini` restart persistence), `#155` (U2 museum `3440x1440` DLSS SR, FG gated off, `0` crashes, `avg_fps 58.24`), `#638` (ViGEmBus `X360`/`DS4` live controller matrix), and `#647` (launcher `1600x900`/`640x400`, `#670`/`#672` verified). Live-confirmed `#667` (`0` `Claim wait` on U3 via `bin/uncharted-run.exe` `#911`), `#668`/`#173` (`BB_BENCHMARK` auto-passes Friend Stats, writes `benchmark.json` with `reached_gameplay: true`), and `#592` (`PrepareEopFlipInline` crash-free short run; full 30-min cutscene soak still open). **`#675` STILL REPRODUCES** (~12 px dark right column `x=1823..1834` during U1 intro movie at `1835x1032`; gameplay fills width cleanly).
+  - **Codebase Annotations:** 421/421 own-code source/test files annotated with Teaching guide headers (including `packaging/save-relay/sync_upstream.py` and `tests/test_movie_scaling.cpp`) and synced in `docs/code-map.md`.
 
 ### Track 1 — Approved Musts (`M1`–`M14`, `M19`–`M21`): Buildable & Verifiable Without Owner Hardware
 
@@ -83,6 +85,12 @@ Updated: 2026-12-17 (`main` @ `8f19252a` — `SPEC.md` and `PIPELINE.md` approve
 | `R3.02` | `#396`, `#862`, `#873`–`#875`, `#878`, `#880` (`8.03`, macOS scope) | `Hard` | `none` | `crates/recomp/**`, `crates/core/src/{prepare,recipe}.rs`, `crates/runtime/src/memory/apple.rs`, `packaging/macos/bundle.sh` | `cargo test -p uncharted_recomp` on `macos-latest` (`arm64`) exits `0`; emits macOS Apple silicon game libraries/archives with `AppleHost::claim`, `uu-recomp` packaging, and non-`x86_64` HLE/AAPCS64 bridges wired (no iOS `.ipa` builds). |
 | `R3.03` | `#408`, `#884`, `#886`, `#888`, `#893`, `#894`, `#901`, `#906` (`8.04`, macOS scope) | `Hard` | `R3.02` | `gpu/**`, `apple/**`, `tests/apple_metal/**` | `bash tests/apple_metal/run.sh` and macOS ARM64 `gpu/` Route A (`lumen-emu` Metal-backed Vulkan adapter, `CAMetalLayer` surface, 16 KiB `PageManager`, portable SRT walker) build and pass in `apple-gpu.yml`. |
 | `R3.04` | `#409` (Mac app), `#410` (Mac pad), `#441` (Mac prompts), `#252` (`9.03`), `#859`, `#860` (`8.05`, `8.06`, `8.12`, `9.03`, `9.02`) | `Hard` | `R3.01`–`R3.03` | `packaging/macos/*`, `crates/runtime/src/pad/apple.rs`, `crates/core/src/relay.rs` | Released Apple silicon Mac app bundles upstream-trackable `iannitram/save-relay` (Keychain credentials, never rewritten from scratch), maps Xbox/PlayStation/Switch/MFi pads via GameController with Metal button prompts, and passes the 4-device `9.02` Save Relay round trip (AMD handheld, Strix Halo tablet, RTX 3090 Ti desktop, Mac). |
+
+#### Save Relay (`M18`) Upstream-Trackable Integration
+
+- **Single upstream pin (`packaging/save-relay/upstream.json`):** Pins [`iannitram/save-relay`](https://github.com/iannitram/save-relay) at upstream commit `a6ce1ee9` (latest release `v1.0.0-rc.3` @ `1bb84b88`, MIT) and tracks the synced boundary files (`packaging/save-relay/LICENSE`, `android/apk/native/save_relay.h`) alongside all 4 active platform locks (`packaging/{linux,macos,windows}/components.lock.json` and `android/components.lock.json`).
+- **Pulling upstream fixes cleanly:** Run `python3 packaging/save-relay/sync_upstream.py --from-git <path-or-url>` (or `--from-release <tag>` when a new release ships) followed by `--check`, and opt into source builds via `--from-source` or `SAVE_RELAY_FROM_SOURCE=1` (with optional `SAVE_RELAY_SOURCE_DIR`) to test unreleased upstream fixes before tagging.
+- **Platform consumption:** Desktop and Mac (`1.0`) call the bundled `save-relay` CLI via `crates/core/src/relay.rs` (argv-verified by `crates/core/src/relay/contract.rs` and staged by `packaging/{linux,windows,macos}/bundle_relay.py`); Android (`1.x`) links `libsave_relay.a` via `android/apk/native/save_relay.h` and `android/apk/native/save_relay_jni.c` + `android/save_relay_bridge.cpp`, with `android/components.lock.json` (`#682`) and `android/scripts/build_apks.sh` falling back cleanly to `cargo build --release --lib --no-default-features --features ffi --target aarch64-linux-android` when no prebuilt Android release archive is published.
 
 ### Track 4 — After 1.0 (`1.x` Scope: Android `M17`, Mac 1-Hour/M21 Soaks & Won't Features; iOS Retired)
 

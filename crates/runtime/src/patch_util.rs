@@ -236,6 +236,130 @@ impl Bits {
     }
 }
 
+/// Scans `[start, end)` in `image`, marking direct branch targets inside `image` into `targets`
+/// and invoking `on_ins` for each decoded instruction (`None` on undecodable bytes). Stops at the
+/// first undecodable byte when `stop_on_invalid` is true.
+pub fn scan_branch_targets(
+    image: &Image,
+    start: u64,
+    end: u64,
+    stop_on_invalid: bool,
+    targets: &mut Bits,
+    mark_jmp_return: bool,
+    mut on_ins: impl FnMut(u64, Option<&Decoded>),
+) {
+    let size = image.size();
+    let mut at = start;
+    while at < end {
+        let Some(d) = decode(image, at, end) else {
+            if stop_on_invalid {
+                return;
+            }
+            on_ins(at, None);
+            at += 1;
+            continue;
+        };
+        if let Some(target) = direct_branch(&d.ins) {
+            let rel = target.wrapping_sub(image.addr());
+            if rel < size {
+                targets.set(rel);
+            } else if mark_jmp_return && d.ins.mnemonic() == Mnemonic::Jmp {
+                let mut after = at + d.len() as u64;
+                while after < end && matches!(image.byte(after), Some(0x90 | 0xcc)) {
+                    after += 1;
+                }
+                targets.set(after);
+            }
+        }
+        on_ins(at, Some(&d));
+        at += d.len() as u64;
+    }
+}
+
+/// Marks the targets of direct branches in `[start, end)` into `targets`. When
+/// `stop_on_invalid` is true, scanning stops at the first undecodable byte; otherwise undecodable
+/// bytes are skipped. An out-of-image `jmp` also marks the instruction after any `0x90`/`0xcc`
+/// padding so patch-trampoline return sites remain protected.
+pub fn collect_branch_targets(
+    image: &Image,
+    start: u64,
+    end: u64,
+    stop_on_invalid: bool,
+    targets: &mut Bits,
+) {
+    scan_branch_targets(image, start, end, stop_on_invalid, targets, true, |_, _| {});
+}
+
+/// Returns true when every byte of `[at, at + length)` is within 2 GiB (less a safety margin) of
+/// every byte of `[base, base + size)`.
+pub fn in_rel32_reach(base: u64, size: u64, at: u64, length: u64) -> bool {
+    const REACH: u64 = 0x7ff0_0000;
+    if at >= base {
+        return at
+            .checked_add(length)
+            .and_then(|end| end.checked_sub(base))
+            .is_some_and(|span| span < REACH);
+    }
+    at >= 0x10000
+        && base
+            .checked_add(size)
+            .and_then(|end| end.checked_sub(at))
+            .is_some_and(|span| span < REACH)
+}
+
+/// First free range of `length` bytes within rel32 reach of `[base, base + size)`: tries above
+/// the image starting `gap_bytes` past its end, then immediately after the image (when
+/// `gap_bytes > 0`), then below the image down to `0x10000`. Reserved only when `commit` is false.
+pub fn alloc_near_image(
+    base: u64,
+    size: u64,
+    length: usize,
+    commit: bool,
+    gap_bytes: u64,
+) -> Option<u64> {
+    let len = length as u64;
+    let align_up = |v: u64| v.saturating_add(0xffff) & !0xffff;
+    let image_end = base.saturating_add(size);
+    let primary = align_up(image_end.saturating_add(gap_bytes));
+    let immediate = align_up(image_end);
+    let starts = if gap_bytes > 0 && primary > immediate {
+        [primary, immediate]
+    } else {
+        [primary, primary]
+    };
+    for (s, &first) in starts.iter().enumerate() {
+        if s == 1 && first == starts[0] {
+            break;
+        }
+        let mut at = first;
+        while in_rel32_reach(base, size, at, len) {
+            if s == 1 && at >= starts[0] {
+                break;
+            }
+            if let Some(p) = host::map(at, length, commit) {
+                return Some(p);
+            }
+            let Some(next) = at.checked_add(1 << 16) else {
+                break;
+            };
+            at = next;
+        }
+    }
+    if base >= len.saturating_add(0x10000) {
+        let mut at = (base - len) & !0xffff;
+        while in_rel32_reach(base, size, at, len) {
+            if let Some(p) = host::map(at, length, commit) {
+                return Some(p);
+            }
+            if at < (1 << 16) + 0x10000 {
+                break;
+            }
+            at -= 1 << 16;
+        }
+    }
+    None
+}
+
 /// Executable memory at a chosen address (host calls).
 #[cfg(target_os = "linux")]
 pub mod host {
@@ -280,13 +404,91 @@ pub mod host {
             ) == 0
         }
     }
+
+    /// Allocates `size` bytes of anonymous read-write memory.
+    pub fn alloc_rw(size: usize) -> Result<*mut u8, String> {
+        // SAFETY: anonymous private RW mapping.
+        let p = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if p == libc::MAP_FAILED {
+            Err("mmap allocation failed".into())
+        } else {
+            Ok(p as *mut u8)
+        }
+    }
+
+    /// Allocates `size` bytes of anonymous read-write-execute memory.
+    pub fn alloc_rwx(size: usize) -> Result<*mut u8, String> {
+        // SAFETY: anonymous private RWX mapping for import trampoline stubs.
+        let p = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                size,
+                libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+                -1,
+                0,
+            )
+        };
+        if p == libc::MAP_FAILED {
+            Err("mmap allocation failed".into())
+        } else {
+            Ok(p as *mut u8)
+        }
+    }
+
+    /// Changes memory protection using ELF `PF_R` (4), `PF_W` (2), `PF_X` (1) flags.
+    ///
+    /// # Safety
+    /// Caller guarantees `addr..addr+size` is mapped.
+    pub unsafe fn protect(addr: *mut u8, size: usize, flags: u64) -> Result<(), String> {
+        let mut mode = 0;
+        if (flags & 4) != 0 {
+            mode |= libc::PROT_READ;
+        }
+        if (flags & 2) != 0 {
+            mode |= libc::PROT_WRITE;
+        }
+        if (flags & 1) != 0 {
+            mode |= libc::PROT_EXEC;
+        }
+        // SAFETY: caller guarantees `addr..addr+size` is mapped.
+        if unsafe { libc::mprotect(addr as *mut libc::c_void, size, mode) } != 0 {
+            Err("mprotect failed".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Releases a mapping previously returned by `alloc_rw` or `alloc_rwx`.
+    ///
+    /// # Safety
+    /// Caller guarantees `addr..addr+size` was mapped via `mmap`.
+    pub unsafe fn free(addr: *mut u8, size: usize) {
+        if !addr.is_null() && size > 0 {
+            // SAFETY: caller guarantees `addr..addr+size` was mapped via `mmap`.
+            unsafe {
+                libc::munmap(addr as *mut libc::c_void, size);
+            }
+        }
+    }
 }
 
 /// Executable memory at a chosen address (host calls).
 #[cfg(windows)]
 pub mod host {
     use windows_sys::Win32::System::Memory::{
-        VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS,
+        VirtualAlloc, VirtualFree, VirtualProtect, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE,
+        PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, PAGE_READONLY,
+        PAGE_READWRITE,
     };
 
     pub fn map(at: u64, len: usize, commit: bool) -> Option<u64> {
@@ -311,6 +513,77 @@ pub mod host {
             )
         };
         !p.is_null()
+    }
+
+    /// Allocates `size` bytes of read-write memory.
+    pub fn alloc_rw(size: usize) -> Result<*mut u8, String> {
+        // SAFETY: anonymous VirtualAlloc request.
+        let p = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                size,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_READWRITE,
+            )
+        };
+        if p.is_null() {
+            Err("VirtualAlloc allocation failed".into())
+        } else {
+            Ok(p as *mut u8)
+        }
+    }
+
+    /// Allocates `size` bytes of read-write-execute memory.
+    pub fn alloc_rwx(size: usize) -> Result<*mut u8, String> {
+        // SAFETY: anonymous VirtualAlloc request for import trampolines.
+        let p = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                size,
+                MEM_RESERVE | MEM_COMMIT,
+                PAGE_EXECUTE_READWRITE,
+            )
+        };
+        if p.is_null() {
+            Err("VirtualAlloc allocation failed".into())
+        } else {
+            Ok(p as *mut u8)
+        }
+    }
+
+    /// Changes memory protection using ELF `PF_R` (4), `PF_W` (2), `PF_X` (1) flags.
+    ///
+    /// # Safety
+    /// Caller guarantees `addr..addr+size` is committed.
+    pub unsafe fn protect(addr: *mut u8, size: usize, flags: u64) -> Result<(), String> {
+        let mode = match flags & 7 {
+            0 => PAGE_NOACCESS,
+            1 => PAGE_EXECUTE,
+            4 => PAGE_READONLY,
+            5 => PAGE_EXECUTE_READ,
+            2 | 6 => PAGE_READWRITE,
+            _ => PAGE_EXECUTE_READWRITE,
+        };
+        let mut old = 0u32;
+        // SAFETY: caller guarantees `addr..addr+size` is committed.
+        if unsafe { VirtualProtect(addr as *const _, size, mode, &mut old) } == 0 {
+            Err("VirtualProtect failed".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Releases a region previously returned by `alloc_rw` or `alloc_rwx`.
+    ///
+    /// # Safety
+    /// Caller guarantees `addr` is the base returned by `VirtualAlloc`.
+    pub unsafe fn free(addr: *mut u8, _size: usize) {
+        if !addr.is_null() {
+            // SAFETY: caller guarantees `addr` is the base returned by `VirtualAlloc`.
+            unsafe {
+                VirtualFree(addr as *mut _, 0, MEM_RELEASE);
+            }
+        }
     }
 }
 

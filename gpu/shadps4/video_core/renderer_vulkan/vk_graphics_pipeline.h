@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+#include <tuple>
 
 #include <boost/container/static_vector.hpp>
 #include <xxhash.h>
@@ -116,7 +117,7 @@ public:
                          u32 step_rate_1) const;
 
 private:
-    void BuildDescSetLayout(bool preloading);
+    void BuildDescSetLayout();
 
 private:
     GraphicsPipelineKey key;

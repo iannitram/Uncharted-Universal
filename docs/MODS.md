@@ -119,8 +119,8 @@ choice made in the launcher is saved to `patches.json` in the data directory:
 
 Supported line types: `bytes`, `bytes16/32/64`, `float32/64`, `utf8`, `utf16`.
 A patch with `mask` lines (pattern search) or with an address outside the eboot is skipped entirely,
-with a message in the log. Third-party patches are applied after the built-in ones
-(`patches/Bloodborne.xml`): on overlap the third-party patch wins.
+with a message in the log. There is no built-in patch database shipped in the repository; only matching
+user-supplied third-party XML patches are compiled and applied.
 
 Patches that replace pointers in tables (such as `60 FPS++` and `90 FPS++`) are relocated by the
 loader to the real image address. Previously such patches stopped the launch with the error

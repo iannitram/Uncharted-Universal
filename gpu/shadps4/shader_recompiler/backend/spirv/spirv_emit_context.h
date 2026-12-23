@@ -435,7 +435,6 @@ private:
 
     Id DefineReadConst(bool dynamic);
 
-    Id GetBufferSize(u32 sharp_idx);
 };
 
 } // namespace Shader::Backend::SPIRV

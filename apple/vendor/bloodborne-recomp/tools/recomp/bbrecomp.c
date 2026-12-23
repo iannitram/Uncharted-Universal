@@ -37,6 +37,7 @@ typedef struct { uint32_t p_type, p_flags; uint64_t p_offset, p_vaddr, p_paddr, 
     p_align; } Elf64_Phdr;
 
 static uint64_t base; /* where the image is mapped here */
+static uint64_t image_size;
 
 static void map_image(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -53,10 +54,12 @@ static void map_image(const char *path) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
         if (ph->p_type == 1 && ph->p_vaddr + ph->p_memsz > end) end = ph->p_vaddr + ph->p_memsz;
     }
-    uint8_t *image = mmap(NULL, (end + 16383) & ~UINT64_C(16383), PROT_READ | PROT_WRITE,
+    const uint64_t mapped = (end + 16383) & ~UINT64_C(16383);
+    uint8_t *image = mmap(NULL, mapped, PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANON, -1, 0);
     if (image == MAP_FAILED) exit(1);
     base = (uint64_t)(uintptr_t)image;
+    image_size = mapped;
     for (int i = 0; i < eh->e_phnum; ++i) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
         if (ph->p_type != 1) continue;
@@ -1068,7 +1071,7 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
             {M(PMAXUW), M(VPMAXUW), 2, "w", "uint16_t", "a.w[i] > b.w[i] ? a.w[i] : b.w[i]"},
             {M(PMINUB), M(VPMINUB), 1, "b", "uint8_t", "a.b[i] < b.b[i] ? a.b[i] : b.b[i]"},
             {M(PMAXUB), M(VPMAXUB), 1, "b", "uint8_t", "a.b[i] > b.b[i] ? a.b[i] : b.b[i]"},
-            {M(PMINSB), M(VPINSB) /* typo check: original was PMINSB */ , 1, "sb", "int8_t", "a.sb[i] < b.sb[i] ? a.sb[i] : b.sb[i]"},
+            {M(PMINSB), M(VPMINSB), 1, "sb", "int8_t", "a.sb[i] < b.sb[i] ? a.sb[i] : b.sb[i]"},
             {M(PMAXSB), M(VPMAXSB), 1, "sb", "int8_t", "a.sb[i] > b.sb[i] ? a.sb[i] : b.sb[i]"},
             {M(PCMPEQW), M(VPCMPEQW), 2, "w", "uint16_t", "a.w[i] == b.w[i] ? 0xffff : 0"},
             {M(PCMPGTB), M(VPCMPGTB), 1, "b", "uint8_t", "a.sb[i] > b.sb[i] ? 0xff : 0"},
@@ -1563,17 +1566,24 @@ static int leaves_alone(const BbInsn *x, int c) {
  * table, the default case falling through). Between the add and the jmp, instructions that leave C
  * alone; T may be a copy (mov T, X) of the register the lea wrote. Its targets
  * are pushed to `work` and kept in table_targets; 0 if it is not one. */
-static int jump_table(Function fn, const Insn *list, size_t n, uint64_t *work, size_t *pending, const uint8_t *seen) {
+static int jump_table(Function fn, const Insn *list, size_t n, uint64_t *work, size_t *pending,
+                      size_t work_capacity, const uint8_t *seen) {
     if (n < 4) return 0;
     const BbInsn *jmp = &list[n - 1].in;
     if (jmp->op[0].type != OP_REG || jmp->op[0].kind != RK_GPR || jmp->op[0].size != 8) return 0;
     const int c = jmp->op[0].reg;
     size_t a = n - 1;
-    while (a-- > 1 && a + 16 > n) {
+    int found = 0;
+    while (a > 1 && a + 15 > n) {
+        --a;
         const BbInsn *x = &list[a].in;
-        if (x->mnemonic == M(ADD) && gpr(&x->op[0]) && x->op[0].reg == c) break;
+        if (x->mnemonic == M(ADD) && gpr(&x->op[0]) && x->op[0].reg == c) {
+            found = 1;
+            break;
+        }
         if (!leaves_alone(x, c)) return 0;
     }
+    if (!found || a < 1) return 0;
     const BbInsn *add = &list[a].in, *load = &list[a - 1].in;
     if (add->mnemonic != M(ADD) || add->op[0].type != OP_REG || add->op[0].reg != c || add->op[1].type != OP_REG ||
         add->op[0].size != 8) return 0;
@@ -1639,15 +1649,30 @@ static int jump_table(Function fn, const Insn *list, size_t n, uint64_t *work, s
     }
     if (table && !entries) entries = table_bound(list, n, index, list[a - 1].off);
     if (!table || !entries || entries > 4096) return 0;
+    if (table >= image_size || entries * 4 > image_size - table) return 0;
+    if (fn.size > UINT64_MAX - fn.offset) return 0;
+    const uint64_t fn_end = fn.offset + fn.size;
+    size_t to_push = 0;
     for (uint64_t e = 0; e < entries; ++e) {
         int32_t rel;
         memcpy(&rel, (const void *)(uintptr_t)(base + table + 4 * e), 4);
         const uint64_t target = table + (uint64_t)(int64_t)rel;
-        if (target < fn.offset || target >= fn.offset + fn.size) return 0; /* not what it looked like */
-        if (table_target_count == table_target_capacity) {
-            table_target_capacity = table_target_capacity ? table_target_capacity * 2 : 256;
-            table_targets = realloc(table_targets, table_target_capacity * sizeof(*table_targets));
-        }
+        if (target < fn.offset || target >= fn_end) return 0; /* not what it looked like */
+        if (!seen[target - fn.offset]) ++to_push;
+    }
+    if (*pending > work_capacity || to_push > work_capacity - *pending) return 0;
+    if (table_target_count + entries > table_target_capacity) {
+        size_t cap = table_target_capacity ? table_target_capacity : 256;
+        while (cap < table_target_count + entries) cap *= 2;
+        uint64_t *grown = realloc(table_targets, cap * sizeof(*table_targets));
+        if (!grown) return 0;
+        table_targets = grown;
+        table_target_capacity = cap;
+    }
+    for (uint64_t e = 0; e < entries; ++e) {
+        int32_t rel;
+        memcpy(&rel, (const void *)(uintptr_t)(base + table + 4 * e), 4);
+        const uint64_t target = table + (uint64_t)(int64_t)rel;
         table_targets[table_target_count++] = target;
         if (!seen[target - fn.offset]) work[(*pending)++] = target;
     }
@@ -1686,7 +1711,7 @@ static Insn *decode(Function fn, size_t *count) {
                     if (t >= fn.offset && t < fn.offset + fn.size && !seen[t - fn.offset]) work[pending++] = t;
                 }
                 if (m == M(JMP) && in->op[0].type == OP_REG) {
-                    if (pending + 4096 < work_capacity && jump_table(fn, list, n, work, &pending, seen)) ++tables_decoded;
+                    if (pending + 4096 < work_capacity && jump_table(fn, list, n, work, &pending, work_capacity, seen)) ++tables_decoded;
                     else computed_jump = 1, ++jumps_left;
                 }
                 /* No fall-through after these. */
@@ -2092,6 +2117,7 @@ static int snippets(const char *encodings, const char *path) {
     uint8_t *code = mmap((void *)SNIPPET_AT, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
     if (code == MAP_FAILED) { perror("mmap"); return 1; }
     base = SNIPPET_AT;
+    image_size = 0x4000;
     bbcpu_add_guest_code(SNIPPET_AT, 0x4000);
     static BbCpu warm;
     bbcpu_run(&warm, 0);

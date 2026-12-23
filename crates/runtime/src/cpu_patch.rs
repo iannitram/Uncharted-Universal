@@ -19,7 +19,7 @@
 //! exports the C symbols of `src/cpu_patch.h`. `BB_CPU_PATCH=0` turns it off, `BB_CPU_PATCH=all`
 //! rewrites every supported instruction (tests on a CPU that has them).
 
-use crate::patch_util::{self, host, Bits, Decoded, Image};
+use crate::patch_util::{self, Bits, Decoded, Image};
 use iced_x86::{Mnemonic, OpKind, Register};
 use std::ffi::c_int;
 use std::io::Write as _;
@@ -29,6 +29,7 @@ use std::sync::{Mutex, PoisonError, RwLock};
 const NEED_BMI1: u32 = 1;
 const NEED_LZCNT: u32 = 2;
 const NEED_MOVBE: u32 = 4;
+#[cfg(test)]
 const NEED_RDTSC: u32 = 8;
 
 const LZCNT: i32 = 0;
@@ -63,6 +64,7 @@ pub fn tsc_scale_factor(guest_hz: u64, host_hz: u64) -> u64 {
 }
 
 /// Set the 32.32 fixed-point multiplier used by rewritten inline `rdtsc` thunks.
+#[cfg(test)]
 pub fn set_tsc_scale(mul_32_32: u64) {
     TSC_SCALE.store(mul_32_32, Ordering::Relaxed);
 }
@@ -197,6 +199,7 @@ fn wanted(need: u32, m: Mnemonic) -> bool {
         | Mnemonic::Tzcnt => need & NEED_BMI1 != 0,
         Mnemonic::Lzcnt => need & NEED_LZCNT != 0,
         Mnemonic::Movbe => need & NEED_MOVBE != 0,
+        #[cfg(test)]
         Mnemonic::Rdtsc => need & NEED_RDTSC != 0,
         _ => false,
     }
@@ -204,15 +207,7 @@ fn wanted(need: u32, m: Mnemonic) -> bool {
 
 /// Thunk memory: within rel32 reach of the whole image.
 fn near_image(image: &Image, size: usize) -> Option<u64> {
-    let base = image.addr();
-    let mut at = (base + image.size() + (48 << 20) + 0xffff) & !0xffff;
-    while at + size as u64 - base < 0x7ff0_0000 {
-        if host::map(at, size, true).is_some() {
-            return Some(at);
-        }
-        at += 1 << 16;
-    }
-    None
+    patch_util::alloc_near_image(image.addr(), image.size(), size, true, 48 << 20)
 }
 
 /// Room for one region's thunk; `thunk_commit` keeps what it used.
@@ -940,29 +935,28 @@ fn patch_image(image: Image, ranges: &[[u64; 2]]) {
     for range in ranges {
         let end = range[0].saturating_add(range[1]).min(size);
         let mut previous = [u64::MAX; 2];
-        let mut at = range[0];
-        while at < end {
-            let Some(d) = patch_util::decode(&image, at, end) else {
-                previous = [u64::MAX; 2];
-                at += 1;
-                continue;
-            };
-            if let Some(target) = patch_util::direct_branch(&d.ins) {
-                let target = target.wrapping_sub(image.addr());
-                if target < size {
-                    targets.set(target);
+        patch_util::scan_branch_targets(
+            &image,
+            range[0],
+            end,
+            false,
+            &mut targets,
+            false,
+            |at, decoded| {
+                let Some(d) = decoded else {
+                    previous = [u64::MAX; 2];
+                    return;
+                };
+                if wanted(need, d.ins.mnemonic()) {
+                    sites.push(Site {
+                        offset: at,
+                        previous,
+                    });
                 }
-            }
-            if wanted(need, d.ins.mnemonic()) {
-                sites.push(Site {
-                    offset: at,
-                    previous,
-                });
-            }
-            previous[1] = previous[0];
-            previous[0] = at;
-            at += d.len() as u64;
-        }
+                previous[1] = previous[0];
+                previous[0] = at;
+            },
+        );
     }
     // Pass 2: a jump to a thunk over 5+ bytes (the instruction, else with its neighbours), else
     // a breakpoint. Sites are in segment order; `covered` ends the last rewritten region.
@@ -1154,7 +1148,7 @@ fn illegal(at: u64) -> Option<u64> {
         return Some(thunk);
     }
     let offset = at - image.addr();
-    let every = NEED_BMI1 | NEED_LZCNT | NEED_MOVBE | NEED_RDTSC;
+    let every = NEED_BMI1 | NEED_LZCNT | NEED_MOVBE;
     let item = decode(&image, every, offset, image.size()).filter(|item| item.rewrite)?;
     let (thunk, starts) = emit_thunk(&mut st, std::slice::from_ref(&item))?;
     debug_assert_eq!(thunk, starts[0]);

@@ -14,7 +14,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 fn sce(result: Result<i64>) -> i64 {
     match result {
         Ok(value) => value,
-        Err(Errno(e)) => i64::from((0x8002_0000u32 | e as u32) as i32),
+        Err(Errno(e)) => crate::errno::orbis_i64(e),
     }
 }
 
@@ -29,30 +29,15 @@ fn posix(result: Result<i64>) -> i64 {
     }
 }
 
-/// The guest thread's errno: `runtime_errno` (`runtime_thread.c`) in the loader.
-#[cfg(uncharted_loader)]
+/// The guest thread's unified errno slot (`crates/runtime/src/thread.rs`, `crate::errno::errno_slot`).
 fn set_errno(value: i32) {
-    extern "C" {
-        fn runtime_errno() -> *mut i32;
-    }
-    // SAFETY: the calling guest thread's errno slot, valid for the thread's life.
-    unsafe { *runtime_errno() = value };
-}
-
-#[cfg(not(uncharted_loader))]
-thread_local! {
-    static ERRNO: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
-}
-
-/// Without the loader (the tests) errno is a thread-local of this module.
-#[cfg(not(uncharted_loader))]
-fn set_errno(value: i32) {
-    ERRNO.with(|errno| errno.set(value));
+    // Delegates to unified GUEST_ERRNO / runtime_errno() slot in crate::errno (#953).
+    crate::errno::set_guest_errno(value);
 }
 
 #[cfg(all(test, not(uncharted_loader)))]
 pub(super) fn errno() -> i32 {
-    ERRNO.with(std::cell::Cell::get)
+    crate::errno::get_guest_errno()
 }
 
 /// A guest path argument; null is `EFAULT` (the C file read through it).

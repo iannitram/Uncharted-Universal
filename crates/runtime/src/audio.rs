@@ -359,9 +359,14 @@ fn dump_path(base: &str, id: usize, layout: Layout) -> String {
 // ---------------------------------------------------------------------------------------------
 // Clock and output lines.
 
-/// The host's monotonic clock in nanoseconds: `CLOCK_MONOTONIC`, the clock the C runtime's
-/// kernel module gives the guest (`sceKernelGetLastOutputTime` shares its epoch).
-#[cfg(unix)]
+/// The host's monotonic clock in nanoseconds: `CLOCK_MONOTONIC` / QPC, shared with
+/// `kernel::monotonic_ns` on x86-64 (`sceKernelGetLastOutputTime` shares its epoch).
+#[cfg(target_arch = "x86_64")]
+fn now_ns() -> u64 {
+    crate::kernel::monotonic_ns()
+}
+
+#[cfg(all(not(target_arch = "x86_64"), unix))]
 fn now_ns() -> u64 {
     #[repr(C)]
     struct Timespec {
@@ -381,9 +386,7 @@ fn now_ns() -> u64 {
     time.seconds as u64 * 1_000_000_000 + time.nanoseconds as u64
 }
 
-/// The host's monotonic clock in nanoseconds: the performance counter, rounded as winpthreads'
-/// `clock_gettime(CLOCK_MONOTONIC)` does for the C modules of the Windows loader.
-#[cfg(windows)]
+#[cfg(all(not(target_arch = "x86_64"), windows))]
 fn now_ns() -> u64 {
     use windows_sys::Win32::System::Performance::{
         QueryPerformanceCounter, QueryPerformanceFrequency,
@@ -432,8 +435,8 @@ fn sleep_until(deadline: u64) {
     {}
 }
 
-/// Sleeps until [`now_ns`] reaches `deadline` (std's sleep is a high-resolution waitable timer
-/// on Windows, as `compat_sleep_ns` was).
+/// Sleeps until [`now_ns`] reaches `deadline` via [`crate::os::sleep_ns`] (high-resolution
+/// waitable timer on Windows).
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn sleep_until(deadline: u64) {
     loop {
@@ -441,7 +444,7 @@ fn sleep_until(deadline: u64) {
         if now >= deadline {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_nanos(deadline - now));
+        crate::os::sleep_ns(deadline - now);
     }
 }
 

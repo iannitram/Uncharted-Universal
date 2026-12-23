@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <numbers>
+#include <optional>
 #include <magic_enum/magic_enum.hpp>
 
 namespace Shader::Gcn {
@@ -336,6 +337,69 @@ IR::VectorReg Translator::GetScratchVgpr(u32 offset) {
     return it->second;
 }
 
+template <typename T, typename GetImmFn>
+static std::optional<T> TryGetInlineConstant(const InstOperand& operand, const GetImmFn& get_imm) {
+    constexpr bool is_64bit = std::is_same_v<T, IR::U64> || std::is_same_v<T, IR::F64>;
+    constexpr bool is_f64 = std::is_same_v<T, IR::F64>;
+    using FloatT = std::conditional_t<is_64bit, double, float>;
+
+    switch (operand.field) {
+    case OperandField::ConstZero:
+        if constexpr (is_64bit) {
+            return get_imm(0ULL);
+        } else {
+            return get_imm(0U);
+        }
+    case OperandField::SignedConstIntPos:
+        if constexpr (is_64bit) {
+            return get_imm(s64(operand.code) - SignedConstIntPosMin + 1);
+        } else {
+            return get_imm(operand.code - SignedConstIntPosMin + 1);
+        }
+    case OperandField::SignedConstIntNeg:
+        if constexpr (is_64bit) {
+            return get_imm(-s64(operand.code) + SignedConstIntNegMin - 1);
+        } else {
+            return get_imm(-s32(operand.code) + SignedConstIntNegMin - 1);
+        }
+    case OperandField::LiteralConst:
+        if constexpr (is_f64) {
+            return get_imm(u64(operand.code) << 32);
+        } else if constexpr (is_64bit) {
+            return get_imm(u64(operand.code));
+        } else {
+            return get_imm(operand.code);
+        }
+    case OperandField::ConstFloatPos_1_0:
+        return get_imm(static_cast<FloatT>(1.0));
+    case OperandField::ConstFloatPos_0_5:
+        return get_imm(static_cast<FloatT>(0.5));
+    case OperandField::ConstFloatPos_2_0:
+        return get_imm(static_cast<FloatT>(2.0));
+    case OperandField::ConstFloatPos_4_0:
+        return get_imm(static_cast<FloatT>(4.0));
+    case OperandField::ConstFloatNeg_0_5:
+        return get_imm(static_cast<FloatT>(-0.5));
+    case OperandField::ConstFloatNeg_1_0:
+        return get_imm(static_cast<FloatT>(-1.0));
+    case OperandField::ConstFloatNeg_2_0:
+        return get_imm(static_cast<FloatT>(-2.0));
+    case OperandField::ConstFloatNeg_4_0:
+        return get_imm(static_cast<FloatT>(-4.0));
+    case OperandField::Inv2Pi:
+        if constexpr (!is_64bit) {
+            return get_imm(1.0f / (2.0f * std::numbers::pi_v<float>));
+        }
+        return std::nullopt;
+    case OperandField::Sdwa:
+        UNREACHABLE_MSG("unhandled SDWA");
+    case OperandField::Dpp:
+        UNREACHABLE_MSG("unhandled DPP");
+    default:
+        return std::nullopt;
+    }
+}
+
 template <typename T>
 T Translator::GetSrc(const InstOperand& operand) {
     constexpr bool is_float = std::is_same_v<T, IR::F32>;
@@ -349,57 +413,17 @@ T Translator::GetSrc(const InstOperand& operand) {
     };
 
     T value{};
-    switch (operand.field) {
-    case OperandField::ScalarGPR:
-        value = ir.GetScalarReg<T>(IR::ScalarReg(operand.code));
-        break;
-    case OperandField::VectorGPR:
-        value = ir.GetVectorReg<T>(IR::VectorReg(operand.code));
-        break;
-    case OperandField::ConstZero:
-        value = get_imm(0U);
-        break;
-    case OperandField::SignedConstIntPos:
-        value = get_imm(operand.code - SignedConstIntPosMin + 1);
-        break;
-    case OperandField::SignedConstIntNeg:
-        value = get_imm(-s32(operand.code) + SignedConstIntNegMin - 1);
-        break;
-    case OperandField::LiteralConst:
-        value = get_imm(operand.code);
-        break;
-    case OperandField::ConstFloatPos_1_0:
-        value = get_imm(1.f);
-        break;
-    case OperandField::ConstFloatPos_0_5:
-        value = get_imm(0.5f);
-        break;
-    case OperandField::ConstFloatPos_2_0:
-        value = get_imm(2.0f);
-        break;
-    case OperandField::ConstFloatPos_4_0:
-        value = get_imm(4.0f);
-        break;
-    case OperandField::ConstFloatNeg_0_5:
-        value = get_imm(-0.5f);
-        break;
-    case OperandField::ConstFloatNeg_1_0:
-        value = get_imm(-1.0f);
-        break;
-    case OperandField::ConstFloatNeg_2_0:
-        value = get_imm(-2.0f);
-        break;
-    case OperandField::ConstFloatNeg_4_0:
-        value = get_imm(-4.0f);
-        break;
-    case OperandField::Inv2Pi:
-        value = get_imm(static_cast<float>(1.0f / (2.0f * std::numbers::pi)));
-        break;
-    case OperandField::Sdwa:
-        UNREACHABLE_MSG("unhandled SDWA");
-    case OperandField::Dpp:
-        UNREACHABLE_MSG("unhandled DPP");
-    case OperandField::VccLo:
+    if (auto imm = TryGetInlineConstant<T>(operand, get_imm)) {
+        value = *imm;
+    } else {
+        switch (operand.field) {
+        case OperandField::ScalarGPR:
+            value = ir.GetScalarReg<T>(IR::ScalarReg(operand.code));
+            break;
+        case OperandField::VectorGPR:
+            value = ir.GetVectorReg<T>(IR::VectorReg(operand.code));
+            break;
+        case OperandField::VccLo:
         if constexpr (is_float) {
             value = ir.BitCast<IR::F32>(ir.GetVccLo());
         } else {
@@ -443,8 +467,9 @@ T Translator::GetSrc(const InstOperand& operand) {
             value = IR::U32{ir.CompositeExtract(ir.UnpackUint2x32(ir.Ballot(ir.GetExec())), 1)};
         }
         break;
-    default:
-        UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+        default:
+            UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+        }
     }
 
     if constexpr (is_float) {
@@ -508,77 +533,34 @@ T Translator::GetSrc16(const InstOperand& operand) {
     const auto op_sel = operand.op_sel.op_sel;
 
     T value{};
-    switch (operand.field) {
-    case OperandField::ScalarGPR: {
-        const auto f = ir.GetScalarReg<T>(IR::ScalarReg(operand.code));
-        value = cast(IR::F32{
-            ir.CompositeExtract(ir.Unpack2x16(number_format, bitcast_to_u(f)), op_sel ? 1 : 0)});
-        break;
-    }
-    case OperandField::VectorGPR: {
-        const auto v = ir.GetVectorReg<T>(IR::VectorReg(operand.code));
-        value = cast(IR::F32{
-            ir.CompositeExtract(ir.Unpack2x16(number_format, bitcast_to_u(v)), op_sel ? 1 : 0)});
-        break;
-    }
-    case OperandField::ConstZero:
-        value = get_imm(0U);
-        break;
-    case OperandField::SignedConstIntPos:
-        value = get_imm(operand.code - SignedConstIntPosMin + 1);
-        break;
-    case OperandField::SignedConstIntNeg:
-        value = get_imm(-s32(operand.code) + SignedConstIntNegMin - 1);
-        break;
-    case OperandField::LiteralConst:
-        value = get_imm(operand.code);
-        break;
-    case OperandField::ConstFloatPos_1_0:
-        value = get_imm(1.f);
-        break;
-    case OperandField::ConstFloatPos_0_5:
-        value = get_imm(0.5f);
-        break;
-    case OperandField::ConstFloatPos_2_0:
-        value = get_imm(2.0f);
-        break;
-    case OperandField::ConstFloatPos_4_0:
-        value = get_imm(4.0f);
-        break;
-    case OperandField::ConstFloatNeg_0_5:
-        value = get_imm(-0.5f);
-        break;
-    case OperandField::ConstFloatNeg_1_0:
-        value = get_imm(-1.0f);
-        break;
-    case OperandField::ConstFloatNeg_2_0:
-        value = get_imm(-2.0f);
-        break;
-    case OperandField::ConstFloatNeg_4_0:
-        value = get_imm(-4.0f);
-        break;
-    case OperandField::Inv2Pi:
-        value = get_imm(static_cast<float>(1.0f / (2.0f * std::numbers::pi)));
-        break;
-    case OperandField::Sdwa:
-        LOG_ERROR(Render_Recompiler, "unhandled SDWA");
-        value = get_imm(0U);
-        break;
-    case OperandField::Dpp:
-        LOG_ERROR(Render_Recompiler, "unhandled DPP");
-        value = get_imm(0U);
-        break;
-    case OperandField::VccLo:
-        if constexpr (is_float) {
-            value = IR::F32{
-                ir.CompositeExtract(ir.Unpack2x16(number_format, ir.GetVccLo()), op_sel ? 1 : 0)};
-        } else {
-            value = cast(IR::F32{ir.CompositeExtract(
-                ir.Unpack2x16(number_format, bitcast_to_u(ir.GetVccLo())), op_sel ? 1 : 0)});
+    if (auto imm = TryGetInlineConstant<T>(operand, get_imm)) {
+        value = *imm;
+    } else {
+        switch (operand.field) {
+        case OperandField::ScalarGPR: {
+            const auto f = ir.GetScalarReg<T>(IR::ScalarReg(operand.code));
+            value = cast(IR::F32{ir.CompositeExtract(ir.Unpack2x16(number_format, bitcast_to_u(f)),
+                                                     op_sel ? 1 : 0)});
+            break;
         }
-        break;
-    default:
-        UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+        case OperandField::VectorGPR: {
+            const auto v = ir.GetVectorReg<T>(IR::VectorReg(operand.code));
+            value = cast(IR::F32{ir.CompositeExtract(ir.Unpack2x16(number_format, bitcast_to_u(v)),
+                                                     op_sel ? 1 : 0)});
+            break;
+        }
+        case OperandField::VccLo:
+            if constexpr (is_float) {
+                value = IR::F32{ir.CompositeExtract(ir.Unpack2x16(number_format, ir.GetVccLo()),
+                                                    op_sel ? 1 : 0)};
+            } else {
+                value = cast(IR::F32{ir.CompositeExtract(
+                    ir.Unpack2x16(number_format, bitcast_to_u(ir.GetVccLo())), op_sel ? 1 : 0)});
+            }
+            break;
+        default:
+            UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+        }
     }
 
     if constexpr (is_float) {
@@ -632,75 +614,40 @@ IR::F32 Translator::GetSrcMix(const InstOperand& operand) {
     };
 
     IR::F32 value{};
-    switch (operand.field) {
-    case OperandField::ScalarGPR:
-        value = extract(IR::ScalarReg(operand.code));
-        break;
-    case OperandField::VectorGPR:
-        value = extract(IR::VectorReg(operand.code));
-        break;
-    case OperandField::ConstZero:
-        value = get_imm(0U);
-        break;
-    case OperandField::SignedConstIntPos:
-        value = get_imm(operand.code - SignedConstIntPosMin + 1);
-        break;
-    case OperandField::SignedConstIntNeg:
-        value = get_imm(-s32(operand.code) + SignedConstIntNegMin - 1);
-        break;
-    case OperandField::LiteralConst:
-        value = get_imm(operand.code);
-        break;
-    case OperandField::ConstFloatPos_1_0:
-        value = get_imm(1.f);
-        break;
-    case OperandField::ConstFloatPos_0_5:
-        value = get_imm(0.5f);
-        break;
-    case OperandField::ConstFloatPos_2_0:
-        value = get_imm(2.0f);
-        break;
-    case OperandField::ConstFloatPos_4_0:
-        value = get_imm(4.0f);
-        break;
-    case OperandField::ConstFloatNeg_0_5:
-        value = get_imm(-0.5f);
-        break;
-    case OperandField::ConstFloatNeg_1_0:
-        value = get_imm(-1.0f);
-        break;
-    case OperandField::ConstFloatNeg_2_0:
-        value = get_imm(-2.0f);
-        break;
-    case OperandField::ConstFloatNeg_4_0:
-        value = get_imm(-4.0f);
-        break;
-    case OperandField::VccLo: {
-        if (!operand.op_sel.op_sel_hi) {
-            value = ir.BitCast<IR::F32>(ir.GetVccLo());
-        } else if (operand.op_sel.op_sel) {
-            value = IR::F32{
-                ir.CompositeExtract(ir.Unpack2x16(AmdGpu::NumberFormat::Float, ir.GetVccLo()), 1)};
-        } else {
-            value = IR::F32{
-                ir.CompositeExtract(ir.Unpack2x16(AmdGpu::NumberFormat::Float, ir.GetVccLo()), 0)};
+    if (auto imm = TryGetInlineConstant<IR::F32>(operand, get_imm)) {
+        value = *imm;
+    } else {
+        switch (operand.field) {
+        case OperandField::ScalarGPR:
+            value = extract(IR::ScalarReg(operand.code));
+            break;
+        case OperandField::VectorGPR:
+            value = extract(IR::VectorReg(operand.code));
+            break;
+        case OperandField::VccLo: {
+            if (!operand.op_sel.op_sel_hi) {
+                value = ir.BitCast<IR::F32>(ir.GetVccLo());
+            } else if (operand.op_sel.op_sel) {
+                value = IR::F32{ir.CompositeExtract(
+                    ir.Unpack2x16(AmdGpu::NumberFormat::Float, ir.GetVccLo()), 1)};
+            } else {
+                value = IR::F32{ir.CompositeExtract(
+                    ir.Unpack2x16(AmdGpu::NumberFormat::Float, ir.GetVccLo()), 0)};
+            }
+            break;
         }
-        break;
-    }
-    case OperandField::VccHi:
-        UNREACHABLE();
-        break;
-    case OperandField::M0:
-        UNREACHABLE();
-        break;
-    case OperandField::Scc:
-        UNREACHABLE();
-        break;
-    case OperandField::Inv2Pi:
-        value = get_imm(static_cast<float>(1.0f / (2.0f * std::numbers::pi)));
-        break;
-    default:
-        UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+        case OperandField::VccHi:
+            UNREACHABLE();
+            break;
+        case OperandField::M0:
+            UNREACHABLE();
+            break;
+        case OperandField::Scc:
+            UNREACHABLE();
+            break;
+        default:
+            UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+        }
     }
 
     if (operand.input_modifier.neg_hi) {
@@ -725,83 +672,47 @@ T Translator::GetSrc64(const InstOperand& operand) {
     };
 
     T value{};
-    switch (operand.field) {
-    case OperandField::ScalarGPR: {
-        const auto value_lo = ir.GetScalarReg(IR::ScalarReg(operand.code));
-        const auto value_hi = ir.GetScalarReg(IR::ScalarReg(operand.code + 1));
-        if constexpr (is_float) {
-            value = ir.PackDouble2x32(ir.CompositeConstruct(value_lo, value_hi));
-        } else {
-            value = ir.PackUint2x32(ir.CompositeConstruct(value_lo, value_hi));
+    if (auto imm = TryGetInlineConstant<T>(operand, get_imm)) {
+        value = *imm;
+    } else {
+        switch (operand.field) {
+        case OperandField::ScalarGPR: {
+            const auto value_lo = ir.GetScalarReg(IR::ScalarReg(operand.code));
+            const auto value_hi = ir.GetScalarReg(IR::ScalarReg(operand.code + 1));
+            if constexpr (is_float) {
+                value = ir.PackDouble2x32(ir.CompositeConstruct(value_lo, value_hi));
+            } else {
+                value = ir.PackUint2x32(ir.CompositeConstruct(value_lo, value_hi));
+            }
+            break;
         }
-        break;
-    }
-    case OperandField::VectorGPR: {
-        const auto value_lo = ir.GetVectorReg(IR::VectorReg(operand.code));
-        const auto value_hi = ir.GetVectorReg(IR::VectorReg(operand.code + 1));
-        if constexpr (is_float) {
-            value = ir.PackDouble2x32(ir.CompositeConstruct(value_lo, value_hi));
-        } else {
-            value = ir.PackUint2x32(ir.CompositeConstruct(value_lo, value_hi));
+        case OperandField::VectorGPR: {
+            const auto value_lo = ir.GetVectorReg(IR::VectorReg(operand.code));
+            const auto value_hi = ir.GetVectorReg(IR::VectorReg(operand.code + 1));
+            if constexpr (is_float) {
+                value = ir.PackDouble2x32(ir.CompositeConstruct(value_lo, value_hi));
+            } else {
+                value = ir.PackUint2x32(ir.CompositeConstruct(value_lo, value_hi));
+            }
+            break;
         }
-        break;
-    }
-    case OperandField::ConstZero:
-        value = get_imm(0ULL);
-        break;
-    case OperandField::SignedConstIntPos:
-        value = get_imm(s64(operand.code) - SignedConstIntPosMin + 1);
-        break;
-    case OperandField::SignedConstIntNeg:
-        value = get_imm(-s64(operand.code) + SignedConstIntNegMin - 1);
-        break;
-    case OperandField::LiteralConst:
-        if constexpr (is_float) {
-            value = get_imm(u64(operand.code) << 32);
-        } else {
-            value = get_imm(u64(operand.code));
+        case OperandField::VccLo:
+            if constexpr (is_float) {
+                value = ir.PackDouble2x32(ir.CompositeConstruct(ir.GetVccLo(), ir.GetVccHi()));
+            } else {
+                value = ir.PackUint2x32(ir.CompositeConstruct(ir.GetVccLo(), ir.GetVccHi()));
+            }
+            break;
+        case OperandField::ExecLo:
+            if constexpr (is_float) {
+                UNREACHABLE();
+            } else {
+                value = ir.Ballot(ir.GetExec());
+            }
+            break;
+        default:
+            UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
         }
-        break;
-    case OperandField::ConstFloatPos_1_0:
-        value = get_imm(1.0);
-        break;
-    case OperandField::ConstFloatPos_0_5:
-        value = get_imm(0.5);
-        break;
-    case OperandField::ConstFloatPos_2_0:
-        value = get_imm(2.0);
-        break;
-    case OperandField::ConstFloatPos_4_0:
-        value = get_imm(4.0);
-        break;
-    case OperandField::ConstFloatNeg_0_5:
-        value = get_imm(-0.5);
-        break;
-    case OperandField::ConstFloatNeg_1_0:
-        value = get_imm(-1.0);
-        break;
-    case OperandField::ConstFloatNeg_2_0:
-        value = get_imm(-2.0);
-        break;
-    case OperandField::ConstFloatNeg_4_0:
-        value = get_imm(-4.0);
-        break;
-    case OperandField::VccLo:
-        if constexpr (is_float) {
-            value = ir.PackDouble2x32(ir.CompositeConstruct(ir.GetVccLo(), ir.GetVccHi()));
-        } else {
-            value = ir.PackUint2x32(ir.CompositeConstruct(ir.GetVccLo(), ir.GetVccHi()));
-        }
-        break;
-    case OperandField::ExecLo:
-        if constexpr (is_float) {
-            UNREACHABLE();
-        } else {
-            value = ir.Ballot(ir.GetExec());
-        }
-        break;
-    default:
-        UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
     }
 
     if constexpr (is_float) {
@@ -875,72 +786,22 @@ pk_type<T> Translator::GetSrcPk(const InstOperand& operand) {
     };
 
     pk_type<T> value{};
-    switch (operand.field) {
-    case OperandField::ScalarGPR: {
-        value = extract(ir.GetScalarReg<IR::U32>(IR::ScalarReg(operand.code)));
-        break;
-    }
-    case OperandField::VectorGPR: {
-        value = extract(ir.GetVectorReg<IR::U32>(IR::VectorReg(operand.code)));
-        break;
-    }
-    case OperandField::ConstZero: {
-        value = get_imm(0U);
-        break;
-    }
-    case OperandField::SignedConstIntPos: {
-        value = get_imm(operand.code - SignedConstIntPosMin + 1);
-        break;
-    }
-    case OperandField::SignedConstIntNeg: {
-        value = get_imm(-s32(operand.code) + SignedConstIntNegMin - 1);
-        break;
-    }
-    case OperandField::LiteralConst: {
-        value = get_imm(operand.code);
-        break;
-    }
-    case OperandField::ConstFloatPos_1_0: {
-        value = get_imm(1.f);
-        break;
-    }
-    case OperandField::ConstFloatPos_0_5: {
-        value = get_imm(0.5f);
-        break;
-    }
-    case OperandField::ConstFloatPos_2_0: {
-        value = get_imm(2.0f);
-        break;
-    }
-    case OperandField::ConstFloatPos_4_0: {
-        value = get_imm(4.0f);
-        break;
-    }
-    case OperandField::ConstFloatNeg_0_5: {
-        value = get_imm(-0.5f);
-        break;
-    }
-    case OperandField::ConstFloatNeg_1_0: {
-        value = get_imm(-1.0f);
-        break;
-    }
-    case OperandField::ConstFloatNeg_2_0: {
-        value = get_imm(-2.0f);
-        break;
-    }
-    case OperandField::ConstFloatNeg_4_0: {
-        value = get_imm(-4.0f);
-        break;
-    }
-    case OperandField::Inv2Pi: {
-        value = get_imm(1.0f / (2.0f * std::numbers::pi_v<float>));
-        break;
-    }
-    case OperandField::VccLo:
-        value = extract(ir.GetVccLo());
-        break;
-    default:
-        UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+    if (auto imm = TryGetInlineConstant<pk_type<T>>(operand, get_imm)) {
+        value = *imm;
+    } else {
+        switch (operand.field) {
+        case OperandField::ScalarGPR:
+            value = extract(ir.GetScalarReg<IR::U32>(IR::ScalarReg(operand.code)));
+            break;
+        case OperandField::VectorGPR:
+            value = extract(ir.GetVectorReg<IR::U32>(IR::VectorReg(operand.code)));
+            break;
+        case OperandField::VccLo:
+            value = extract(ir.GetVccLo());
+            break;
+        default:
+            UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
+        }
     }
 
     if constexpr (is_float) {
@@ -1154,24 +1015,6 @@ template void Translator::SetDstPk<IR::F32, false>(const InstOperand& operand,
 
 void Translator::EmitFetch(const GcnInst& inst) {
     const auto code_sgpr_base = inst.src[0].code;
-
-#if 0
-    // Translate fetch shader inline using regular buffer bindings; useful for debugging.
-    const auto* code = GetFetchShaderCode(info, code_sgpr_base);
-    GcnCodeSlice slice(code, code + std::numeric_limits<u32>::max());
-    GcnDecodeContext decoder;
-
-    // Decode and save instructions
-    while (!slice.atEnd()) {
-        const auto sub_inst = decoder.decodeInstruction(slice);
-        if (sub_inst.opcode == Opcode::S_SETPC_B64) {
-            // Assume we're swapping back to the main shader.
-            break;
-        }
-        TranslateInstruction(sub_inst);
-    }
-    return;
-#endif
 
     info.has_fetch_shader = true;
     info.fetch_shader_sgpr_base = code_sgpr_base;

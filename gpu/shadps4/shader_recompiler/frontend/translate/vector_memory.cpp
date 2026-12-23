@@ -460,12 +460,9 @@ void Translator::BUFFER_ATOMIC(AtomicOp op, const GcnInst& inst) {
 // Image Memory
 // MIMG
 
-void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst) {
+IR::Value Translator::ReadImageHandle(const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
-    IR::VectorReg addr_reg{inst.src[0].code};
-    IR::VectorReg dest_reg{inst.dst[0].code};
     const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
-
     const IR::Value tsharp_low =
         ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
                               ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
@@ -475,6 +472,15 @@ void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst) {
                                                               ir.GetScalarReg(tsharp_reg + 5),
                                                               ir.GetScalarReg(tsharp_reg + 6),
                                                               ir.GetScalarReg(tsharp_reg + 7));
+    return ir.ImageHandle(tsharp_low, tsharp_high);
+}
+
+void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst) {
+    const auto& mimg = inst.control.mimg;
+    IR::VectorReg addr_reg{inst.src[0].code};
+    IR::VectorReg dest_reg{inst.dst[0].code};
+
+    const IR::Value handle = ReadImageHandle(inst);
     const IR::Value body =
         ir.CompositeConstruct(ir.GetVectorReg(addr_reg), ir.GetVectorReg(addr_reg + 1),
                               ir.GetVectorReg(addr_reg + 2), ir.GetVectorReg(addr_reg + 3));
@@ -483,8 +489,7 @@ void Translator::IMAGE_LOAD(bool has_mip, const GcnInst& inst) {
     info.has_lod.Assign(has_mip);
     info.is_array.Assign(mimg.da);
     info.is_r128.Assign(mimg.r128);
-    const IR::Value texel =
-        ir.ImageRead(ir.ImageHandle(tsharp_low, tsharp_high), body, {}, {}, info);
+    const IR::Value texel = ir.ImageRead(handle, body, {}, {}, info);
 
     for (u32 i = 0; i < 4; i++) {
         if (((mimg.dmask >> i) & 1) == 0) {
@@ -499,17 +504,8 @@ void Translator::IMAGE_STORE(bool has_mip, const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg addr_reg{inst.src[0].code};
     IR::VectorReg data_reg{inst.dst[0].code};
-    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
 
-    const IR::Value tsharp_low =
-        ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
-                              ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
-    const IR::Value tsharp_high = mimg.r128
-                                      ? IR::Value{}
-                                      : ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg + 4),
-                                                              ir.GetScalarReg(tsharp_reg + 5),
-                                                              ir.GetScalarReg(tsharp_reg + 6),
-                                                              ir.GetScalarReg(tsharp_reg + 7));
+    const IR::Value handle = ReadImageHandle(inst);
     const IR::Value body =
         ir.CompositeConstruct(ir.GetVectorReg(addr_reg), ir.GetVectorReg(addr_reg + 1),
                               ir.GetVectorReg(addr_reg + 2), ir.GetVectorReg(addr_reg + 3));
@@ -528,32 +524,22 @@ void Translator::IMAGE_STORE(bool has_mip, const GcnInst& inst) {
         comps.push_back(ir.GetVectorReg<IR::F32>(data_reg++));
     }
     const IR::Value value = ir.CompositeConstruct(comps[0], comps[1], comps[2], comps[3]);
-    ir.ImageWrite(ir.ImageHandle(tsharp_low, tsharp_high), body, {}, {}, value, info);
+    ir.ImageWrite(handle, body, {}, {}, value, info);
 }
 
 void Translator::IMAGE_GET_RESINFO(const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg dst_reg{inst.dst[0].code};
-    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
     const auto flags = ImageResFlags(inst.control.mimg.dmask);
     const bool has_mips = flags.test(ImageResComponent::MipCount);
     const IR::U32 lod = ir.GetVectorReg(IR::VectorReg(inst.src[0].code));
-    const IR::Value tsharp_low =
-        ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
-                              ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
-    const IR::Value tsharp_high = mimg.r128
-                                      ? IR::Value{}
-                                      : ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg + 4),
-                                                              ir.GetScalarReg(tsharp_reg + 5),
-                                                              ir.GetScalarReg(tsharp_reg + 6),
-                                                              ir.GetScalarReg(tsharp_reg + 7));
+    const IR::Value handle = ReadImageHandle(inst);
 
     IR::TextureInstInfo info{};
     info.is_array.Assign(mimg.da);
     info.is_r128.Assign(mimg.r128);
 
-    const IR::Value size = ir.ImageQueryDimension(ir.ImageHandle(tsharp_low, tsharp_high), lod,
-                                                  ir.Imm1(has_mips), info);
+    const IR::Value size = ir.ImageQueryDimension(handle, lod, ir.Imm1(has_mips), info);
 
     if (flags.test(ImageResComponent::Width)) {
         ir.SetVectorReg(dst_reg++, IR::U32{ir.CompositeExtract(size, 0)});
@@ -573,30 +559,20 @@ void Translator::IMAGE_ATOMIC(AtomicOp op, const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg val_reg{inst.dst[0].code};
     IR::VectorReg addr_reg{inst.src[0].code};
-    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
 
     IR::TextureInstInfo info{};
     info.is_array.Assign(mimg.da);
     info.is_r128.Assign(mimg.r128);
 
     const IR::Value value = ir.GetVectorReg(val_reg);
-    const IR::Value tsharp_low =
-        ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
-                              ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
-    const IR::Value tsharp_high = mimg.r128
-                                      ? IR::Value{}
-                                      : ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg + 4),
-                                                              ir.GetScalarReg(tsharp_reg + 5),
-                                                              ir.GetScalarReg(tsharp_reg + 6),
-                                                              ir.GetScalarReg(tsharp_reg + 7));
-    const IR::Value handle = ir.ImageHandle(tsharp_low, tsharp_high);
+    const IR::Value handle = ReadImageHandle(inst);
     const IR::Value body =
         ir.CompositeConstruct(ir.GetVectorReg(addr_reg), ir.GetVectorReg(addr_reg + 1),
                               ir.GetVectorReg(addr_reg + 2), ir.GetVectorReg(addr_reg + 3));
     const IR::Value prev = [&] {
         switch (op) {
         case AtomicOp::Swap:
-            return ir.ImageAtomicExchange(handle, body, value, {});
+            return ir.ImageAtomicExchange(handle, body, value, info);
         case AtomicOp::CmpSwap: {
             const IR::Value cmp_val = ir.GetVectorReg(val_reg + 1);
             return ir.ImageAtomicCmpSwap(handle, body, value, cmp_val, info);
@@ -634,7 +610,7 @@ void Translator::IMAGE_ATOMIC(AtomicOp op, const GcnInst& inst) {
     }
 }
 
-IR::Value EmitImageSample(IR::IREmitter& ir, const GcnInst& inst, const IR::ScalarReg tsharp_reg,
+IR::Value EmitImageSample(IR::IREmitter& ir, const GcnInst& inst, const IR::Value& image_handle,
                           const IR::ScalarReg sampler_reg, const IR::VectorReg addr_reg,
                           bool gather, u32 pc) {
     const auto& mimg = inst.control.mimg;
@@ -660,19 +636,7 @@ IR::Value EmitImageSample(IR::IREmitter& ir, const GcnInst& inst, const IR::Scal
                                     flags.test(MimgModifier::CoarseDerivative));
     }
 
-    // Load all dwords of T# and S#. We will use them as the handle that will guide
-    // resource tracking pass where to read the sharps. This will later also get patched to the
-    // backend texture binding index.
-    const IR::Value tsharp_low =
-        ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
-                              ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
-    const IR::Value tsharp_high = mimg.r128
-                                      ? IR::Value{}
-                                      : ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg + 4),
-                                                              ir.GetScalarReg(tsharp_reg + 5),
-                                                              ir.GetScalarReg(tsharp_reg + 6),
-                                                              ir.GetScalarReg(tsharp_reg + 7));
-    const IR::Value image_handle = ir.ImageHandle(tsharp_low, tsharp_high);
+    // Load all dwords of S# to accompany the T# image handle.
     const IR::Value sampler_handle =
         ir.CompositeConstruct(ir.GetScalarReg(sampler_reg), ir.GetScalarReg(sampler_reg + 1),
                               ir.GetScalarReg(sampler_reg + 2), ir.GetScalarReg(sampler_reg + 3));
@@ -724,11 +688,11 @@ void Translator::IMAGE_SAMPLE(const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg addr_reg{inst.src[0].code};
     IR::VectorReg dest_reg{inst.dst[0].code};
-    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
     const IR::ScalarReg sampler_reg{inst.src[3].code * 4};
     const auto flags = MimgModifierFlags(mimg.mod);
 
-    const IR::Value texel = EmitImageSample(ir, inst, tsharp_reg, sampler_reg, addr_reg, false, pc);
+    const IR::Value texel =
+        EmitImageSample(ir, inst, ReadImageHandle(inst), sampler_reg, addr_reg, false, pc);
     for (u32 i = 0; i < 4; i++) {
         if (((mimg.dmask >> i) & 1) == 0) {
             continue;
@@ -747,7 +711,6 @@ void Translator::IMAGE_GATHER(const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg addr_reg{inst.src[0].code};
     IR::VectorReg dest_reg{inst.dst[0].code};
-    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
     const IR::ScalarReg sampler_reg{inst.src[3].code * 4};
     const auto flags = MimgModifierFlags(mimg.mod);
 
@@ -757,7 +720,8 @@ void Translator::IMAGE_GATHER(const GcnInst& inst) {
     // should be always 1st (R) component for depth
     ASSERT(!flags.test(MimgModifier::Pcf) || mimg.dmask & 1);
 
-    const IR::Value texel = EmitImageSample(ir, inst, tsharp_reg, sampler_reg, addr_reg, true, pc);
+    const IR::Value texel =
+        EmitImageSample(ir, inst, ReadImageHandle(inst), sampler_reg, addr_reg, true, pc);
     for (u32 i = 0; i < 4; i++) {
         const IR::F32 value = IR::F32{ir.CompositeExtract(texel, i)};
         ir.SetVectorReg(dest_reg++, value);
@@ -768,25 +732,16 @@ void Translator::IMAGE_GET_LOD(const GcnInst& inst) {
     const auto& mimg = inst.control.mimg;
     IR::VectorReg dst_reg{inst.dst[0].code};
     IR::VectorReg addr_reg{inst.src[0].code};
-    const IR::ScalarReg tsharp_reg{inst.src[2].code * 4};
 
     IR::TextureInstInfo info{};
     info.is_array.Assign(mimg.da);
     info.is_r128.Assign(mimg.r128);
 
-    const IR::Value tsharp_low =
-        ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg), ir.GetScalarReg(tsharp_reg + 1),
-                              ir.GetScalarReg(tsharp_reg + 2), ir.GetScalarReg(tsharp_reg + 3));
-    const IR::Value tsharp_high = mimg.r128
-                                      ? IR::Value{}
-                                      : ir.CompositeConstruct(ir.GetScalarReg(tsharp_reg + 4),
-                                                              ir.GetScalarReg(tsharp_reg + 5),
-                                                              ir.GetScalarReg(tsharp_reg + 6),
-                                                              ir.GetScalarReg(tsharp_reg + 7));
+    const IR::Value handle = ReadImageHandle(inst);
     const IR::Value body = ir.CompositeConstruct(
         ir.GetVectorReg<IR::F32>(addr_reg), ir.GetVectorReg<IR::F32>(addr_reg + 1),
         ir.GetVectorReg<IR::F32>(addr_reg + 2), ir.GetVectorReg<IR::F32>(addr_reg + 3));
-    const IR::Value lod = ir.ImageQueryLod(ir.ImageHandle(tsharp_low, tsharp_high), body, info);
+    const IR::Value lod = ir.ImageQueryLod(handle, body, info);
     if (mimg.dmask & 1) {
         ir.SetVectorReg(dst_reg++, IR::F32{ir.CompositeExtract(lod, 0)});
     }

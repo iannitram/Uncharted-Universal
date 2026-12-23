@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "bbport_settings.h"
+#include "portable.h"
 
 namespace fs = std::filesystem;
 using namespace BbSettings;
@@ -30,15 +31,7 @@ static void SetConfig(const fs::path& path) {
 #ifdef _WIN32
     _wputenv_s(L"BB_CONFIG", path.c_str());
 #else
-    setenv("BB_CONFIG", path.c_str(), 1);
-#endif
-}
-
-static void UnsetVar(const char* name) {
-#ifdef _WIN32
-    _putenv_s(name, ""); // an empty value removes the variable
-#else
-    unsetenv(name);
+    bb_test_setenv("BB_CONFIG", path.c_str());
 #endif
 }
 
@@ -48,7 +41,7 @@ static void ClearEnv() {
                              "BB_UPSCALE_PRESET", "BB_OBJECT_MOTION", "BB_FRAME_GEN",
                              "BB_FRAME_GEN_MULTIPLIER", "BB_DEVICE_PROFILE", "BB_VBLANK_HZ",
                              "BB_FPS_LIMIT", "BB_STEREO_MODE"}) {
-        UnsetVar(name);
+        bb_test_unsetenv(name);
     }
 }
 
@@ -231,7 +224,7 @@ int main() {
     Check(s.sharpness == 1.25f, "a CRLF settings file loads");
 
     ClearEnv();
-    UnsetVar("BB_CONFIG");
+    bb_test_unsetenv("BB_CONFIG");
     std::error_code ec;
     fs::remove_all(root, ec);
     if (failures) {

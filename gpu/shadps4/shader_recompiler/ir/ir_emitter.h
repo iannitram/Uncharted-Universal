@@ -22,8 +22,6 @@ public:
         : block{&block_}, insertion_point{insertion_point_} {}
 
     [[nodiscard]] U1 Imm1(bool value) const;
-    [[nodiscard]] U8 Imm8(u8 value) const;
-    [[nodiscard]] U16 Imm16(u16 value) const;
     [[nodiscard]] U32 Imm32(u32 value) const;
     [[nodiscard]] U32 Imm32(s32 value) const;
     [[nodiscard]] F32 Imm32(f32 value) const;
@@ -43,7 +41,6 @@ public:
     void DebugPrint(const char* fmt, boost::container::small_vector<Value, 5> args);
 
     void Barrier(bool buffers = false);
-    void WorkgroupMemoryBarrier();
     void DeviceMemoryBarrier();
 
     [[nodiscard]] U32 GetUserData(IR::ScalarReg reg);
@@ -171,7 +168,6 @@ public:
     [[nodiscard]] U32 DataAppend(const U32& gds_dw_offset);
     [[nodiscard]] U32 DataConsume(const U32& gds_dw_offset);
     [[nodiscard]] U32 LaneId();
-    [[nodiscard]] U32 WarpId();
     [[nodiscard]] U32 QuadBroadcast(const U32& value, const U32& index);
     [[nodiscard]] U32 Shuffle(const U32& value, const U32& index);
     [[nodiscard]] U32 ShuffleXor(const U32& value, const U32& mask);
@@ -181,7 +177,6 @@ public:
     [[nodiscard]] U64 Ballot(const U1& bit);
     [[nodiscard]] U32 BallotFindLsb(const U64& mask);
     [[nodiscard]] U1 InverseBallot(const U64& mask);
-    [[nodiscard]] U1 GroupAny(const U1& bit);
 
     [[nodiscard]] Value CompositeConstruct(const Value& e1, const Value& e2);
     [[nodiscard]] Value CompositeConstruct(const Value& e1, const Value& e2, const Value& e3);
@@ -190,7 +185,6 @@ public:
     [[nodiscard]] Value CompositeConstruct(std::span<const Value> values);
 
     [[nodiscard]] Value CompositeExtract(const Value& vector, size_t element);
-    [[nodiscard]] Value CompositeInsert(const Value& vector, const Value& object, size_t element);
 
     [[nodiscard]] Value CompositeShuffle(const Value& vector1, const Value& vector2, size_t comp0,
                                          size_t comp1);
@@ -227,7 +221,6 @@ public:
 
     [[nodiscard]] F32F64 FPAbs(const F32F64& value);
     [[nodiscard]] F32F64 FPNeg(const F32F64& value);
-    [[nodiscard]] F32F64 FPAbsNeg(const F32F64& value, bool abs, bool neg);
 
     [[nodiscard]] F32 FPCos(const F32& value);
     [[nodiscard]] F32 FPSin(const F32& value);
@@ -258,8 +251,6 @@ public:
     [[nodiscard]] U1 FPIsNan(const F32F64& value);
     [[nodiscard]] U1 FPIsInf(const F32F64& value);
     [[nodiscard]] U1 FPCmpClass32(const F32& value, const U32& op);
-    [[nodiscard]] U1 FPOrdered(const F32F64& lhs, const F32F64& rhs);
-    [[nodiscard]] U1 FPUnordered(const F32F64& lhs, const F32F64& rhs);
     [[nodiscard]] F32F64 FPMax(const F32F64& lhs, const F32F64& rhs);
     [[nodiscard]] F32F64 FPMin(const F32F64& lhs, const F32F64& rhs);
     [[nodiscard]] F32F64 FPMinTri(const F32F64& a, const F32F64& b, const F32F64& c);
@@ -267,7 +258,6 @@ public:
     [[nodiscard]] F32F64 FPMedTri(const F32F64& a, const F32F64& b, const F32F64& c);
 
     [[nodiscard]] U32U64 IAdd(const U32U64& a, const U32U64& b);
-    [[nodiscard]] Value IAddCarry(const U32& a, const U32& b);
     [[nodiscard]] U32U64 ISub(const U32U64& a, const U32U64& b);
     [[nodiscard]] U32 IMulHi(const U32& a, const U32& b, bool is_signed = false);
     [[nodiscard]] U32U64 IMul(const U32U64& a, const U32U64& b);
@@ -309,7 +299,6 @@ public:
     [[nodiscard]] U32 UMedTri(const U32& a, const U32& b, const U32& c);
     [[nodiscard]] U32 IMedTri(const U32& a, const U32& b, const U32& c, bool is_signed);
     [[nodiscard]] U32 SClamp(const U32& value, const U32& min, const U32& max);
-    [[nodiscard]] U32 UClamp(const U32& value, const U32& min, const U32& max);
 
     [[nodiscard]] U1 ILessThan(const U32U64& lhs, const U32U64& rhs, bool is_signed);
     [[nodiscard]] U1 IEqual(const U32U64& lhs, const U32U64& rhs);
@@ -328,8 +317,6 @@ public:
     [[nodiscard]] U32U64 ConvertFToI(size_t bitsize, bool is_signed, const F32F64& value);
     [[nodiscard]] F32F64 ConvertSToF(size_t dest_bitsize, size_t src_bitsize, const Value& value);
     [[nodiscard]] F32F64 ConvertUToF(size_t dest_bitsize, size_t src_bitsize, const Value& value);
-    [[nodiscard]] F32F64 ConvertIToF(size_t dest_bitsize, size_t src_bitsize, bool is_signed,
-                                     const Value& value);
 
     [[nodiscard]] U8U16U32U64 UConvert(size_t result_bitsize, const U8U16U32U64& value);
     [[nodiscard]] U8U16U32U64 SConvert(size_t result_bitsize, const U8U16U32U64& value);

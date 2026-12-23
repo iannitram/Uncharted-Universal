@@ -27,7 +27,8 @@ python=${PYTHON:-python3}
 # x265, ...) and its licence out.
 config=(--target-os=linux --arch=x86_64 --cc="$cc" --cxx="$cxx"
     --enable-shared --disable-static --disable-programs --disable-doc --disable-debug
-    --disable-avdevice --disable-avfilter --disable-network --disable-autodetect --enable-pthreads)
+    --disable-avdevice --disable-avfilter --disable-network --disable-autodetect --enable-pthreads
+    --extra-ldflags='-Wl,-rpath,$ORIGIN')
 if ! command -v nasm >/dev/null && ! command -v yasm >/dev/null; then
     echo 'Note: neither nasm nor yasm found; building FFmpeg with --disable-x86asm.' >&2
     config+=(--disable-x86asm)
@@ -57,7 +58,12 @@ src=$work/ffmpeg-$version
 jobs=${BB_JOBS:-$(nproc 2>/dev/null || echo 4)}
 (cd "$src" && ./configure --prefix="$prefix" "${config[@]}" && make -j"$jobs" && make install)
 # Fail here, not only in package.sh, when the build is not LGPL-2.1.
-mapfile -t built_libs < <(find "$prefix/lib" -maxdepth 1 -type f -name 'lib*.so*' | sort)
+built_libs=()
+while IFS= read -r lib; do
+    [[ -n "$lib" ]] && built_libs+=("$lib")
+done <<EOF
+$(find "$prefix/lib" -maxdepth 1 -type f -name 'lib*.so*' | sort)
+EOF
 [[ ${#built_libs[@]} -gt 0 ]] || { echo "No FFmpeg shared libraries produced in $prefix/lib" >&2; exit 1; }
 "$python" -I packaging/licence_check.py ffmpeg "${built_libs[@]}"
 cp "$src/COPYING.LGPLv2.1" "$prefix/COPYING.LGPLv2.1"

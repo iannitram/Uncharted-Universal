@@ -16,8 +16,4 @@ void cpu_patch_image(unsigned char *image, uint64_t image_size, const uint64_t (
  * `address`, or an illegal instruction at *rip in the image that the scan did not reach. */
 int cpu_patch_breakpoint(uint64_t *rip, uint64_t address);
 int cpu_patch_illegal(uint64_t *rip);
-
-/* An instruction run by C code (thunks for BEXTR and 16-bit MOVBE); public for the thunks. */
-typedef struct { int base, index, scale, rip; int64_t disp; uint64_t absolute; } CpuPatchMem;
-typedef struct { int kind, width, reg[3]; CpuPatchMem mem; } CpuPatchOp;
 #endif

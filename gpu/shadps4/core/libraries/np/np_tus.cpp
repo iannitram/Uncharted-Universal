@@ -186,7 +186,10 @@ s32 PS4_SYSV_ABI sceNpTusGetData(int reqId, OrbisNpId* npId, OrbisNpTusSlotId sl
         return ret;
     }
 
-    sceNpTusWaitAsync(reqId, &ret);
+    const s32 wait_res = sceNpTusWaitAsync(reqId, &ret);
+    if (wait_res < 0) {
+        return wait_res;
+    }
 
     return ret;
 }
@@ -275,9 +278,12 @@ s32 PS4_SYSV_ABI sceNpTusGetMultiSlotVariable(int reqId, OrbisNpId* npId, OrbisN
         return ret;
     }
 
-    sceNpTusWaitAsync(reqId, &ret);
+    const s32 wait_res = sceNpTusWaitAsync(reqId, &ret);
+    if (wait_res < 0) {
+        return wait_res;
+    }
 
-    return ORBIS_OK;
+    return ret;
 }
 
 s32 PS4_SYSV_ABI sceNpTusGetMultiSlotVariableVUser() {
@@ -381,9 +387,12 @@ s32 PS4_SYSV_ABI sceNpTusSetData(int reqId, OrbisNpId* npId, OrbisNpTusSlotId sl
         return ret;
     }
 
-    sceNpTusWaitAsync(reqId, &ret);
+    const s32 wait_res = sceNpTusWaitAsync(reqId, &ret);
+    if (wait_res < 0) {
+        return wait_res;
+    }
 
-    return ORBIS_OK;
+    return ret;
 }
 
 s32 PS4_SYSV_ABI sceNpTusSetDataVUser() {
@@ -504,7 +513,10 @@ s32 PS4_SYSV_ABI sceNpTssGetData(int reqId, OrbisNpTssSlotId slotId,
         return ret;
     }
 
-    sceNpTusWaitAsync(reqId, &ret);
+    const s32 wait_res = sceNpTusWaitAsync(reqId, &ret);
+    if (wait_res < 0) {
+        return wait_res;
+    }
 
     return ret;
 }
@@ -698,7 +710,10 @@ s32 PS4_SYSV_ABI sceNpTusGetDataA(int reqId, OrbisNpAccountId accountId, OrbisNp
         return ret;
     }
 
-    sceNpTusWaitAsync(reqId, &ret);
+    const s32 wait_res = sceNpTusWaitAsync(reqId, &ret);
+    if (wait_res < 0) {
+        return wait_res;
+    }
 
     return ret;
 }
@@ -824,9 +839,12 @@ s32 PS4_SYSV_ABI sceNpTusGetMultiSlotDataStatusA(int reqId, OrbisNpAccountId acc
         return ret;
     }
 
-    sceNpTusWaitAsync(reqId, &ret);
+    const s32 wait_res = sceNpTusWaitAsync(reqId, &ret);
+    if (wait_res < 0) {
+        return wait_res;
+    }
 
-    return ORBIS_OK;
+    return ret;
 }
 
 s32 PS4_SYSV_ABI sceNpTusGetMultiSlotDataStatusAVUser() {
@@ -1047,9 +1065,12 @@ s32 PS4_SYSV_ABI sceNpTusSetDataA(int reqId, OrbisNpAccountId accountId, OrbisNp
         return ret;
     }
 
-    sceNpTusWaitAsync(reqId, &ret);
+    const s32 wait_res = sceNpTusWaitAsync(reqId, &ret);
+    if (wait_res < 0) {
+        return wait_res;
+    }
 
-    return ORBIS_OK;
+    return ret;
 }
 
 s32 PS4_SYSV_ABI sceNpTusSetDataAVUser() {

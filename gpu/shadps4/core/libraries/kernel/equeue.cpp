@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <atomic>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
@@ -31,53 +34,87 @@ extern void KernelSignalRequest();
 // are node-based, so references stay valid after the lock is released.
 class EqueueTable {
 public:
-    bool contains(s32 handle) const {
+    void insert(s32 handle, std::shared_ptr<EqueueInternal> eq) {
+        std::unique_lock lock{mutex};
+        map[handle] = std::move(eq);
+    }
+    std::shared_ptr<EqueueInternal> find(s32 handle) const {
         std::shared_lock lock{mutex};
-        return map.contains(handle);
-    }
-    EqueueInternal*& operator[](s32 handle) {
-        {
-            std::shared_lock lock{mutex};
-            if (const auto it = map.find(handle); it != map.end()) {
-                return it->second;
-            }
+        if (const auto it = map.find(handle); it != map.end()) {
+            return it->second;
         }
-        std::unique_lock lock{mutex};
-        return map[handle];
+        return nullptr;
     }
-    void erase(s32 handle) {
+    std::shared_ptr<EqueueInternal> erase(s32 handle) {
         std::unique_lock lock{mutex};
-        map.erase(handle);
+        const auto it = map.find(handle);
+        if (it == map.end()) {
+            return nullptr;
+        }
+        auto eq = std::move(it->second);
+        map.erase(it);
+        return eq;
     }
 
 private:
-    std::unordered_map<s32, EqueueInternal*> map;
+    std::unordered_map<s32, std::shared_ptr<EqueueInternal>> map;
     mutable std::shared_mutex mutex;
 };
 static EqueueTable kqueues;
 static constexpr auto HrTimerSpinlockThresholdNs = 1200000u;
+static constexpr s64 NanosecondsPerSecond = 1000000000LL;
 
-EqueueInternal* GetEqueue(OrbisKernelEqueue eq) {
-    if (!kqueues.contains(eq)) {
-        return nullptr;
+static bool TimespecOverflowsNanoseconds(s64 tv_sec, s64 tv_nsec) {
+    if (tv_sec < 0 || tv_nsec < 0 || tv_nsec >= NanosecondsPerSecond) {
+        return true;
     }
-    return kqueues[eq];
+    return tv_sec > (std::numeric_limits<s64>::max() - tv_nsec) / NanosecondsPerSecond;
+}
+
+static std::chrono::nanoseconds TimespecToNanosecondsClamped(s64 tv_sec, s64 tv_nsec) {
+    if (tv_sec < 0 || tv_nsec < 0) {
+        return std::chrono::nanoseconds{0};
+    }
+    if (tv_sec > (std::numeric_limits<s64>::max() - tv_nsec) / NanosecondsPerSecond) {
+        return std::chrono::nanoseconds::max();
+    }
+    return std::chrono::nanoseconds(tv_nsec + tv_sec * NanosecondsPerSecond);
+}
+
+std::shared_ptr<EqueueInternal> GetEqueue(OrbisKernelEqueue eq) {
+    return kqueues.find(static_cast<s32>(eq));
 }
 
 static void HrTimerCallback(OrbisKernelEqueue eq, const OrbisKernelEvent& kevent) {
-    if (kqueues.contains(eq)) {
-        kqueues[eq]->TriggerEvent(kevent.ident, OrbisKernelEvent::Filter::HrTimer, kevent.udata);
+    if (auto equeue = GetEqueue(eq)) {
+        equeue->TriggerEvent(kevent.ident, OrbisKernelEvent::Filter::HrTimer, kevent.udata);
     }
 }
 
 static void TimerCallback(OrbisKernelEqueue eq, const OrbisKernelEvent& kevent) {
-    if (kqueues.contains(eq) && kqueues[eq]->EventExists(kevent.ident, kevent.filter)) {
-        kqueues[eq]->TriggerEvent(kevent.ident, OrbisKernelEvent::Filter::Timer, kevent.udata);
+    if (auto equeue = GetEqueue(eq);
+        equeue && equeue->EventExists(kevent.ident, kevent.filter)) {
+        equeue->TriggerEvent(kevent.ident, OrbisKernelEvent::Filter::Timer, kevent.udata);
         if (!(kevent.flags & OrbisKernelEvent::Flags::OneShot)) {
             // Reschedule the event for its next period.
-            kqueues[eq]->ScheduleEvent(kevent.ident, kevent.filter, TimerCallback);
+            equeue->ScheduleEvent(kevent.ident, kevent.filter, TimerCallback);
         }
     }
+}
+
+void EqueueInternal::Close() {
+    {
+        std::scoped_lock lock{m_mutex};
+        m_closed = true;
+        for (auto& event : m_events) {
+            if (event.timer) {
+                event.timer->cancel();
+            }
+        }
+        m_events.clear();
+        m_small_timers.clear();
+    }
+    m_cond.notify_all();
 }
 
 // Events are uniquely identified by id and filter.
@@ -88,6 +125,9 @@ bool EqueueInternal::AddEvent(EqueueEvent& event) {
 
     {
         std::scoped_lock lock{m_mutex};
+        if (m_closed) {
+            return false;
+        }
 
         // Calculate timer interval
         event.time_added = std::chrono::steady_clock::now();
@@ -101,10 +141,10 @@ bool EqueueInternal::AddEvent(EqueueEvent& event) {
             // Convert the bintime format to a timespec.
             OrbisKernelTimespec ts;
             ts.tv_sec = time->sec;
-            ts.tv_nsec = (1000000000 * (time->frac >> 32)) >> 32;
+            ts.tv_nsec = static_cast<s64>((1000000000ULL * (time->frac >> 32)) >> 32);
 
             // Then use the timespec to set the timer interval.
-            event.timer_interval = std::chrono::nanoseconds(ts.tv_nsec + ts.tv_sec * 1000000000);
+            event.timer_interval = TimespecToNanosecondsClamped(ts.tv_sec, ts.tv_nsec);
         }
 
         // First, check if there's already an event with the same id and filter.
@@ -153,6 +193,9 @@ bool EqueueInternal::AddEvent(EqueueEvent& event) {
 bool EqueueInternal::ScheduleEvent(u64 id, s16 filter,
                                    void (*callback)(OrbisKernelEqueue, const OrbisKernelEvent&)) {
     std::scoped_lock lock{m_mutex};
+    if (m_closed) {
+        return false;
+    }
 
     const auto& it = std::ranges::find_if(m_events, [id, filter](auto& ev) {
         return ev.event.ident == id && ev.event.filter == filter;
@@ -173,8 +216,11 @@ bool EqueueInternal::ScheduleEvent(u64 id, s16 filter,
         it->timer->expires_at(it->timer->expiry() + event.timer_interval);
     }
 
+    std::weak_ptr<EqueueInternal> weak_self = weak_from_this();
+    const auto handle = m_handle;
     it->timer->async_wait(
-        [this, event_data = event.event, callback](const boost::system::error_code& ec) {
+        [weak_self = std::move(weak_self), handle, event_data = event.event,
+         callback](const boost::system::error_code& ec) {
             if (ec) {
                 if (ec != boost::system::errc::operation_canceled) {
                     LOG_ERROR(Kernel_Event, "Timer callback error: {}", ec.message());
@@ -184,7 +230,9 @@ bool EqueueInternal::ScheduleEvent(u64 id, s16 filter,
                 }
                 return;
             }
-            callback(this->m_handle, event_data);
+            if (auto self = weak_self.lock()) {
+                callback(handle, event_data);
+            }
         });
     KernelSignalRequest();
 
@@ -205,37 +253,87 @@ bool EqueueInternal::RemoveEvent(u64 id, s16 filter) {
     return has_found;
 }
 
+int EqueueInternal::CollectTriggeredEventsLocked(
+    OrbisKernelEvent* ev, int num, std::chrono::steady_clock::time_point now,
+    std::chrono::steady_clock::time_point& next_small_timer_deadline) {
+    int count = GetTriggeredEvents(ev, num);
+    for (auto it = m_small_timers.begin(); it != m_small_timers.end();) {
+        const SmallTimer& st = it->second;
+        if (now - st.added >= st.interval) {
+            if (count < num) {
+                ev[count++] = st.event;
+                it = m_small_timers.erase(it);
+                continue;
+            }
+            next_small_timer_deadline = std::min(next_small_timer_deadline, now);
+            ++it;
+        } else {
+            next_small_timer_deadline = std::min(next_small_timer_deadline, st.added + st.interval);
+            ++it;
+        }
+    }
+    return count;
+}
+
 int EqueueInternal::WaitForEvents(OrbisKernelEvent* ev, int num, const OrbisKernelUseconds* timo) {
     if (timo != nullptr && *timo == 0) {
         // Effectively acts as a poll; only events that have already
         // arrived at the time of this function call can be received
-        return GetTriggeredEvents(ev, num);
-    }
-    const auto micros = timo ? *timo : 0u;
-
-    if (HasSmallTimer()) {
-        // If a small timer is set, just wait for it to expire.
-        return WaitForSmallTimer(ev, num, micros);
+        std::scoped_lock lock{m_mutex};
+        auto dummy_deadline = std::chrono::steady_clock::time_point::max();
+        return CollectTriggeredEventsLocked(ev, num, std::chrono::steady_clock::now(),
+                                            dummy_deadline);
     }
 
-    int count = 0;
+    const auto start = std::chrono::steady_clock::now();
+    const bool has_timeout = (timo != nullptr && *timo != 0);
+    const auto wait_end = has_timeout ? start + std::chrono::microseconds{*timo}
+                                      : std::chrono::steady_clock::time_point::max();
+    BbThreads::WaitBackoff backoff{0, 16, 4, std::chrono::microseconds{50}};
 
-    const auto predicate = [&] {
-        count = GetTriggeredEvents(ev, num);
-        return count > 0;
-    };
+    std::unique_lock lock{m_mutex};
+    while (true) {
+        const auto now = std::chrono::steady_clock::now();
+        auto next_small_deadline = std::chrono::steady_clock::time_point::max();
+        const int count = CollectTriggeredEventsLocked(ev, num, now, next_small_deadline);
+        if (count > 0 || m_closed) {
+            return count;
+        }
+        if (has_timeout && now >= wait_end) {
+            return 0;
+        }
 
-    if (micros == 0) {
-        // Wait indefinitely for events
-        std::unique_lock lock{m_mutex};
-        m_cond.wait(lock, predicate);
-    } else {
-        // Wait up until the timeout value
-        std::unique_lock lock{m_mutex};
-        m_cond.wait_for(lock, std::chrono::microseconds(micros), predicate);
+        const bool has_small_timer =
+            next_small_deadline != std::chrono::steady_clock::time_point::max();
+        const auto wake_deadline = std::min(wait_end, next_small_deadline);
+
+        if (!has_small_timer) {
+            const auto predicate = [&] {
+                if (m_closed || !m_small_timers.empty()) {
+                    return true;
+                }
+                return std::ranges::any_of(m_events, [](const auto& e) { return e.IsTriggered(); });
+            };
+            if (!has_timeout) {
+                m_cond.wait(lock, predicate);
+            } else {
+                m_cond.wait_until(lock, wait_end, predicate);
+            }
+        } else if (wake_deadline > now + std::chrono::microseconds{100}) {
+            const auto cond_deadline = wake_deadline - std::chrono::microseconds{50};
+            const u64 small_timer_gen = m_small_timer_generation;
+            m_cond.wait_until(lock, cond_deadline, [&] {
+                if (m_closed || m_small_timer_generation != small_timer_gen) {
+                    return true;
+                }
+                return std::ranges::any_of(m_events, [](const auto& e) { return e.IsTriggered(); });
+            });
+        } else {
+            lock.unlock();
+            backoff.WaitOnce();
+            lock.lock();
+        }
     }
-
-    return count;
 }
 
 bool EqueueInternal::TriggerEvent(u64 ident, s16 filter, void* trigger_data) {
@@ -292,57 +390,23 @@ bool EqueueInternal::AddSmallTimer(EqueueEvent& ev) {
     OrbisKernelBintime* time = reinterpret_cast<OrbisKernelBintime*>(ev.event.data);
     OrbisKernelTimespec ts;
     ts.tv_sec = time->sec;
-    ts.tv_nsec = ((1000000000 * (time->frac >> 32)) >> 32);
+    ts.tv_nsec = static_cast<s64>((1000000000ULL * (time->frac >> 32)) >> 32);
 
     // Create the small timer
     SmallTimer st;
     st.event = ev.event;
     st.added = std::chrono::steady_clock::now();
-    st.interval = std::chrono::nanoseconds(ts.tv_nsec + ts.tv_sec * 1000000000);
+    st.interval = TimespecToNanosecondsClamped(ts.tv_sec, ts.tv_nsec);
     {
         std::scoped_lock lock{m_mutex};
+        if (m_closed) {
+            return false;
+        }
         m_small_timers[st.event.ident] = std::move(st);
+        ++m_small_timer_generation;
     }
+    m_cond.notify_all();
     return true;
-}
-
-int EqueueInternal::WaitForSmallTimer(OrbisKernelEvent* ev, int num, u32 micros) {
-    ASSERT(num >= 1);
-
-    auto curr_clock = std::chrono::steady_clock::now();
-    const auto wait_end_us = (micros == 0) ? std::chrono::steady_clock::time_point::max()
-                                           : curr_clock + std::chrono::microseconds{micros};
-    int count = 0;
-    BbThreads::WaitBackoff backoff{0, 16, 4, std::chrono::microseconds{50}};
-    do {
-        curr_clock = std::chrono::steady_clock::now();
-        auto next_deadline = wait_end_us;
-        {
-            std::scoped_lock lock{m_mutex};
-            for (auto it = m_small_timers.begin(); it != m_small_timers.end() && count < num;) {
-                const SmallTimer& st = it->second;
-
-                if (curr_clock - st.added >= st.interval) {
-                    ev[count++] = st.event;
-                    it = m_small_timers.erase(it);
-                } else {
-                    next_deadline = std::min(next_deadline, st.added + st.interval);
-                    ++it;
-                }
-            }
-
-            if (count > 0)
-                return count;
-        }
-        const auto sleep_cap = std::min(wait_end_us, next_deadline);
-        if (sleep_cap > curr_clock + std::chrono::microseconds{100}) {
-            std::this_thread::sleep_until(sleep_cap - std::chrono::microseconds{50});
-        } else {
-            backoff.WaitOnce();
-        }
-    } while (curr_clock < wait_end_us);
-
-    return 0;
 }
 
 bool EqueueInternal::EventExists(u64 id, s16 filter) {
@@ -372,7 +436,7 @@ s32 PS4_SYSV_ABI posix_kqueue() {
     snprintf(name, sizeof(name), "kqueue%i", kqueue_handle);
 
     // Create the queue
-    kqueues[kqueue_handle] = new EqueueInternal(kqueue_handle, name);
+    kqueues.insert(kqueue_handle, std::make_shared<EqueueInternal>(kqueue_handle, name));
     LOG_INFO(Kernel_Event, "kqueue created with name {}", name);
 
     // Return handle.
@@ -395,11 +459,11 @@ s32 PS4_SYSV_ABI posix_kevent(s32 handle, OrbisKernelEvent* changelist, u64 ncha
              nevents);
 
     // Get the equeue
-    if (!kqueues.contains(handle)) {
+    auto equeue = GetEqueue(handle);
+    if (!equeue) {
         *__Error() = POSIX_EBADF;
         return ORBIS_FAIL;
     }
-    auto equeue = kqueues[handle];
 
     // First step is to apply all changes in changelist.
     for (u64 i = 0; i < nchanges; i++) {
@@ -483,35 +547,35 @@ int PS4_SYSV_ABI sceKernelCreateEqueue(OrbisKernelEqueue* eq, const char* name) 
     OrbisKernelEqueue kqueue_handle = NextEqueueHandle();
 
     // Create the equeue
-    kqueues[kqueue_handle] = new EqueueInternal(kqueue_handle, name);
+    kqueues.insert(static_cast<s32>(kqueue_handle),
+                   std::make_shared<EqueueInternal>(kqueue_handle, name));
     *eq = kqueue_handle;
 
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceKernelDeleteEqueue(OrbisKernelEqueue eq) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = kqueues.erase(static_cast<s32>(eq));
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
-    delete kqueues[eq];
-    kqueues.erase(eq);
+    equeue->Close();
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceKernelWaitEqueue(OrbisKernelEqueue eq, OrbisKernelEvent* ev, int num, int* out,
                                      OrbisKernelUseconds* timo) {
     HLE_TRACE;
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
-
-    auto& equeue = kqueues[eq];
 
     TRACE_HINT(equeue->GetName());
     LOG_TRACE(Kernel_Event, "equeue = {} num = {}", equeue->GetName(), num);
 
-    if (ev == nullptr) {
+    if (ev == nullptr || out == nullptr) {
         return ORBIS_KERNEL_ERROR_EFAULT;
     }
 
@@ -531,11 +595,22 @@ int PS4_SYSV_ABI sceKernelWaitEqueue(OrbisKernelEqueue eq, OrbisKernelEvent* ev,
 
 s32 PS4_SYSV_ABI sceKernelAddHRTimerEvent(OrbisKernelEqueue eq, int id, OrbisKernelTimespec* ts,
                                           void* udata) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
-    const auto total_ns = ts->tv_sec * 1000000000 + ts->tv_nsec;
+    if (ts == nullptr) {
+        return ORBIS_KERNEL_ERROR_EFAULT;
+    }
+
+    if (ts->tv_sec < 0 || ts->tv_nsec < 0 || ts->tv_nsec >= 1000000000 ||
+        TimespecOverflowsNanoseconds(ts->tv_sec, ts->tv_nsec)) {
+        return ORBIS_KERNEL_ERROR_EINVAL;
+    }
+
+    const bool is_small_timer =
+        ts->tv_sec == 0 && static_cast<u64>(ts->tv_nsec) < HrTimerSpinlockThresholdNs;
 
     EqueueEvent event{};
     event.event.ident = id;
@@ -543,7 +618,9 @@ s32 PS4_SYSV_ABI sceKernelAddHRTimerEvent(OrbisKernelEqueue eq, int id, OrbisKer
     event.event.flags = OrbisKernelEvent::Flags::Add | OrbisKernelEvent::Flags::OneShot;
     event.event.fflags = 0;
     // Data is stored as the address of a OrbisKernelBintime struct.
-    OrbisKernelBintime time{ts->tv_sec, ts->tv_nsec * 0x44b82fa09};
+    // Use unsigned 64-bit multiplication to avoid signed overflow for tv_nsec > 500'000'000.
+    const u64 frac = static_cast<u64>(ts->tv_nsec) * 0x44b82fa09ULL;
+    OrbisKernelBintime time{ts->tv_sec, frac};
     event.event.data = reinterpret_cast<u64>(&time);
     event.event.udata = udata;
 
@@ -554,8 +631,7 @@ s32 PS4_SYSV_ABI sceKernelAddHRTimerEvent(OrbisKernelEqueue eq, int id, OrbisKer
     // `HrTimerSpinlockThresholdUs`) and fall back to boost asio timers if the time to tick is
     // large. Even for large delays, we truncate a small portion to complete the wait
     // using the spinlock, prioritizing precision.
-    auto& equeue = kqueues[eq];
-    if (total_ns < HrTimerSpinlockThresholdNs) {
+    if (is_small_timer) {
         return equeue->AddSmallTimer(event) ? ORBIS_OK : ORBIS_KERNEL_ERROR_ENOMEM;
     }
 
@@ -566,23 +642,21 @@ s32 PS4_SYSV_ABI sceKernelAddHRTimerEvent(OrbisKernelEqueue eq, int id, OrbisKer
 }
 
 int PS4_SYSV_ABI sceKernelDeleteHRTimerEvent(OrbisKernelEqueue eq, int id) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
-    auto& equeue = kqueues[eq];
-    if (equeue->HasSmallTimer()) {
-        return equeue->RemoveSmallTimer(id) ? ORBIS_OK : ORBIS_KERNEL_ERROR_ENOENT;
-    } else {
-        return equeue->RemoveEvent(id, OrbisKernelEvent::Filter::HrTimer)
-                   ? ORBIS_OK
-                   : ORBIS_KERNEL_ERROR_ENOENT;
-    }
+    return (equeue->RemoveSmallTimer(id) ||
+            equeue->RemoveEvent(id, OrbisKernelEvent::Filter::HrTimer))
+               ? ORBIS_OK
+               : ORBIS_KERNEL_ERROR_ENOENT;
 }
 
 int PS4_SYSV_ABI sceKernelAddTimerEvent(OrbisKernelEqueue eq, int id, OrbisKernelUseconds usec,
                                         void* udata) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
@@ -594,7 +668,6 @@ int PS4_SYSV_ABI sceKernelAddTimerEvent(OrbisKernelEqueue eq, int id, OrbisKerne
     event.event.data = usec / 1000;
     event.event.udata = udata;
 
-    auto& equeue = kqueues[eq];
     if (!equeue->AddEvent(event)) {
         return ORBIS_KERNEL_ERROR_ENOMEM;
     }
@@ -602,17 +675,18 @@ int PS4_SYSV_ABI sceKernelAddTimerEvent(OrbisKernelEqueue eq, int id, OrbisKerne
 }
 
 int PS4_SYSV_ABI sceKernelDeleteTimerEvent(OrbisKernelEqueue eq, int id) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
-    return kqueues[eq]->RemoveEvent(id, OrbisKernelEvent::Filter::Timer)
-               ? ORBIS_OK
-               : ORBIS_KERNEL_ERROR_ENOENT;
+    return equeue->RemoveEvent(id, OrbisKernelEvent::Filter::Timer) ? ORBIS_OK
+                                                                    : ORBIS_KERNEL_ERROR_ENOENT;
 }
 
 int PS4_SYSV_ABI sceKernelAddUserEvent(OrbisKernelEqueue eq, int id) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
@@ -624,11 +698,12 @@ int PS4_SYSV_ABI sceKernelAddUserEvent(OrbisKernelEqueue eq, int id) {
     event.event.fflags = 0;
     event.event.data = 0;
 
-    return kqueues[eq]->AddEvent(event) ? ORBIS_OK : ORBIS_KERNEL_ERROR_ENOMEM;
+    return equeue->AddEvent(event) ? ORBIS_OK : ORBIS_KERNEL_ERROR_ENOMEM;
 }
 
 int PS4_SYSV_ABI sceKernelAddUserEventEdge(OrbisKernelEqueue eq, int id) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
@@ -640,7 +715,7 @@ int PS4_SYSV_ABI sceKernelAddUserEventEdge(OrbisKernelEqueue eq, int id) {
     event.event.fflags = 0;
     event.event.data = 0;
 
-    return kqueues[eq]->AddEvent(event) ? ORBIS_OK : ORBIS_KERNEL_ERROR_ENOMEM;
+    return equeue->AddEvent(event) ? ORBIS_OK : ORBIS_KERNEL_ERROR_ENOMEM;
 }
 
 void* PS4_SYSV_ABI sceKernelGetEventUserData(const OrbisKernelEvent* ev) {
@@ -653,22 +728,24 @@ u64 PS4_SYSV_ABI sceKernelGetEventId(const OrbisKernelEvent* ev) {
 }
 
 int PS4_SYSV_ABI sceKernelTriggerUserEvent(OrbisKernelEqueue eq, int id, void* udata) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
-    if (!kqueues[eq]->TriggerEvent(id, OrbisKernelEvent::Filter::User, udata)) {
+    if (!equeue->TriggerEvent(id, OrbisKernelEvent::Filter::User, udata)) {
         return ORBIS_KERNEL_ERROR_ENOENT;
     }
     return ORBIS_OK;
 }
 
 int PS4_SYSV_ABI sceKernelDeleteUserEvent(OrbisKernelEqueue eq, int id) {
-    if (!kqueues.contains(eq)) {
+    auto equeue = GetEqueue(eq);
+    if (!equeue) {
         return ORBIS_KERNEL_ERROR_EBADF;
     }
 
-    if (!kqueues[eq]->RemoveEvent(id, OrbisKernelEvent::Filter::User)) {
+    if (!equeue->RemoveEvent(id, OrbisKernelEvent::Filter::User)) {
         return ORBIS_KERNEL_ERROR_ENOENT;
     }
     return ORBIS_OK;

@@ -1,68 +1,90 @@
-# Teaching guide — What it does: Bundle the exact macOS (arm64) Save Relay release, licence and port manifests into the app.
-# How it fits: Called by packaging/linux/package.sh, packaging/macos/bundle.sh; coordinates with hashlib, json.
-# What to read next: packaging/rust_faces.sh and packaging/licence_check.py.
-"""Bundle the exact macOS (arm64) Save Relay release, licence and port manifests into the app.
+# SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Bundle the exact macOS (arm64) Save Relay release (or optional --from-source build), licence and port manifests into the app.
+# How it fits: Called by packaging/macos/bundle.sh, .github/workflows/check.yml; coordinates with packaging/save_relay_common.py, packaging/macos/components.lock.json, and packaging/save-relay/upstream.json.
+# What to read next: packaging/save_relay_common.py, packaging/save-relay/sync_upstream.py, and packaging/licence_check.py.
+"""Bundle the exact macOS (arm64) Save Relay release (or optional --from-source build), licence and port manifests into the app.
 
 The helper goes beside the app's executables (Contents/MacOS), where `uncharted-universal play` and the
 launcher look for it, and so does `save-relay-manifests`, but as a symlink to the real folder in
 Contents/Resources: codesign treats every file inside Contents/MacOS as code and would refuse the JSON
 there, and the Resources copy is sealed by the bundle signature. The component lock and the licence go
-in Contents/Resources too. Usage: bundle_relay.py <Contents/MacOS> <Contents/Resources> <download cache>.
+in Contents/Resources too. Usage: bundle_relay.py [--from-source] [--source-dir <dir>] [--game {u1,u2,u3,all}] <Contents/MacOS> <Contents/Resources> <download cache>.
 """
-import hashlib
-import json
+import argparse
 import os
 from pathlib import Path
-import shutil
+import subprocess
 import sys
-import tempfile
-from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
-ASSETS = HERE.parent / "save-relay"
+PACKAGING_DIR = HERE.parent
+if str(PACKAGING_DIR) not in sys.path:
+    sys.path.insert(0, str(PACKAGING_DIR))
+
+import save_relay_common
+
+ASSETS = PACKAGING_DIR / "save-relay"
 LOCK = HERE / "components.lock.json"
+UPSTREAM = ASSETS / "upstream.json"
 
 
 def sha256(path):
-    with path.open("rb") as stream:
-        digest = hashlib.sha256()
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-        return digest.hexdigest()
+    return save_relay_common.sha256_file(path)
 
 
-def bundle(macos_dir, resources_dir, cache):
-    component = json.loads(LOCK.read_text())["save-relay"]
-    source = cache / component["asset"]
-    expected = component["sha256"]
-    if not source.exists() or sha256(source) != expected:
-        cache.mkdir(parents=True, exist_ok=True)
-        url = f'{component["source"]}/releases/download/{component["version"]}/{source.name}'
-        with tempfile.TemporaryDirectory(dir=cache) as temp:
-            download = Path(temp) / source.name
-            with urlopen(url, timeout=90) as response, download.open("wb") as out:
-                shutil.copyfileobj(response, out)
-            if sha256(download) != expected:
-                raise ValueError(f"Save Relay SHA256 mismatch for {source.name}")
-            download.replace(source)
-    macos_dir.mkdir(parents=True, exist_ok=True)
-    target = macos_dir / "save-relay"
-    shutil.copyfile(source, target)
-    target.chmod(0o755)
-    resources_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(LOCK, resources_dir / LOCK.name)
-    (resources_dir / "licenses").mkdir(exist_ok=True)
-    shutil.copyfile(ASSETS / "LICENSE", resources_dir / "licenses" / "save-relay-LICENSE.txt")
-    manifests = resources_dir / "save-relay-manifests"
-    manifests.mkdir(exist_ok=True)
+def build_from_source(cache, source_dir=None):
+    return save_relay_common.build_desktop_from_source(
+        cache,
+        UPSTREAM,
+        binary_names=("save-relay",),
+        source_dir=source_dir,
+        run_cmd=subprocess.run,
+    )
+
+
+def bundle(macos_dir, resources_dir, cache, from_source=None, source_dir=None, game="all"):
+    manifest_numbers = save_relay_common.manifest_numbers_for_game(game)
+    source = save_relay_common.resolve_desktop_binary(
+        LOCK,
+        cache,
+        UPSTREAM,
+        binary_names=("save-relay",),
+        from_source=from_source,
+        source_dir=source_dir,
+        run_cmd=subprocess.run,
+    )
+    macos_dir = Path(macos_dir)
+    resources_dir = Path(resources_dir)
+    save_relay_common.stage_file_atomic(source, macos_dir / "save-relay", executable=True)
+    manifests = save_relay_common.stage_support_files(
+        resources_dir,
+        LOCK,
+        ASSETS,
+        manifest_numbers=manifest_numbers,
+    )
     link = macos_dir / "save-relay-manifests"
     if link.is_symlink() or link.exists():
         link.unlink()
-    link.symlink_to(os.path.relpath(manifests, macos_dir))
-    for number in range(1, 4):
-        name = f"uncharted-{number}.json"
-        shutil.copyfile(ASSETS / name, manifests / name)
+    link.symlink_to(os.path.relpath(manifests, macos_dir), target_is_directory=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Bundle macOS Save Relay binary, lock, licence, and manifests.")
+    parser.add_argument("macos_dir", type=Path)
+    parser.add_argument("resources_dir", type=Path)
+    parser.add_argument("cache", type=Path)
+    save_relay_common.add_desktop_source_args(parser)
+    save_relay_common.add_desktop_game_arg(parser)
+    args = parser.parse_args(argv)
+    bundle(
+        args.macos_dir,
+        args.resources_dir,
+        args.cache,
+        from_source=args.from_source,
+        source_dir=args.source_dir,
+        game=args.game,
+    )
 
 
 if __name__ == "__main__":
-    bundle(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
+    main()

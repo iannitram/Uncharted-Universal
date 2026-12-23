@@ -13,8 +13,29 @@
 #include <sys/auxv.h>
 #endif
 
-/* The guest's stacks stay below 1 TiB like the PS4's (runtime_memory.c). */
+/* The guest's stacks stay below 1 TiB like the PS4's (runtime_memory.c).
+ * Weak defaults let standalone tools and test hosts link without duplicate stubs;
+ * strong host definitions override them cleanly. */
+#if !defined(_WIN32)
+__attribute__((weak)) uint64_t bb_image_base = 0;
+__attribute__((weak)) void *runtime_low_map(size_t size, int prot) {
+#if defined(__linux__) && defined(__x86_64__) && defined(MAP_32BIT)
+    void *m32 = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON | MAP_32BIT, -1, 0);
+    if (m32 != MAP_FAILED && (uintptr_t)m32 + size <= 0x80000000ULL) return m32;
+    if (m32 != MAP_FAILED) munmap(m32, size);
+#endif
+    for (uintptr_t hint = 0x10000000ULL; hint + size <= 0x80000000ULL; hint += 0x04000000ULL) {
+        void *p = mmap((void *)hint, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) continue;
+        if ((uintptr_t)p + size <= 0x100000000ULL) return p;
+        munmap(p, size);
+    }
+    void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+#else
 void *runtime_low_map(size_t size, int prot);
+#endif
 
 enum { GUEST_STACK = 1 << 20, RED_ZONE = 128 };
 /* Return addresses of host -> guest calls: never guest code, never a host function. */

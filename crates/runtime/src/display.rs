@@ -26,7 +26,8 @@
 #[cfg(any(target_arch = "x86_64", test))]
 use std::collections::BTreeMap;
 #[cfg(any(target_arch = "x86_64", test))]
-use uncharted_core::{games::Game, render_size};
+use uncharted_core::games::Game;
+use uncharted_core::render_size;
 
 /// The 16:9 aspect the games store, `1.7777778f32`.
 const ASPECT_16_9: u32 = 0x3fe3_8e39;
@@ -64,72 +65,15 @@ fn offset(value: usize) -> String {
     }
 }
 
-/// A number as C's `strto*` functions read it at the start of `text`: leading white space, a
-/// sign, for base 16 an optional `0x`, then at least one digit. Returns the magnitude (`None`
-/// when it does not fit 64 bits), whether a minus sign came first and the bytes read, or `None`
-/// without a digit.
-fn c_number(text: &[u8], radix: u32) -> Option<(Option<u64>, bool, usize)> {
-    let digit = |at: usize| {
-        text.get(at)
-            .and_then(|&byte| char::from(byte).to_digit(radix))
-    };
-    let mut at = text
-        .iter()
-        // C's `isspace`: space, tab, new line, vertical tab, form feed, carriage return.
-        .position(|byte| !matches!(byte, b' ' | 0x09..=0x0d))
-        .unwrap_or(text.len());
-    let negative = text.get(at) == Some(&b'-');
-    if matches!(text.get(at), Some(b'-' | b'+')) {
-        at += 1;
-    }
-    if radix == 16
-        && text.get(at) == Some(&b'0')
-        && matches!(text.get(at + 1), Some(b'x' | b'X'))
-        && digit(at + 2).is_some()
-    {
-        at += 2;
-    }
-    let start = at;
-    let mut magnitude = Some(0u64);
-    while let Some(d) = digit(at) {
-        magnitude = magnitude
-            .and_then(|value| value.checked_mul(u64::from(radix)))
-            .and_then(|value| value.checked_add(u64::from(d)));
-        at += 1;
-    }
-    (at > start).then_some((magnitude, negative, at))
-}
-
 /// `strtoul`: too large is `u64::MAX`, a minus sign negates modulo 2^64. Returns the value and
 /// the bytes read, or `None` without a digit.
 fn c_unsigned(text: &[u8], radix: u32) -> Option<(u64, usize)> {
-    let (magnitude, negative, end) = c_number(text, radix)?;
-    let value = match magnitude {
-        None => u64::MAX,
-        Some(value) if negative => value.wrapping_neg(),
-        Some(value) => value,
-    };
-    Some((value, end))
+    crate::c_int_parse::parse_c_u64_prefix(text, radix)
 }
 
 /// `strtoll(text, NULL, 10)`: 0 without digits, clamped to the `i64` range.
 fn c_signed(text: &[u8]) -> i64 {
-    match c_number(text, 10) {
-        None => 0,
-        Some((Some(value), false, _)) => i64::try_from(value).unwrap_or(i64::MAX),
-        Some((None, false, _)) => i64::MAX,
-        // 2^63 itself is `i64::MIN` (`as` wraps it there, and negating it keeps it).
-        Some((Some(value), true, _)) if value <= 1 << 63 => (value as i64).wrapping_neg(),
-        Some((_, true, _)) => i64::MIN,
-    }
-}
-
-/// `sscanf(res, "%ux%u")` (each number truncated to 32 bits, as C's `unsigned`).
-fn parse_size(text: &[u8]) -> Option<(u32, u32)> {
-    let (width, end) = c_unsigned(text, 10)?;
-    let rest = text.get(end..)?.strip_prefix(b"x")?;
-    let (height, _) = c_unsigned(rest, 10)?;
-    Some((width as u32, height as u32))
+    crate::c_int_parse::parse_c_i64_saturating(text, 10)
 }
 
 /// A memory amount in MiB (`BB_GAME_*_MB`), 0 when unset or empty.
@@ -714,10 +658,12 @@ fn automatic_patch(
 /// loaded executable `image`; each `Display:` line goes to `log`. Nothing changes without a
 /// size of 640x360 to 7680x4320 other than 1920x1080; odd sizes are made even.
 pub fn patch(image: &mut [u8], var: &dyn Fn(&str) -> Option<String>, log: &mut dyn FnMut(&str)) {
-    let Some((w, h)) = var("BB_GAME_RES").and_then(|res| parse_size(res.as_bytes())) else {
+    let Some((w, h)) = var("BB_GAME_RES")
+        .and_then(|res| render_size::parse_resolution(&res, render_size::ParseMode::RenderBounds))
+    else {
         return;
     };
-    if w < 640 || h < 360 || w > 7680 || h > 4320 || (w == 1920 && h == 1080) {
+    if (w, h) == render_size::OUTPUT_SIZE {
         return;
     }
     let (w, h) = (w & !1, h & !1);
@@ -1411,7 +1357,8 @@ mod tests {
             "7680x4321",
             "1920x1080",
             "1280 720",
-            "1280X720",
+            "+1280x720",
+            "1280x720p",
             "-1280x720",
             "x720",
             "1280x",
@@ -1424,12 +1371,12 @@ mod tests {
         let mut image = original.clone();
         assert!(run(&mut image, &[]).is_empty());
         assert_eq!(image, original);
-        // As `sscanf("%ux%u")`: leading blanks, a plus sign and trailing text are accepted.
+        // Shared `parse_resolution` (#952): ASCII whitespace, case-insensitive x/X/×, and odd-to-even rounding.
         for res in [
             "1280x720",
             " 1280x 720",
-            "+1280x720",
-            "1280x720p",
+            "1280X720",
+            "1280\u{00d7}720",
             "1281x721",
         ] {
             let mut image = original.clone();
@@ -1684,9 +1631,18 @@ mod tests {
         assert_eq!(c_signed(b"99999999999999999999"), i64::MAX);
         assert_eq!(c_signed(b"-99999999999999999999"), i64::MIN);
         assert_eq!(c_signed(b"-9223372036854775808"), i64::MIN);
-        assert_eq!(parse_size(b"2560x1440"), Some((2560, 1440)));
-        assert_eq!(parse_size(b"4294968576x720"), Some((1280, 720)));
-        assert_eq!(parse_size(b"1280*720"), None);
+        assert_eq!(
+            render_size::parse_resolution("2560x1440", render_size::ParseMode::RenderBounds),
+            Some((2560, 1440))
+        );
+        assert_eq!(
+            render_size::parse_resolution("4294968576x720", render_size::ParseMode::RenderBounds),
+            None
+        );
+        assert_eq!(
+            render_size::parse_resolution("1280*720", render_size::ParseMode::RenderBounds),
+            None
+        );
         assert_eq!(offset(0), "0");
         assert_eq!(offset(0x1040), "0x1040");
     }

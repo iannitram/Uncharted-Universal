@@ -10,18 +10,30 @@ set -euo pipefail
 
 GAME=""
 DUMP_DIR=""
+PREPARED_DIR=""
+ALLOW_RAW_DUMP=0
 RCLONE_DEST="dropbox:Apps/save-relay"
 LOCAL_DEST=""
 RCLONE_BIN=""
 DRY_RUN=0
 
+REQUIRED_PREPARED=(
+    "install.json"
+    "boot-linked.bin"
+    "content.bin"
+    "patches.bin"
+)
+
 usage() {
     cat <<'EOF'
-Usage: stage_dropbox_game.sh --game <u1|u2|u3> --dump <path> [options]
+Usage: stage_dropbox_game.sh --game <u1|u2|u3> --dump <path> --prepared-dir <dir> [options]
 
 Options:
   --game <u1|u2|u3>         Which game to stage (required)
   --dump <path>             Path to extracted Nathan Drake Collection dump (required)
+  --prepared-dir <dir>      Path to prepared runtime artifacts from uncharted-universal prepare
+                            (must contain install.json, boot-linked.bin, content.bin, patches.bin)
+  --allow-raw-dump          Explicitly bypass the --prepared-dir gate for raw dump staging
   --rclone-dest <remote>    rclone destination root (default: dropbox:Apps/save-relay)
   --local-dest <dir>        Stage to a local directory instead of rclone
   --rclone <path>           Path to rclone binary (auto-detected if omitted)
@@ -34,6 +46,8 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --game) GAME="$2"; shift 2 ;;
         --dump) DUMP_DIR="$2"; shift 2 ;;
+        --prepared-dir) PREPARED_DIR="$2"; shift 2 ;;
+        --allow-raw-dump) ALLOW_RAW_DUMP=1; shift ;;
         --rclone-dest) RCLONE_DEST="$2"; shift 2 ;;
         --local-dest) LOCAL_DEST="$2"; shift 2 ;;
         --rclone) RCLONE_BIN="$2"; shift 2 ;;
@@ -56,7 +70,31 @@ if [[ -z "$DUMP_DIR" || ! -d "$DUMP_DIR" ]]; then
 fi
 DUMP_DIR="$(cd "$DUMP_DIR" && pwd)"
 
-if [[ -z "$LOCAL_DEST" ]]; then
+USE_PREPARED=0
+if [[ -n "$PREPARED_DIR" ]]; then
+    if [[ ! -d "$PREPARED_DIR" ]]; then
+        echo "Invalid --prepared-dir directory: $PREPARED_DIR" >&2
+        exit 2
+    fi
+    PREPARED_DIR="$(cd "$PREPARED_DIR" && pwd)"
+    missing_prepared=()
+    for artifact in "${REQUIRED_PREPARED[@]}"; do
+        if [[ ! -f "$PREPARED_DIR/$artifact" ]]; then
+            missing_prepared+=("$artifact")
+        fi
+    done
+    if [[ "${#missing_prepared[@]}" -gt 0 ]]; then
+        echo "Missing required prepared artifacts in --prepared-dir ($PREPARED_DIR): ${missing_prepared[*]}" >&2
+        exit 1
+    fi
+    USE_PREPARED=1
+elif [[ "$ALLOW_RAW_DUMP" -ne 1 ]]; then
+    echo "Missing --prepared-dir containing prepared artifacts (${REQUIRED_PREPARED[*]})." >&2
+    echo "Run 'uncharted-universal prepare' first and pass --prepared-dir <dir>, or pass --allow-raw-dump to override." >&2
+    exit 1
+fi
+
+if [[ -z "$LOCAL_DEST" && "$DRY_RUN" -eq 0 ]]; then
     if [[ -z "$RCLONE_BIN" ]]; then
         if command -v rclone >/dev/null 2>&1; then
             RCLONE_BIN="$(command -v rclone)"
@@ -94,15 +132,24 @@ for item in "$EXEC_FILE" "sce_discmap.plt" "sce_module" "shareddata" "$DATA_DIR"
     fi
 done
 
+if [[ "$USE_PREPARED" -eq 1 ]]; then
+    for artifact in "${REQUIRED_PREPARED[@]}"; do
+        ln -s "$PREPARED_DIR/$artifact" "$STAGE_DIR/$artifact"
+    done
+fi
+
 echo "== Packing $GAME into $TAR_PATH"
 tar -chf "$TAR_PATH" --format=gnu -C "$STAGE_DIR" .
 
 echo "== Hashing $GAME archive"
-python3 - "$TAR_PATH" "$MANIFEST_PATH" <<'PY'
+python3 - "$TAR_PATH" "$MANIFEST_PATH" "$USE_PREPARED" "${REQUIRED_PREPARED[@]}" <<'PY'
 import hashlib, json, pathlib, sys
 
 tar_path = pathlib.Path(sys.argv[1])
 manifest_path = pathlib.Path(sys.argv[2])
+use_prepared = sys.argv[3] == "1"
+prepared_artifacts = list(sys.argv[4:]) if use_prepared else []
+
 h = hashlib.sha256()
 size = 0
 with tar_path.open("rb") as fh:
@@ -113,11 +160,14 @@ with tar_path.open("rb") as fh:
         size += len(chunk)
         h.update(chunk)
 
-manifest_path.write_text(json.dumps({
+manifest = {
     "version": 1,
+    "prepared": use_prepared,
+    "prepared_artifacts": prepared_artifacts,
     "files": [{"path": "game.tar", "size": size, "sha256": h.hexdigest()}],
-}, separators=(",", ":")))
-print(f"Manifest ready: game.tar ({size / (1024 ** 3):.2f} GiB, sha256={h.hexdigest()[:12]}...)")
+}
+manifest_path.write_text(json.dumps(manifest, separators=(",", ":")))
+print(f"Manifest ready: game.tar ({size / (1024 ** 3):.2f} GiB, sha256={h.hexdigest()[:12]}..., prepared={use_prepared})")
 PY
 
 if [[ "$DRY_RUN" -eq 1 ]]; then

@@ -13,6 +13,7 @@
 #include "trace.h"
 #include "bbcpu_config.h" /* uu-local */
 #include "record.h"
+#include "x86_sem.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -26,25 +27,13 @@
 typedef struct { uint64_t address; uint32_t length; } Access;
 
 static int is_string_op(const BbInsn *in) {
-    switch (in->mnemonic) {
-    case M(MOVSB): case M(MOVSW): case M(MOVSQ): case M(STOSB): case M(STOSW): case M(STOSD):
-    case M(STOSQ): case M(LODSB): case M(LODSW): case M(LODSD): case M(LODSQ): case M(CMPSB):
-    case M(CMPSW): case M(CMPSQ): case M(SCASB): case M(SCASW): case M(SCASD): case M(SCASQ):
-        return 1;
-    case M(MOVSD): case M(CMPSD): /* also SSE instructions: the string forms have no XMM operand */
-        return in->count == 0 || !(in->op[0].type == OP_REG && in->op[0].kind == RK_VEC);
-    default:
-        return 0;
-    }
+    return bb_x86_is_string_mnemonic(
+        in->mnemonic,
+        in->count > 0 && in->op[0].type == OP_REG && in->op[0].kind == RK_VEC);
 }
 
 static int string_size(int m) {
-    switch (m) {
-    case M(MOVSB): case M(STOSB): case M(LODSB): case M(CMPSB): case M(SCASB): return 1;
-    case M(MOVSW): case M(STOSW): case M(LODSW): case M(CMPSW): case M(SCASW): return 2;
-    case M(MOVSD): case M(STOSD): case M(LODSD): case M(CMPSD): case M(SCASD): return 4;
-    default: return 8;
-    }
+    return bb_x86_string_width(m);
 }
 
 /* The memory an instruction accesses (computed before it runs); -1 when the tracer cannot say. */

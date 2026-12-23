@@ -19,7 +19,8 @@
 //! image. The imports of all modules share one import table, so the host runtime can override
 //! any function and otherwise binds the native export. Imports of `libSceLibcInternal` are
 //! served by `libc.prx`'s same-NID export when there is exactly one. It writes
-//! `boot-linked.bin` (`BBPROBE5`, read by `src/probe.c`) and `link.json` (the report).
+//! `boot-linked.bin` (`BBPROBE5`, read by `crates/runtime::loader` and legacy `src/probe.c`)
+//! and `link.json` (the report).
 
 use crate::error::{Error, Result};
 use crate::prepare::{load_image, ProgramHeader, BOOT_MAGIC, MAX_IMAGE_BYTES};
@@ -47,9 +48,7 @@ pub const LIBC_REPORT: &str = "libc-link.json";
 /// What a link produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Linked {
-    /// The linked boot image written under `out`.
     pub image: PathBuf,
-    /// The modules that were linked in, by file name.
     pub modules: Vec<String>,
 }
 
@@ -203,8 +202,8 @@ const R_X86_64_JUMP_SLOT: u32 = 7;
 const R_X86_64_RELATIVE: u32 = 8;
 const R_X86_64_DTPMOD64: u32 = 16;
 
-/// Relocation kinds in the boot images (`src/probe.c`): 0 a plain address, 1 a function import
-/// (a call trap), 2 a data import (a data trap page).
+/// Relocation kinds in the boot images (`crates/runtime::loader` and legacy `src/probe.c`):
+/// 0 a plain address, 1 a function import (a call trap), 2 a data import (a data trap page).
 const KIND_ADDRESS: u64 = 0;
 const KIND_FUNCTION: u64 = 1;
 const KIND_DATA: u64 = 2;
@@ -657,72 +656,20 @@ struct Imports {
 
 /// `link()` in `scripts/link_libc.py`, given the two modules already read.
 fn link_libc_with(main: &Module, libc: &Module, out: &Path) -> Result<Linked> {
-    let raw = read_file(&out.join("boot.bin"))?;
-    let header = span(&raw, 0, 56, "boot header")?;
-    if header[..8] != BOOT_MAGIC {
-        return Err(fail("linker expects freshly prepared BBPROBE2"));
-    }
-    let field = |i: usize| u64_at(header, 8 + i * 8);
-    let (size, entry, segment_count, reloc_count, name_count, flags) =
-        (field(0), field(1), field(2), field(3), field(4), field(5));
-    let table = |count: u64, each: u64| {
-        count
-            .checked_mul(each)
-            .ok_or_else(|| fail("boot tables out of bounds"))
-    };
-    let mut at = 56u64;
-    let mut segments: Vec<(u64, u64, u64)> = Vec::new();
-    for record in records(
-        span(&raw, at, table(segment_count, 24)?, "boot segments")?,
-        24,
-        "boot segments",
-    ) {
-        let record = record?;
-        segments.push((u64_at(record, 0), u64_at(record, 8), u64_at(record, 16)));
-    }
-    at += table(segment_count, 24)?;
+    let Boot {
+        entry,
+        flags,
+        mut segments,
+        names,
+        relocations: mut relocs,
+        mut image,
+    } = Boot::parse(&read_file(&out.join("boot.bin"))?)?;
+    let size = image.len() as u64;
     let mut imports = Imports {
-        names: Vec::new(),
+        names,
         order: Vec::new(),
         index: HashMap::new(),
     };
-    let name_bytes = table(name_count, NAME_FIELD as u64)?;
-    for record in records(
-        span(&raw, at, name_bytes, "boot names")?,
-        NAME_FIELD,
-        "boot names",
-    ) {
-        let record = record?;
-        let len = record.iter().position(|b| *b == 0).unwrap_or(NAME_FIELD);
-        let name =
-            String::from_utf8(record[..len].to_vec()).map_err(|_| fail("invalid import name"))?;
-        imports.names.push(name);
-    }
-    at = at
-        .checked_add(name_bytes)
-        .ok_or_else(|| fail("boot tables out of bounds"))?;
-    let mut relocs: Vec<BootRelocation> = Vec::new();
-    let reloc_bytes = table(reloc_count, 32)?;
-    for record in records(
-        span(&raw, at, reloc_bytes, "boot relocations")?,
-        32,
-        "boot relocations",
-    ) {
-        let record = record?;
-        relocs.push((
-            u64_at(record, 0),
-            u64_at(record, 8),
-            u64_at(record, 16) as i64,
-            u64_at(record, 24) as i64,
-        ));
-    }
-    at = at
-        .checked_add(reloc_bytes)
-        .ok_or_else(|| fail("boot tables out of bounds"))?;
-    let mut image = span(&raw, at, size, "boot image")?.to_vec();
-    if at + size != raw.len() as u64 {
-        return Err(fail("unexpected boot trailer"));
-    }
 
     let base = size
         .checked_add(65535)
@@ -763,7 +710,7 @@ fn link_libc_with(main: &Module, libc: &Module, out: &Path) -> Result<Linked> {
         let source = span(&libc.elf, ph.offset, ph.filesz, "libc segment")?;
         let start = (base + ph.vaddr) as usize;
         image[start..start + source.len()].copy_from_slice(source);
-        segments.push((base + ph.vaddr, ph.memsz, u64::from(ph.flags)));
+        segments.push([base + ph.vaddr, ph.memsz, u64::from(ph.flags)]);
     }
 
     // Keep the executable's own spelling for the host resolver. A new import gets that
@@ -948,7 +895,7 @@ fn link_libc_with(main: &Module, libc: &Module, out: &Path) -> Result<Linked> {
         .chain(&main_tls_words)
         .copied()
         .chain(bindings.iter().flat_map(|(a, b, c)| [*a, *b, *c]))
-        .chain(segments.iter().flat_map(|(a, b, c)| [*a, *b, *c]));
+        .chain(segments.iter().flatten().copied());
     for word in words {
         data.extend_from_slice(&word.to_le_bytes());
     }
@@ -968,65 +915,49 @@ fn link_libc_with(main: &Module, libc: &Module, out: &Path) -> Result<Linked> {
     }
     data.extend_from_slice(&image);
 
-    let mut relocation_counts: Vec<(String, Json)> = Vec::new();
+    let mut relocation_counts = serde_json::Map::new();
     for relocation in &libc.relocations {
         let key = relocation.kind.to_string();
-        match relocation_counts
-            .iter_mut()
-            .find(|(known, _)| *known == key)
-        {
-            Some((_, Json::Int(count))) => *count += 1,
-            _ => relocation_counts.push((key, Json::Int(1))),
+        let entry = relocation_counts
+            .entry(key)
+            .or_insert_with(|| serde_json::Value::from(0u64));
+        if let Some(count) = entry.as_u64() {
+            *entry = serde_json::Value::from(count + 1);
         }
     }
-    let hex = |value: u64| Json::Str(format!("{value:#x}"));
-    let int = |value: u64| Json::Int(i128::from(value));
-    let report = Json::Object(vec![
-        ("base".into(), hex(base)),
-        ("size".into(), int(libsize)),
-        ("sha256".into(), Json::Str(libc.sha256.clone())),
-        ("init".into(), hex(init)),
-        ("bindings".into(), int(bindings.len() as u64)),
-        ("tls_module_id".into(), int(TLS_MODULE_ID)),
-        ("fs_loads_patched".into(), int(fs_loads_patched as u64)),
-        (
-            "main_tls".into(),
-            Json::Object(vec![
-                ("vaddr".into(), int(main_tls.0)),
-                ("filesz".into(), int(main_tls.1)),
-                ("memsz".into(), int(main_tls.2)),
-                ("align".into(), int(main_tls.3)),
-            ]),
-        ),
-        ("tls_relocations".into(), int(tls_relocations)),
-        ("tls_template_bytes".into(), int(tls.filesz)),
-        ("tls_memory_bytes".into(), int(tls.memsz)),
-        (
-            "imports".into(),
-            Json::List(imports.names.iter().cloned().map(Json::Str).collect()),
-        ),
-        ("relocation_counts".into(), Json::Object(relocation_counts)),
-        (
-            "symbol_bindings".into(),
-            Json::List(
-                bindings
-                    .iter()
-                    .map(|(index, address, kind)| {
-                        Json::Object(vec![
-                            (
-                                "import_name".into(),
-                                Json::Str(imports.names[*index as usize].clone()),
-                            ),
-                            ("address".into(), hex(*address)),
-                            ("kind".into(), int(*kind)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-    ]);
-    let mut text = String::new();
-    report.write(&mut text, 0);
+    let hex = |value: u64| format!("{value:#x}");
+    let report = serde_json::json!({
+        "base": hex(base),
+        "size": libsize,
+        "sha256": libc.sha256,
+        "init": hex(init),
+        "bindings": bindings.len(),
+        "tls_module_id": TLS_MODULE_ID,
+        "fs_loads_patched": fs_loads_patched,
+        "main_tls": {
+            "vaddr": main_tls.0,
+            "filesz": main_tls.1,
+            "memsz": main_tls.2,
+            "align": main_tls.3,
+        },
+        "tls_relocations": tls_relocations,
+        "tls_template_bytes": tls.filesz,
+        "tls_memory_bytes": tls.memsz,
+        "imports": imports.names,
+        "relocation_counts": relocation_counts,
+        "symbol_bindings": bindings
+            .iter()
+            .map(|(index, address, kind)| {
+                serde_json::json!({
+                    "import_name": imports.names[*index as usize],
+                    "address": hex(*address),
+                    "kind": kind,
+                })
+            })
+            .collect::<Vec<_>>(),
+    });
+    let mut text = serde_json::to_string_pretty(&report)
+        .map_err(|e| Error::Io(format!("{LIBC_REPORT}: {e}")))?;
     text.push('\n');
 
     let image_path = out.join(LIBC_IMAGE);
@@ -1064,7 +995,7 @@ struct Boot {
     flags: u64,
     segments: Vec<[u64; 3]>,
     names: Vec<String>,
-    relocations: Vec<(u64, u64, i64, i64)>,
+    relocations: Vec<BootRelocation>,
     image: Vec<u8>,
 }
 
@@ -1490,79 +1421,6 @@ fn link_modules_with(
         "unresolved_imports": unresolved,
     });
     Ok((bytes, report))
-}
-
-/// The few JSON shapes the link reports hold, written like Python's `json.dumps(indent=2)`
-/// (insertion order, ASCII only), so the reports match the scripts' byte for byte.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Json {
-    Int(i128),
-    Str(String),
-    List(Vec<Json>),
-    Object(Vec<(String, Json)>),
-}
-
-impl Json {
-    fn write(&self, out: &mut String, indent: usize) {
-        let pad = |out: &mut String, depth: usize| out.extend(std::iter::repeat_n(' ', depth));
-        match self {
-            Json::Int(value) => out.push_str(&value.to_string()),
-            Json::Str(value) => write_json_string(out, value),
-            Json::List(items) if items.is_empty() => out.push_str("[]"),
-            Json::Object(items) if items.is_empty() => out.push_str("{}"),
-            Json::List(items) => {
-                out.push_str("[\n");
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(",\n");
-                    }
-                    pad(out, indent + 2);
-                    item.write(out, indent + 2);
-                }
-                out.push('\n');
-                pad(out, indent);
-                out.push(']');
-            }
-            Json::Object(items) => {
-                out.push_str("{\n");
-                for (i, (key, value)) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(",\n");
-                    }
-                    pad(out, indent + 2);
-                    write_json_string(out, key);
-                    out.push_str(": ");
-                    value.write(out, indent + 2);
-                }
-                out.push('\n');
-                pad(out, indent);
-                out.push('}');
-            }
-        }
-    }
-}
-
-fn write_json_string(out: &mut String, value: &str) {
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (' '..='~').contains(&c) => out.push(c),
-            c => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    out.push_str(&format!("\\u{unit:04x}"));
-                }
-            }
-        }
-    }
-    out.push('"');
 }
 
 #[cfg(test)]

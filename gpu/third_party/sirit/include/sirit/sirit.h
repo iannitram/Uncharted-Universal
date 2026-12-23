@@ -858,6 +858,7 @@ public:
 
     /// Result is min(max(x, minVal), maxVal), with the NaN semantics of NMin and NMax: a NaN x
     /// gives minVal. Result is undefined if minVal > maxVal.
+    // bbport: OpNClamp EXT.GLSL.std.450 helper backported from shadPS4 PR #5257 (5bdb6e6c, #845).
     Id OpNClamp(Id result_type, Id x, Id min_val, Id max_val);
 
     /// Result is min(max(x, minVal), maxVal), where x, minVal and maxVal are interpreted as

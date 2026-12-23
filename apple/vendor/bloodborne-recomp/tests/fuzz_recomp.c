@@ -21,12 +21,7 @@
 #include "recomp/rc.h"
 #include <dlfcn.h>
 
-uint64_t bb_image_base; /* platform.c in the game: fault reports */
-
-void *runtime_low_map(size_t size, int prot) {
-    void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-}
+extern uint64_t bb_image_base; /* provided weakly by bbcpu cpu.c (#929) */
 
 #define CODE_AT UINT64_C(0x30000000000)
 #define SCRATCH_AT UINT64_C(0x31000000000)

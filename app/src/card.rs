@@ -28,16 +28,8 @@ const MONTHS: [&str; 12] = [
 
 /// The calendar date (year, month 1-12, day 1-31) of a day number (days since 1970-01-01).
 pub(crate) fn civil(days: i64) -> (i64, usize, i64) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    (year, month as usize, day)
+    let (year, month, day) = uncharted_core::fleet::civil_from_days(days);
+    (year, month as usize, i64::from(day))
 }
 
 /// When a save was made, without the word "Saved": "today 21:14", "yesterday 18:02", else the

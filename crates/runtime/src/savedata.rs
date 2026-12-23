@@ -101,40 +101,10 @@ fn utc_timestamp(at: SystemTime) -> io::Result<String> {
     if seconds >= 253_402_300_800 {
         return Err(invalid("save time exceeds year 9999"));
     }
-    let mut days = seconds / 86_400;
-    let mut year = 1970;
-    let leap = |y| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    loop {
-        let length = if leap(year) { 366 } else { 365 };
-        if days < length {
-            break;
-        }
-        days -= length;
-        year += 1;
-    }
-    let months = [
-        31,
-        if leap(year) { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    let mut month = 0;
-    while days >= months[month] {
-        days -= months[month];
-        month += 1;
-    }
+    let (year, month, day) =
+        crate::rtc::civil_from_days(crate::rtc::UNIX_EPOCH_DAYS + (seconds / 86_400) as i64);
     Ok(format!(
-        "{year:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        month + 1,
-        days + 1,
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
         seconds / 3600 % 24,
         seconds / 60 % 60,
         seconds % 60,

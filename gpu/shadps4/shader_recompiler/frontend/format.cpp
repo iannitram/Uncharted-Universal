@@ -476,7 +476,7 @@ constexpr std::array<InstFormat, 32> InstructionFormatSMRD = {{
      ScalarType::Undefined},
 }};
 
-constexpr std::array<InstFormat, 59> InstructionFormatVOP2 = {{
+constexpr std::array<InstFormat, 60> InstructionFormatVOP2 = {{
     // 0 = V_CNDMASK_B32
     {InstClass::VectorThreadMask, InstCategory::VectorALU, 2, 1, ScalarType::Uint32,
      ScalarType::Uint32},
@@ -638,7 +638,11 @@ constexpr std::array<InstFormat, 59> InstructionFormatVOP2 = {{
     // 58 = V_MIN_F16
     {InstClass::VectorFpArith16, InstCategory::VectorALU, 2, 1, ScalarType::Float16,
      ScalarType::Float16},
+    // 59 = V_LDEXP_F16
+    {InstClass::VectorFpArith16, InstCategory::VectorALU, 2, 1, ScalarType::Float16,
+     ScalarType::Float16},
 }};
+static_assert(InstructionFormatVOP2.size() == static_cast<std::size_t>(OpcodeVOP2::OP_RANGE_VOP2));
 
 constexpr std::array<InstFormat, 883> InstructionFormatVOP3 = {
     {// 0 = V_CMP_F_F32
@@ -4370,41 +4374,44 @@ constexpr std::array<InstFormat, 1> InstructionFormatEXP = {{
 }};
 
 InstFormat InstructionFormat(InstEncoding encoding, uint32_t opcode) {
+    const auto lookup = [opcode](const auto& table) -> InstFormat {
+        return opcode < table.size() ? table[opcode] : InstFormat{};
+    };
     switch (encoding) {
     case InstEncoding::SOP1:
-        return InstructionFormatSOP1[opcode];
+        return lookup(InstructionFormatSOP1);
     case InstEncoding::SOPP:
-        return InstructionFormatSOPP[opcode];
+        return lookup(InstructionFormatSOPP);
     case InstEncoding::SOPC:
-        return InstructionFormatSOPC[opcode];
+        return lookup(InstructionFormatSOPC);
     case InstEncoding::VOP1:
-        return InstructionFormatVOP1[opcode];
+        return lookup(InstructionFormatVOP1);
     case InstEncoding::VOPC:
-        return InstructionFormatVOPC[opcode];
+        return lookup(InstructionFormatVOPC);
     case InstEncoding::VOP3:
-        return InstructionFormatVOP3[opcode];
+        return lookup(InstructionFormatVOP3);
     case InstEncoding::VOP3P:
-        return InstructionFormatVOP3P[opcode];
+        return lookup(InstructionFormatVOP3P);
     case InstEncoding::EXP:
-        return InstructionFormatEXP[opcode];
+        return lookup(InstructionFormatEXP);
     case InstEncoding::VINTRP:
-        return InstructionFormatVINTRP[opcode];
+        return lookup(InstructionFormatVINTRP);
     case InstEncoding::DS:
-        return InstructionFormatDS[opcode];
+        return lookup(InstructionFormatDS);
     case InstEncoding::MUBUF:
-        return InstructionFormatMUBUF[opcode];
+        return lookup(InstructionFormatMUBUF);
     case InstEncoding::MTBUF:
-        return InstructionFormatMTBUF[opcode];
+        return lookup(InstructionFormatMTBUF);
     case InstEncoding::MIMG:
-        return InstructionFormatMIMG[opcode];
+        return lookup(InstructionFormatMIMG);
     case InstEncoding::SMRD:
-        return InstructionFormatSMRD[opcode];
+        return lookup(InstructionFormatSMRD);
     case InstEncoding::SOPK:
-        return InstructionFormatSOPK[opcode];
+        return lookup(InstructionFormatSOPK);
     case InstEncoding::SOP2:
-        return InstructionFormatSOP2[opcode];
+        return lookup(InstructionFormatSOP2);
     case InstEncoding::VOP2:
-        return InstructionFormatVOP2[opcode];
+        return lookup(InstructionFormatVOP2);
     default:
         UNREACHABLE();
     }

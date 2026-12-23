@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "bbport_nan_guard.h"
+#include "portable.h"
+#include "spirv_test_utils.h"
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/ir/attribute.h"
@@ -26,24 +28,6 @@
 namespace {
 
 using namespace Shader;
-
-std::unordered_map<u16, u32> CountOpcodes(const std::vector<u32>& spv) {
-    std::unordered_map<u16, u32> counts;
-    if (spv.size() < 5 || spv[0] != 0x07230203u) {
-        return counts;
-    }
-    for (size_t i = 5; i < spv.size();) {
-        const u32 wc = spv[i] >> 16;
-        const u16 op = static_cast<u16>(spv[i] & 0xffffu);
-        if (wc == 0 || i + wc > spv.size()) {
-            counts.clear();
-            return counts;
-        }
-        ++counts[op];
-        i += wc;
-    }
-    return counts;
-}
 
 std::vector<u32> EmitComputeImageWrite(AmdGpu::NumberFormat nfmt) {
     Info info{};
@@ -119,11 +103,7 @@ std::vector<u32> EmitFragmentMrtWrite() {
 
 int main() {
     // Default BB_NAN_GUARD mode (1: NaN -> 0 on float outputs).
-#ifdef _WIN32
-    if (_putenv_s("BB_NAN_GUARD", "") != 0) std::abort();
-#else
-    unsetenv("BB_NAN_GUARD");
-#endif
+    if (bb_test_unsetenv("BB_NAN_GUARD") != 0) std::abort();
     assert(BbNanGuard::NanGuardMode() == 1);
     assert(BbNanGuard::ExportNanGuard());
     assert(std::strcmp(BbNanGuard::ShaderCacheSuffix(), "-nan1") == 0);
@@ -134,21 +114,21 @@ int main() {
     constexpr u16 kOpSelect = 169;
 
     // 1. Float storage image write must emit OpIsNan + OpSelect before OpImageWrite.
-    const auto float_img_counts = CountOpcodes(EmitComputeImageWrite(AmdGpu::NumberFormat::Float));
+    const auto float_img_counts = BbTest::CountSpirvOpcodes(EmitComputeImageWrite(AmdGpu::NumberFormat::Float));
     assert(!float_img_counts.empty());
     assert(float_img_counts.at(kOpImageWrite) == 1);
     assert(float_img_counts.at(kOpIsNan) == 1);
     assert(float_img_counts.at(kOpSelect) == 1);
 
     // 2. Integer storage image write must NOT emit OpIsNan or OpSelect.
-    const auto int_img_counts = CountOpcodes(EmitComputeImageWrite(AmdGpu::NumberFormat::Uint));
+    const auto int_img_counts = BbTest::CountSpirvOpcodes(EmitComputeImageWrite(AmdGpu::NumberFormat::Uint));
     assert(!int_img_counts.empty());
     assert(int_img_counts.at(kOpImageWrite) == 1);
     assert(!int_img_counts.contains(kOpIsNan));
     assert(!int_img_counts.contains(kOpSelect));
 
     // 3. Float MRT fragment export continues to emit OpIsNan + OpSelect per component.
-    const auto frag_counts = CountOpcodes(EmitFragmentMrtWrite());
+    const auto frag_counts = BbTest::CountSpirvOpcodes(EmitFragmentMrtWrite());
     assert(!frag_counts.empty());
     assert(frag_counts.at(kOpIsNan) == 4);
     assert(frag_counts.at(kOpSelect) == 4);

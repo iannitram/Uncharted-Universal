@@ -286,33 +286,7 @@ pub fn install_pulled(staged: &Path, install: &Path) -> Result<()> {
             prepare::MANIFEST_FILE
         )));
     }
-    if let Some(parent) = install.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let aside = install.with_extension("replaced");
-    if aside.exists() {
-        fs::remove_dir_all(&aside)?;
-    }
-    if install.exists() {
-        for owned in crate::bundle::DEVICE_OWNED {
-            let old = install.join(owned);
-            let new = staged.join(owned);
-            if old.exists() && !new.exists() {
-                fs::rename(&old, &new)?;
-            }
-        }
-        fs::rename(install, &aside)?;
-    }
-    if let Err(error) = fs::rename(staged, install) {
-        if aside.exists() {
-            let _ = fs::rename(&aside, install);
-        }
-        return Err(error.into());
-    }
-    if aside.exists() {
-        fs::remove_dir_all(&aside)?;
-    }
-    Ok(())
+    crate::bundle::replace_preserving_owned(staged, install, "replaced")
 }
 
 /// Each game the pull brought (`<staged>/<game key>/install.json`), put into its install folder
@@ -355,6 +329,21 @@ pub fn bytes_text(bytes: u64) -> String {
         b if b >= MB => format!("{} MB", b / MB),
         b if b >= KB => format!("{} KB", b / KB),
         b => format!("{b} B"),
+    }
+}
+
+/// Bytes as binary GiB with one decimal (`"12.5 GiB"`).
+pub fn gib_text(bytes: u64) -> String {
+    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
+}
+
+/// Decimal free-space text for a drive: one decimal of GB from 1 GB up, whole MB below.
+pub fn free_space_text(bytes: u64) -> String {
+    const GB: u64 = 1_000_000_000;
+    if bytes >= GB {
+        format!("{:.1} GB free", bytes as f64 / GB as f64)
+    } else {
+        format!("{} MB free", bytes / 1_000_000)
     }
 }
 

@@ -6,12 +6,12 @@
 //! `run_env`, wait for it to quit, push the save. save-relay does the syncing through `Relay`
 //! (the bundled desktop CLI adapter is in `relay.rs`);
 //! the game is started through `Runner`; both are traits so the flow is tested with fakes.
-//! Replaces `main` of `run.py`: the LOADEXEC loop (a game that starts another executable), the
-//! path variables it sets and the `bb-probe` command line. The shape is copied from
+//! Implements the LOADEXEC loop in `crates/core::launch` (a game that starts another executable),
+//! the path variables it sets and the `bb-probe` command line. The shape is copied from
 //! iannitram/totk-native's `launch.rs` (MIT).
 //!
-//! `docs/code-map.md` calls the second trait `Game`; it is `Runner` here because `games::Game`
-//! is the enum of the three games.
+//! `docs/code-map.md` documents both `Relay` and `Runner` traits here (`games::Game` is the enum
+//! of the three games).
 //!
 //! `ChildRunner::args` and `ChildRunner::args_with_env` pass the prepared boot image (selecting
 //! pre-baked `boot-res-<W>x<H>.bin` when present), content profile, `--patches` (`patches.bin`,
@@ -32,8 +32,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// `run.py`'s `LOADEXEC_EXIT`: the exit code of a run whose game asked to start another
-/// executable (`runtime_services.c`); `play` then starts that game.
+/// Exit code of a run whose game asked to start another executable
+/// (`crates/runtime::services`); `play` then starts that game.
 pub const LOADEXEC_EXIT: i32 = 101;
 
 /// Clean supervisor restart exit code (`BB_RESTART_EXIT=102`): `runtime_restart()` exits with
@@ -91,7 +91,7 @@ pub struct Played {
     pub pushed: Sync,
 }
 
-/// The folders a play session uses: `run.py`'s `BB_DATA_DIR`, its `out/` and the user folder.
+/// The folders a play session uses: `BB_DATA_DIR`, its `out/` and the user folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     /// `BB_DATA_DIR`: `bbport.ini`, `input.ini`.
@@ -212,7 +212,7 @@ impl Session<'_> {
     }
 }
 
-/// A LoadExec request (`runtime_services.c`: the guest path, then one argument per line).
+/// A LoadExec request (`crates/runtime::services`: the guest path, then one argument per line).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadExec {
     /// The game whose executable the first line names.

@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <string>
 
 namespace BbSettings {
 
@@ -115,6 +116,7 @@ struct Values {
     /// Why FSR 4 cannot run (assets, device features), or null. Set by the renderer.
     std::atomic<const char*> fsr4_problem{nullptr};
     std::atomic<bool> fsr4_supported{false}, fsr411_supported{false};
+    std::atomic<bool> fsr4_assets_missing{false}, fsr411_assets_missing{false};
     /// DLSS (bbport_dlss.dll, NVIDIA RTX) is ready, or why not (null before the device exists).
     std::atomic<bool> dlss_supported{false};
     std::atomic<const char*> dlss_problem{nullptr};
@@ -160,9 +162,15 @@ Values& Get();
 /// Reads the file, then the environment overrides. Called once at start.
 void Load();
 /// Checks the loaded choice before the first frame; unsupported FSR 4 uses FSR 3.1.
-/// fsr4_assets (Linux fork): the FSR 4 v07 assets are installed; without them FSR 4 is not
-/// offered (it would only fall back to FSR 3.1 mid-game).
-void ConfigureUpscalerSupport(bool fsr4, bool fsr411, bool fsr4_assets = true);
+/// fsr4_assets / fsr411_assets: the FSR 4 v07 / FSR 4.1.1 assets are installed; without
+/// them the corresponding mode is not offered (it would only fall back to FSR 3.1 mid-game).
+void ConfigureUpscalerSupport(bool fsr4, bool fsr411, bool fsr4_assets = true,
+                              bool fsr411_assets = true);
+/// Pure-filesystem check for at least one complete FSR 4.1.1 asset set (`t1080_m0`..`t2160_m1`)
+/// with a 131,072-byte `initializer.bin` and all 29 valid SPIR-V passes.
+bool Fsr411AssetsPresent(const std::string& dir);
+/// Probes `BB_FSR411_DIR` or `fsr4_411` next to the working directory / executable.
+bool Fsr411AssetsPresent();
 /// The upscaler a start uses: FSR 3.1 is the default only on a driver it has been checked on;
 /// elsewhere the default is Off (noise on RADV PHOENIX, 2026-10-19). A choice the player made
 /// (ini or BB_UPSCALER) is kept.
@@ -201,6 +209,8 @@ bool ProfileAllowsStereo(int effective_profile, int stereo_mode);
 
 /// Render resolution divisor of a preset (1.0 native, 1.5 quality, ...).
 float PresetScale(int preset);
+/// Preset index for an effective render scale divisor (NaN defaults to NativeAA).
+int PresetForScale(float scale);
 const char* PresetName(int preset);
 const char* UpscalerName(int upscaler);
 const char* FrameGenName(int frame_gen);

@@ -45,13 +45,16 @@ static std::vector<u8> MakeProtoPayload(const T& msg) {
 // Read a u32-LE-prefixed proto blob starting at pos in p.
 // Returns the raw bytes ready for ParseFromString.
 std::string ShadNetClient::ExtractBlob(const std::vector<u8>& p, int pos) {
-    if (pos + 4 > static_cast<int>(p.size()))
+    if (pos < 0 || static_cast<size_t>(pos) > p.size() ||
+        p.size() - static_cast<size_t>(pos) < 4) {
         return {};
-    const u32 len = GetLE32(p.data() + pos);
-    pos += 4;
-    if (pos + static_cast<int>(len) > static_cast<int>(p.size()))
+    }
+    const u32 len = GetLE32(p.data() + static_cast<size_t>(pos));
+    const size_t offset = static_cast<size_t>(pos) + 4;
+    if (static_cast<size_t>(len) > p.size() - offset) {
         return {};
-    return std::string(reinterpret_cast<const char*>(p.data() + pos), len);
+    }
+    return std::string(reinterpret_cast<const char*>(p.data() + offset), len);
 }
 
 ShadNetClient::ShadNetClient() {
@@ -64,62 +67,104 @@ ShadNetClient::~ShadNetClient() {
 
 void ShadNetClient::Start(const std::string& host, u16 port, const std::string& npid,
                           const std::string& password, const std::string& token) {
+    if (m_thread_connect.joinable() || m_thread_reader.joinable() || m_thread_writer.joinable()) {
+        Stop();
+    }
     m_host = host;
     m_port = port;
     m_npid = npid;
     m_password = password;
     m_token = token;
     m_terminate = false;
+    m_state = ShadNetState::Ok;
+    m_login_succeeded = false;
+    {
+        std::lock_guard lock(m_mutex_send_queue);
+        m_send_queue.clear();
+    }
+    {
+        std::lock_guard lock(m_mutex_connected);
+        m_connected = false;
+        m_connect_completed = false;
+    }
+    {
+        std::lock_guard lock(m_mutex_authenticated);
+        m_authenticated = false;
+        m_auth_completed = false;
+    }
     m_thread_connect = std::thread(&ShadNetClient::ConnectThread, this);
+}
+
+void ShadNetClient::SignalConnectComplete(bool connected) {
+    {
+        std::lock_guard lock(m_mutex_connected);
+        if (!m_connect_completed) {
+            m_connected.store(connected);
+            m_connect_completed = true;
+        } else if (!connected) {
+            m_connected.store(false);
+        }
+    }
+    m_cv_connected.notify_all();
+}
+
+void ShadNetClient::SignalAuthComplete(bool authenticated) {
+    {
+        std::lock_guard lock(m_mutex_authenticated);
+        if (!m_auth_completed) {
+            m_authenticated.store(authenticated);
+            m_auth_completed = true;
+        } else if (!authenticated) {
+            m_authenticated.store(false);
+        }
+    }
+    m_cv_authenticated.notify_all();
 }
 
 void ShadNetClient::Stop() {
     m_terminate = true;
-    try {
-        m_sem_connected.release();
-    } catch (...) {
+    {
+        std::lock_guard lock(m_mutex_authenticated);
+        if (!m_auth_completed && m_state.load() == ShadNetState::Ok) {
+            m_state = ShadNetState::FailureOther;
+        }
     }
-    try {
-        m_sem_authenticated.release();
-    } catch (...) {
-    }
+    SignalConnectComplete(false);
+    SignalAuthComplete(false);
     {
         std::lock_guard lock(m_mutex_send_queue);
         m_cv_send_queue.notify_all();
     }
-    DoDisconnect();
+    // Shut down the socket to unblock active I/O without closing the FD while
+    // ConnectThread/ReaderThread/WriterThread are still running.
+    ShutdownSocket();
     if (m_thread_connect.joinable())
         m_thread_connect.join();
     if (m_thread_reader.joinable())
         m_thread_reader.join();
     if (m_thread_writer.joinable())
         m_thread_writer.join();
+    // Safe to close the descriptor once all worker threads have exited.
+    CloseSocket();
 }
 
 ShadNetState ShadNetClient::WaitForConnection() {
-    {
-        std::lock_guard lock(m_mutex_connected);
-        if (m_connected)
-            return ShadNetState::Ok;
-    }
-    m_sem_connected.acquire();
-    return m_connected ? ShadNetState::Ok : m_state.load();
+    std::unique_lock lock(m_mutex_connected);
+    m_cv_connected.wait(lock, [this] { return m_connect_completed; });
+    return m_connected.load() ? ShadNetState::Ok : m_state.load();
 }
 
 ShadNetState ShadNetClient::WaitForAuthenticated() {
-    {
-        std::lock_guard lock(m_mutex_authenticated);
-        if (m_authenticated)
-            return ShadNetState::Ok;
-    }
-    m_sem_authenticated.acquire();
-    return m_authenticated ? ShadNetState::Ok : m_state.load();
+    std::unique_lock lock(m_mutex_authenticated);
+    m_cv_authenticated.wait(lock, [this] { return m_auth_completed; });
+    return m_authenticated.load() ? ShadNetState::Ok : m_state.load();
 }
 
 bool ShadNetClient::IsConnected() const {
     return m_connected.load();
 }
 bool ShadNetClient::IsAuthenticated() const {
+    std::lock_guard lock(m_mutex_authenticated);
     return m_authenticated.load();
 }
 ShadNetState ShadNetClient::GetState() const {
@@ -181,16 +226,28 @@ void ShadNetClient::ConnectThread() {
         backoff_ms = std::min<u32>(backoff_ms * 2, 8000);
     }
 
-    if (!connected) {
+    bool terminated = !connected || m_terminate;
+    if (!terminated) {
+        std::lock_guard lock(m_mutex_connected);
+        if (m_terminate) {
+            terminated = true;
+        } else {
+            m_connected.store(true);
+        }
+    }
+    if (terminated) {
+        CloseSocket();
+        if (m_state.load() == ShadNetState::Ok)
+            m_state = ShadNetState::FailureOther;
         // m_state holds the last failure reason from DoConnect.
-        m_sem_connected.release();
-        m_sem_authenticated.release();
+        SignalConnectComplete(false);
+        SignalAuthComplete(false);
         return;
     }
 
     m_thread_reader = std::thread(&ShadNetClient::ReaderThread, this);
     m_thread_writer = std::thread(&ShadNetClient::WriterThread, this);
-    m_sem_connected.release();
+    SignalConnectComplete(true);
 
     // Build Login request as protobuf
     shadnet::LoginRequest req;
@@ -207,6 +264,7 @@ void ShadNetClient::ConnectThread() {
     if (!SendAll(BuildPacket(CommandType::Login, id, MakeProtoPayload(req)))) {
         LOG_ERROR(ShadNet, "ShadNet: Failed to send Login packet");
         m_state = ShadNetState::FailureOther;
+        ShutdownSocket();
         return;
     }
     LOG_INFO(ShadNet, "Login packet sent for '{}'", m_npid);
@@ -244,13 +302,18 @@ void ShadNetClient::ReaderThread() {
         DispatchPacket(ptype, cmd_raw, pkt_id, payload);
     }
 
-    if (!m_authenticated) {
-        if (m_state == ShadNetState::Ok)
+    {
+        std::lock_guard lock(m_mutex_authenticated);
+        if (!m_auth_completed && m_state.load() == ShadNetState::Ok) {
             m_state = ShadNetState::FailureOther;
-        m_sem_authenticated.release();
+        }
     }
+    SignalAuthComplete(false);
     m_connected = false;
-    m_authenticated = false;
+    {
+        std::lock_guard lock(m_mutex_authenticated);
+        m_authenticated.store(false);
+    }
     LOG_INFO(ShadNet, "ReaderThread exiting");
 }
 
@@ -290,8 +353,13 @@ bool ShadNetClient::DoConnect() {
         return false;
     }
 
-    m_sock = ::socket(res_list->ai_family, SOCK_STREAM, IPPROTO_TCP);
-    if (m_sock == SHAD_INVALID_SOCK) {
+    const ShadSocketHandle sock = ::socket(res_list->ai_family, SOCK_STREAM, IPPROTO_TCP);
+    if (sock == SHAD_INVALID_SOCK) {
+        ::freeaddrinfo(res_list);
+        m_state = ShadNetState::FailureConnect;
+        return false;
+    }
+    if (!SetSocket(sock)) {
         ::freeaddrinfo(res_list);
         m_state = ShadNetState::FailureConnect;
         return false;
@@ -302,16 +370,16 @@ bool ShadNetClient::DoConnect() {
 #ifdef _WIN32
     {
         u_long nb = 1;
-        ::ioctlsocket(m_sock, FIONBIO, &nb);
+        ::ioctlsocket(sock, FIONBIO, &nb);
     }
 #else
     {
-        int fl = ::fcntl(m_sock, F_GETFL, 0);
-        ::fcntl(m_sock, F_SETFL, fl | O_NONBLOCK);
+        int fl = ::fcntl(sock, F_GETFL, 0);
+        ::fcntl(sock, F_SETFL, fl | O_NONBLOCK);
     }
 #endif
 
-    const int cr = ::connect(m_sock, res_list->ai_addr, static_cast<int>(res_list->ai_addrlen));
+    const int cr = ::connect(sock, res_list->ai_addr, static_cast<int>(res_list->ai_addrlen));
     ::freeaddrinfo(res_list);
 
     bool connected = false;
@@ -323,20 +391,19 @@ bool ShadNetClient::DoConnect() {
     if (cr == 0 || in_progress) {
         fd_set wfds;
         FD_ZERO(&wfds);
-        FD_SET(m_sock, &wfds);
+        FD_SET(sock, &wfds);
         struct timeval tv{static_cast<long>(SHAD_CONNECT_TIMEOUT_MS / 1000),
                           static_cast<long>((SHAD_CONNECT_TIMEOUT_MS % 1000) * 1000)};
-        if (::select(static_cast<int>(m_sock) + 1, nullptr, &wfds, nullptr, &tv) > 0) {
+        if (::select(static_cast<int>(sock) + 1, nullptr, &wfds, nullptr, &tv) > 0) {
             int err = 0;
             socklen_t len = sizeof(err);
-            ::getsockopt(m_sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
+            ::getsockopt(sock, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
             connected = (err == 0);
         }
     }
-    if (!connected) {
+    if (!connected || m_terminate) {
         LOG_ERROR(ShadNet, "connect() timed out or failed for {}:{}", m_host, m_port);
-        SHAD_CLOSE(m_sock);
-        m_sock = SHAD_INVALID_SOCK;
+        CloseSocket();
         m_state = ShadNetState::FailureConnect;
         return false;
     }
@@ -345,23 +412,23 @@ bool ShadNetClient::DoConnect() {
 #ifdef _WIN32
     {
         u_long nb = 0;
-        ::ioctlsocket(m_sock, FIONBIO, &nb);
+        ::ioctlsocket(sock, FIONBIO, &nb);
     }
 #else
     {
-        int fl = ::fcntl(m_sock, F_GETFL, 0);
-        ::fcntl(m_sock, F_SETFL, fl & ~O_NONBLOCK);
+        int fl = ::fcntl(sock, F_GETFL, 0);
+        ::fcntl(sock, F_SETFL, fl & ~O_NONBLOCK);
     }
 #endif
 
     struct sockaddr_in local{};
     socklen_t alen = sizeof(local);
-    if (::getsockname(m_sock, reinterpret_cast<struct sockaddr*>(&local), &alen) == 0)
+    if (::getsockname(sock, reinterpret_cast<struct sockaddr*>(&local), &alen) == 0)
         m_addr_local.store(local.sin_addr.s_addr);
 
     struct sockaddr_in peer{};
     socklen_t plen = sizeof(peer);
-    if (::getpeername(m_sock, reinterpret_cast<struct sockaddr*>(&peer), &plen) == 0)
+    if (::getpeername(sock, reinterpret_cast<struct sockaddr*>(&peer), &plen) == 0)
         m_addr_server.store(peer.sin_addr.s_addr);
 
     LOG_INFO(ShadNet, "TCP connected to {}:{}", m_host, m_port);
@@ -374,29 +441,35 @@ bool ShadNetClient::DoConnect() {
     struct timeval so_rcv{static_cast<long>(SHAD_CONNECT_TIMEOUT_MS / 1000),
                           static_cast<long>((SHAD_CONNECT_TIMEOUT_MS % 1000) * 1000)};
 #endif
-    ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&so_rcv),
+    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&so_rcv),
                  sizeof(so_rcv));
 
     // ServerInfo handshake
     u8 hdr[SHAD_HEADER_SIZE];
     if (!RecvN(hdr, SHAD_HEADER_SIZE)) {
         LOG_ERROR(ShadNet, "Timeout reading ServerInfo header");
-        DoDisconnect();
+        CloseSocket();
         m_state = ShadNetState::FailureServerInfo;
         return false;
     }
     if (static_cast<PacketType>(hdr[0]) != PacketType::ServerInfo) {
         LOG_ERROR(ShadNet, "Expected ServerInfo, got packet type {:02x}", hdr[0]);
-        DoDisconnect();
+        CloseSocket();
         m_state = ShadNetState::FailureServerInfo;
         return false;
     }
     const u32 total_sz = GetLE32(hdr + 3);
-    const u32 payload_sz = (total_sz > SHAD_HEADER_SIZE) ? total_sz - SHAD_HEADER_SIZE : 0;
+    if (total_sz < SHAD_HEADER_SIZE || total_sz > SHAD_MAX_PACKET_SIZE) {
+        LOG_ERROR(ShadNet, "Corrupt ServerInfo packet (total_sz={})", total_sz);
+        CloseSocket();
+        m_state = ShadNetState::FailureProtocol;
+        return false;
+    }
+    const u32 payload_sz = total_sz - SHAD_HEADER_SIZE;
     std::vector<u8> si_payload(payload_sz);
     if (payload_sz > 0 && !RecvN(si_payload.data(), payload_sz)) {
         LOG_ERROR(ShadNet, "Timeout reading ServerInfo payload");
-        DoDisconnect();
+        CloseSocket();
         m_state = ShadNetState::FailureServerInfo;
         return false;
     }
@@ -406,7 +479,7 @@ bool ShadNetClient::DoConnect() {
         if (server_ver != SHAD_PROTOCOL_VERSION) {
             LOG_ERROR(ShadNet, "Protocol version mismatch server={} client={}", server_ver,
                       SHAD_PROTOCOL_VERSION);
-            DoDisconnect();
+            CloseSocket();
             m_state = ShadNetState::FailureProtocol;
             return false;
         }
@@ -419,23 +492,65 @@ bool ShadNetClient::DoConnect() {
 #else
     struct timeval no_timeout{0, 0};
 #endif
-    ::setsockopt(m_sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&no_timeout),
+    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&no_timeout),
                  sizeof(no_timeout));
 
-    m_connected = true;
     return true;
 }
 
-void ShadNetClient::DoDisconnect() {
+bool ShadNetClient::SetSocket(ShadSocketHandle sock) {
+    std::lock_guard lock(m_mutex_sock);
+    if (m_terminate) {
+        if (sock != SHAD_INVALID_SOCK) {
+            SHAD_CLOSE(sock);
+        }
+        return false;
+    }
     if (m_sock != SHAD_INVALID_SOCK) {
+        SHAD_CLOSE(m_sock);
+    }
+    m_sock = sock;
+    m_sock_shutdown = false;
+    return true;
+}
+
+ShadSocketHandle ShadNetClient::GetSocket() const {
+    std::lock_guard lock(m_mutex_sock);
+    return m_sock_shutdown ? SHAD_INVALID_SOCK : m_sock;
+}
+
+void ShadNetClient::ShutdownSocket() {
+    std::lock_guard lock(m_mutex_sock);
+    if (m_sock != SHAD_INVALID_SOCK && !m_sock_shutdown) {
+        m_sock_shutdown = true;
 #ifdef _WIN32
         ::shutdown(m_sock, SD_BOTH);
 #else
         ::shutdown(m_sock, SHUT_RDWR);
 #endif
-        SHAD_CLOSE(m_sock);
-        m_sock = SHAD_INVALID_SOCK;
     }
+}
+
+void ShadNetClient::CloseSocket() {
+    std::lock_guard lock(m_mutex_sock);
+    if (m_sock != SHAD_INVALID_SOCK) {
+        const ShadSocketHandle sock = m_sock;
+        const bool already_shutdown = m_sock_shutdown;
+        m_sock = SHAD_INVALID_SOCK;
+        m_sock_shutdown = true;
+        if (!already_shutdown) {
+#ifdef _WIN32
+            ::shutdown(sock, SD_BOTH);
+#else
+            ::shutdown(sock, SHUT_RDWR);
+#endif
+        }
+        SHAD_CLOSE(sock);
+    }
+}
+
+void ShadNetClient::DoDisconnect() {
+    ShutdownSocket();
 }
 
 bool ShadNetClient::RecvN(u8* buf, u32 n) {
@@ -443,7 +558,10 @@ bool ShadNetClient::RecvN(u8* buf, u32 n) {
     while (received < n) {
         if (m_terminate)
             return false;
-        const int r = static_cast<int>(::recv(m_sock, reinterpret_cast<char*>(buf + received),
+        const ShadSocketHandle sock = GetSocket();
+        if (sock == SHAD_INVALID_SOCK)
+            return false;
+        const int r = static_cast<int>(::recv(sock, reinterpret_cast<char*>(buf + received),
                                               static_cast<int>(n - received), 0));
         if (r <= 0)
             return false;
@@ -457,9 +575,14 @@ bool ShadNetClient::SendAll(const std::vector<u8>& data) {
     int sent = 0;
     const int total = static_cast<int>(data.size());
     while (sent < total) {
+        if (m_terminate)
+            return false;
+        const ShadSocketHandle sock = GetSocket();
+        if (sock == SHAD_INVALID_SOCK)
+            return false;
         const int r = static_cast<int>(
-            ::send(m_sock, reinterpret_cast<const char*>(data.data() + sent), total - sent, 0));
-        if (r < 0) {
+            ::send(sock, reinterpret_cast<const char*>(data.data() + sent), total - sent, 0));
+        if (r <= 0) {
             LOG_ERROR(ShadNet, "send() failed");
             return false;
         }
@@ -589,6 +712,9 @@ void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
     if (payload.empty()) {
         res.error = ErrorType::Malformed;
         LOG_ERROR(ShadNet, "Empty Login reply");
+        m_state = ShadNetState::FailureProtocol;
+        SignalAuthComplete(false);
+        DoDisconnect();
     } else {
         res.error = static_cast<ErrorType>(payload[0]);
 
@@ -619,7 +745,7 @@ void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
                     std::lock_guard lock(m_mutex_friends);
                     m_friends = res.friends;
                 }
-                m_authenticated = true;
+                m_login_succeeded = true;
                 LOG_INFO(ShadNet, "Logged in npid='{}' userId={} friends={}", m_npid, m_user_id,
                          m_friends.size());
 
@@ -636,7 +762,7 @@ void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
                 res.error = ErrorType::Malformed;
                 LOG_ERROR(ShadNet, "Failed to parse LoginReply proto");
                 m_state = ShadNetState::FailureProtocol;
-                m_sem_authenticated.release();
+                SignalAuthComplete(false);
                 DoDisconnect();
             }
         } else {
@@ -658,7 +784,7 @@ void ShadNetClient::HandleLoginReply(const std::vector<u8>& payload) {
                 break;
             }
             LOG_ERROR(ShadNet, "Login rejected error code {}", static_cast<u8>(res.error));
-            m_sem_authenticated.release();
+            SignalAuthComplete(false);
             DoDisconnect();
         }
     }
@@ -720,7 +846,9 @@ void ShadNetClient::HandleServerFeaturesReply(const std::vector<u8>& payload) {
     m_server_features_received.store(parsed);
     LOG_INFO(ShadNet, "Server features: matching2_enabled={}{}",
              matching2_enabled ? "true" : "false", parsed ? "" : " (defaulted)");
-    m_sem_authenticated.release();
+    if (m_login_succeeded) {
+        SignalAuthComplete(true);
+    }
 }
 
 // Notifications

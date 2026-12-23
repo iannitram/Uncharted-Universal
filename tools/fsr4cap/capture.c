@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-only
 /* Teaching guide — What it does: bbport: D3D12 call recorder for fsr4cap.exe.
  * How it fits: Called by CLI/launcher/build entry points; coordinates with windows.h, d3d12.h.
  * What to read next: tools/check_no_game_data.sh and build.sh. */
@@ -61,10 +61,12 @@ static ResInfo* Res(ID3D12Resource* r) {
     info->heap = SUCCEEDED(ID3D12Resource_GetHeapProperties(r, &props, &flags)) ? props.Type : 0;
     info->va = info->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
                    ? (real_get_va ? ((PfnGetGpuVa)real_get_va)(r) : ID3D12Resource_GetGPUVirtualAddress(r)) : 0;
-    fprintf(trace, "RESOURCE r%d dim=%d %llux%ux%u mips=%u format=%d flags=0x%x heap=%d va=0x%llx\n",
-            info->id, info->desc.Dimension, (unsigned long long)info->desc.Width, info->desc.Height,
-            info->desc.DepthOrArraySize, info->desc.MipLevels, info->desc.Format, info->desc.Flags,
-            info->heap, (unsigned long long)info->va);
+    if (trace) {
+        fprintf(trace, "RESOURCE r%d dim=%d %llux%ux%u mips=%u format=%d flags=0x%x heap=%d va=0x%llx\n",
+                info->id, info->desc.Dimension, (unsigned long long)info->desc.Width, info->desc.Height,
+                info->desc.DepthOrArraySize, info->desc.MipLevels, info->desc.Format, info->desc.Flags,
+                info->heap, (unsigned long long)info->va);
+    }
     return info;
 }
 
@@ -76,26 +78,34 @@ static ResInfo* ResByVa(D3D12_GPU_VIRTUAL_ADDRESS va, uint64_t* offset) {
     return NULL;
 }
 
-// Reads `size` bytes of an upload/readback buffer at `offset` (CPU visible), or null.
+// Maps an upload/readback buffer for reading `size` bytes at `offset` (CPU visible), or null.
+// Caller must call ID3D12Resource_Unmap(r->res, 0, NULL) after reading when non-null.
 static const void* MapRead(ResInfo* r, uint64_t offset, uint64_t size) {
-    if (!r || (r->heap != D3D12_HEAP_TYPE_UPLOAD && r->heap != D3D12_HEAP_TYPE_READBACK)) return NULL;
-    if (offset >= r->desc.Width) return NULL;
+    if (!r || !r->res) return NULL;
+    if (r->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER) return NULL;
+    if (r->heap != D3D12_HEAP_TYPE_UPLOAD && r->heap != D3D12_HEAP_TYPE_READBACK) return NULL;
+    if (offset > r->desc.Width || size > r->desc.Width - offset) return NULL;
     void* data = NULL;
     if (FAILED(ID3D12Resource_Map(r->res, 0, NULL, &data)) || !data) return NULL;
-    ID3D12Resource_Unmap(r->res, 0, NULL);
     return (const uint8_t*)data + offset;
 }
 
 static void DumpBytes(const char* what, ResInfo* r, uint64_t offset, uint64_t size) {
-    if (r && r->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && offset < r->desc.Width && offset + size > r->desc.Width)
+    if (r && r->res && r->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER &&
+        offset <= r->desc.Width && size > r->desc.Width - offset) {
         size = r->desc.Width - offset; // a footprint's last row is shorter than its pitch
+    }
     const void* data = MapRead(r, offset, size);
-    if (!data) { fprintf(trace, " %s=(not CPU visible)", what); return; }
+    if (!data) {
+        if (trace) fprintf(trace, " %s=(not CPU visible)", what);
+        return;
+    }
     char name[64];
-    const uint64_t h = Fnv(data, size);
+    const uint64_t h = Fnv(data, (size_t)size);
     snprintf(name, sizeof(name), "data_%016llx.bin", (unsigned long long)h);
-    WriteFile2(name, data, size);
-    fprintf(trace, " %s=%s", what, name);
+    WriteFile2(name, data, (size_t)size);
+    ID3D12Resource_Unmap(r->res, 0, NULL);
+    if (trace) fprintf(trace, " %s=%s", what, name);
 }
 
 // ---- descriptors ---------------------------------------------------------------------------
@@ -174,8 +184,10 @@ static HRESULT STDMETHODCALLTYPE HookCreateComputePipelineState(ID3D12Device* Th
         snprintf(name, sizeof(name), "cs_%016llx.dxil", (unsigned long long)h);
         WriteFile2(name, desc->CS.pShaderBytecode, desc->CS.BytecodeLength);
         psos[pso_count++] = (Pso){*out, h, desc->pRootSignature};
-        fprintf(trace, "PSO %p cs=%016llx root=%016llx\n", *out, (unsigned long long)h,
-                (unsigned long long)RootHash(desc->pRootSignature));
+        if (trace) {
+            fprintf(trace, "PSO %p cs=%016llx root=%016llx\n", *out, (unsigned long long)h,
+                    (unsigned long long)RootHash(desc->pRootSignature));
+        }
     }
     return hr;
 }
@@ -189,8 +201,10 @@ static HRESULT STDMETHODCALLTYPE HookCreateRootSignature(ID3D12Device* This, UIN
         snprintf(name, sizeof(name), "root_%016llx.bin", (unsigned long long)h);
         WriteFile2(name, blob, size);
         roots[root_count++] = (Root){*out, h};
-        fprintf(trace, "ROOTSIG %p %016llx\n", *out, (unsigned long long)h);
-        CaptureDescribeRootSignature(trace, blob, size);
+        if (trace) {
+            fprintf(trace, "ROOTSIG %p %016llx\n", *out, (unsigned long long)h);
+            CaptureDescribeRootSignature(trace, blob, size);
+        }
     }
     return hr;
 }
@@ -207,7 +221,7 @@ static HRESULT STDMETHODCALLTYPE HookCreateDescriptorHeap(ID3D12Device* This, co
         heap->count = desc->NumDescriptors;
         heap->inc = ID3D12Device_GetDescriptorHandleIncrementSize(This, desc->Type);
         heap->views = calloc(desc->NumDescriptors, sizeof(View));
-        fprintf(trace, "HEAP type=%d count=%u visible=%d\n", desc->Type, desc->NumDescriptors, heap->gpu != 0);
+        if (trace) fprintf(trace, "HEAP type=%d count=%u visible=%d\n", desc->Type, desc->NumDescriptors, heap->gpu != 0);
     }
     return hr;
 }
@@ -345,35 +359,41 @@ static uint64_t PsoHash(void* pso) {
 typedef void (STDMETHODCALLTYPE* PfnDispatch)(ID3D12GraphicsCommandList*, UINT, UINT, UINT);
 static void STDMETHODCALLTYPE HookDispatch(ID3D12GraphicsCommandList* This, UINT x, UINT y, UINT z) {
     ListState* s = State(This);
-    fprintf(trace, "DISPATCH #%d cs=%016llx root=%016llx groups=%u,%u,%u\n", dispatch_count++,
-            (unsigned long long)PsoHash(s->pso), (unsigned long long)RootHash(s->root), x, y, z);
+    if (trace) {
+        fprintf(trace, "DISPATCH #%d cs=%016llx root=%016llx groups=%u,%u,%u\n", dispatch_count++,
+                (unsigned long long)PsoHash(s->pso), (unsigned long long)RootHash(s->root), x, y, z);
+    }
     for (int i = 0; i < 32; ++i) {
         RootArg* a = &s->args[i];
         if (a->type == ARG_NONE) continue;
-        fprintf(trace, "  param %d:", i);
+        if (trace) fprintf(trace, "  param %d:", i);
         if (a->type == ARG_CONSTS) {
-            for (UINT k = 0; k < a->nconsts; ++k) fprintf(trace, " %08x", a->consts[k]);
+            if (trace) {
+                for (UINT k = 0; k < a->nconsts; ++k) fprintf(trace, " %08x", a->consts[k]);
+            }
         } else if (a->type == ARG_TABLE) {
             Heap* heap = NULL;
             View* v = ViewAtGpu(a->value, &heap);
-            fprintf(trace, " table@%llu", heap ? (unsigned long long)((a->value - heap->gpu) / heap->inc) : 0ull);
+            if (trace) fprintf(trace, " table@%llu", heap ? (unsigned long long)((a->value - heap->gpu) / heap->inc) : 0ull);
             // The table's size comes from the root signature; print the next 24 non-empty slots.
             for (int k = 0; v && k < 24 && (v + k) < heap->views + heap->count; ++k) {
                 if (v[k].kind == VIEW_NONE) continue;
-                fprintf(trace, "\n    [%d] %s", k, v[k].text);
+                if (trace) fprintf(trace, "\n    [%d] %s", k, v[k].text);
                 if (v[k].kind == VIEW_CBV) DumpBytes("data", v[k].res, v[k].a, v[k].b);
             }
         } else {
             uint64_t off = 0;
             ResInfo* r = ResByVa(a->value, &off);
-            fprintf(trace, " %s r%d+%llu", a->type == ARG_CBV ? "CBV" : a->type == ARG_SRV ? "SRV" : "UAV",
-                    r ? r->id : -1, (unsigned long long)off);
+            if (trace) {
+                fprintf(trace, " %s r%d+%llu", a->type == ARG_CBV ? "CBV" : a->type == ARG_SRV ? "SRV" : "UAV",
+                        r ? r->id : -1, (unsigned long long)off);
+            }
             if (a->type == ARG_CBV && r) {
                 const uint64_t size = r->desc.Width - off < 4096 ? r->desc.Width - off : 4096;
                 DumpBytes("data", r, off, size);
             }
         }
-        fprintf(trace, "\n");
+        if (trace) fprintf(trace, "\n");
     }
     REAL(PfnDispatch, 108)(This, x, y, z);
 }
@@ -382,10 +402,12 @@ typedef void (STDMETHODCALLTYPE* PfnCopyBufferRegion)(ID3D12GraphicsCommandList*
 static void STDMETHODCALLTYPE HookCopyBufferRegion(ID3D12GraphicsCommandList* This, ID3D12Resource* dst, UINT64 doff, ID3D12Resource* src, UINT64 soff, UINT64 n) {
     ResInfo* d = Res(dst);
     ResInfo* s = Res(src);
-    fprintf(trace, "COPYBUFFER r%d+%llu <- r%d+%llu size %llu", d ? d->id : -1, (unsigned long long)doff,
-            s ? s->id : -1, (unsigned long long)soff, (unsigned long long)n);
+    if (trace) {
+        fprintf(trace, "COPYBUFFER r%d+%llu <- r%d+%llu size %llu", d ? d->id : -1, (unsigned long long)doff,
+                s ? s->id : -1, (unsigned long long)soff, (unsigned long long)n);
+    }
     DumpBytes("data", s, soff, n);
-    fprintf(trace, "\n");
+    if (trace) fprintf(trace, "\n");
     REAL(PfnCopyBufferRegion, 109)(This, dst, doff, src, soff, n);
 }
 
@@ -393,9 +415,9 @@ typedef void (STDMETHODCALLTYPE* PfnCopyResource)(ID3D12GraphicsCommandList*, ID
 static void STDMETHODCALLTYPE HookCopyResource(ID3D12GraphicsCommandList* This, ID3D12Resource* dst, ID3D12Resource* src) {
     ResInfo* d = Res(dst);
     ResInfo* s = Res(src);
-    fprintf(trace, "COPYRESOURCE r%d <- r%d", d ? d->id : -1, s ? s->id : -1);
+    if (trace) fprintf(trace, "COPYRESOURCE r%d <- r%d", d ? d->id : -1, s ? s->id : -1);
     if (s && s->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) DumpBytes("data", s, 0, s->desc.Width);
-    fprintf(trace, "\n");
+    if (trace) fprintf(trace, "\n");
     REAL(PfnCopyResource, 110)(This, dst, src);
 }
 
@@ -403,27 +425,29 @@ typedef void (STDMETHODCALLTYPE* PfnCopyTextureRegion)(ID3D12GraphicsCommandList
 static void STDMETHODCALLTYPE HookCopyTextureRegion(ID3D12GraphicsCommandList* This, const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UINT y, UINT z, const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box) {
     ResInfo* d = Res(dst->pResource);
     ResInfo* s = Res(src->pResource);
-    fprintf(trace, "COPYTEXTURE r%d (type %d) <- r%d (type %d)", d ? d->id : -1, dst->Type, s ? s->id : -1, src->Type);
+    if (trace) fprintf(trace, "COPYTEXTURE r%d (type %d) <- r%d (type %d)", d ? d->id : -1, dst->Type, s ? s->id : -1, src->Type);
     if (src->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT && s) {
         const D3D12_PLACED_SUBRESOURCE_FOOTPRINT* f = &src->PlacedFootprint;
-        fprintf(trace, " footprint offset %llu %ux%u format %d pitch %u", (unsigned long long)f->Offset,
-                f->Footprint.Width, f->Footprint.Height, f->Footprint.Format, f->Footprint.RowPitch);
+        if (trace) {
+            fprintf(trace, " footprint offset %llu %ux%u format %d pitch %u", (unsigned long long)f->Offset,
+                    f->Footprint.Width, f->Footprint.Height, f->Footprint.Format, f->Footprint.RowPitch);
+        }
         DumpBytes("data", s, f->Offset, (uint64_t)f->Footprint.RowPitch * f->Footprint.Height);
     }
-    fprintf(trace, "\n");
+    if (trace) fprintf(trace, "\n");
     REAL(PfnCopyTextureRegion, 111)(This, dst, x, y, z, src, box);
 }
 
 typedef void (STDMETHODCALLTYPE* PfnClearUavFloat)(ID3D12GraphicsCommandList*, D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE, ID3D12Resource*, const FLOAT[4], UINT, const D3D12_RECT*);
 static void STDMETHODCALLTYPE HookClearUavFloat(ID3D12GraphicsCommandList* This, D3D12_GPU_DESCRIPTOR_HANDLE g, D3D12_CPU_DESCRIPTOR_HANDLE c, ID3D12Resource* r, const FLOAT v[4], UINT n, const D3D12_RECT* rects) {
     ResInfo* ri = Res(r);
-    fprintf(trace, "CLEARUAVFLOAT r%d %g %g %g %g\n", ri ? ri->id : -1, v[0], v[1], v[2], v[3]);
+    if (trace) fprintf(trace, "CLEARUAVFLOAT r%d %g %g %g %g\n", ri ? ri->id : -1, v[0], v[1], v[2], v[3]);
     REAL(PfnClearUavFloat, 112)(This, g, c, r, v, n, rects);
 }
 typedef void (STDMETHODCALLTYPE* PfnClearUavUint)(ID3D12GraphicsCommandList*, D3D12_GPU_DESCRIPTOR_HANDLE, D3D12_CPU_DESCRIPTOR_HANDLE, ID3D12Resource*, const UINT[4], UINT, const D3D12_RECT*);
 static void STDMETHODCALLTYPE HookClearUavUint(ID3D12GraphicsCommandList* This, D3D12_GPU_DESCRIPTOR_HANDLE g, D3D12_CPU_DESCRIPTOR_HANDLE c, ID3D12Resource* r, const UINT v[4], UINT n, const D3D12_RECT* rects) {
     ResInfo* ri = Res(r);
-    fprintf(trace, "CLEARUAVUINT r%d %u %u %u %u\n", ri ? ri->id : -1, v[0], v[1], v[2], v[3]);
+    if (trace) fprintf(trace, "CLEARUAVUINT r%d %u %u %u %u\n", ri ? ri->id : -1, v[0], v[1], v[2], v[3]);
     REAL(PfnClearUavUint, 113)(This, g, c, r, v, n, rects);
 }
 
@@ -439,7 +463,7 @@ void CaptureInstall(ID3D12Device* device, ID3D12GraphicsCommandList* list, const
     char path[MAX_PATH];
     snprintf(path, sizeof(path), "%s\\trace.txt", dir);
     trace = fopen(path, "w");
-    setvbuf(trace, NULL, _IOFBF, 1 << 20);
+    if (trace) setvbuf(trace, NULL, _IOFBF, 1 << 20);
     device_vtbl = *(void***)device;
     list_vtbl = *(void***)list;
     Patch(device_vtbl, SLOT(ID3D12DeviceVtbl, CreateComputePipelineState), HookCreateComputePipelineState, 0);
@@ -459,10 +483,11 @@ void CaptureInstall(ID3D12Device* device, ID3D12GraphicsCommandList* list, const
                                     .Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
         ID3D12Resource* probe = NULL;
         if (SUCCEEDED(ID3D12Device_CreateCommittedResource(device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
-                D3D12_RESOURCE_STATE_GENERIC_READ, NULL, &IID_ID3D12Resource, (void**)&probe))) {
+                D3D12_RESOURCE_STATE_GENERIC_READ, NULL, &IID_ID3D12Resource, (void**)&probe)) && probe) {
             void** vtbl = *(void***)probe;
             Patch(vtbl, SLOT(ID3D12ResourceVtbl, GetGPUVirtualAddress), HookGetGpuVa, 300);
             real_get_va = real[300];
+            ID3D12Resource_Release(probe);
         }
     }
     Patch(list_vtbl, SLOT(ID3D12GraphicsCommandListVtbl, SetComputeRootSignature), HookSetComputeRootSignature, 100);
@@ -487,5 +512,5 @@ void CaptureMark(const char* text) {
 
 void CaptureNoteResource(ID3D12Resource* r, const char* name) {
     ResInfo* info = Res(r);
-    if (info) fprintf(trace, "NAME r%d %s\n", info->id, name);
+    if (info && trace) fprintf(trace, "NAME r%d %s\n", info->id, name);
 }

@@ -188,6 +188,18 @@ fn health_names_a_launcher_error_in_the_previous_session() {
 }
 
 #[test]
+fn health_ignores_deleted_legacy_python_error_markers() {
+    let dir = TempDir::new("health-no-python");
+    dir.write(
+        "launcher.1.log",
+        &format!(
+            "Fatal Python error: ignored\nTraceback (most recent call last):\n{CLOSED} normally\n"
+        ),
+    );
+    assert_eq!(health(&dir.logs(), PLENTY).unwrap(), Vec::<String>::new());
+}
+
+#[test]
 fn health_reads_a_huge_run_log_from_its_end() {
     let dir = TempDir::new("health-huge");
     let mut text = String::from("Crash: an old line beyond the last MiB\n");

@@ -37,6 +37,10 @@ bool NonEmpty(const char* s) {
     return s && s[0] != '\0';
 }
 
+bool IsAsciiAlpha(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
 bool ContainsCaseInsensitive(const char* haystack, const char* needle) {
     if (!NonEmpty(haystack) || !NonEmpty(needle)) {
         return false;
@@ -62,25 +66,91 @@ bool ContainsCaseInsensitive(const char* haystack, const char* needle) {
     return false;
 }
 
+bool ContainsWordCaseInsensitive(const char* haystack, const char* needle) {
+    if (!NonEmpty(haystack) || !NonEmpty(needle)) {
+        return false;
+    }
+    const std::string h(haystack);
+    const std::string n(needle);
+    for (size_t i = 0; i + n.size() <= h.size(); ++i) {
+        const bool left_ok = (i == 0) || !IsAsciiAlpha(static_cast<unsigned char>(h[i - 1]));
+        const bool right_ok =
+            (i + n.size() == h.size()) || !IsAsciiAlpha(static_cast<unsigned char>(h[i + n.size()]));
+        if (!left_ok || !right_ok) {
+            continue;
+        }
+        bool match = true;
+        for (size_t j = 0; j < n.size(); ++j) {
+            auto ch = static_cast<unsigned char>(h[i + j]);
+            auto cn = static_cast<unsigned char>(n[j]);
+            if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+            if (cn >= 'A' && cn <= 'Z') cn += 'a' - 'A';
+            if (ch != cn) {
+                match = false;
+                break;
+            }
+        }
+        if (match) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool HasParentDirSegment(const std::string& path) {
+    size_t pos = 0;
+    while (pos <= path.size()) {
+        const size_t next = path.find('/', pos);
+        const size_t len = (next == std::string::npos) ? (path.size() - pos) : (next - pos);
+        if (len == 2 && path[pos] == '.' && path[pos + 1] == '.') {
+            return true;
+        }
+        if (next == std::string::npos) {
+            break;
+        }
+        pos = next + 1;
+    }
+    return false;
+}
+
+std::string StripTrailingSlashes(const char* s) {
+    if (!s) {
+        return {};
+    }
+    std::string out(s);
+    while (!out.empty() && out.back() == '/') {
+        out.pop_back();
+    }
+    return out;
+}
+
 bool SplitDriverPath(const char* app_storage_dir, const char* custom_driver_so,
                      std::string& out_dir, std::string& out_name) {
     if (!NonEmpty(app_storage_dir) || !NonEmpty(custom_driver_so)) {
         return false;
     }
-    const std::string storage(app_storage_dir);
-    const std::string full(custom_driver_so);
-    if (full.find("..") != std::string::npos) {
+    const std::string storage = StripTrailingSlashes(app_storage_dir);
+    if (storage.empty()) {
         return false;
     }
-    if (full.rfind(storage, 0) != 0) {
+    const std::string full(custom_driver_so);
+    if (HasParentDirSegment(full)) {
+        return false;
+    }
+    if (full.size() <= storage.size() || full.compare(0, storage.size(), storage) != 0 ||
+        full[storage.size()] != '/') {
         return false;
     }
     const size_t slash = full.find_last_of('/');
     if (slash == std::string::npos || slash + 1 >= full.size()) {
         return false;
     }
+    const std::string name = full.substr(slash + 1);
+    if (name.empty() || name == "." || name == "..") {
+        return false;
+    }
     out_dir = full.substr(0, slash + 1);
-    out_name = full.substr(slash + 1);
+    out_name = name;
     return true;
 }
 
@@ -142,7 +212,7 @@ int bb_android_open_vulkan_driver(const BbAndroidDriverConfig* cfg,
             SetErr(err_buf, err_cap, "custom driver path must reside inside app_storage_dir");
             return -1;
         }
-        const std::string tmp_dir = std::string(cfg->app_storage_dir) + "/adrenotools_tmp";
+        const std::string tmp_dir = StripTrailingSlashes(cfg->app_storage_dir) + "/adrenotools_tmp";
         if (probe && probe->open_custom) {
             handle = probe->open_custom(cfg->native_library_dir, tmp_dir.c_str(),
                                         cfg->native_library_dir, driver_dir.c_str(),
@@ -209,14 +279,6 @@ int bb_android_open_vulkan_driver(const BbAndroidDriverConfig* cfg,
             return -3;
         }
     } else {
-        if (NonEmpty(cfg->expected_driver_name) &&
-            !ContainsCaseInsensitive(reported, cfg->expected_driver_name)) {
-            close_fn(handle);
-            SetErr(err_buf, err_cap,
-                   "system Vulkan driver identity mismatch for selected GPU mode");
-            return -3;
-        }
-
         BbAndroidVulkanCaps caps = {};
         bool have_caps = false;
         if (probe && probe->query_vulkan_caps) {
@@ -235,6 +297,34 @@ int bb_android_open_vulkan_driver(const BbAndroidDriverConfig* cfg,
                 return -3;
             }
             have_caps = true;
+        }
+
+        if (NonEmpty(cfg->expected_driver_name)) {
+            const bool expect_mali =
+                bb_android_classify_gpu(0, cfg->expected_driver_name) == BB_ANDROID_GPU_MALI;
+            if (expect_mali) {
+                const uint32_t vendor_id = have_caps ? caps.vendor_id : 0u;
+                const char* caps_name =
+                    (have_caps && NonEmpty(caps.driver_name)) ? caps.driver_name : reported;
+                const bool reported_is_adreno =
+                    bb_android_classify_gpu(0, reported) == BB_ANDROID_GPU_ADRENO;
+                const bool is_mali =
+                    !reported_is_adreno &&
+                    (bb_android_classify_gpu(vendor_id, reported) == BB_ANDROID_GPU_MALI ||
+                     (have_caps &&
+                      bb_android_classify_gpu(caps.vendor_id, caps_name) == BB_ANDROID_GPU_MALI));
+                if (!is_mali) {
+                    close_fn(handle);
+                    SetErr(err_buf, err_cap,
+                           "system Vulkan driver identity mismatch for selected GPU mode");
+                    return -3;
+                }
+            } else if (!ContainsCaseInsensitive(reported, cfg->expected_driver_name)) {
+                close_fn(handle);
+                SetErr(err_buf, err_cap,
+                       "system Vulkan driver identity mismatch for selected GPU mode");
+                return -3;
+            }
         }
 
         if (have_caps) {
@@ -373,8 +463,16 @@ int bb_android_probe_vulkan_caps_from_handle(void* vulkan_handle,
         props2.pNext = &driver_props;
         vk_get_physical_device_properties2(phys, &props2);
         if (NonEmpty(driver_props.driverName)) {
-            std::snprintf(out_caps->driver_name, sizeof(out_caps->driver_name), "%s",
-                          driver_props.driverName);
+            if (NonEmpty(base_props.deviceName) &&
+                !ContainsCaseInsensitive(driver_props.driverName, base_props.deviceName)) {
+                const std::string combined =
+                    std::string(driver_props.driverName) + " (" + base_props.deviceName + ")";
+                std::snprintf(out_caps->driver_name, sizeof(out_caps->driver_name), "%s",
+                              combined.c_str());
+            } else {
+                std::snprintf(out_caps->driver_name, sizeof(out_caps->driver_name), "%s",
+                              driver_props.driverName);
+            }
         }
     }
 
@@ -430,7 +528,8 @@ BbAndroidGpuFamily bb_android_classify_gpu(uint32_t vendor_id, const char* drive
         return BB_ANDROID_GPU_ADRENO;
     }
     if (ContainsCaseInsensitive(driver_name, "mali") ||
-        ContainsCaseInsensitive(driver_name, "immortalis")) {
+        ContainsCaseInsensitive(driver_name, "immortalis") ||
+        ContainsWordCaseInsensitive(driver_name, "arm")) {
         return BB_ANDROID_GPU_MALI;
     }
     return BB_ANDROID_GPU_UNKNOWN;

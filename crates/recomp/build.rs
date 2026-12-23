@@ -21,6 +21,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "src/c_flags.rs"]
+mod c_flags;
+
 /// The `BB_RECOMP_API_VERSION` the vendored generator and loader were written for (upstream's
 /// `tools/recomp/bbcpu_api`).
 const EXPECTED_API_VERSION: &str = "4";
@@ -56,6 +59,7 @@ fn parse_address(name: &str, value: &str) -> u64 {
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/c_flags.rs");
     let apple_arm64 = env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple")
         && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64");
     if !apple_arm64 {
@@ -86,12 +90,7 @@ fn main() {
 
     let zydis = vendor.join("zydis");
     let zycore = zydis.join("dependencies/zycore");
-    let includes = [
-        zydis.join("include"),
-        zycore.join("include"),
-        zydis.join("src"),
-    ];
-    let zydis_defines = [("ZYDIS_STATIC_BUILD", None), ("ZYCORE_STATIC_BUILD", None)];
+    let includes = c_flags::build_include_dirs(&vendor);
 
     let mut z = cc::Build::new();
     z.std("c11")
@@ -102,8 +101,8 @@ fn main() {
     for dir in &includes {
         z.include(dir);
     }
-    for (name, value) in zydis_defines {
-        z.define(name, value);
+    for name in c_flags::ZYDIS_DEFINES {
+        z.define(name, None);
     }
     z.files(sources(&zydis.join("src"), &["c"]));
     z.files(sources(&zycore.join("src"), &["c"]));
@@ -129,8 +128,8 @@ fn main() {
         b.include(dir);
     }
     b.include(&bbcpu);
-    for (name, value) in zydis_defines {
-        b.define(name, value);
+    for name in c_flags::ZYDIS_DEFINES {
+        b.define(name, None);
     }
     for (name, value) in &markers {
         b.define(name, Some(value.as_str()));
@@ -138,16 +137,23 @@ fn main() {
     b.files(sources(&bbcpu.join("cpu"), &["c", "S"]));
     b.compile("uu_bbcpu");
 
-    println!("cargo:rustc-env=UU_RECOMP_VENDOR={}", vendor.display());
     println!("cargo:rustc-env=UU_RECOMP_LIB_DIR={}", out.display());
 
-    // The host tools run on this machine: only when it is the target (a macOS host building
-    // for macOS). An iOS or cross build has the libraries and no tools.
+    // Host driver modules, vendor header env var, and host tools are macOS-only.
+    // An iOS build gets libuu_zydis.a and libuu_bbcpu.a and returns before these.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+        return;
+    }
+
+    println!("cargo:rustc-env=UU_RECOMP_VENDOR={}", vendor.display());
     let tools = out.join("tools");
     println!("cargo:rustc-env=UU_RECOMP_TOOLS_DIR={}", tools.display());
+
+    // The host tools run on this machine: only when it is the target (a macOS host building
+    // for macOS). A cross build has the libraries and no tools.
     let host = env::var("HOST").unwrap();
     let target = env::var("TARGET").unwrap();
-    if host != target || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
+    if host != target {
         return;
     }
     fs::create_dir_all(&tools).unwrap();
@@ -165,15 +171,14 @@ fn main() {
     );
     let compiler = cc::Build::new().opt_level(2).debug(false).get_compiler();
     for (name, source) in tool_sources {
+        println!("cargo:rerun-if-changed={}", source.display());
         let mut command: Command = compiler.to_command();
         command.arg("-std=gnu11").arg("-w");
         for dir in &includes {
             command.arg(format!("-I{}", dir.display()));
         }
         command.arg(format!("-I{}", bbcpu.display()));
-        for (define, _) in zydis_defines {
-            command.arg(format!("-D{define}"));
-        }
+        command.args(c_flags::ZYDIS_DEFINE_FLAGS);
         for (define, value) in &markers {
             command.arg(format!("-D{define}={value}"));
         }

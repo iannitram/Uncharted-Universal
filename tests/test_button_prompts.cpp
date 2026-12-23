@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "portable.h"
 #include "video_core/texture_cache/button_prompts.h"
 
 #ifndef TEST_LINK_BBGPU
@@ -36,18 +37,6 @@ using VideoCore::ButtonPrompts::Shown;
 using VideoCore::ButtonPrompts::Style;
 
 namespace {
-
-void SetEnvVar(const char* name, const char* value) {
-#ifdef _WIN32
-    _putenv_s(name, value ? value : "");
-#else
-    if (value) {
-        setenv(name, value, 1);
-    } else {
-        unsetenv(name);
-    }
-#endif
-}
 
 void WriteSolidBbpr(const std::filesystem::path& path, u32 width, u32 height, u8 r, u8 g, u8 b,
                     u8 a) {
@@ -103,7 +92,7 @@ void TestPreparedAtlasLoading(u64 u2_sheet_hash) {
     WriteSolidBbpr(dir / "keyboard.bbpr", 512, 512, 0xAA, 0xBB, 0xCC, 0xFF);
 
     const std::string dir_str = dir.string();
-    SetEnvVar("BB_PROMPT_ATLAS_DIR", dir_str.c_str());
+    bb_test_setenv("BB_PROMPT_ATLAS_DIR", dir_str.c_str());
 
     // Use levels=3 so we do not collide with the levels=1 memo entries tested above.
     SetDevice(3);
@@ -126,7 +115,7 @@ void TestPreparedAtlasLoading(u64 u2_sheet_hash) {
     assert(kb != nullptr && kb->size() == nintendo->size());
     assert(!((*kb)[0].data[0] == 0xAA && (*kb)[0].data[1] == 0xBB && (*kb)[0].data[2] == 0xCC));
 
-    SetEnvVar("BB_PROMPT_ATLAS_DIR", nullptr);
+    bb_test_unsetenv("BB_PROMPT_ATLAS_DIR");
     fs::remove_all(dir, ec);
 }
 

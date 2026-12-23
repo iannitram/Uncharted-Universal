@@ -20,24 +20,19 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The ELF64 structures used (macOS has no <elf.h>). */
-typedef struct { unsigned char e_ident[16]; uint16_t e_type, e_machine; uint32_t e_version;
-    uint64_t e_entry, e_phoff, e_shoff; uint32_t e_flags; uint16_t e_ehsize, e_phentsize, e_phnum,
-    e_shentsize, e_shnum, e_shstrndx; } Elf64_Ehdr;
-typedef struct { uint32_t p_type, p_flags; uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz,
-    p_align; } Elf64_Phdr;
-enum { PT_LOAD = 1, PT_GNU_EH_FRAME = 0x6474e550, PF_X = 1 };
+#include "../../include/bbrecomp_elf64.h"
 
 static unsigned char *data;
 static long data_size;
-static Elf64_Phdr *loads[8];
+static Elf64_Phdr loads[8];
 static int nloads;
 
 /* The file bytes at image address `va` with at least `len` bytes after them, or NULL. */
 static const unsigned char *at(uint64_t va, uint64_t len) {
     for (int i = 0; i < nloads; ++i) {
-        const Elf64_Phdr *p = loads[i];
-        if (va >= p->p_vaddr && va + len <= p->p_vaddr + p->p_filesz)
+        const Elf64_Phdr *p = &loads[i];
+        if (va >= p->p_vaddr && va - p->p_vaddr <= p->p_filesz &&
+            len <= p->p_filesz - (va - p->p_vaddr))
             return data + p->p_offset + (va - p->p_vaddr);
     }
     return NULL;
@@ -127,27 +122,46 @@ static void references(const ZydisDecodedInstruction *ins, const ZydisDecodedOpe
 /* The extent of a function without unwind information: its instructions reached from `start`
  * (branches followed, not past `limit`); 0 if its first instruction does not decode. */
 static uint64_t follow(ZydisDecoder *dec, uint64_t start, uint64_t limit, List *refs) {
+    if (code_hi <= code_lo || start < code_lo || start >= code_hi) return 0;
+    if (limit > code_hi) limit = code_hi;
+    if (limit <= start) return 0;
+    const uint64_t span = code_hi - code_lo;
+    static uint8_t *seen;
+    static uint64_t seen_size;
+    if (seen_size < span) {
+        uint8_t *next_seen = calloc(span, 1);
+        if (!next_seen) {
+            fprintf(stderr, "out of memory allocating seen (%llu bytes)\n", (unsigned long long)span);
+            exit(1);
+        }
+        free(seen);
+        seen = next_seen;
+        seen_size = span;
+    }
     List work = {0};
     push(&work, start);
     uint64_t end = start;
-    static uint8_t *seen;
-    static uint64_t seen_size;
-    if (seen_size < code_hi) { free(seen); seen = calloc(code_hi, 1); seen_size = code_hi; }
     List touched = {0};
     while (work.n) {
         uint64_t pc = work.v[--work.n];
         for (;;) {
-            if (pc < start || pc >= limit || seen[pc]) break;
+            if (pc < start || pc >= limit || seen[pc - code_lo]) break;
             const unsigned char *code = at(pc, 1);
             if (!code) break;
             ZydisDecodedInstruction ins;
             ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
-            const uint64_t avail = limit - pc < 15 ? limit - pc : 15;
+            uint64_t avail = limit - pc < 15 ? limit - pc : 15;
+            const uint64_t file_rem = (uint64_t)data_size - (uint64_t)(code - data);
+            if (avail > file_rem) avail = file_rem;
             if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(dec, code, avail, &ins, ops))) {
-                if (pc == start) { for (size_t i = 0; i < touched.n; ++i) seen[touched.v[i]] = 0; free(work.v); free(touched.v); return 0; }
+                if (pc == start) {
+                    for (size_t i = 0; i < touched.n; ++i) seen[touched.v[i] - code_lo] = 0;
+                    free(work.v); free(touched.v);
+                    return 0;
+                }
                 break;
             }
-            seen[pc] = 1; push(&touched, pc);
+            seen[pc - code_lo] = 1; push(&touched, pc);
             const uint64_t next = pc + ins.length;
             if (next > end) end = next;
             references(&ins, ops, next, refs);
@@ -163,7 +177,7 @@ static uint64_t follow(ZydisDecoder *dec, uint64_t start, uint64_t limit, List *
             pc = next;
         }
     }
-    for (size_t i = 0; i < touched.n; ++i) seen[touched.v[i]] = 0;
+    for (size_t i = 0; i < touched.n; ++i) seen[touched.v[i] - code_lo] = 0;
     free(work.v); free(touched.v);
     return end - start;
 }
@@ -189,7 +203,7 @@ static uint64_t end_of_code(const Function *f, uint32_t n) {
 /* Adds the functions reached from the known ones and from the pointers, until none is new. */
 static uint32_t discover(Function **functions, uint32_t n, const char *pointers) {
     for (int i = 0; i < nloads; ++i)
-        if (loads[i]->p_flags & PF_X) { code_lo = loads[i]->p_vaddr; code_hi = loads[i]->p_vaddr + loads[i]->p_filesz; }
+        if (loads[i].p_flags & PF_X) { code_lo = loads[i].p_vaddr; code_hi = loads[i].p_vaddr + loads[i].p_filesz; }
     code_hi = end_of_code(*functions, n);
     ZydisDecoder dec;
     ZydisDecoderInit(&dec, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
@@ -238,7 +252,7 @@ static uint32_t discover(Function **functions, uint32_t n, const char *pointers)
             if (size) (*functions)[n + added++] = (Function){t, size};
         }
         n += added;
-        qsort(*functions, n, sizeof(Function), by_start);
+        if (n > 1) qsort(*functions, n, sizeof(Function), by_start);
         fprintf(stderr, "round %d: %u new functions\n", round, added);
         free(fresh.v);
     }
@@ -253,44 +267,80 @@ int main(int argc, char **argv) {
     }
     FILE *in = fopen(argv[1], "rb");
     if (!in) { perror(argv[1]); return 1; }
-    fseek(in, 0, SEEK_END); data_size = ftell(in); fseek(in, 0, SEEK_SET);
-    data = malloc(data_size);
-    if (fread(data, 1, data_size, in) != (size_t)data_size) return 1;
-    fclose(in);
-    const Elf64_Ehdr *eh = (const Elf64_Ehdr *)data;
-    const Elf64_Phdr *eh_frame = NULL;
-    for (int p = 0; p < eh->e_phnum; ++p) {
-        Elf64_Phdr *ph = (Elf64_Phdr *)(data + eh->e_phoff + p * eh->e_phentsize);
-        if (ph->p_type == PT_LOAD && nloads < 8 && ph->p_offset + ph->p_filesz <= (uint64_t)data_size)
-            loads[nloads++] = ph;
-        if (ph->p_type == PT_GNU_EH_FRAME) eh_frame = ph;
+    if (fseek(in, 0, SEEK_END) != 0) { perror(argv[1]); fclose(in); return 1; }
+    data_size = ftell(in);
+    if (data_size < (long)sizeof(Elf64_Ehdr) || fseek(in, 0, SEEK_SET) != 0) {
+        fprintf(stderr, "invalid ELF size\n");
+        fclose(in);
+        return 1;
     }
-    if (!eh_frame) { fprintf(stderr, "no PT_GNU_EH_FRAME\n"); return 1; }
+    const uint64_t file_size = (uint64_t)data_size;
+    data = malloc((size_t)file_size);
+    if (!data) { fprintf(stderr, "out of memory\n"); fclose(in); return 1; }
+    if (fread(data, 1, (size_t)file_size, in) != (size_t)file_size) { fclose(in); free(data); return 1; }
+    fclose(in);
+    Elf64_Ehdr eh;
+    memcpy(&eh, data, sizeof(eh));
+    if (eh.e_phnum > 0) {
+        if (eh.e_phentsize < sizeof(Elf64_Phdr)) {
+            fprintf(stderr, "invalid e_phentsize\n");
+            return 1;
+        }
+        const uint64_t ph_table_size = (uint64_t)eh.e_phnum * (uint64_t)eh.e_phentsize;
+        if (eh.e_phoff > file_size || ph_table_size > file_size - eh.e_phoff) {
+            fprintf(stderr, "program headers out of bounds\n");
+            return 1;
+        }
+    }
+    Elf64_Phdr eh_frame = {0};
+    int has_eh_frame = 0;
+    for (uint16_t p = 0; p < eh.e_phnum; ++p) {
+        Elf64_Phdr ph;
+        memcpy(&ph, data + eh.e_phoff + (uint64_t)p * (uint64_t)eh.e_phentsize, sizeof(ph));
+        if (ph.p_type == PT_LOAD && nloads < 8 &&
+            ph.p_offset <= file_size && ph.p_filesz <= file_size - ph.p_offset &&
+            ph.p_vaddr <= UINT64_MAX - ph.p_filesz)
+            loads[nloads++] = ph;
+        if (ph.p_type == PT_GNU_EH_FRAME) {
+            eh_frame = ph;
+            has_eh_frame = 1;
+        }
+    }
+    if (!has_eh_frame) { fprintf(stderr, "no PT_GNU_EH_FRAME\n"); return 1; }
+    if (eh_frame.p_offset > file_size || file_size - eh_frame.p_offset < 12) {
+        fprintf(stderr, "truncated .eh_frame_hdr\n");
+        return 1;
+    }
 
     /* .eh_frame_hdr: version, eh_frame_ptr_enc, fde_count_enc, table_enc, then the search table
      * of (initial location, FDE address) pairs, both datarel sdata4 (0x3b) from the header. */
-    const unsigned char *hdr = data + eh_frame->p_offset;
+    const unsigned char *hdr = data + eh_frame.p_offset;
     if (hdr[0] != 1 || hdr[2] != 0x03 || hdr[3] != 0x3b) {
         fprintf(stderr, "unexpected .eh_frame_hdr encodings %#x %#x %#x\n", hdr[1], hdr[2], hdr[3]);
         return 1;
     }
     uint32_t count;
     memcpy(&count, hdr + 8, 4);
-    Function *functions = calloc(count, sizeof(Function));
+    if ((uint64_t)count > (file_size - eh_frame.p_offset - 12) / 8) {
+        fprintf(stderr, ".eh_frame_hdr table out of bounds\n");
+        return 1;
+    }
+    Function *functions = count ? calloc(count, sizeof(Function)) : NULL;
+    if (count && !functions) { fprintf(stderr, "out of memory\n"); return 1; }
     uint32_t nfunctions = 0;
     for (uint32_t i = 0; i < count; ++i) {
         int32_t loc, fde_rel;
-        memcpy(&loc, hdr + 12 + 8 * i, 4);
-        memcpy(&fde_rel, hdr + 16 + 8 * i, 4);
+        memcpy(&loc, hdr + 12 + (uint64_t)8 * i, 4);
+        memcpy(&fde_rel, hdr + 16 + (uint64_t)8 * i, 4);
         /* FDE: length, CIE pointer, pc_begin (pcrel sdata4: augmentation "zR" with 0x1b), pc_range. */
-        const uint64_t fde = eh_frame->p_vaddr + fde_rel;
+        const uint64_t fde = eh_frame.p_vaddr + (uint64_t)(int64_t)fde_rel;
         const unsigned char *f = at(fde, 16);
         if (!f) continue;
         uint32_t range;
         memcpy(&range, f + 12, 4);
-        functions[nfunctions++] = (Function){eh_frame->p_vaddr + loc, range};
+        functions[nfunctions++] = (Function){eh_frame.p_vaddr + (uint64_t)(int64_t)loc, range};
     }
-    qsort(functions, nfunctions, sizeof(Function), by_start);
+    if (nfunctions > 1) qsort(functions, nfunctions, sizeof(Function), by_start);
     const uint32_t unwound = nfunctions;
     nfunctions = discover(&functions, nfunctions, argc > 3 ? argv[3] : NULL);
 

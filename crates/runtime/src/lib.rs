@@ -4,15 +4,14 @@
 //!
 //! uncharted_runtime: the host side of the port, replacing `src/*.c` module by module
 //! (ADR 0002, docs/code-map.md "Modules: crates/runtime"). Built as `rlib` and `staticlib`; the
-//! static library is linked into the C loader until the loader itself is Rust.
+//! static library is linked into the remaining C shims and test harnesses alongside the Rust loader (`uncharted-run`).
 //!
 //! [`abi`] is the first ported module (piece 3.01): the NID table, `runtime_resolve` and the libc
 //! contracts of the deleted `src/runtime.c`, exporting its C symbols (declared for C in
 //! `include/uncharted_runtime.h`, written by `cbindgen`; `tests/header.rs` keeps it current).
-//! [`savedata`] has the local save-location metadata commit (#168); the guest savedata ABI
-//! and loader are still pending.
-//! [`crash`] emits the bounded single-line format consumed by `crates/core::logs::crash_line`;
-//! wiring it into the fault/assertion handlers remains part of the loader port.
+//! [`savedata`] (piece 3.06) implements the local save-location metadata commit (#168) and guest savedata ABI.
+//! [`crash`] emits the bounded single-line format consumed by `crates/core::logs::crash_line`
+//! and is wired into the loader's fault and assertion handlers.
 //! [`memory`] is the guest address space (piece 3.12): direct and flexible memory, the region
 //! table and the GPU library's page hooks. On Linux, Android and Windows it exports the C symbols
 //! of the deleted `src/runtime_memory.c` (3.17e).
@@ -25,7 +24,7 @@
 //! [`time`] and [`rtc`] (piece 3.02) are the guest's `gettimeofday` and `libSceRtc`, from
 //! `src/runtime_time.c` and `src/runtime_rtc.c`; `abi`'s resolver chain asks them in the C order.
 //! [`probe`] is `uncharted-run --probe`: the hardware report `crates/core::tune` reads (#171),
-//! from Vulkan loaded at run time. The `uncharted-run` binary has no game loader yet.
+//! from Vulkan loaded at run time. [`loader`] (piece 3.16) powers the `uncharted-run` game loader binary.
 //! [`sync`] is the guest's mutexes, condition variables, semaphores and rwlocks (piece 3.03),
 //! exporting the C symbols of the deleted `src/runtime_mutex.c`, `runtime_sema.c` and
 //! `runtime_rwlock.c`.
@@ -55,11 +54,11 @@
 //! with rsp 128 bytes lower. Each exports its C symbols; the loaders link these (the C files
 //! were deleted in 3.17e). The x86 decoder is iced-x86 (Zydis in the C).
 //!
-//! # Remaining planned modules
+//! # Implemented stage-3 modules
 //!
-//! Each module arrives with its own piece (ROADMAP stage 3), in this order: the rest of `savedata`,
-//! `fiber` and `thread`,
-//! `loader` (in the `uncharted-run` binary).
+//! `savedata` (3.06), `fiber` and `thread` (3.13), and `loader` (3.16, in `uncharted-run`) are
+//! implemented in this crate. Shared internal guest errno definitions and the unified errno slot
+//! live in `errno` (#953).
 //! `build.rs` builds `gpu/` with CMake when `build.sh` asks for it (`UNCHARTED_GPU_BUILD`).
 
 // Skeleton only: stubs ignore their inputs. Remove this line when the last stub is built.
@@ -75,6 +74,8 @@ pub mod android_fex;
 pub mod audio;
 pub mod benchmark;
 pub mod benchmark_run;
+/// cbindgen:ignore
+pub(crate) mod c_int_parse;
 #[cfg(target_arch = "x86_64")]
 pub mod content;
 /// Piece 3.14: exports the C symbols of `src/cpu_patch.h` (declared there, not in the generated
@@ -85,6 +86,8 @@ pub mod cpu_patch;
 /// cbindgen:ignore
 pub mod crash;
 pub mod display;
+/// cbindgen:ignore
+pub(crate) mod errno;
 #[cfg(all(
     any(target_os = "linux", target_os = "windows"),
     target_arch = "x86_64"

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -31,10 +32,14 @@ struct Archive {
     }
 
     void Grow(size_t size) {
+        ASSERT_MSG(size <= SIZE_MAX - container.size(),
+                   "Invalid or corrupted serialization archive growth size");
         container.resize(container.size() + size);
     }
 
     void Merge(const Archive& ar) {
+        ASSERT_MSG(ar.container.size() <= SIZE_MAX - container.size(),
+                   "Invalid or corrupted serialization archive merge size");
         container.insert(container.end(), ar.container.cbegin(), ar.container.cend());
         offset = container.size();
     }
@@ -62,6 +67,7 @@ struct Archive {
         return offset >= container.size();
     }
 
+    // bbport: Archive::Remaining(), Reader::CanRead(), and Reader::TryRead() bounds-checked overloads for CacheIdentity::Deserialize (Refs #841).
     [[nodiscard]] size_t Remaining() const {
         return offset <= container.size() ? container.size() - offset : 0;
     }
@@ -85,8 +91,9 @@ struct Writer {
         }
         ASSERT_MSG(size <= SIZE_MAX - ar.offset,
                    "Invalid or corrupted serialization write size");
-        if (ar.offset + size > ar.container.size()) {
-            ar.Grow((ar.offset + size) - ar.container.size());
+        const size_t remaining = ar.Remaining();
+        if (size > remaining) {
+            ar.Grow(size - remaining);
         }
         std::memcpy(ar.CurrPtr(), reinterpret_cast<const void*>(ptr), size);
         ar.Advance(size);
@@ -117,6 +124,7 @@ struct Writer {
     Archive& ar;
 };
 
+// bbport: Archive::Remaining(), Reader::CanRead(), and Reader::TryRead() bounds-checked overloads for CacheIdentity::Deserialize (Refs #841).
 struct Reader {
     [[nodiscard]] bool CanRead(size_t size) const {
         return ar.Remaining() >= size;
@@ -159,6 +167,18 @@ struct Reader {
             return false;
         }
         ContainerType tmp{};
+        if constexpr (requires(const ContainerType& c) { c.max_size(); }) {
+            if (num_elements > tmp.max_size()) {
+                ar.offset = saved_offset;
+                return false;
+            }
+        }
+        if constexpr (requires { ContainerType::static_capacity; }) {
+            if (num_elements > ContainerType::static_capacity) {
+                ar.offset = saved_offset;
+                return false;
+            }
+        }
         for (size_t i = 0; i < num_elements; ++i) {
             tmp.emplace_back();
             if (!TryRead(tmp.back())) {
@@ -170,55 +190,46 @@ struct Reader {
         return true;
     }
 
-    [[nodiscard]] bool TryRead(std::string& s) {
+    [[nodiscard]] bool TryRead(std::string& s,
+                               size_t max_len = std::numeric_limits<size_t>::max()) {
         const size_t saved_offset = ar.offset;
         size_t length{};
-        if (!TryRead(length) || !CanRead(length)) {
+        if (!TryRead(length) || length > max_len ||
+            !(length <= ar.Remaining() && length <= s.max_size())) {
             ar.offset = saved_offset;
             return false;
         }
-        s.clear();
+        std::string tmp{};
         if (length > 0) {
-            s.resize(length);
-            if (!TryRead(s.data(), length)) {
+            tmp.resize(length);
+            if (!TryRead(tmp.data(), length)) {
                 ar.offset = saved_offset;
                 return false;
             }
         }
+        s = std::move(tmp);
         return true;
     }
 
     template <typename T>
     void Read(T* ptr, size_t size) {
-        ASSERT_MSG(size <= ar.Remaining(),
+        ASSERT_MSG(TryRead(ptr, size),
                    "Invalid or corrupted deserialization container/shader cache");
-        if (size > 0) {
-            std::memcpy(reinterpret_cast<void*>(ptr), ar.CurrPtr(), size);
-            ar.Advance(size);
-        }
     }
 
     template <typename T>
         requires(!Container<T>)
     void Read(T& value) {
-        const auto size = sizeof(value);
-        Read(&value, size);
+        ASSERT_MSG(TryRead(&value, sizeof(value)),
+                   "Invalid or corrupted deserialization container/shader cache");
     }
 
-    void Read(auto& v) {
-        size_t num_elements{};
-        Read(num_elements);
-        for (size_t i = 0; i < num_elements; ++i) {
-            v.emplace_back();
-            Read(v.back());
-        }
+    void Read(Container auto& v) {
+        ASSERT_MSG(TryRead(v), "Invalid or corrupted deserialization container/shader cache");
     }
 
     void Read(std::string& s) {
-        size_t length{};
-        Read(length);
-        s.resize(length);
-        Read(s.data(), length);
+        ASSERT_MSG(TryRead(s), "Invalid or corrupted deserialization container/shader cache");
     }
 
     Reader() = delete;

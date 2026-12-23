@@ -5,13 +5,19 @@
 """Unit tests for tools/verify_fsr4_assets.py."""
 
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
 import verify_fsr4_assets  # noqa: E402
 
 
@@ -77,6 +83,88 @@ class VerifyFsr4AssetsTests(unittest.TestCase):
             (root / "fsr4_model_v07_i8_native_shader_manifest.json").write_text("{bad", encoding="utf-8")
             errors = verify_fsr4_assets.verify_dir(root, ("1080",))
             self.assertTrue(any("invalid manifest" in e for e in errors))
+
+    def test_list_mode_outputs_canonical_filenames_without_disk_files(self) -> None:
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"BB_FSR4_DIR": "/nonexistent/fsr4", "BB_FSR4_TIERS": "1080 2160"}):
+            with mock.patch("sys.stdout", buf):
+                rc = verify_fsr4_assets.main(["--list"])
+        self.assertEqual(rc, 0)
+        lines = buf.getvalue().splitlines()
+        expected = verify_fsr4_assets.expected_files(("1080", "2160"))
+        self.assertEqual(lines, expected)
+        self.assertEqual(len(lines), 189)
+
+    def test_list_mode_respects_tiers_flag(self) -> None:
+        script = str(ROOT / "tools" / "verify_fsr4_assets.py")
+        result = subprocess.run(
+            [sys.executable, script, "--list", "--tiers", "1080"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines, verify_fsr4_assets.expected_files(("1080",)))
+        self.assertEqual(len(lines), 105)
+
+    def test_fetch_script_delegates_to_verify_list(self) -> None:
+        fetch_script = ROOT / "tools" / "fetch_fsr4_assets.sh"
+        body = fetch_script.read_text(encoding="utf-8")
+        self.assertIn("verify_fsr4_assets.py --list", body)
+        self.assertNotIn("fsr4_model_v07_i8_", body)
+        self.assertNotIn("seq 1 12", body)
+
+        syntax = subprocess.run(
+            ["bash", "-n", str(fetch_script)],
+            env={**os.environ, "BASH_ENV": ""},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "fsr4 shaders"
+            build_valid_tree(root, ("1080",))
+            verify = subprocess.run(
+                ["bash", str(fetch_script), "--verify"],
+                cwd=tmp,
+                env={**os.environ, "BASH_ENV": "", "BB_FSR4_DIR": str(root), "BB_FSR4_TIERS": "1080"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(verify.returncode, 0, verify.stderr)
+            self.assertIn("105 files", verify.stdout)
+
+            # Fetch mode with all files already present skips curl, exercises the --list loop,
+            # handles spaces in BB_FSR4_DIR, and works when invoked outside the repo root.
+            fetch = subprocess.run(
+                ["bash", str(fetch_script)],
+                cwd=tmp,
+                env={**os.environ, "BASH_ENV": "", "BB_FSR4_DIR": str(root), "BB_FSR4_TIERS": "1080"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(fetch.returncode, 0, fetch.stderr)
+            self.assertIn("105 files", fetch.stdout)
+            self.assertIn("(0 downloaded)", fetch.stdout)
+
+            if os.name != "nt":
+                # Missing python3 must fail closed via set -euo pipefail.
+                no_py_bin = Path(tmp) / "no_py_bin"
+                no_py_bin.mkdir()
+                for tool in ("dirname", "mkdir"):
+                    resolved = shutil.which(tool)
+                    if resolved:
+                        (no_py_bin / tool).symlink_to(resolved)
+                bash_bin = shutil.which("bash") or "/bin/bash"
+                missing_py = subprocess.run(
+                    [bash_bin, str(fetch_script)],
+                    cwd=tmp,
+                    env={"PATH": str(no_py_bin), "BASH_ENV": "", "BB_FSR4_DIR": str(root), "BB_FSR4_TIERS": "1080"},
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(missing_py.returncode, 0)
 
 
 if __name__ == "__main__":

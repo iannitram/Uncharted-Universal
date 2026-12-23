@@ -35,6 +35,9 @@ codified in [../gpu/shim/bbport_core_boundary.h](../gpu/shim/bbport_core_boundar
 
 1. **Host C ABI**: [../gpu/bbgpu.h](../gpu/bbgpu.h)
 2. **Shim Hook Headers (`gpu/shim/`)**:
+   - `bbport_core_boundary.h` (`BBPORT_SHIM_BOUNDARY_VERSION 1`, `BbCoreBoundary::Version`, `BbCoreBoundary::AllowedShimHeaders[]` — canonical 18-entry include allow-list for the core/shim boundary, #198)
+   - `bbport_dlss_policy.h` (`BbDlssPolicy`: `MaxSide`, `ForceFrameGen`, `FrameGenMaxCount`, `QualityForScale`, `QualityForSizes`, `FeatureSizeProblem`, `FrameGenSizeProblem`, `LibrarySearchDirectories`, `ResolveDlssDirectory`, `ResolveLibraryFile` — pure Vulkan/NGX-free DLSS and DLSS Frame Generation policy, `BB_FORCE_FRAME_GEN=1` override, 3440x1440 size/mode safety checks #155, and packaged upscaler library directory/file resolution #780; dual-licensed `GPL-2.0-or-later OR MIT`)
+   - `bbport_stereo.h` (`BbStereo`: `Rect`, `Extent`, `ChannelR`/`ChannelG`/`ChannelB`/`ChannelA`/`ChannelAll`, `PrevImageAction`, `PlanStereoPrev`, `CanPresentExtent`, `ExpectedGameExtent`, `IsAnaglyph`, `IsComposed`, `EyeChannelMask`, `AnaglyphEyePair`, `ResolveAnaglyphEyes`, `ComposeAnaglyphRgba8`, `ComposeAnaglyphPair`, `EyeRect` — stereoscopic composition, retained `stereo_prev` lifecycle planning, fitted render-frame extent rounding #784/#675, and red/cyan anaglyph channel-masking/compositing #1031)
    - `bbport_toggles.h` (runtime optimization disable bitmasks)
    - `bbport_settings.h` (upscaler, frame-gen, low-latency, resolution settings)
    - `bbport_copy.h` (GPU/CPU guest memory copy helpers)
@@ -47,6 +50,7 @@ codified in [../gpu/shim/bbport_core_boundary.h](../gpu/shim/bbport_core_boundar
    - `bbport_overlay.h`, `bbport_resize.h`, `bbport_write_log.h`, `bbport_diag.h`
    - `sdl_window.h`, `vertex_input_deny.h`
    - `dlss_bridge/bbport_dlss_bridge.h`
+   - Note: `tests/test_core_delta.py` enforces `BbCoreBoundary::AllowedShimHeaders[]` only against includes from `gpu/shadps4/` (18 entries currently).
 3. **shadPS4-Compatible Platform Shims (`gpu/shim/`)**:
    - `common/{assert.cpp,debug.h,logging/log.{h,cpp},slot_vector_pages.cpp}`
    - `core/{address_space,bloodborne_re,debugger,debug_state,emulator_settings,memory,signals,tls,user_manager,user_settings}.h`

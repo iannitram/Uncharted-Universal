@@ -245,7 +245,7 @@ fn prepare(args: &[String], ctx: &Ctx) -> Done {
 
 // ---- update ----
 
-fn update_stamp(backups: &Path) -> String {
+pub(crate) fn update_stamp(backups: &Path) -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -265,28 +265,28 @@ fn update_stamp(backups: &Path) -> String {
 
 fn update(args: &[String], ctx: &Ctx) -> Done {
     let p = parsed("update", args, &["dump"], 1)?;
-    let game = game_arg("update", &p)?;
+    let requested = match p.positional.first() {
+        Some(key) => Some(args::game(key).map_err(|problem| Outcome::usage("update", &problem))?),
+        None => None,
+    };
     let v = core("update", vars(ctx))?;
     let dirs = AppDirs::new(&v);
-    let install = dirs.install(game.key());
-    let dump = match p.flag("dump") {
-        Some(folder) => PathBuf::from(folder),
-        None => match uncharted_core::setup::dump_folder(game, |name| ctx.var(name), Some(&dirs)) {
-            Some(found) => found,
-            None => core("update", prepare::locate(game, |name| ctx.var(name)))?.0,
-        },
+    let games = match requested {
+        Some(game) => vec![game],
+        None => {
+            let installed = uncharted_core::setup::installed_games(&dirs);
+            if installed.is_empty() {
+                return Err(Outcome::error(
+                    "update",
+                    &Error::Prepare(
+                        "no prepared installs found; run `uncharted-universal prepare <u1|u2|u3>` first"
+                            .into(),
+                    ),
+                ));
+            }
+            installed
+        }
     };
-    let default_user = core("update", saves::user_dir(ctx.os, &v, &install))?;
-    let user_dir = ctx
-        .var("BB_USER_DIR")
-        .map(PathBuf::from)
-        .unwrap_or(default_user);
-    let save_root = saves::relay_saves_dir(&user_dir, game);
-    if !save_root.exists() {
-        core("update", fs::create_dir_all(&save_root).map_err(Into::into))?;
-    }
-    let backups = dirs.data.join("backups").join(game.key());
-    let stamp = update_stamp(&backups);
 
     let bundle_dir = ctx
         .exe
@@ -296,44 +296,69 @@ fn update(args: &[String], ctx: &Ctx) -> Done {
     let meta = uncharted_core::update::BuildMetadata::discover(bundle_dir, |name| ctx.var(name));
 
     let mut out = Outcome::default();
-    let mut manifest_out: Option<prepare::InstallManifest> = None;
-    let mut early_err: Option<Outcome> = None;
-    let updated = core(
-        "update",
-        uncharted_core::update::update(game, &save_root, &backups, &stamp, &mut || {
-            match prepare_game_into_install("update", game, &dump, &dirs, ctx, &mut out) {
-                Ok(m) => {
-                    manifest_out = Some(m);
-                    Ok(())
-                }
-                Err(outcome) => {
-                    let msg = outcome.stderr.trim().to_owned();
-                    early_err = Some(outcome);
-                    Err(Error::Prepare(msg))
-                }
-            }
-        }),
-    );
-    let updated = match updated {
-        Ok(u) => u,
-        Err(err_outcome) => return Err(early_err.unwrap_or(err_outcome)),
-    };
     if let Some(build) = &meta.linux_build {
         out.line(format!("build: {build}"));
     }
     if meta.update_check_disabled {
         out.line("update check: disabled (NO_UPDATE_CHECK)");
     }
-    let files_count = manifest_out.as_ref().map_or(0, |m| m.files.len());
-    out.line(format!(
-        "updated {} into {} ({} files; backup: {}; synced save files: {} -> {})",
-        game.name(),
-        install.display(),
-        files_count,
-        updated.backup.display(),
-        updated.files_before,
-        updated.files_after
-    ));
+
+    for game in games {
+        let install = dirs.install(game.key());
+        let dump = match p.flag("dump") {
+            Some(folder) => PathBuf::from(folder),
+            None => {
+                match uncharted_core::setup::dump_folder(game, |name| ctx.var(name), Some(&dirs)) {
+                    Some(found) => found,
+                    None => core("update", prepare::locate(game, |name| ctx.var(name)))?.0,
+                }
+            }
+        };
+        let default_user = core("update", saves::user_dir(ctx.os, &v, &install))?;
+        let user_dir = ctx
+            .var("BB_USER_DIR")
+            .map(PathBuf::from)
+            .unwrap_or(default_user);
+        let save_root = saves::relay_saves_dir(&user_dir, game);
+        if !save_root.exists() {
+            core("update", fs::create_dir_all(&save_root).map_err(Into::into))?;
+        }
+        let backups = dirs.data.join("backups").join(game.key());
+        let stamp = update_stamp(&backups);
+
+        let mut manifest_out: Option<prepare::InstallManifest> = None;
+        let mut early_err: Option<Outcome> = None;
+        let updated = core(
+            "update",
+            uncharted_core::update::update(game, &save_root, &backups, &stamp, &mut || {
+                match prepare_game_into_install("update", game, &dump, &dirs, ctx, &mut out) {
+                    Ok(m) => {
+                        manifest_out = Some(m);
+                        Ok(())
+                    }
+                    Err(outcome) => {
+                        let msg = outcome.stderr.trim().to_owned();
+                        early_err = Some(outcome);
+                        Err(Error::Prepare(msg))
+                    }
+                }
+            }),
+        );
+        let updated = match updated {
+            Ok(u) => u,
+            Err(err_outcome) => return Err(early_err.unwrap_or(err_outcome)),
+        };
+        let files_count = manifest_out.as_ref().map_or(0, |m| m.files.len());
+        out.line(format!(
+            "updated {} into {} ({} files; backup: {}; synced save files: {} -> {})",
+            game.name(),
+            install.display(),
+            files_count,
+            updated.backup.display(),
+            updated.files_before,
+            updated.files_after
+        ));
+    }
     Ok(out)
 }
 
@@ -373,25 +398,16 @@ pub fn play_plan(game: Game, ctx: &Ctx) -> Result<PlayPlan> {
         .filter(|(name, _)| name.starts_with("BB_"))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
+    let device = profile::detect_host(ctx.os);
+    let dirs = AppDirs::new(&vars);
+    let resolved = uncharted_core::launch_settings::load_for_launch(&dirs.settings(), device);
     // CLI Steam shortcuts bypass the GUI, so they must read its persisted prompt choice too.
     // A caller's explicit environment remains authoritative; Automatic leaves detection alone.
     if !player_env.contains_key("BB_BUTTON_PROMPTS") {
-        if let Some(choice) = fs::read(AppDirs::new(&vars).settings())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|value| value.get("button_prompts")?.as_str().map(str::to_owned))
-            .filter(|choice| {
-                matches!(
-                    choice.as_str(),
-                    "xbox" | "playstation" | "nintendo" | "keyboard"
-                )
-            })
-        {
+        if let Some(choice) = resolved.button_prompts.clone() {
             player_env.insert("BB_BUTTON_PROMPTS".into(), choice);
         }
     }
-    let (cpu_model, os_release) = device_strings(ctx);
-    let device = profile::detect_with_os_release(ctx.os, &cpu_model, &os_release);
     let paths = Paths {
         data_dir: install.clone(),
         out_dir: install.join("out"),
@@ -401,8 +417,6 @@ pub fn play_plan(game: Game, ctx: &Ctx) -> Result<PlayPlan> {
         .var("BB_RUNTIME")
         .map(PathBuf::from)
         .unwrap_or_else(|| resolve_runtime(&ctx.exe, ctx.os));
-    let dirs = AppDirs::new(&vars);
-    let resolved = uncharted_core::launch_settings::load_for_launch(&dirs.settings(), device);
     for (var_name, file_name) in [
         ("BB_INPUT_CONFIG", "input.ini"),
         ("BB_CONFIG", "bbport.ini"),
@@ -474,25 +488,6 @@ impl PlayPlan {
             os,
         }
     }
-}
-
-/// `/proc/cpuinfo` "model name" and `/etc/os-release` on Linux (the profile picks the AMD
-/// handheld or the Strix Halo tablet from them); empty elsewhere, which picks the OS default.
-fn device_strings(ctx: &Ctx) -> (String, String) {
-    if ctx.os != uncharted_core::platform::Os::Linux || !cfg!(target_os = "linux") {
-        return (String::new(), String::new());
-    }
-    let cpu = fs::read_to_string("/proc/cpuinfo")
-        .ok()
-        .and_then(|text| {
-            text.lines()
-                .find(|line| line.starts_with("model name"))
-                .and_then(|line| line.split_once(':'))
-                .map(|(_, model)| model.trim().to_owned())
-        })
-        .unwrap_or_default();
-    let release = fs::read_to_string("/etc/os-release").unwrap_or_default();
-    (cpu, release)
 }
 
 /// Resolves the pure-Rust `uncharted-run` loader (#911).
@@ -1294,25 +1289,12 @@ fn describe_drift(drift: &Drift) -> String {
 
 /// Seconds since the epoch as a UTC date ("2023-11-14"), or "never" for 0.
 pub fn date(unix: u64) -> String {
-    if unix == 0 {
-        return "never".into();
-    }
-    // Days to a civil date (Howard Hinnant's days_from_civil, inverted).
-    let days = (unix / 86_400) as i64 + 719_468;
-    let era = days.div_euclid(146_097);
-    let doe = days.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
+    fleet::format_utc_date(unix)
 }
 
 /// Bytes as GiB with one decimal ("12.5 GiB").
 pub fn gib(bytes: u64) -> String {
-    format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
+    uncharted_core::setup::gib_text(bytes)
 }
 
 // ---- generate-art ----
@@ -1406,32 +1388,60 @@ fn playtest(args: &[String]) -> Done {
 }
 
 fn report(args: &[String], ctx: &Ctx) -> Done {
-    let p = parsed("report", args, &[], 1)?;
+    let p = parsed("report", args, &["output"], 1)?;
+    if !p.positional.is_empty() && p.flag("output").is_some() {
+        return Err(Outcome::usage(
+            "report",
+            "give either an output folder or --output, not both",
+        ));
+    }
     let v = core("report", vars(ctx))?;
     let dirs = AppDirs::new(&v);
     let out_dir = p
-        .positional
-        .first()
+        .flag("output")
+        .or_else(|| p.positional.first().map(String::as_str))
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs.data.join("reports"));
     let at_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    let settings = fs::read_to_string(dirs.settings())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(serde_json::Value::Null);
     let details = uncharted_core::logs::ReportDetails {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         at_unix,
         system: Vec::new(),
-        settings: serde_json::Value::Null,
-        free_bytes: 0,
+        settings,
+        // Not measured here: no low-space line in the report.
+        free_bytes: u64::MAX,
     };
     let redact = uncharted_core::logs::Redact::for_home(&v.home, Vec::new());
     let path = core(
         "report",
         uncharted_core::logs::create_report(&dirs.logs(), &out_dir, &details, &redact),
     )?;
+    let findings = core(
+        "report",
+        uncharted_core::logs::health(&dirs.logs(), details.free_bytes),
+    )?;
     let mut out = Outcome::default();
-    out.line(path.display().to_string());
+    let shown_path =
+        uncharted_core::logs::redact(&path.display().to_string().replace('\\', "/"), &redact);
+    out.line(format!("report: {shown_path}"));
+    if findings.is_empty() {
+        out.line("health: No problems found in the recent logs.");
+    } else {
+        out.line("health:");
+        for line in findings {
+            out.line(format!(
+                "  - {}",
+                uncharted_core::logs::redact(&line, &redact)
+            ));
+        }
+    }
     Ok(out)
 }
 
