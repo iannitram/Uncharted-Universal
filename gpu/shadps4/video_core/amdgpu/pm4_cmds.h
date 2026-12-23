@@ -713,6 +713,7 @@ struct PM4CmdWaitRegMem {
         return TestValue(regs[reg_index]);
     }
 
+    // bbport: TestValue(u32) helper for BB_DRAW_PIPE wait-reg-mem evaluation (#843).
     bool TestValue(u32 value) const {
         switch (function.Value()) {
         case Function::Always: {
