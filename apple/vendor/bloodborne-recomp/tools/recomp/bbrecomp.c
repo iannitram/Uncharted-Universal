@@ -757,9 +757,8 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
         if (!o.imm) return 0;
         const int imm = (int)o.imm->disp & 0xff;
         const Str body = str("float p[4]; for (int k = 0; k < 4; ++k) p[k] = (%d & (0x10 << k)) ? a.f[i * 4 + k] * b.f[i * 4 + k] : 0.0f; "
-                             "const float sum = (p[0] + p1) + (p[2] + p[3]); "[0] ? "float p[4]; for (int k = 0; k < 4; ++k) p[k] = (%d & (0x10 << k)) ? a.f[i * 4 + k] * b.f[i * 4 + k] : 0.0f; "
                              "const float sum = (p[0] + p[1]) + (p[2] + p[3]); "
-                             "for (int k = 0; k < 4; ++k) rr.f[i * 4 + k] = (%d & (1 << k)) ? sum : 0.0f;" : "", imm, imm);
+                             "for (int k = 0; k < 4; ++k) rr.f[i * 4 + k] = (%d & (1 << k)) ? sum : 0.0f;", imm, imm);
         return vbinary(off, in, w / 16, w, 1, body.s);
     }
     case M(INSERTPS): case M(VINSERTPS): {
