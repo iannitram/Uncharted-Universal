@@ -9,4 +9,5 @@ Never vendored, by rule: annotations/ (name tables for a specific title), signat
   tables, generated output, build_library.py, and the rest of tools/, docs/ and src/. bbrecomp reads an
   annotations file only when BB_RECOMP_ANNOTATIONS names one; uu-recomp never sets it.
 Local modifications: "/* SPDX-License-Identifier: GPL-2.0-or-later */" added as the first line of each .c file
-  (upstream has none). Nothing else is changed.
+  (upstream has none). Wave 103 (#928): tools/recomp/bbrecomp.c includes cpu/bbcpu_config.h and gates
+  annotations/functions.tsv loading and BB_RECOMP_ANNOTATIONS behind BB_ENABLE_RECOMP_ANNOTATIONS (default 0).

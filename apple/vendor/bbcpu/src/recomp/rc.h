@@ -51,13 +51,13 @@ typedef const RcFunction *(*RcInit)(const RcApi *api, size_t *count);
 
 /* Lazy flags: the last flag-setting operation and its operands, or FK_CPU (in cpu->flags). */
 enum { FK_CPU, FK_ADD, FK_SUB, FK_LOGIC, FK_INC, FK_DEC };
-static inline uint64_t rc_mask(int size) { return size >= 8 ? ~UINT64_C(0) : (UINT64_C(1) << (size * 8)) - 1; }
+static inline uint64_t rc_mask(int size) { return bb_x86_mask(size); }
 
 /* RFLAGS from the lazy state (as the interpreter computes them). */
 static inline uint64_t rc_flags(int kind, uint64_t a, uint64_t b, uint64_t r, int size, int saved_cf,
                                 uint64_t cpu_flags) {
     if (kind == FK_CPU) return cpu_flags;
-    const uint64_t m = rc_mask(size), sign = UINT64_C(1) << (size * 8 - 1);
+    const uint64_t m = rc_mask(size), sign = bb_x86_sign(size);
     a &= m; b &= m; r &= m;
     uint64_t f = cpu_flags & ~(uint64_t)F_ARITH;
     int cf = 0, of = 0, af = 0;
@@ -71,10 +71,7 @@ static inline uint64_t rc_flags(int kind, uint64_t a, uint64_t b, uint64_t r, in
     if (cf) f |= F_CF;
     if (of) f |= F_OF;
     if (af) f |= F_AF;
-    if (!r) f |= F_ZF;
-    if (r & sign) f |= F_SF;
-    if (!__builtin_parity((unsigned)(r & 0xff))) f |= F_PF;
-    return f;
+    return bb_x86_szp_flags(f, r, size);
 }
 
 /* Condition code cc (0 o, 1 no, 2 b, 3 nb, 4 z, ... 15 nle) of the lazy state. */
@@ -95,75 +92,34 @@ static inline void rc_sts(uint64_t address, int size, uint64_t value) { bb_store
 /* One atomic compare-and-exchange (lock prefixes; the interpreter's atomic_cas): *seen gets the
  * value the operation found. */
 static inline int rc_cas(uint64_t address, int size, uint64_t expected, uint64_t desired, uint64_t *seen) {
-    int ok;
-    switch (size) {
-    case 1: { uint8_t e = (uint8_t)expected; ok = __atomic_compare_exchange_n((uint8_t *)address, &e, (uint8_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    case 2: { uint16_t e = (uint16_t)expected; ok = __atomic_compare_exchange_n((uint16_t *)address, &e, (uint16_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    case 4: { uint32_t e = (uint32_t)expected; ok = __atomic_compare_exchange_n((uint32_t *)address, &e, (uint32_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    default: { uint64_t e = expected; ok = __atomic_compare_exchange_n((uint64_t *)address, &e, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    }
-    return ok;
+    return bb_x86_atomic_cas(address, size, expected, desired, seen);
 }
 
 /* SZP of a result into flags f (the interpreter's set_szp). */
 static inline uint64_t rc_szp(uint64_t f, uint64_t r, int size) {
-    r &= rc_mask(size);
-    f &= ~(uint64_t)(F_ZF | F_SF | F_PF);
-    if (!r) f |= F_ZF;
-    if (r & (UINT64_C(1) << (size * 8 - 1))) f |= F_SF;
-    if (!__builtin_parity((unsigned)(r & 0xff))) f |= F_PF;
-    return f;
+    return bb_x86_szp_flags(f, r, size);
 }
 
 /* Flags after adc (sub = 0) or sbb (sub = 1) of a and b with carry giving r (the interpreter's). */
 static inline uint64_t rc_carry_flags(uint64_t f, int sub, uint64_t a, uint64_t b, uint64_t carry, uint64_t r, int size) {
-    const uint64_t m = rc_mask(size), sign = UINT64_C(1) << (size * 8 - 1);
-    a &= m; b &= m; r &= m;
-    f &= ~(uint64_t)F_ARITH;
-    if (sub ? (carry ? a <= b : a < b) : (carry ? r <= a : r < a)) f |= F_CF;
-    if (sub ? ((a ^ b) & (a ^ r) & sign) : ((a ^ r) & (b ^ r) & sign)) f |= F_OF;
-    if ((a ^ b ^ r) & 0x10) f |= F_AF;
-    return rc_szp(f, r, size);
+    return bb_x86_carry_flags(f, sub, a, b, carry, r, size);
 }
 
 /* Float to integer conversions (the interpreter's cvt_f2i32/64): out of range, the "integer
  * indefinite"; rounding from mxcsr unless truncating. */
 static inline double rc_round_mxcsr(double x, uint32_t mxcsr) {
-    switch ((mxcsr >> 13) & 3) {
-    case 0: return __builtin_nearbyint(x);
-    case 1: return __builtin_floor(x);
-    case 2: return __builtin_ceil(x);
-    default: return __builtin_trunc(x);
-    }
+    return bb_x86_round_mxcsr(x, 0, mxcsr);
 }
 static inline int32_t rc_f2i32(double x, int truncate, uint32_t mxcsr) {
-    const double r = truncate ? __builtin_trunc(x) : rc_round_mxcsr(x, mxcsr);
-    if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
-    return (int32_t)r;
+    return bb_x86_f2i32(x, truncate, mxcsr);
 }
 static inline int64_t rc_f2i64(double x, int truncate, uint32_t mxcsr) {
-    const double r = truncate ? __builtin_trunc(x) : rc_round_mxcsr(x, mxcsr);
-    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
-    return (int64_t)r;
+    return bb_x86_f2i64(x, truncate, mxcsr);
 }
 
 /* Flags after shl/shr/sar of `a` by `count` (masked, non-zero) giving `r` (the interpreter's). */
 static inline uint64_t rc_shift_flags(uint64_t f, int kind, uint64_t a, unsigned count, uint64_t r, int size) {
-    const int bits = size * 8;
-    const uint64_t sign = UINT64_C(1) << (bits - 1);
-    int cf;
-    f &= ~(uint64_t)(F_CF | F_OF);
-    if (kind == 0) { /* shl */
-        cf = count <= (unsigned)bits && ((a >> (bits - count)) & 1);
-        if (((r & sign) != 0) != cf) f |= F_OF;
-    } else if (kind == 1) { /* shr */
-        cf = (int)((a >> (count - 1)) & 1);
-        if (a & sign) f |= F_OF;
-    } else { /* sar: a sign-extended */
-        cf = (int)(((int64_t)a >> (count - 1)) & 1);
-    }
-    if (cf) f |= F_CF;
-    return rc_szp(f, r, size);
+    return bb_x86_shift_flags(f, kind, a, count, r, size);
 }
 
 /* Vector operands (the interpreter's vread/vwrite): memory loads and stores with x86 ordering;
@@ -192,48 +148,19 @@ static inline BbVec rc_vgpr(uint64_t value) {
 
 /* cmpps predicates (the interpreter's fcompare). */
 static inline int rc_fcompare(double a, double b, int predicate) {
-    const int unordered = a != a || b != b;
-    int r;
-    switch (predicate & 7) {
-    case 0: r = !unordered && a == b; break;
-    case 1: r = !unordered && a < b; break;
-    case 2: r = !unordered && a <= b; break;
-    case 3: r = unordered; break;
-    case 4: r = unordered || a != b; break;
-    case 5: r = unordered || !(a < b); break;
-    case 6: r = unordered || !(a <= b); break;
-    default: r = !unordered; break;
-    }
-    if (predicate & 8) {
-        switch (predicate & 7) {
-        case 0: r = unordered || a == b; break;
-        case 1: r = unordered || !(a >= b); break;
-        case 2: r = unordered || !(a > b); break;
-        case 3: r = 0; break;
-        case 4: r = !unordered && a != b; break;
-        case 5: r = !unordered && a >= b; break;
-        case 6: r = !unordered && a > b; break;
-        default: r = 1; break;
-        }
-    }
-    return r;
+    return bb_x86_fcompare(a, b, predicate);
 }
 
 /* roundss/roundps (the interpreter's round_mode): the mode from imm, or mxcsr with imm bit 2. */
 static inline double rc_round_mode(double x, int imm, uint32_t mxcsr) {
-    switch ((imm & 4) ? (int)((mxcsr >> 13) & 3) : imm & 3) {
-    case 0: return __builtin_nearbyint(x);
-    case 1: return __builtin_floor(x);
-    case 2: return __builtin_ceil(x);
-    default: return __builtin_trunc(x);
-    }
+    return bb_x86_round_mode(x, imm, mxcsr);
 }
 
 /* Saturations of the pack and saturating add/sub instructions (the interpreter's). */
-static inline int16_t rc_sat16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v; }
-static inline uint16_t rc_usat16(int32_t v) { return v > 65535 ? 65535 : v < 0 ? 0 : (uint16_t)v; }
-static inline int8_t rc_sat8(int32_t v) { return v > 127 ? 127 : v < -128 ? -128 : (int8_t)v; }
-static inline uint8_t rc_usat8(int32_t v) { return v > 255 ? 255 : v < 0 ? 0 : (uint8_t)v; }
+static inline int16_t rc_sat16(int32_t v) { return bb_x86_sat16(v); }
+static inline uint16_t rc_usat16(int32_t v) { return bb_x86_usat16(v); }
+static inline int8_t rc_sat8(int32_t v) { return bb_x86_sat8(v); }
+static inline uint8_t rc_usat8(int32_t v) { return bb_x86_usat8(v); }
 
 /* rdtsc: the guest's 1.6 GHz counter, as bbcpu_tsc computes it (interp.c). */
 #if defined(__aarch64__)
@@ -262,11 +189,7 @@ static inline uint64_t rc_tsc(void) {
 
 /* comiss/ucomiss flags (the interpreter's comis). */
 static inline uint64_t rc_comis(uint64_t f, double a, double b) {
-    f &= ~(uint64_t)F_ARITH;
-    if (a != a || b != b) f |= F_ZF | F_PF | F_CF;
-    else if (a < b) f |= F_CF;
-    else if (a == b) f |= F_ZF;
-    return f;
+    return bb_x86_comis_flags(f, a, b);
 }
 
 #ifdef __cplusplus

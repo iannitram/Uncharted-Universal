@@ -18,3 +18,8 @@ Local modifications (all marked "uu-local" in the source):
     uses) use those macros instead of the constants, and include bbcpu_config.h.
   - src/cpu/bbcpu.h narrows default BB_HAVE_BBCPU to defined(__APPLE__) && defined(__aarch64__) (matching
     crates/recomp/build.rs so x86_64 Apple builds use the inline stubs unless BB_HAVE_BBCPU is set, #1016).
+  - Waves 102-103 (#928): src/cpu/x86_sem.h expanded with canonical bb_x86_* scalar/SIMD/FP/flag/atomic
+    semantic primitives; interp.c, interp_vec.c, and src/recomp/rc.h route through them.
+    src/cpu/bbcpu_config.h adds BBCPU_HOOKED_MAX (default 64; 0 compiles out static hooked wrappers in
+    recomp.c) and BB_ENABLE_RECOMP_ANNOTATIONS (default 0). Title-specific comment phrasing removed from
+    recomp.c.
