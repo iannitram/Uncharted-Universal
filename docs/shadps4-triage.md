@@ -120,7 +120,7 @@ Facts the public table leaves out (game names, comments, origins), for the porte
 | `src/core/libraries/np/np_tus.cpp` | dropped | Different, older ~1.4k-line TUS implementation vs ~5k lines upstream. Its bbport edit (sceNpTusPollAsync/WaitAsync: a request never started returns finished with 0 items instead of running) differs from upstream, which returns still running for a null ctx; upstream fakes completion for its remaining stubs. Re-check the friends-stats stub case after dropping (note: the separate `BB_BENCHMARK` offline Friend Stats notice issue #668 was closed via PR #1064 on 2026-12-17). |
 | `src/core/libraries/np/np_tus.h` | dropped | Older reduced struct set; superseded by upstream header. |
 | `src/core/libraries/np/trophy_ui.cpp` | dropped | Vendored copy predates base (trophy-name format string bug). |
-| `src/shader_recompiler/backend/spirv/emit_spirv_floating_point.cpp` | dropped | Tri-min/max/med NaN handling and NClamp saturate are what upstream #5257 does; upstream main has the same OpNClamp form. Only a stray #include <cstdlib> and a ConstF32 spelling differ. |
+| `src/shader_recompiler/backend/spirv/emit_spirv_floating_point.cpp` | dropped | Tri-min/max/med NaN handling and NClamp saturate are what upstream #5257 does; upstream main has the same OpNClamp form, paired with the local `gpu/third_party/sirit` `OpNClamp` / `GLSLstd450NClamp` patch (`5bdb6e6c`, PR `#5257`, `#845`). Only a stray #include <cstdlib> and a ConstF32 spelling differ. |
 | `src/shader_recompiler/frontend/decode.h` | general | position() exists only for the local fetch-shader parse cache (BbToggle::FetchShaderCache). Upstream main has no such cache and #5112 (already in the base) does not add it, so this is not dropped; keep it only if the cache is kept. |
 | `src/shader_recompiler/frontend/fetch_shader.cpp` | general | Local per-thread fetch-shader parse cache (BbToggle::FetchShaderCache); upstream main has no such cache (the base already carries the #5112 parsing optimisations, which may make it redundant: decide at port time). Required part: one call reads UserData() snapshots (info.h), which must be ported with info.h. |
 | `src/shader_recompiler/frontend/format.cpp` | dropped | File is byte-identical to upstream main (BUFFER_WBINVL1 / _SC operand metadata). |
@@ -131,3 +131,11 @@ Facts the public table leaves out (game names, comments, origins), for the porte
 | `src/shadnet/client.cpp` | dropped | Vendored copy predates base; no local additions. |
 | `src/shadnet/client.h` | dropped | Vendored copy predates base; no local additions. |
 | `src/shadnet/shadnet.proto` | dropped | Vendored proto lacks TUS, trophy and LookupOnlineId messages that base has; its extra lines are whitespace/comment variants. |
+| `src/common/serdes.h` | general | `Archive::Remaining()`, `Reader::CanRead()`, and `Reader::TryRead()` bounds-checked overloads for `bbport_shader_preload.h` (`CacheIdentity::Deserialize`, `#841`). |
+| `src/common/logging/log.h` | dropped | Shadowed across all CMake targets by `gpu/shim/common/logging/log.h` (`#841` / `#842`). |
+| `src/video_core/renderer_vulkan/scene_resolution.h` | general | Scene-resolution preset scale and proxy/native coherence helpers (`#843`). |
+| `src/video_core/host_shaders/taa_sharpen.comp` | general | RCAS sharpen compute pass with FP16 `65504.0` clamp on resolved TAA/FSR output (`#843` / `#108`). |
+| `src/video_core/renderer_vulkan/vk_pipeline_common.cpp` | general | Deferred recording chunk packing for push descriptors (`IsRecordingDeferred` / `ReserveRecordData` / `RecordData`, `#843`). |
+| `src/video_core/amdgpu/pm4_cmds.h` | general | `TestValue(u32)` extraction for `BB_DRAW_PIPE` (`#843`). |
+| `src/video_core/texture_cache/sampler.h` & `src/video_core/texture_cache/sampler.cpp` | general | `SamplerKey`, `extra_lod_bias`, `TryReadHostRangeNoFault` null/unmapped border-color guard, and `maxLod >= minLod` clamp (`#843`). |
+| `src/shader_recompiler/ir/passes/lower_wave64_pass.cpp` | general | 16-lane Google Tensor / Mali-G710 and 32-lane Wave64 `Ballot`/`ReadLane` subgroup lowering (`#895` / `#536`). |

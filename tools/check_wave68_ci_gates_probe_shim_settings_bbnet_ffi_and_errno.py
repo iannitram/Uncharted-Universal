@@ -220,12 +220,12 @@ def check_issue_953(root: Path) -> dict[str, object]:
     errors: list[str] = []
     notes: list[str] = []
     errno_tls_files: list[str] = []
-    for rel in ("crates/runtime/src/kernel.rs", "crates/runtime/src/file/guest.rs"):
+    for rel in ("crates/runtime/src/errno.rs", "crates/runtime/src/kernel.rs", "crates/runtime/src/file/guest.rs"):
         path = root / rel
         if not path.is_file():
             continue
         text = _read_text(path)
-        if re.search(r"thread_local!\s*\{[^}]*\bERRNO\b", text, re.DOTALL):
+        if re.search(r"thread_local!\s*\{[^}]*\b(?:GUEST_)?ERRNO\b", text, re.DOTALL):
             errno_tls_files.append(rel)
 
     if len(errno_tls_files) != 1:

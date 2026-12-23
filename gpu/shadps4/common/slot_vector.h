@@ -30,6 +30,7 @@ struct SlotId {
 };
 
 // Address-space reservation for SlotVector (gpu/shim/common/slot_vector_pages.cpp).
+// bbport: stable page-reserved SlotVector via SlotVectorReservePages / CommitPages / ReleasePages and AddChunk() so references stay valid across insert() (Refs #841).
 void* SlotVectorReservePages(std::size_t size) noexcept;
 void SlotVectorCommitPages(void* address, std::size_t size) noexcept;
 void SlotVectorReleasePages(void* base, std::size_t size) noexcept;
