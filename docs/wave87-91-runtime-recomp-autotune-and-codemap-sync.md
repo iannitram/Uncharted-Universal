@@ -1,29 +1,30 @@
-# Waves 87–91: Native Rust Recomp, Runtime Intra-Crate FFI, Auto-Tune Validation & Codemap Sync
+# Waves 87–91: Native Recomp, Runtime Intra-FFI, Settings Auto-Tune & Codemap/Roadmap Sync
 
-Updated: 2026-12-22 (`train/wave87-91-runtime-codemap`, stacked atop `train/wave82-86-imported-code`)
+## Scope & Train Baseline
 
-## Scope & Sequencing
+Stacked directly on top of merged `#1207` (`54936347f26e`, Waves 78–79 & 81) and merged `#1208` (`e3a0354e3f44`, Train 1 Waves 82–86 imported `bbrecomp.c`, `bbcpu` `interp.c`, `shadps4` `BufferCache::SideQueue::SubmitCopy`, and `gpu/CMakeLists.txt` deduplication), Train 2 (`Waves 87–91`) completes the 10-wave swarm across native Rust hygiene and repository-wide codemap/roadmap synchronization.
 
-Following the imported-code train (`Waves 82–86`, PR `#1208`), Train 2 (`Waves 87–91`) completes the native Rust build/FFI/autotune deduplications across `crates/recomp`, `crates/runtime`, and `app/`, refreshes `PIPELINE.md`, `ROADMAP.md`, `docs/code-map.md`, and `docs/wave-trains-status.md`, and adds deterministic verification auditors with 48 unit tests.
+## Wave 87 — `crates/recomp` Build Gating, Shared `API_VERSION` & Unix `guard` (`#944`, `#946`, `#827`)
 
-## Wave Breakdown
+- **`crates/recomp/Cargo.toml` (`#944`):** Moved `cc = "1"` under `[target.'cfg(target_vendor = "apple")'.build-dependencies]` so Linux and Windows builds do not compile `cc` while keeping `Cargo.lock` byte-identical for `--locked` CI runs.
+- **`crates/recomp/src/api_version.rs` & `crates/recomp/build.rs` (`#946`):** Consolidated `pub const API_VERSION: u32 = 4;` into `src/api_version.rs` shared by `build.rs` and `src/lib.rs`, gated all Apple C compilation helpers behind `#[cfg(target_vendor = "apple")]`, and removed dead `cargo:rustc-env=UU_RECOMP_LIB_DIR=`.
+- **`crates/recomp/src/lib.rs` & `crates/recomp/src/main.rs` (`#946`, `#827`):** Exported `API_VERSION` unconditionally (with `api_version_matches_vendored_bbcpu_rc_header`), widened `pub mod guard;` to `#[cfg(unix)]` so all 8 `guard.rs` unit tests run on Linux and macOS CI, and replaced `main.rs`'s duplicate `expand_home_path` with `uncharted_recomp::guard::expand_home`.
 
-### Wave 87 — `crates/recomp` Build Hygiene, Shared `API_VERSION` & Unix Guard Coverage (`#944`, `#946`, `#827`)
+## Wave 88 — `crates/runtime` Intra-Crate FFI & Dialog Teardown Deduplication (`#959`)
 
-- **Target-gated `cc` build dependency (`crates/recomp/Cargo.toml`, `crates/recomp/build.rs`):** Moved `cc = "1"` from unconditional `[build-dependencies]` to `[target.'cfg(target_vendor = "apple")'.build-dependencies]` and gated the vendored C build helpers behind `#[cfg(target_vendor = "apple")]`, eliminating `cc` build-script compilation overhead on Linux, Windows, and Android builds.
-- **Single `API_VERSION` source of truth (`crates/recomp/src/api_version.rs`, `crates/recomp/build.rs`, `crates/recomp/src/lib.rs`):** Extracted `pub const API_VERSION: u32 = 4;` into `src/api_version.rs` shared via `#[path = "src/api_version.rs"]` in `build.rs` and re-exported unconditionally from `src/lib.rs`, with an unconditional unit test verifying `API_VERSION` against `apple/vendor/bbcpu/src/recomp/rc.h` on every CI platform.
-- **Dead env removal, CLI path expansion dedup & Unix guard tests (`crates/recomp/build.rs`, `crates/recomp/src/main.rs`, `crates/recomp/src/lib.rs`):** Removed unused `cargo:rustc-env=UU_RECOMP_LIB_DIR=...`, replaced local `expand_home_path` in `uu-recomp` with `uncharted_recomp::guard::expand_home`, and widened `pub mod guard;` to `#[cfg(unix)]` so symlink-escape and git-checkout output guards execute on both Linux and macOS CI.
+- **`crates/runtime/src/pad/hooks.rs`:** Removed the intra-crate `extern "C" { pub fn runtime_ndgi_set(open: i32); }` roundtrip and routed `ndgi_open` directly to `crate::fiber::runtime_ndgi_set(i32::from(open))` on `x86_64` Linux/Windows, covered by `ndgi_open_toggles_thread_local_fiber_flag_directly`.
+- **`crates/runtime/src/services.rs`:** Replaced `invitation_term`'s direct `lock(&DIALOGS)[INVITATION]` struct assignment with `let _ = dialog_term(INVITATION); 0`, eliminating boundary duplication flagged by `tools/check_runtime_intra_ffi.py` while preserving the `0` teardown contract when `InvitationDialog` was never initialized.
 
-### Wave 88 — `crates/runtime` Intra-Crate FFI & Dialog Termination Deduplication (`#959`)
+## Wave 89 — Launcher Settings Benchmark Report Validation (`#943`)
 
-- **Direct Rust call for `runtime_ndgi_set` (`crates/runtime/src/pad/hooks.rs`):** Removed the intra-crate `extern "C"` declaration block `mod fiber { extern "C" { pub fn runtime_ndgi_set(open: i32); } }` in `pad/hooks.rs` and routed `ndgi_open` directly to `crate::fiber::runtime_ndgi_set(i32::from(open))` on `x86_64` Linux and Windows targets, with unit tests verifying thread-local `ndgi` state transitions through `crate::fiber::runtime_ndgi_is_open()`.
-- **Unified `sceInvitationDialogTerminate` lifecycle (`crates/runtime/src/services.rs`):** Replaced `invitation_term`'s direct `DIALOGS[INVITATION]` struct overwrite with `dialog_term(INVITATION)`, aligning termination status checks (`DIALOG_NOT_INITIALIZED` `0x80B8_0003`) with `plain_term` and `save_term`.
+- **`app/src/vm/settings.rs` & `app/src/vm/settings/tests.rs`:** Routed `bench_from_reports` through `uncharted_core::tune::parse_bench_summary` instead of ad-hoc JSON key extraction, rejecting damaged, zero-FPS, `reached_gameplay: false`, `"no_gameplay"`, and `"crash"` reports in `benchmarks_match_their_card`.
 
-### Wave 89 — `app/src/vm/settings.rs` Benchmark Report Validation Deduplication (`#943`)
+## Wave 90 — Codemap, Roadmap & Pipeline Synchronization (`#823`, `#824`, `#830`)
 
-- **Shared `tune::parse_bench_summary` validation (`app/src/vm/settings.rs`, `app/src/vm/settings/tests.rs`):** Replaced raw `serde_json::Value` field reads (`r["ended"]`, `r["avg_fps"].as_f64()`) in `bench_from_reports` with `uncharted_core::tune::parse_bench_summary`, ensuring damaged reports, zero-FPS runs, and `reached_gameplay: false` runs are rejected consistently across CLI and Slint GUI auto-tune paths.
+- **`docs/code-map.md`:** Added `crates/recomp/src/api_version.rs` (`333` production source files), updated `crates/recomp`, `crates/runtime/src/{pad/hooks.rs,services.rs}`, `app/src/vm/settings.rs`, `Wave 71–91 verification suites`, and Section 3 vendor summaries (`SideQueue::SubmitCopy` `#967`, `bbrecomp.c`/`interp.c` `#928`/`#929`).
+- **`ROADMAP.md`, `PIPELINE.md` & `docs/wave-trains-status.md`:** Synced status through merged `#1207`/`#1208` and Waves 82–91 while preserving `## Open-source pieces and where they fit` and all `2026-12-16` owner rulings byte-for-byte.
 
-### Waves 90–91 — Codemap, Roadmap & Pipeline Refresh + Verification Auditors (`#823`, `#824`, `#830`)
+## Wave 91 — Adversarial Verification Suites (`48` Unit Tests)
 
-- **Documentation & Status Sync (`PIPELINE.md`, `ROADMAP.md`, `docs/code-map.md`, `docs/wave-trains-status.md`):** Updated `PIPELINE.md`, `ROADMAP.md` (preserving `## Open-source pieces and where they fit` verbatim), `docs/code-map.md`, and `docs/wave-trains-status.md` to record merged PRs `#1201`–`#1203`, `#1207`, and stacked wave trains `#1208` (`Waves 82–86`) and `#1209` (`Waves 87–91`), plus newly added modules (`x86_sem.h`, `bbrecomp_elf64.h`, `crates/runtime/src/errno.rs`, `crates/recomp/src/api_version.rs`).
-- **Deterministic Auditors & 48 Unit Tests:** Added `tools/check_wave87_89_recomp_runtime_and_settings_dedup.py` (`tests/test_wave87_89_recomp_runtime_and_settings_dedup.py`, 24 tests) and `tools/check_wave90_91_codemap_roadmap_and_pipeline_sync.py` (`tests/test_wave90_91_codemap_roadmap_and_pipeline_sync.py`, 24 tests).
+- **`tools/check_wave87_89_recomp_runtime_and_settings_dedup.py`** + **`tests/test_wave87_89_recomp_runtime_and_settings_dedup.py`** (`24` tests).
+- **`tools/check_wave90_91_codemap_roadmap_and_pipeline_sync.py`** + **`tests/test_wave90_91_codemap_roadmap_and_pipeline_sync.py`** (`24` tests).
