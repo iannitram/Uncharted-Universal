@@ -16,18 +16,15 @@
  *   scratch HEX             the first 32 bytes of the buffer after that call
  * A guest the interpreter refuses ends the process through bbcpu (STOP: ..., status 30). */
 #include "cpu/bbcpu.h"
+#include "../../apple/vendor/bloodborne-recomp/include/bbrecomp_elf64.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 
-uint64_t bb_image_base;
-
-void *runtime_low_map(size_t size, int prot) {
-    void *p = mmap(NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-}
+/* Provided by bbcpu's weak default runtime_low_map/bb_image_base (cpu.c). */
+extern uint64_t bb_image_base;
 
 /* What an import slot points at: the guest calls it as a host function (SysV arguments). */
 static uint8_t *g_image;
@@ -41,35 +38,38 @@ static uint64_t host_import(uint64_t a, uint64_t b) {
     return a * 1000 + b + 7;
 }
 
-typedef struct { unsigned char e_ident[16]; uint16_t e_type, e_machine; uint32_t e_version;
-    uint64_t e_entry, e_phoff, e_shoff; uint32_t e_flags; uint16_t e_ehsize, e_phentsize, e_phnum,
-    e_shentsize, e_shnum, e_shstrndx; } Elf64_Ehdr;
-typedef struct { uint32_t p_type, p_flags; uint64_t p_offset, p_vaddr, p_paddr, p_filesz, p_memsz,
-    p_align; } Elf64_Phdr;
-
 static uint8_t *map_image(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) { perror(path); exit(2); }
-    fseek(f, 0, SEEK_END);
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); exit(2); }
     const long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    uint8_t *data = malloc((size_t)size);
-    if (!data || fread(data, 1, (size_t)size, f) != (size_t)size) exit(2);
+    if (size < (long)sizeof(Elf64_Ehdr) || fseek(f, 0, SEEK_SET) != 0) { fclose(f); exit(2); }
+    const size_t file_size = (size_t)size;
+    uint8_t *data = malloc(file_size);
+    if (!data || fread(data, 1, file_size, f) != file_size) { free(data); fclose(f); exit(2); }
     fclose(f);
     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)data;
+    if (!bbrecomp_elf64_valid_phdrs(eh, file_size)) { free(data); exit(2); }
     uint64_t end = 0;
     for (int i = 0; i < eh->e_phnum; ++i) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type == 1 && ph->p_vaddr + ph->p_memsz > end) end = ph->p_vaddr + ph->p_memsz;
+        if (ph->p_type != PT_LOAD) continue;
+        if (ph->p_filesz > ph->p_memsz || ph->p_offset > file_size ||
+            ph->p_filesz > file_size - ph->p_offset || ph->p_vaddr > UINT64_MAX - ph->p_memsz) {
+            free(data);
+            exit(2);
+        }
+        if (ph->p_vaddr + ph->p_memsz > end) end = ph->p_vaddr + ph->p_memsz;
     }
-    uint8_t *image = mmap(NULL, (end + 16383) & ~UINT64_C(16383), PROT_READ | PROT_WRITE,
+    if (end == 0 || end > UINT64_MAX - UINT64_C(16383)) { free(data); exit(2); }
+    uint8_t *image = mmap(NULL, (size_t)((end + 16383) & ~UINT64_C(16383)), PROT_READ | PROT_WRITE,
                           MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (image == MAP_FAILED) exit(2);
+    if (image == MAP_FAILED) { free(data); exit(2); }
     for (int i = 0; i < eh->e_phnum; ++i) {
         const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type != 1) continue;
-        memcpy(image + ph->p_vaddr, data + ph->p_offset, ph->p_filesz);
-        if (ph->p_flags & 1) bbcpu_add_guest_code((uintptr_t)image + ph->p_vaddr, ph->p_memsz);
+        if (ph->p_type != PT_LOAD) continue;
+        memcpy(image + ph->p_vaddr, data + ph->p_offset, (size_t)ph->p_filesz);
+        if (ph->p_flags & PF_X) bbcpu_add_guest_code((uintptr_t)image + ph->p_vaddr, ph->p_memsz);
     }
     free(data);
     return image;
@@ -86,9 +86,20 @@ int main(int argc, char **argv) {
     int i = 2;
     for (; i < argc && strcmp(argv[i], "--"); ++i) {
         if (!strcmp(argv[i], "--patch") && i + 1 < argc) {
-            char *colon;
-            const uint64_t offset = strtoull(argv[++i], &colon, 0);
-            image[offset] = (uint8_t)strtoul(colon + 1, NULL, 0);
+            const char *arg = argv[++i];
+            char *colon = NULL;
+            const uint64_t offset = strtoull(arg, &colon, 0);
+            if (colon == arg || *colon != ':' || colon[1] == '\0') {
+                fprintf(stderr, "%s: expected OFFSET:BYTE\n", arg);
+                return 2;
+            }
+            char *end = NULL;
+            const unsigned long byte = strtoul(colon + 1, &end, 0);
+            if (end == colon + 1 || *end != '\0' || byte > 0xff) {
+                fprintf(stderr, "%s: invalid patch byte\n", arg);
+                return 2;
+            }
+            image[offset] = (uint8_t)byte;
         } else if (!strcmp(argv[i], "--reenter") && i + 1 < argc) {
             g_reenter_offset = strtoull(argv[++i], NULL, 0);
             g_use_reenter = 1;
@@ -102,15 +113,34 @@ int main(int argc, char **argv) {
     }
     bbcpu_recomp_load(bb_image_base); /* a no-op without BB_RECOMP_LIB */
     printf("recompiled %zu\n", bbcpu_recomp_functions());
+    printf("tcb %" PRIx64 "\n", g_tcb[0]);
     static uint8_t scratch[4096];
     for (++i; i < argc; ++i) {
-        char *colon;
+        char *colon = NULL;
         const uint64_t offset = strtoull(argv[i], &colon, 0);
+        if (colon == argv[i] || (*colon != '\0' && *colon != ':')) {
+            fprintf(stderr, "%s: invalid call specification\n", argv[i]);
+            return 2;
+        }
         uint64_t args[6];
         int count = 0;
-        for (char *p = *colon ? colon + 1 : colon; *p && count < 6;) {
-            args[count++] = !strncmp(p, "@scratch", 8) ? (uint64_t)(uintptr_t)scratch : strtoull(p, &p, 0);
-            if (*p == '@') p += 8;
+        for (char *p = *colon == ':' ? colon + 1 : colon; *p;) {
+            if (count >= 6) {
+                fprintf(stderr, "%s: too many arguments (max 6)\n", argv[i]);
+                return 2;
+            }
+            if (!strncmp(p, "@scratch", 8) && (p[8] == ',' || p[8] == '\0')) {
+                args[count++] = (uint64_t)(uintptr_t)scratch;
+                p += 8;
+            } else {
+                char *end = NULL;
+                args[count++] = strtoull(p, &end, 0);
+                if (end == p || (*end != ',' && *end != '\0')) {
+                    fprintf(stderr, "%s: invalid call argument near '%s'\n", argv[i], p);
+                    return 2;
+                }
+                p = end;
+            }
             if (*p == ',') ++p;
         }
         const uint64_t rax = bbcpu_call((uintptr_t)image + offset, count, args);

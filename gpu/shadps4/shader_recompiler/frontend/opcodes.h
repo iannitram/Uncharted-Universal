@@ -2556,9 +2556,6 @@ enum class ScalarType : u32 {
     Bool,
 };
 
-/// Instruction's action when GPU thread is not active.
-enum class DivergentAction : u32 { Nop, ZeroScalar, Execute };
-
 enum class OperandField : u32 {
     ScalarGPR = 0,
     VccLo = 106,
@@ -2590,61 +2587,6 @@ enum class OperandField : u32 {
     Undefined = 0xFFFFFFFF,
 };
 
-enum class SystemValue : u32 {
-    None = 0,
-    Position = 1,
-    ClipDistance = 2,
-    CullDistance = 3,
-    RenderTargetId = 4,
-    ViewportId = 5,
-    VertexId = 6,
-    PrimitiveId = 7,
-    InstanceId = 8,
-    IsFrontFace = 9,
-    SampleIndex = 10,
-    FinalQuadUeq0EdgeTessFactor = 11,
-    FinalQuadVeq0EdgeTessFactor = 12,
-    FinalQuadUeq1EdgeTessFactor = 13,
-    FinalQuadVeq1EdgeTessFactor = 14,
-    FinalQuadUInsideTessFactor = 15,
-    FinalQuadVInsideTessFactor = 16,
-    FinalTriUeq0EdgeTessFactor = 17,
-    FinalTriVeq0EdgeTessFactor = 18,
-    FinalTriWeq0EdgeTessFactor = 19,
-    FinalTriInsideTessFactor = 20,
-    FinalLineDetailTessFactor = 21,
-    FinalLineDensityTessFactor = 22,
-    GlobalInvocationId = 23,
-    WorkgroupId = 24,
-    LocalInvocationId = 25,
-    LocalInvocationIndex = 26,
-    Target = 64,
-    Depth = 65,
-    Coverage = 66,
-    DepthGe = 67,
-    DepthLe = 68,
-    NumSubgroups = 70,
-    SubgroupID = 71,
-    SubgroupSize = 72,
-    SubgroupInvocationID = 73,
-    SubgroupEqMask = 74,
-    SubgroupGeMask = 75,
-    SubgroupGtMask = 76,
-    SubgroupLeMask = 77,
-    SubgroupLtMask = 78,
-};
-
-enum class InterpolationMode : u32 {
-    Undefined = 0,
-    Constant = 1,
-    Linear = 2,
-    LinearCentroid = 3,
-    LinearNoPerspective = 4,
-    LinearNoPerspectiveCentroid = 5,
-    LinearSample = 6,
-    LinearNoPerspectiveSample = 7,
-};
-
 enum class MimgModifier : u32 {
     Lod,              /// LOD is used instead of TA computed LOD.
     LodBias,          /// Add this BIAS to the LOD TA computes.
@@ -2659,26 +2601,6 @@ using MimgModifierFlags = Common::Flags<MimgModifier>;
 
 enum class ImageResComponent : u32 { Width, Height, Depth, MipCount };
 using ImageResFlags = Common::Flags<ImageResComponent>;
-
-enum class ImageAddrComponent : u32 {
-    Offsets,
-    Bias,
-    Zpcf,
-    DxDh,
-    DyDh,
-    DzDh,
-    DxDv,
-    DyDv,
-    DzDv,
-    X,
-    Y,
-    Z,
-    Slice,
-    FaceId,
-    FragId,
-    Lod,
-    Clamp,
-};
 
 struct SendMsgSimm {
     enum class Message : u32 {

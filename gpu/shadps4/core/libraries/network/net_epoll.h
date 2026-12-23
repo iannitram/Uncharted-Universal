@@ -33,24 +33,55 @@ struct Epoll {
     std::string name;
     epoll_handle epoll_fd;
     std::deque<u32> async_resolutions{};
+    std::mutex m_mutex;
 
-    explicit Epoll(const char* name_) : name(name_), epoll_fd(epoll_create1(0)) {
+    explicit Epoll(const char* name_) : name(name_ ? name_ : "anon"), epoll_fd(epoll_create1(0)) {
 #ifdef _WIN32
         ASSERT(epoll_fd != nullptr);
 #else
         ASSERT(epoll_fd != -1);
 #endif
-        if (name_ == nullptr) {
-            name = "anon";
-        }
     }
+
+    Epoll(Epoll&& other) noexcept
+        : events(std::move(other.events)), name(std::move(other.name)), epoll_fd(other.epoll_fd),
+          async_resolutions(std::move(other.async_resolutions)), destroyed(other.destroyed) {
+        other.destroyed = true;
+#ifdef _WIN32
+        other.epoll_fd = nullptr;
+#else
+        other.epoll_fd = -1;
+#endif
+    }
+
+    Epoll& operator=(Epoll&& other) noexcept {
+        if (this != &other) {
+            events = std::move(other.events);
+            name = std::move(other.name);
+            epoll_fd = other.epoll_fd;
+            async_resolutions = std::move(other.async_resolutions);
+            destroyed = other.destroyed;
+            other.destroyed = true;
+#ifdef _WIN32
+            other.epoll_fd = nullptr;
+#else
+            other.epoll_fd = -1;
+#endif
+        }
+        return *this;
+    }
+
+    Epoll(const Epoll&) = delete;
+    Epoll& operator=(const Epoll&) = delete;
 
     bool Destroyed() const noexcept {
         return destroyed;
     }
 
     void Destroy() noexcept {
+        std::scoped_lock lock{m_mutex};
         events.clear();
+        async_resolutions.clear();
 #ifdef _WIN32
         epoll_close(epoll_fd);
         epoll_fd = nullptr;

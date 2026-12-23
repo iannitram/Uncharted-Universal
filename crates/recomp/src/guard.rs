@@ -45,7 +45,8 @@ pub fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
 }
 
 /// The absolute, symlink-free form of `path` even where the last components do not exist yet:
-/// the deepest existing ancestor is canonicalized and the rest is appended, `..` resolved.
+/// each component is resolved left-to-right, canonicalizing existing prefixes before evaluating
+/// `..` and rejecting existing non-directory prefixes.
 pub fn resolve(path: &Path) -> Result<PathBuf, Refused> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -54,33 +55,76 @@ pub fn resolve(path: &Path) -> Result<PathBuf, Refused> {
             .map_err(|e| Refused::Unresolvable(e.to_string()))?
             .join(path)
     };
-    let mut normal = PathBuf::new();
+    let mut resolved = PathBuf::new();
+    let mut missing_depth: usize = 0;
+
     for component in absolute.components() {
         match component {
-            Component::ParentDir => {
-                normal.pop();
+            Component::Prefix(prefix) => resolved.push(prefix.as_os_str()),
+            Component::RootDir => resolved.push(Component::RootDir.as_os_str()),
+            Component::CurDir => {
+                if missing_depth == 0 && !resolved.is_dir() {
+                    return Err(Refused::Unresolvable(format!(
+                        "{}: not a directory",
+                        resolved.display()
+                    )));
+                }
             }
-            Component::CurDir => {}
-            other => normal.push(other.as_os_str()),
+            Component::ParentDir => {
+                if missing_depth > 0 {
+                    resolved.pop();
+                    missing_depth -= 1;
+                } else {
+                    if !resolved.is_dir() {
+                        return Err(Refused::Unresolvable(format!(
+                            "{}: not a directory",
+                            resolved.display()
+                        )));
+                    }
+                    resolved.pop();
+                }
+            }
+            Component::Normal(name) => {
+                if missing_depth > 0 {
+                    resolved.push(name);
+                    missing_depth += 1;
+                    continue;
+                }
+                if !resolved.is_dir() {
+                    return Err(Refused::Unresolvable(format!(
+                        "{}: not a directory",
+                        resolved.display()
+                    )));
+                }
+                let candidate = resolved.join(name);
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(_) => {
+                        resolved = candidate.canonicalize().map_err(|e| {
+                            Refused::Unresolvable(format!("{}: {e}", candidate.display()))
+                        })?;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        resolved = candidate;
+                        missing_depth = 1;
+                    }
+                    Err(e) => {
+                        return Err(Refused::Unresolvable(format!(
+                            "{}: {e}",
+                            candidate.display()
+                        )));
+                    }
+                }
+            }
         }
     }
-    let mut existing = normal.clone();
-    let mut rest = Vec::new();
-    while !existing.exists() {
-        match existing.file_name() {
-            Some(name) => rest.push(name.to_owned()),
-            None => break,
-        }
-        if !existing.pop() {
-            break;
-        }
+
+    if missing_depth == 0 && !resolved.is_dir() {
+        return Err(Refused::Unresolvable(format!(
+            "{}: not a directory",
+            resolved.display()
+        )));
     }
-    let mut resolved = existing
-        .canonicalize()
-        .map_err(|e| Refused::Unresolvable(format!("{}: {e}", existing.display())))?;
-    for name in rest.iter().rev() {
-        resolved.push(name);
-    }
+
     Ok(resolved)
 }
 
@@ -177,6 +221,55 @@ mod tests {
         assert!(matches!(
             check_output_dir(&dir.join("elsewhere/link/out"), &game),
             Err(Refused::InGitCheckout(_))
+        ));
+    }
+
+    #[test]
+    fn a_symlink_with_parent_dir_cannot_bypass_game_dir_or_git_checkout() {
+        let dir = temp("symlink-dotdot");
+        let holder = dir.join("holder");
+        let nested = holder.join("nested");
+        let game = holder.join("CUSA02320");
+        let repo = holder.join("repo");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(&nested, dir.join("elsewhere/link")).unwrap();
+
+        assert_eq!(
+            check_output_dir(&dir.join("elsewhere/link/../CUSA02320"), &game),
+            Err(Refused::InGameDir)
+        );
+        assert_eq!(
+            check_output_dir(&dir.join("elsewhere/link/../CUSA02320/out"), &game),
+            Err(Refused::InGameDir)
+        );
+        assert_eq!(
+            check_output_dir(&dir.join("elsewhere/link/../repo/out"), &game),
+            Err(Refused::InGitCheckout(repo))
+        );
+    }
+
+    #[test]
+    fn a_regular_file_ancestor_is_unresolvable() {
+        let dir = temp("regular-file");
+        let file = dir.join("not-a-dir");
+        fs::write(&file, b"plain file").unwrap();
+        let game = temp("regular-file-game");
+
+        assert!(matches!(resolve(&file), Err(Refused::Unresolvable(_))));
+        assert!(matches!(
+            resolve(&file.join("child")),
+            Err(Refused::Unresolvable(_))
+        ));
+        assert!(matches!(
+            resolve(&file.join("../other")),
+            Err(Refused::Unresolvable(_))
+        ));
+        assert!(matches!(
+            check_output_dir(&file.join("out"), &game),
+            Err(Refused::Unresolvable(_))
         ));
     }
 

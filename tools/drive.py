@@ -1,11 +1,13 @@
-# Teaching guide — What it does: Run a prepared game (tools/try.py first) and follow a script of inputs and screenshots.
+# SPDX-License-Identifier: GPL-2.0-only
+# Teaching guide — What it does: Run a prepared game and follow a script of inputs and screenshots.
 # How it fits: Called by tools/install_test_save.py; coordinates with os, pathlib.
 # What to read next: tools/check_no_game_data.sh and build.sh.
-"""Run a prepared game (tools/try.py first) and follow a script of inputs and screenshots.
+"""Run a prepared game and follow a script of inputs and screenshots.
 
 Usage: python tools/drive.py u1 "wait 25; shot title; press cross; wait 5; shot menu"
 Steps: wait SECONDS | press BUTTON [SECONDS held, default 0.15] | hold BUTTONS... | release |
-       shot NAME (out/try/<game>/NAME.png) | toggle MASK (optimizations off, BB_TOGGLE_FILE).
+       shot NAME (out/try/<game>/NAME.png) | toggle MASK (optimizations off, BB_TOGGLE_FILE) |
+       waitscene SECONDS (wait for a non-dark scene change).
 The game is stopped after the last step.
 """
 import os
@@ -15,6 +17,21 @@ import time
 from pathlib import Path
 
 PORT = Path(__file__).resolve().parent.parent
+EXECUTABLES = {
+    'u1': 'eboot.bin',
+    'u2': 'big2-ps4_Shipping.elf',
+    'u3': 'big3-ps4_Shipping.elf',
+}
+
+
+def build_guest_argv_lines(which, raw_args):
+    """Build --guest-argv lines for `GuestArgv::from_text` (#818).
+
+    Line 0 is the guest executable path (skipped when additional arguments follow),
+    line 1 becomes guest argv[0], and lines 2+ are the forwarded flags.
+    """
+    exe = EXECUTABLES[which]
+    return [f'/app0/{exe}', exe, *raw_args.split()]
 
 
 def frame_shot(dump, trigger, png):
@@ -55,6 +72,33 @@ def frame_shot(dump, trigger, png):
     return False
 
 
+def wait_for_scene(dump, trigger, probe, timeout_s, *, shot_fn=frame_shot,
+                   sleep_fn=time.sleep, time_fn=time.time):
+    """Wait until the presented picture is neither the initial frame nor dark (#818).
+
+    Removes any stale probe file before capturing and checks `shot_fn`'s return
+    value so a failed capture never crashes or compares a stale screenshot.
+    """
+    probe.unlink(missing_ok=True)
+    if not shot_fn(dump, trigger, probe) or not probe.is_file():
+        return False
+    from PIL import Image, ImageChops, ImageStat
+    with Image.open(probe) as img:
+        reference = img.convert('L').resize((160, 90))
+    deadline = time_fn() + float(timeout_s)
+    while time_fn() < deadline:
+        sleep_fn(0.5)
+        probe.unlink(missing_ok=True)
+        if not shot_fn(dump, trigger, probe) or not probe.is_file():
+            continue
+        with Image.open(probe) as img:
+            now = img.convert('L').resize((160, 90))
+        if ImageStat.Stat(now).mean[0] > 30 and \
+                ImageStat.Stat(ImageChops.difference(now, reference)).mean[0] > 25:
+            return True
+    return False
+
+
 def main():
     which, script = sys.argv[1], sys.argv[2]
     game_dir = sys.argv[3] if len(sys.argv) > 3 else r'D:\here\CUSA02343'
@@ -79,10 +123,10 @@ def main():
                str(out / 'content.bin'), '--app0', game_dir, '--user', str(user)]
     # DRIVE_GUEST_ARGS: command line arguments for the game (e.g. "forcefps 120").
     if os.environ.get('DRIVE_GUEST_ARGS'):
-        exe = {'u1': 'eboot.bin', 'u2': 'big2-ps4_Shipping.elf', 'u3': 'big3-ps4_Shipping.elf'}[which]
         guest_argv = out / 'guest-argv.txt'
-        guest_argv.write_text('\n'.join([f'/app0/{exe}', *os.environ['DRIVE_GUEST_ARGS'].split()]) + '\n',
-                              encoding='utf-8')
+        guest_argv.write_text(
+            '\n'.join(build_guest_argv_lines(which, os.environ['DRIVE_GUEST_ARGS'])) + '\n',
+            encoding='utf-8')
         command += ['--guest-argv', str(guest_argv)]
     # DRIVE_PATCHES: a BBPATCH2 file applied to the executable (diagnostic patches).
     if os.environ.get('DRIVE_PATCHES'):
@@ -121,19 +165,8 @@ def main():
             elif verb == 'waitscene':
                 # waitscene SECONDS: until the picture is neither the current one nor dark
                 # (timing tests start from the same moment of a scene change).
-                from PIL import Image, ImageChops, ImageStat
-                probe = out / '_scene.png'
-                frame_shot(dump, trigger, probe)
-                reference = Image.open(probe).convert('L').resize((160, 90))
-                deadline = time.time() + float(args[0])
-                while time.time() < deadline:
-                    time.sleep(0.5)
-                    if not frame_shot(dump, trigger, probe):
-                        continue
-                    now = Image.open(probe).convert('L').resize((160, 90))
-                    if ImageStat.Stat(now).mean[0] > 30 and \
-                            ImageStat.Stat(ImageChops.difference(now, reference)).mean[0] > 25:
-                        break
+                if not wait_for_scene(dump, trigger, out / '_scene.png', float(args[0])):
+                    print('        waitscene failed: no scene change was captured')
             print(f'{time.time() - start:6.1f}s  {step}')
     finally:
         running = game.poll() is None

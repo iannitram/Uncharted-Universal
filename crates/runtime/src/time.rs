@@ -8,7 +8,7 @@
 //!
 //! The guest's `timeval` and `timezone` have an explicit layout (two `int64_t`, two `int32_t`);
 //! host structures never reach the guest. On Windows the zone is the C runtime's offset of
-//! local time from UTC (as `compat_utc_offset` in `src/compat_win.c` computes it) and `dsttime`
+//! local time from UTC (as `crates/runtime/src/os.rs` computes UTC offsets on Windows) and `dsttime`
 //! is 0; elsewhere it is what the host `gettimeofday` reports.
 
 use std::ffi::c_int;
@@ -157,24 +157,37 @@ pub fn utc_offset(seconds: i64) -> i64 {
     filetime_offset_seconds(utc, local)
 }
 
+/// A PS4/FreeBSD `struct timespec` (x86-64: two 64-bit fields).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GuestTimespec {
+    pub seconds: i64,
+    pub nanoseconds: i64,
+}
+
+/// A PS4/FreeBSD `struct timeval` (x86-64: two 64-bit fields).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GuestTimeval {
+    pub seconds: i64,
+    pub microseconds: i64,
+}
+
+/// A PS4/FreeBSD `struct timezone`.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GuestTimezone {
+    pub minutes_west: i32,
+    pub dst_time: i32,
+}
+
 #[cfg(target_arch = "x86_64")]
 mod guest {
+    pub(super) use super::{GuestTimeval, GuestTimezone};
     use std::ffi::{c_int, CStr};
 
-    #[repr(C)]
-    pub(super) struct GuestTimeval {
-        pub(super) seconds: i64,
-        pub(super) microseconds: i64,
-    }
-
-    #[repr(C)]
-    pub(super) struct GuestTimezone {
-        pub(super) minutes_west: i32,
-        pub(super) dst_time: i32,
-    }
-
     /// `gettimeofday(value, zone)`: either pointer may be null. A host failure is a `STOP`
-    /// (exit code 21): the guest errno path is not implemented yet.
+    /// (exit code 21): host clock failures abort rather than writing `crate::errno::errno_slot()`.
     pub(super) extern "sysv64" fn gettimeofday(
         value: *mut GuestTimeval,
         zone: *mut GuestTimezone,

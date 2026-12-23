@@ -90,12 +90,7 @@ pub fn vendor_dir() -> PathBuf {
 /// The include folders generated C is compiled against: bbcpu's `src` (`recomp/rc.h`) and the
 /// Zydis and Zycore headers its `cpu_internal.h` includes.
 pub fn include_dirs() -> Vec<PathBuf> {
-    let vendor = vendor_dir();
-    vec![
-        vendor.join("bbcpu/src"),
-        vendor.join("zydis/include"),
-        vendor.join("zydis/dependencies/zycore/include"),
-    ]
+    crate::c_flags::generated_include_dirs(&vendor_dir()).to_vec()
 }
 
 /// One host tool by name; `Err` names the missing file.

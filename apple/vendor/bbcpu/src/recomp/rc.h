@@ -9,6 +9,7 @@
 #ifndef BB_RECOMP_RC_H
 #define BB_RECOMP_RC_H
 #include "../cpu/cpu_internal.h"
+#include "../cpu/x86_sem.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -80,19 +81,7 @@ static inline uint64_t rc_flags(int kind, uint64_t a, uint64_t b, uint64_t r, in
 static inline int rc_cond(int cc, int kind, uint64_t a, uint64_t b, uint64_t r, int size, int saved_cf,
                           uint64_t cpu_flags) {
     const uint64_t f = rc_flags(kind, a, b, r, size, saved_cf, cpu_flags);
-    const int cf = !!(f & F_CF), zf = !!(f & F_ZF), sf = !!(f & F_SF), of = !!(f & F_OF), pf = !!(f & F_PF);
-    int v;
-    switch (cc >> 1) {
-    case 0: v = of; break;
-    case 1: v = cf; break;
-    case 2: v = zf; break;
-    case 3: v = cf || zf; break;
-    case 4: v = sf; break;
-    case 5: v = pf; break;
-    case 6: v = sf != of; break;
-    default: v = zf || sf != of; break;
-    }
-    return (cc & 1) ? !v : v;
+    return bb_x86_cc_eval(cc, !!(f & F_CF), !!(f & F_ZF), !!(f & F_SF), !!(f & F_OF), !!(f & F_PF));
 }
 
 /* Guest memory: x86 ordering between threads (bb_load/bb_store: acquire/release). The stack too:
@@ -144,16 +133,18 @@ static inline double rc_round_mxcsr(double x, uint32_t mxcsr) {
     case 0: return __builtin_nearbyint(x);
     case 1: return __builtin_floor(x);
     case 2: return __builtin_ceil(x);
-    default: return x;
+    default: return __builtin_trunc(x);
     }
 }
 static inline int32_t rc_f2i32(double x, int truncate, uint32_t mxcsr) {
-    if (x != x || x >= 2147483648.0 || x < -2147483648.0) return INT32_MIN;
-    return (int32_t)(truncate ? x : rc_round_mxcsr(x, mxcsr));
+    const double r = truncate ? __builtin_trunc(x) : rc_round_mxcsr(x, mxcsr);
+    if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
+    return (int32_t)r;
 }
 static inline int64_t rc_f2i64(double x, int truncate, uint32_t mxcsr) {
-    if (x != x || x >= 9223372036854775808.0 || x < -9223372036854775808.0) return INT64_MIN;
-    return (int64_t)(truncate ? x : rc_round_mxcsr(x, mxcsr));
+    const double r = truncate ? __builtin_trunc(x) : rc_round_mxcsr(x, mxcsr);
+    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)r;
 }
 
 /* Flags after shl/shr/sar of `a` by `count` (masked, non-zero) giving `r` (the interpreter's). */

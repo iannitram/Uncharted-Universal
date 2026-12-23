@@ -112,19 +112,30 @@ public:
         return index;
     }
 
-    u32 Add(const ImageResource& desc) {
-        const u32 index{Add(image_resources, desc, [&desc](const auto& existing) {
-            return desc.sharp_fetch == existing.sharp_fetch && desc.is_array == existing.is_array &&
-                   desc.mip_fallback_mode == existing.mip_fallback_mode &&
-                   desc.constant_mip_index == existing.constant_mip_index &&
-                   desc.post_op == existing.post_op &&
-                   desc.post_op_dw1_mask == existing.post_op_dw1_mask;
-        })};
+    u32 Add(const ImageResource& desc, bool is_lod_read = false) {
+        u32 index = static_cast<u32>(image_resources.size());
+        for (u32 i = 0; i < image_resources.size(); ++i) {
+            const auto& existing = image_resources[i];
+            if (desc.sharp_fetch == existing.sharp_fetch && desc.is_array == existing.is_array &&
+                desc.mip_fallback_mode == existing.mip_fallback_mode &&
+                desc.constant_mip_index == existing.constant_mip_index &&
+                desc.post_op == existing.post_op &&
+                desc.post_op_dw1_mask == existing.post_op_dw1_mask &&
+                !(is_lod_read && existing.is_written) &&
+                !(desc.is_written && image_has_lod_read[i])) {
+                index = i;
+                break;
+            }
+        }
+        if (index == image_resources.size()) {
+            image_resources.push_back(desc);
+        }
         auto& image = image_resources[index];
         image.is_depth |= desc.is_depth;
         image.is_atomic |= desc.is_atomic;
         image.is_written |= desc.is_written;
         image.needs_native |= desc.needs_native;
+        image_has_lod_read[index] |= is_lod_read;
         return index;
     }
 
@@ -160,6 +171,7 @@ private:
     ImageResourceList& image_resources;
     SamplerResourceList& sampler_resources;
     FMaskResourceList& fmask_resources;
+    std::array<bool, NUM_IMAGES> image_has_lod_read{};
 };
 
 } // Anonymous namespace
@@ -325,8 +337,11 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
             inst.ReplaceUsesWith(dims);
 
             // Track FMask resource to do specialization.
+            const auto& dw0 = resource.sharps[0].dwords[0];
             descriptors.Add(FMaskResource{
-                .sharp_idx = SharpLocationFromSource(resource.sharps[0].dwords[0].Inst()),
+                .sharp_idx = (dw0.IsEmpty() || dw0.IsImmediate())
+                                 ? UNKNOWN_LOCATION
+                                 : SharpLocationFromSource(dw0.Inst()),
             });
             return;
         }
@@ -335,7 +350,9 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         }
     }
 
-    u32 image_binding = descriptors.Add(image_res);
+    const bool is_lod_read = !is_written && opcode == IR::Opcode::ImageRead &&
+                             inst_info.has_lod && !profile.supports_image_load_store_lod;
+    u32 image_binding = descriptors.Add(image_res, is_lod_read);
 
     IR::IREmitter ir{*inst.GetParent(), IR::Block::InstructionList::s_iterator_to(inst)};
 
@@ -344,8 +361,9 @@ void PatchImageSharp(const ResourceDiscovery& resource, Info& info, Descriptors&
         const u32 sampler_binding = descriptors.Add(SamplerResource{
             .sharp_fetch = ConstructSharpFetch<AmdGpu::Sampler>(resource.sharps[1]),
             .post_op = resource.sharps[1].post_op,
-            .post_op_tsharp_dw3_off =
-                lod_prod.IsEmpty() ? UNKNOWN_LOCATION : SharpLocationFromSource(lod_prod.Inst()),
+            .post_op_tsharp_dw3_off = (lod_prod.IsEmpty() || lod_prod.IsImmediate())
+                                          ? UNKNOWN_LOCATION
+                                          : SharpLocationFromSource(lod_prod.Inst()),
             .is_depth = bool(inst_info.is_depth), // true for the _C (compare) opcodes
         });
         inst.SetArg(0, ir.Imm32(image_binding | sampler_binding << 16));
@@ -808,6 +826,8 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
             addr_reg = addr_reg + 1;
             return get_coord(addr_reg - 1, 0);
         case AmdGpu::ImageType::Color1DArray: // x, slice
+            addr_reg = addr_reg + 2;
+            return ir.CompositeConstruct(get_coord(addr_reg - 2, 0), get_addr_reg(addr_reg - 1));
         case AmdGpu::ImageType::Color2D:      // x, y
         case AmdGpu::ImageType::Color2DMsaa:  // x, y
             addr_reg = addr_reg + 2;
@@ -865,7 +885,7 @@ void PatchImageSampleArgs(IR::Inst& inst, Info& info, const ImageResource& image
 
     auto converted = ApplyReadNumberConversionVec4(ir, texel, image.GetNumberConversion());
     if (sampler.force_degamma && image.GetNumberFmt() != AmdGpu::NumberFormat::Srgb) {
-        converted = ApplyForceDegamma(ir, texel);
+        converted = ApplyForceDegamma(ir, converted);
     }
     inst.ReplaceUsesWith(converted);
 }

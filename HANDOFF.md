@@ -24,7 +24,7 @@
 
 ---
 
-## Live GitHub State (`2026-12-17`, `main` @ `8f19252a` + Audit/Handoff PR)
+## Live GitHub State (`2026-12-17`, `main` @ `f7cf0a52` + RTX 3090 Ti Live Pass)
 
 **0 open PRs** were left behind after landing all **19 Carbon-reviewed PRs (`#1061`–`#1079`)** on top of Audit + Waves 1–2 (`#1033`–`#1060`):
 
@@ -49,6 +49,20 @@
 | `#1077` | `gemini/r133-m8-gpu-fixes` | `R1.33` (`M8`) | `Refs #155, #140, #160, #154, #144` (`ClampDlssFrameGenCount`, `BindState::ShouldBindPipeline` live-toggle coherence, `r133-gpu-fixes-test`) |
 | `#1078` | `gemini/r130-876-loader-gating` | `R1.30` Runtime | `Closes #876` (independent `cfg(uncharted_atrac9)` & `cfg(uncharted_sdl3)`, real C99 `LibAtrac9` tests, `build.sh --test` expanded to 32 non-Vulkan C++ targets) |
 | `#1079` | `gemini/r303-mac-metal-route-a` | `R3.03` (`M15` Metal) | `Closes #884, #886, #888, #893, #894, #901, #906, Refs #408` (portable `ReadTickCounter`, `RUSAGE_THREAD`, external surface `BbGpuConfig`, `Shader::Profile` fallbacks, std430 `tiling.comp`, portable no-JIT `SrtOp` walker `ShaderMetaVersion = 11u`, 16 KiB Apple Silicon `PageManager`, `route-a-metal-test`) |
+
+
+### RTX 3090 Ti Windows 11 Live Verification Pass (`2026-12-17`, `main` @ `f7cf0a52`, driver `621.40`)
+- **Closed & verified live (0 GPU System-log events):**
+  - `#153`: `Insert` overlay checkbox (`FPS counter in the corner`) toggled ON, persisted `show_fps=1` to `bbport.ini`, and stayed checked across full process restart.
+  - `#155`: U2 Istanbul Museum (`bc-183`) with `BB_UPSCALER=dlss`, `BB_OUTPUT_RES=3440x1440`, `BB_BENCHMARK=45`, `BB_SCALAR_COPY64_DEFER=1` — DLSS FG cleanly gated off (`code 0x4`), DLSS SR ran cleanly, exited `0` (`benchmark.json`: `reached_gameplay: true`, `ended: ok`, `avg_fps: 58.24`, `vram_peak_mib: 2674`, 0 `nvoglv64.dll` crashes).
+  - `#638`: ViGEmBus + `vgamepad 0.2.0` live controller matrix (`X360`, `DS4`, hot-plug, disconnect/reconnect, two-pad switch, launcher navigation, SDL3 prompt detection, `.bbpr` prompt tests).
+  - `#647`: `uncharted-app.exe` verified at `1600x900` and `640x400` (clean scaling, single orange focus ring, `#670` `BB_USER_DIR` saves shown, `#672` clean cover art).
+- **Live-confirmed & commented:**
+  - `#667` (closed) + `#911` cutover: U3 (`bc-277`) launched via `bin/uncharted-run.exe`, ran 210 s at `59.7 FPS` with **0 `Claim wait` hangs** and auto-passed Friend Stats (`#668`).
+  - `#592` (open): `PrepareEopFlipInline` fix active and crash-free in short `BB_SCALAR_COPY64_DEFER=1` run; remains open for full 30-min cutscene soak.
+  - `#173` (open): `BB_BENCHMARK` + `benchmark.json` verified on RTX 3090 Ti; remains open for AMD handheld 20 W soak.
+- **Confirmed still reproducing (top next fix on 3090 Ti):**
+  - **`#675` (open):** U1 intro movie at `1835x1032` still has a ~12 px black right-edge column (`x=1823..1834` = `0.0` mean RGB in `shot-159s.png`/`shot-189s.png`), while U1 gameplay fills the full `1835x1032` width cleanly.
 
 **Codebase Annotation & Map Status (`2026-12-17`):**
 - **Teaching guide annotations:** `419 / 419` (100%) own-code source and test files carry Teaching guide headers (`What it does:`, `How it fits:`, `What to read next:`), and `packaging/linux/build_ffmpeg.sh` carries `SPDX-License-Identifier: GPL-2.0-only`.

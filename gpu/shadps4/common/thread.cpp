@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cerrno>
 #include <ctime>
 #include <string>
 #include <thread>
@@ -156,13 +157,17 @@ bool AccurateSleep(const std::chrono::nanoseconds duration, std::chrono::nanosec
         .tv_sec = duration.count() / 1'000'000'000,
         .tv_nsec = duration.count() % 1'000'000'000,
     };
-    timespec remain;
-    int ret;
+    timespec remain{};
+    int ret = 0;
     while ((ret = nanosleep(&request, &remain)) < 0 && errno == EINTR) {
         if (interruptible) {
             break;
         }
         request = remain;
+        remain = {};
+    }
+    if (ret == 0 || (ret < 0 && errno != EINTR)) {
+        remain = {};
     }
     if (remaining) {
         *remaining = std::chrono::nanoseconds(remain.tv_sec * 1'000'000'000 + remain.tv_nsec);
@@ -247,8 +252,10 @@ void PreciseSleepUntil(std::chrono::steady_clock::time_point deadline) {
 #else
         __builtin_ia32_pause();
 #endif
-#elif defined(__aarch64__) || defined(_M_ARM64)
+#elif defined(__aarch64__) || defined(__arm__)
         __asm__ __volatile__("yield" ::: "memory");
+#elif defined(_M_ARM64)
+        __yield();
 #else
         std::this_thread::yield();
 #endif

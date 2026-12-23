@@ -6,6 +6,8 @@ use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;
 use uncharted_core::games::Game;
+use uncharted_core::launch_settings;
+use uncharted_core::run_env;
 
 fn desktop() -> &'static DeviceProfile {
     profile::by_id("desktop").unwrap()
@@ -48,7 +50,7 @@ fn rtx30() -> HardwareReport {
 fn env_of(stored: &Stored, profile: &DeviceProfile) -> BTreeMap<String, String> {
     run_env::build_env(
         Game::U2,
-        &run_settings(stored, profile),
+        &launch_settings::run_settings(&stored.display.for_launch(), profile),
         profile,
         &BTreeMap::new(),
     )
@@ -111,7 +113,10 @@ fn the_amd_handheld_caps_the_frame_rate_like_steam_deck_mode() {
         ("", "30"),
     ] {
         let stored = Stored {
-            frame_rate: chosen.into(),
+            display: Display {
+                frame_rate: chosen.into(),
+                ..Default::default()
+            },
             ..Stored::default()
         };
         assert_eq!(
@@ -126,9 +131,12 @@ fn the_amd_handheld_caps_the_frame_rate_like_steam_deck_mode() {
 fn the_amd_handheld_never_runs_what_its_gpu_cannot() {
     // DECK_UNAVAILABLE in launcher/uncharted_linux.py.
     let stored = Stored {
-        anti_aliasing: "dlss".into(),
-        upscale_preset: "quality".into(),
-        frame_generation: "dlss".into(),
+        display: Display {
+            anti_aliasing: "dlss".into(),
+            upscale_preset: "quality".into(),
+            frame_generation: "dlss".into(),
+            ..Default::default()
+        },
         ..Stored::default()
     };
     let env = env_of(&stored, handheld());
@@ -145,11 +153,14 @@ fn the_amd_handheld_never_runs_what_its_gpu_cannot() {
 #[test]
 fn fsr1_is_its_own_switch() {
     let stored = Stored {
-        frame_rate: "60".into(),
-        render_resolution: "2560x1440".into(),
-        anti_aliasing: "fsr1".into(),
-        upscale_preset: "balanced".into(),
-        frame_generation: "off".into(),
+        display: Display {
+            frame_rate: "60".into(),
+            render_resolution: "2560x1440".into(),
+            anti_aliasing: "fsr1".into(),
+            upscale_preset: "balanced".into(),
+            frame_generation: "off".into(),
+            ..Default::default()
+        },
         ..Stored::default()
     };
     let env = env_of(&stored, desktop());
@@ -158,7 +169,10 @@ fn fsr1_is_its_own_switch() {
     assert_eq!(env["BB_UPSCALE_QUALITY"], "balanced");
     // With no upscaler the preset does nothing.
     let off = Stored {
-        anti_aliasing: "off".into(),
+        display: Display {
+            anti_aliasing: "off".into(),
+            ..stored.display.clone()
+        },
         ..stored
     };
     let env = env_of(&off, desktop());
@@ -268,7 +282,10 @@ fn left_and_right_change_a_choice_and_a_cycles_it() {
 fn a_profile_change_fits_the_values_to_it() {
     // 120 FPS is outside 1.0's <=60 Hz profiles (SPEC Won't / #152), so it clamps to 60.
     let stored = Stored {
-        frame_rate: "120".into(),
+        display: Display {
+            frame_rate: "120".into(),
+            ..Default::default()
+        },
         ..Stored::default()
     };
     let mut vm = SettingsVm::new(stored, desktop(), None);
@@ -283,7 +300,10 @@ fn a_profile_change_fits_the_values_to_it() {
     // An unknown profile id is auto.
     let vm = SettingsVm::new(
         Stored {
-            device_profile: "toaster".into(),
+            display: Display {
+                device_profile: "toaster".into(),
+                ..Default::default()
+            },
             ..Stored::default()
         },
         desktop(),
@@ -304,15 +324,25 @@ fn raw_mouse_settings_survive_display_changes_and_obey_the_limits() {
     vm.click(0, 1); // A display card must keep the input values.
     vm.click(2, 1); // So must a device profile change.
     assert_eq!(vm.stored().mouse, stored.mouse);
-    vm.click(9, 0);
+    let row_of = |vm: &SettingsVm, target: Choice| {
+        FIRST_CHOICE
+            + vm.view()
+                .choices
+                .iter()
+                .position(|c| c.choice == target)
+                .unwrap()
+    };
+    let raw_mouse_row = row_of(&vm, Choice::RawMouse);
+    let sensitivity_row = row_of(&vm, Choice::AimSensitivity);
+    vm.click(raw_mouse_row, 0);
     assert!(!vm.stored().mouse.raw);
     vm.handle(Input::Activate);
     assert!(vm.stored().mouse.raw);
     for _ in 0..300 {
-        vm.click(10, 0);
+        vm.click(sensitivity_row, 0);
     }
     assert_eq!(vm.stored().mouse.sensitivity(), "0.10");
-    assert_eq!(vm.click(10, 0), SettingsCommand::None);
+    assert_eq!(vm.click(sensitivity_row, 0), SettingsCommand::None);
     for _ in 0..300 {
         vm.handle(Input::Move(Nav::Right));
     }
@@ -408,7 +438,10 @@ fn ultrawide_5k2k_preset_is_offered_and_selectable() {
     assert!(options.contains(&("5120x2160".into(), "5120 x 2160".into())));
 
     let mut stored = Stored {
-        render_resolution: "3840x2160".into(),
+        display: Display {
+            render_resolution: "3840x2160".into(),
+            ..Default::default()
+        },
         ..Stored::default()
     };
     let mut vm = SettingsVm::new(stored.clone(), desktop(), Some((rtx30(), Bench::default())));
@@ -422,7 +455,7 @@ fn ultrawide_5k2k_preset_is_offered_and_selectable() {
     assert_eq!(saved.render_resolution, "5120x2160");
     let env = run_env::build_env(
         Game::U2,
-        &run_settings(&saved, desktop()),
+        &launch_settings::run_settings(&saved.display.for_launch(), desktop()),
         desktop(),
         &Default::default(),
     )
@@ -494,9 +527,8 @@ fn notes_document_supported_aspects_and_bar_fallback() {
 fn stereo_mode_defaults_off_cycles_and_maps_to_bb_stereo_mode_for_u3_only() {
     let mut vm = SettingsVm::new(Stored::default(), desktop(), None);
     assert_eq!(vm.stored().stereo_mode, "off");
-    assert!(!run_settings(vm.stored(), desktop())
-        .extra
-        .contains_key("BB_STEREO_MODE"));
+    let init_run = launch_settings::run_settings(&vm.stored().display.for_launch(), desktop());
+    assert!(!init_run.extra.contains_key("BB_STEREO_MODE"));
 
     let row = FIRST_CHOICE
         + Choice::ALL
@@ -510,7 +542,7 @@ fn stereo_mode_defaults_off_cycles_and_maps_to_bb_stereo_mode_for_u3_only() {
             panic!("expected Save for stereo mode change");
         };
         assert_eq!(saved.stereo_mode, expected);
-        let run = run_settings(&saved, desktop());
+        let run = launch_settings::run_settings(&saved.display.for_launch(), desktop());
         assert_eq!(
             run.extra.get("BB_STEREO_MODE").map(String::as_str),
             Some(expected)
@@ -583,7 +615,8 @@ fn one_card_in_use_when_balanced_and_max_are_the_same() {
 fn resolution_defaults_to_auto_and_offers_ultrawide_without_pinning_1080p() {
     let mut vm = SettingsVm::new(Stored::default(), desktop(), None);
     assert_eq!(vm.stored().render_resolution, "auto");
-    assert_eq!(run_settings(vm.stored(), desktop()).resolution, None);
+    let init_run = launch_settings::run_settings(&vm.stored().display.for_launch(), desktop());
+    assert_eq!(init_run.resolution, None);
 
     let options = vm.options(Choice::Resolution);
     assert_eq!(options.first(), Some(&("auto".into(), "Auto".into())));
@@ -602,7 +635,8 @@ fn resolution_defaults_to_auto_and_offers_ultrawide_without_pinning_1080p() {
     };
     assert_eq!(saved.frame_rate, "30");
     assert_eq!(saved.render_resolution, "auto");
-    assert_eq!(run_settings(&saved, desktop()).resolution, None);
+    let saved_run = launch_settings::run_settings(&saved.display.for_launch(), desktop());
+    assert_eq!(saved_run.resolution, None);
 
     // Low-VRAM GPUs (< 6 GB) still offer "auto" and <= 1080p, excluding 2560x1080 and 3440x1440.
     let small = probe("amd", "rdna2", "Synthetic RDNA 2", 4_096, 60);
@@ -623,12 +657,15 @@ fn resolution_defaults_to_auto_and_offers_ultrawide_without_pinning_1080p() {
 #[test]
 fn untuned_fit_preserves_saved_dlss_fsr4_and_frame_generation_on_unrelated_save() {
     let stored = Stored {
-        device_profile: "desktop".into(),
-        frame_rate: "60".into(),
-        render_resolution: "2560x1440".into(),
-        anti_aliasing: "dlss".into(),
-        upscale_preset: "quality".into(),
-        frame_generation: "dlss".into(),
+        display: Display {
+            device_profile: "desktop".into(),
+            frame_rate: "60".into(),
+            render_resolution: "2560x1440".into(),
+            anti_aliasing: "dlss".into(),
+            upscale_preset: "quality".into(),
+            frame_generation: "dlss".into(),
+            ..Default::default()
+        },
         ..Stored::default()
     };
     let mut vm = SettingsVm::new(stored, desktop(), None);
@@ -650,11 +687,14 @@ fn untuned_fit_preserves_saved_dlss_fsr4_and_frame_generation_on_unrelated_save(
 
     // Likewise for saved FSR 4 + FSR 3 frame generation on an untuned desktop profile.
     let fsr_stored = Stored {
-        device_profile: "desktop".into(),
-        frame_rate: "60".into(),
-        anti_aliasing: "fsr4".into(),
-        upscale_preset: "quality".into(),
-        frame_generation: "fsr3".into(),
+        display: Display {
+            device_profile: "desktop".into(),
+            frame_rate: "60".into(),
+            anti_aliasing: "fsr4".into(),
+            upscale_preset: "quality".into(),
+            frame_generation: "fsr3".into(),
+            ..Default::default()
+        },
         ..Stored::default()
     };
     let vm_fsr = SettingsVm::new(fsr_stored, desktop(), None);
@@ -665,12 +705,15 @@ fn untuned_fit_preserves_saved_dlss_fsr4_and_frame_generation_on_unrelated_save(
 #[test]
 fn tuned_emits_save_when_clamping_unsupported_settings() {
     let stored = Stored {
-        device_profile: "desktop".into(),
-        frame_rate: "60".into(),
-        render_resolution: "3840x2160".into(),
-        anti_aliasing: "dlss".into(),
-        upscale_preset: "quality".into(),
-        frame_generation: "dlss".into(),
+        display: Display {
+            device_profile: "desktop".into(),
+            frame_rate: "60".into(),
+            render_resolution: "3840x2160".into(),
+            anti_aliasing: "dlss".into(),
+            upscale_preset: "quality".into(),
+            frame_generation: "dlss".into(),
+            ..Default::default()
+        },
         ..Stored::default()
     };
     let mut vm = SettingsVm::new(stored, desktop(), None);
@@ -681,4 +724,143 @@ fn tuned_emits_save_when_clamping_unsupported_settings() {
     assert_eq!(clamped.render_resolution, "1920x1080");
     assert_eq!(clamped.anti_aliasing, "off");
     assert_eq!(clamped.frame_generation, "off");
+}
+
+#[test]
+fn frame_gen_multiplier_is_gated_by_dlss_multipliers_and_profile() {
+    let rtx50 = probe("nvidia", "rtx50", "Synthetic RTX 50", 24_576, 144);
+    let rtx40 = probe("nvidia", "rtx40", "Synthetic RTX 40", 16_384, 144);
+
+    // RTX 50 on desktop offers 2x, 3x, 4x and defaults to 2x.
+    let mut vm50 = SettingsVm::new_with_packaged(
+        Stored {
+            display: Display {
+                frame_generation: "dlss".into(),
+                ..Default::default()
+            },
+            ..Stored::default()
+        },
+        desktop(),
+        Some((rtx50.clone(), Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert_eq!(
+        vm50.options(Choice::FrameGenMultiplier),
+        vec![
+            ("2".into(), "2x".into()),
+            ("3".into(), "3x".into()),
+            ("4".into(), "4x".into()),
+        ]
+    );
+    assert_eq!(vm50.stored().frame_gen_multiplier, Some(2));
+    let mult_row = FIRST_CHOICE
+        + vm50
+            .view()
+            .choices
+            .iter()
+            .position(|c| c.choice == Choice::FrameGenMultiplier)
+            .unwrap();
+    vm50.focus = Grid::at(mult_row, 0);
+    let SettingsCommand::Save(saved) = vm50.handle(Input::Move(Nav::Right)) else {
+        panic!("expected Save when stepping frame generation multiplier");
+    };
+    assert_eq!(saved.frame_gen_multiplier, Some(3));
+    assert_eq!(
+        env_of(&saved, desktop())
+            .get("BB_FRAME_GEN_MULTIPLIER")
+            .map(String::as_str),
+        Some("3")
+    );
+
+    // RTX 40 clamps 4x down to 2x.
+    let vm40 = SettingsVm::new_with_packaged(
+        Stored {
+            display: Display {
+                frame_generation: "dlss".into(),
+                frame_gen_multiplier: Some(4),
+                ..Default::default()
+            },
+            ..Stored::default()
+        },
+        desktop(),
+        Some((rtx40, Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert_eq!(
+        vm40.options(Choice::FrameGenMultiplier),
+        vec![("2".into(), "2x".into())]
+    );
+    assert_eq!(vm40.stored().frame_gen_multiplier, Some(2));
+
+    // RTX 30 has no DLSS frame generation multipliers: clears multiplier.
+    let vm30 = SettingsVm::new_with_packaged(
+        Stored {
+            display: Display {
+                frame_gen_multiplier: Some(3),
+                ..Default::default()
+            },
+            ..Stored::default()
+        },
+        desktop(),
+        Some((rtx30(), Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert!(vm30.options(Choice::FrameGenMultiplier).is_empty());
+    assert_eq!(vm30.stored().frame_gen_multiplier, None);
+
+    // Handheld profile blocks DLSS FG even on an RTX 50.
+    let vm_handheld = SettingsVm::new_with_packaged(
+        Stored {
+            display: Display {
+                frame_gen_multiplier: Some(4),
+                ..Default::default()
+            },
+            ..Stored::default()
+        },
+        handheld(),
+        Some((rtx50, Bench::default())),
+        PackagedUpscalers::default(),
+    );
+    assert!(vm_handheld.options(Choice::FrameGenMultiplier).is_empty());
+    assert_eq!(vm_handheld.stored().frame_gen_multiplier, None);
+    let handheld_env = env_of(vm_handheld.stored(), handheld());
+    assert!(!handheld_env.contains_key("BB_FRAME_GEN_MULTIPLIER"));
+}
+
+#[test]
+fn packaged_upscalers_offer_fsr411_and_xess_before_dlss_when_profile_allows() {
+    let both = PackagedUpscalers {
+        fsr411: true,
+        xess: true,
+    };
+    let vm_desktop = SettingsVm::new_with_packaged(
+        Stored::default(),
+        desktop(),
+        Some((rtx30(), Bench::default())),
+        both,
+    );
+    let values: Vec<String> = vm_desktop
+        .options(Choice::Upscaler)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    assert_eq!(
+        values,
+        ["off", "taa", "fsr1", "fsr3", "fsr411", "xess", "dlss"]
+    );
+
+    // On handheld, fsr411 is disallowed by profile_allows while xess stays available.
+    let small = probe("amd", "rdna2", "Synthetic RDNA 2", 4_096, 60);
+    let vm_handheld = SettingsVm::new_with_packaged(
+        Stored::default(),
+        handheld(),
+        Some((small, Bench::default())),
+        both,
+    );
+    let handheld_values: Vec<String> = vm_handheld
+        .options(Choice::Upscaler)
+        .into_iter()
+        .map(|(v, _)| v)
+        .collect();
+    assert_eq!(handheld_values, ["off", "taa", "fsr1", "fsr3", "xess"]);
 }

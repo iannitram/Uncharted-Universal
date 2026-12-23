@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstring>
 #include "common/assert.h"
 #include "common/bit_field.h"
@@ -50,7 +51,7 @@ union PM4Type3Header {
     }
 
     u32 NumWords() const {
-        return (count + 1) & 0x3fff;
+        return count + 1;
     }
 
     u32 raw;
@@ -698,9 +699,21 @@ struct PM4CmdWaitRegMem {
     }
 
     bool Test(std::span<const u32> regs) const {
-        return TestValue(mem_space.Value() == MemSpace::Memory ? *Address() : regs[Reg()]);
+        if (mem_space.Value() == MemSpace::Memory) {
+            u32* addr = Address();
+            if (!addr) {
+                return false;
+            }
+            return TestValue(std::atomic_ref<u32>{*addr}.load(std::memory_order_acquire));
+        }
+        const u32 reg_index = Reg();
+        if (reg_index >= regs.size()) {
+            return false;
+        }
+        return TestValue(regs[reg_index]);
     }
 
+    // bbport: TestValue(u32) helper for BB_DRAW_PIPE wait-reg-mem evaluation (#843).
     bool TestValue(u32 value) const {
         switch (function.Value()) {
         case Function::Always: {
@@ -752,7 +765,8 @@ struct PM4CmdWriteData {
     u32 data[0];
 
     u32 Size() const {
-        return (header.count.Value() - 2) * 4;
+        const u32 c = header.count.Value();
+        return c >= 2 ? (c - 2) * 4 : 0;
     }
 
     template <typename T>
@@ -959,19 +973,47 @@ struct PM4CmdReleaseMem {
             break;
         }
         case DataSelect::Data32Low: {
-            *Address<u32*>() = DataDWord();
+            auto* addr = Address<u32*>();
+            if ((reinterpret_cast<uintptr_t>(addr) % alignof(u32)) == 0) {
+                std::atomic_ref<u32>{*addr}.store(DataDWord(), std::memory_order_release);
+            } else {
+                const u32 val = DataDWord();
+                std::memcpy(addr, &val, sizeof(val));
+                std::atomic_thread_fence(std::memory_order_release);
+            }
             break;
         }
         case DataSelect::Data64: {
-            *Address<u64*>() = DataQWord();
+            auto* addr = Address<u64*>();
+            const u64 val = DataQWord();
+            if ((reinterpret_cast<uintptr_t>(addr) % alignof(u64)) == 0) {
+                std::atomic_ref<u64>{*addr}.store(val, std::memory_order_release);
+            } else {
+                std::memcpy(addr, &val, sizeof(val));
+                std::atomic_thread_fence(std::memory_order_release);
+            }
             break;
         }
         case DataSelect::GpuClock64: {
-            *Address<u64*>() = GetGpuClock64();
+            auto* addr = Address<u64*>();
+            const u64 val = GetGpuClock64();
+            if ((reinterpret_cast<uintptr_t>(addr) % alignof(u64)) == 0) {
+                std::atomic_ref<u64>{*addr}.store(val, std::memory_order_release);
+            } else {
+                std::memcpy(addr, &val, sizeof(val));
+                std::atomic_thread_fence(std::memory_order_release);
+            }
             break;
         }
         case DataSelect::PerfCounter: {
-            *Address<u64*>() = GetGpuPerfCounter();
+            auto* addr = Address<u64*>();
+            const u64 val = GetGpuPerfCounter();
+            if ((reinterpret_cast<uintptr_t>(addr) % alignof(u64)) == 0) {
+                std::atomic_ref<u64>{*addr}.store(val, std::memory_order_release);
+            } else {
+                std::memcpy(addr, &val, sizeof(val));
+                std::atomic_thread_fence(std::memory_order_release);
+            }
             break;
         }
         case DataSelect::GdsMemStore: {
@@ -1241,9 +1283,9 @@ struct PM4CmdCondExec {
                                          ///< if bool pointed to is zero
     };
 
-    bool* Address() const {
-        return std::bit_cast<bool*>(u64(bool_addr_hi.Value()) << 32 | u64(bool_addr_lo.Value())
-                                                                          << 2);
+    u32* Address() const {
+        return std::bit_cast<u32*>(u64(bool_addr_hi.Value()) << 32 | u64(bool_addr_lo.Value())
+                                                                         << 2);
     }
 };
 

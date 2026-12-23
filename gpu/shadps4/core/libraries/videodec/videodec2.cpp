@@ -271,7 +271,15 @@ s32 PS4_SYSV_ABI sceVideodec2GetPictureInfo(const OrbisVideodec2OutputInfo* outp
     }
 
     if (p_1st_picture_info) {
-        auto size = *reinterpret_cast<u64*>(p_1st_picture_info);
+        const u64 size = *reinterpret_cast<u64*>(p_1st_picture_info);
+        const u64 max_picture_info_size =
+            output_info->codec_type == OrbisVideodec2CodecType::Avc
+                ? sizeof(OrbisVideodec2AvcPictureInfo)
+                : sizeof(OrbisVideodec2HevcPictureInfo);
+        if (!IsValidPictureInfoSize(size, max_picture_info_size)) {
+            LOG_ERROR(Lib_Vdec2, "Invalid picture info struct size: {}", size);
+            return ORBIS_VIDEODEC2_ERROR_STRUCT_SIZE;
+        }
         auto* pictureInfo = (u8*)output_info->frame_buffer + output_info->frame_buffer_size;
         // Copy the requested picture data to the output omitting picture size field.
         memcpy((u8*)p_1st_picture_info + sizeof(u64), pictureInfo + sizeof(u64),

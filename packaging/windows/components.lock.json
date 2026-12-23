@@ -2,6 +2,7 @@
   "save-relay": {
     "version": "v1.0.0-rc.3",
     "source_commit": "1bb84b888f43c531afe3181b0888098979df71cb",
+    "upstream_commit": "a6ce1ee948a9e9f5a61065b1f1ed95fdb0eeee50",
     "asset": "save-relay-1.0.0-rc.3-x86_64-pc-windows-msvc.exe",
     "sha256": "90973b21b094bff595cfe605c6b801f83e7ff9bfdc4fbe7e02b3e340fde28d3f",
     "source": "https://github.com/iannitram/save-relay",

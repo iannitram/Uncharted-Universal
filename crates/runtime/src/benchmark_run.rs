@@ -254,7 +254,7 @@ pub fn session_from(
     };
     let game = match executable {
         None => Game::U1,
-        Some(name) => Game::from_executable(name).ok_or_else(|| {
+        Some(name) => crate::benchmark::game_from_executable(name).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "BB_EXE names no known Uncharted executable",

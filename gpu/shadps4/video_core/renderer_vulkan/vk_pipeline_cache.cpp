@@ -624,6 +624,140 @@ bool PipelineCache::PrepareGraphicsPipeline(PipelineSelection& worker_sel) {
     return true;
 }
 
+const GraphicsPipeline* PipelineCache::CreateAndRegisterGraphicsPipeline(
+    PipelineSelection& target_sel,
+    const std::array<const Shader::Info*, MaxShaderStages>* rebind_infos, bool is_worker) {
+    const auto& key = target_sel.graphics_key;
+    {
+        std::shared_lock lock{pipelines_mutex};
+        if (const auto it = graphics_pipelines.find(key); it != graphics_pipelines.end()) {
+            return it->second.get();
+        }
+        if (refused_graphics_pipelines.contains(key)) {
+            return nullptr;
+        }
+    }
+    const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(key);
+    const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
+    // The GPU thread may wait for a worker holding this claim.
+    std::optional<BbThreads::ScopedNormalPriority> boost;
+    if (is_worker) {
+        boost.emplace();
+    }
+    auto claim = Claim(claim_id);
+    {
+        std::shared_lock lock{pipelines_mutex};
+        if (const auto it = graphics_pipelines.find(key); it != graphics_pipelines.end()) {
+            return it->second.get();
+        }
+        if (refused_graphics_pipelines.contains(key)) {
+            return nullptr;
+        }
+    }
+    if (!is_worker) {
+        LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
+    }
+    CompileTimer timer{is_worker ? "gpipe-w" : "gpipe", pipeline_hash, key.motion_vectors};
+
+    GraphicsPipeline::SerializationSupport sdata{};
+    auto pipeline = std::make_unique<GraphicsPipeline>(
+        instance, scheduler, desc_heap, profile, key, *pipeline_cache, target_sel.infos,
+        target_sel.runtime_infos, target_sel.fetch_shader, target_sel.modules, sdata, false);
+    // bbport: the driver could not create it. The key is remembered so it is not compiled again
+    // on every draw; it is not stored or saved, so the next start does not load it.
+    if (!pipeline->IsValid()) {
+        std::unique_lock lock{pipelines_mutex};
+        refused_graphics_pipelines.insert(key);
+        return nullptr;
+    }
+    if (rebind_infos) {
+        pipeline->RebindStages(*rebind_infos);
+    }
+    RegisterPipelineData(key, pipeline_hash, sdata);
+    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
+    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
+
+    const GraphicsPipeline* result = nullptr;
+    {
+        std::unique_lock lock{pipelines_mutex};
+        if (EmulatorSettings.IsShaderCollect()) {
+            for (auto stage = 0; stage < MaxShaderStages; ++stage) {
+                if (target_sel.infos[stage]) {
+                    module_related_pipelines[target_sel.modules[stage]].emplace_back(key);
+                }
+            }
+        }
+        // Another path (preload or worker) may have inserted the same key meanwhile: keep that.
+        result = graphics_pipelines.try_emplace(key, std::move(pipeline)).first->second.get();
+    }
+    claim.Release();
+    return result;
+}
+
+const ComputePipeline* PipelineCache::CreateAndRegisterComputePipeline(
+    const ComputePipelineKey& key, const Shader::Info& info, vk::ShaderModule module,
+    const Shader::Info* rebind_info, bool is_worker) {
+    {
+        std::shared_lock lock{pipelines_mutex};
+        if (const auto it = compute_pipelines.find(key); it != compute_pipelines.end()) {
+            return it->second.get();
+        }
+        if (refused_compute_pipelines.contains(key)) {
+            return nullptr;
+        }
+    }
+    const auto pipeline_hash = std::hash<ComputePipelineKey>{}(key);
+    const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
+    // The GPU thread may wait for a worker holding this claim.
+    std::optional<BbThreads::ScopedNormalPriority> boost;
+    if (is_worker) {
+        boost.emplace();
+    }
+    auto claim = Claim(claim_id);
+    {
+        std::shared_lock lock{pipelines_mutex};
+        if (const auto it = compute_pipelines.find(key); it != compute_pipelines.end()) {
+            return it->second.get();
+        }
+        if (refused_compute_pipelines.contains(key)) {
+            return nullptr;
+        }
+    }
+    if (!is_worker) {
+        LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
+    }
+    CompileTimer timer{is_worker ? "cpipe-w" : "cpipe", pipeline_hash,
+                       u32(liverpool->CurrentQueueId())};
+
+    ComputePipeline::SerializationSupport sdata{};
+    auto pipeline = std::make_unique<ComputePipeline>(
+        instance, scheduler, desc_heap, profile, *pipeline_cache, key, info, module, sdata);
+    // bbport: as for graphics pipelines, remembered as refused and not saved.
+    if (!pipeline->IsValid()) {
+        std::unique_lock lock{pipelines_mutex};
+        refused_compute_pipelines.insert(key);
+        return nullptr;
+    }
+    if (rebind_info) {
+        pipeline->RebindStage(rebind_info);
+    }
+    RegisterPipelineData(key, sdata);
+    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
+    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
+
+    const ComputePipeline* result = nullptr;
+    {
+        std::unique_lock lock{pipelines_mutex};
+        if (EmulatorSettings.IsShaderCollect()) {
+            module_related_pipelines[module].emplace_back(key);
+        }
+        // Another path (preload or worker) may have inserted the same key meanwhile: keep that.
+        result = compute_pipelines.try_emplace(key, std::move(pipeline)).first->second.get();
+    }
+    claim.Release();
+    return result;
+}
+
 /// bbport: a draw-preparation worker builds the pipeline of the draw it prepares when it does
 /// not exist yet, so the GPU thread finds it (or waits for the worker's compile instead of
 /// repeating it). The stages keep pointing at the programs' own Infos, which the GPU thread
@@ -634,13 +768,6 @@ void PipelineCache::EnsureWorkerPipeline(PipelineSelection& worker_sel) {
     // Without dynamic vertex input the constructor reads the vertex buffers' sharps.
     if (!instance.IsVertexInputDynamicState()) {
         return;
-    }
-    const auto& key = worker_sel.graphics_key;
-    {
-        std::shared_lock lock{pipelines_mutex};
-        if (graphics_pipelines.contains(key) || refused_graphics_pipelines.contains(key)) {
-            return;
-        }
     }
     std::array<const Shader::Info*, MaxShaderStages> program_infos{};
     for (u32 i = 0; i < MaxShaderStages; ++i) {
@@ -657,43 +784,9 @@ void PipelineCache::EnsureWorkerPipeline(PipelineSelection& worker_sel) {
             return;
         }
     }
-    const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(key);
-    const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
-    BbThreads::ScopedNormalPriority boost; // the GPU thread may wait for this claim
-    auto claim = Claim(claim_id);
-    {
-        std::shared_lock lock{pipelines_mutex};
-        if (graphics_pipelines.contains(key) || refused_graphics_pipelines.contains(key)) {
-            return;
-        }
-    }
     // GraphicsPipeline with dynamic vertex input reads only host-flattened user data (`worker.infos`),
     // never guest memory; fault recovery MUST stay disarmed across Vulkan driver calls and locks.
-    CompileTimer timer{"gpipe-w", pipeline_hash, key.motion_vectors};
-    GraphicsPipeline::SerializationSupport sdata{};
-    auto pipeline = std::make_unique<GraphicsPipeline>(
-        instance, scheduler, desc_heap, profile, key, *pipeline_cache, worker_sel.infos,
-        worker_sel.runtime_infos, worker_sel.fetch_shader, worker_sel.modules, sdata, false);
-    // bbport: the driver refused it. Nothing is stored or saved; the key is remembered so
-    // the GPU thread does not compile it again on every draw.
-    if (!pipeline->IsValid()) {
-        std::unique_lock lock{pipelines_mutex};
-        refused_graphics_pipelines.insert(key);
-        return;
-    }
-    pipeline->RebindStages(program_infos);
-    RegisterPipelineData(key, pipeline_hash, sdata);
-    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
-    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
-    std::unique_lock lock{pipelines_mutex};
-    if (EmulatorSettings.IsShaderCollect()) {
-        for (auto stage = 0; stage < MaxShaderStages; ++stage) {
-            if (worker_sel.infos[stage]) {
-                module_related_pipelines[worker_sel.modules[stage]].emplace_back(key);
-            }
-        }
-    }
-    graphics_pipelines.emplace(key, std::move(pipeline));
+    (void)CreateAndRegisterGraphicsPipeline(worker_sel, &program_infos, true);
 }
 
 const GraphicsPipeline* PipelineCache::TryPreparedPipeline(const PreparedDraw& prepared) {
@@ -744,69 +837,7 @@ const GraphicsPipeline* PipelineCache::GetGraphicsPipeline(const DrawIndirectPar
     if (!RefreshGraphicsKey(sel)) {
         return nullptr;
     }
-    {
-        std::shared_lock lock{pipelines_mutex};
-        const auto it = graphics_pipelines.find(sel.graphics_key);
-        if (it != graphics_pipelines.end()) {
-            return it->second.get();
-        }
-        if (refused_graphics_pipelines.contains(sel.graphics_key)) {
-            return nullptr;
-        }
-    }
-    // A draw-preparation worker may be building it right now: wait for that instead of
-    // repeating the compile.
-    const auto pipeline_hash = std::hash<GraphicsPipelineKey>{}(sel.graphics_key);
-    const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
-    auto claim = Claim(claim_id);
-    {
-        std::shared_lock lock{pipelines_mutex};
-        const auto it = graphics_pipelines.find(sel.graphics_key);
-        if (it != graphics_pipelines.end()) {
-            return it->second.get();
-        }
-        if (refused_graphics_pipelines.contains(sel.graphics_key)) {
-            return nullptr;
-        }
-    }
-    LOG_INFO(Render_Vulkan, "Compiling graphics pipeline {:#x}", pipeline_hash);
-    CompileTimer timer{"gpipe", pipeline_hash, sel.graphics_key.motion_vectors};
-
-    GraphicsPipeline::SerializationSupport sdata{};
-    auto pipeline = std::make_unique<GraphicsPipeline>(
-        instance, scheduler, desc_heap, profile, sel.graphics_key, *pipeline_cache, sel.infos,
-        sel.runtime_infos, sel.fetch_shader, sel.modules, sdata, false);
-    // bbport: the driver could not create it. The key is remembered so it is not compiled again
-    // on every draw; it is not stored or saved, so the next start does not load it.
-    if (!pipeline->IsValid()) {
-        {
-            std::unique_lock lock{pipelines_mutex};
-            refused_graphics_pipelines.insert(sel.graphics_key);
-        }
-        sel.fetch_shader.reset();
-        return nullptr;
-    }
-
-    RegisterPipelineData(sel.graphics_key, pipeline_hash, sdata);
-    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
-    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
-
-    const GraphicsPipeline* result = nullptr;
-    {
-        std::unique_lock lock{pipelines_mutex};
-        if (EmulatorSettings.IsShaderCollect()) {
-            for (auto stage = 0; stage < MaxShaderStages; ++stage) {
-                if (sel.infos[stage]) {
-                    auto& m = sel.modules[stage];
-                    module_related_pipelines[m].emplace_back(sel.graphics_key);
-                }
-            }
-        }
-        // The preload may have inserted the same one meanwhile: keep that.
-        result = graphics_pipelines.try_emplace(sel.graphics_key, std::move(pipeline))
-                     .first->second.get();
-    }
-    claim.Release();
+    const GraphicsPipeline* result = CreateAndRegisterGraphicsPipeline(sel, nullptr, false);
     sel.fetch_shader.reset();
     return result;
 }
@@ -817,59 +848,8 @@ const ComputePipeline* PipelineCache::GetComputePipeline(bool indirect) {
     if (!RefreshComputeKey()) {
         return nullptr;
     }
-    {
-        std::shared_lock lock{pipelines_mutex};
-        const auto it = compute_pipelines.find(compute_key);
-        if (it != compute_pipelines.end()) {
-            return it->second.get();
-        }
-        if (refused_compute_pipelines.contains(compute_key)) {
-            return nullptr;
-        }
-    }
-    // A draw-preparation worker may be building it right now: wait for that instead of
-    // repeating the compile.
-    const auto pipeline_hash = std::hash<ComputePipelineKey>{}(compute_key);
-    const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
-    auto claim = Claim(claim_id);
-    {
-        std::shared_lock lock{pipelines_mutex};
-        const auto it = compute_pipelines.find(compute_key);
-        if (it != compute_pipelines.end()) {
-            return it->second.get();
-        }
-        if (refused_compute_pipelines.contains(compute_key)) {
-            return nullptr;
-        }
-    }
-    LOG_INFO(Render_Vulkan, "Compiling compute pipeline {:#x}", pipeline_hash);
-    CompileTimer timer{"cpipe", pipeline_hash, u32(liverpool->CurrentQueueId())};
-
-    ComputePipeline::SerializationSupport sdata{};
-    auto pipeline = std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile,
-                                                      *pipeline_cache, compute_key, *sel.infos[0],
-                                                      sel.modules[0], sdata, false);
-    // bbport: as for graphics pipelines, remembered as refused and not saved.
-    if (!pipeline->IsValid()) {
-        std::unique_lock lock{pipelines_mutex};
-        refused_compute_pipelines.insert(compute_key);
-        return nullptr;
-    }
-    RegisterPipelineData(compute_key, sdata);
-    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
-    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
-
-    const ComputePipeline* result = nullptr;
-    {
-        std::unique_lock lock{pipelines_mutex};
-        if (EmulatorSettings.IsShaderCollect()) {
-            auto& m = sel.modules[0];
-            module_related_pipelines[m].emplace_back(compute_key);
-        }
-        // The preload may have inserted the same one meanwhile: keep that.
-        result = compute_pipelines.try_emplace(compute_key, std::move(pipeline)).first->second.get();
-    }
-    return result;
+    return CreateAndRegisterComputePipeline(compute_key, *sel.infos[0], sel.modules[0], nullptr,
+                                            false);
 }
 
 /// bbport: a draw-preparation worker translates the compute program a dispatch will run and builds
@@ -912,44 +892,10 @@ void PipelineCache::PrepareComputePipeline(PipelineSelection& worker_sel) {
     }
     SuspendFaultRecovery no_recovery;
     const Program* program = worker.stages.back().program;
-    {
-        std::shared_lock lock{pipelines_mutex};
-        if (compute_pipelines.contains(key) || refused_compute_pipelines.contains(key)) {
-            return;
-        }
-    }
-    const auto pipeline_hash = std::hash<ComputePipelineKey>{}(key);
-    const u64 claim_id = pipeline_hash ^ PipelineClaimTag;
-    BbThreads::ScopedNormalPriority boost; // the GPU thread may wait for this claim
-    auto claim = Claim(claim_id);
-    {
-        std::shared_lock lock{pipelines_mutex};
-        if (compute_pipelines.contains(key) || refused_compute_pipelines.contains(key)) {
-            return;
-        }
-    }
-    // ComputePipeline reads sharps exclusively from `worker_sel.infos[0]->FlatUserData()` (host
-    // memory); fault recovery MUST stay disarmed across Vulkan driver calls and mutexes.
-    CompileTimer timer{"cpipe-w", pipeline_hash, u32(liverpool->CurrentQueueId())};
-    ComputePipeline::SerializationSupport sdata{};
-    auto pipeline = std::make_unique<ComputePipeline>(
-        instance, scheduler, desc_heap, profile, *pipeline_cache, key, *worker_sel.infos[0],
-        worker_sel.modules[0], sdata, false);
-    // bbport: refused by the driver: remembered, not stored or saved (see EnsureWorkerPipeline).
-    if (!pipeline->IsValid()) {
-        std::unique_lock lock{pipelines_mutex};
-        refused_compute_pipelines.insert(key);
-        return;
-    }
-    pipeline->RebindStage(&program->info);
-    RegisterPipelineData(key, sdata);
-    num_new_pipelines.fetch_add(1, std::memory_order_relaxed);
-    driver_cache_dirty.fetch_add(1, std::memory_order_relaxed);
-    std::unique_lock lock{pipelines_mutex};
-    if (EmulatorSettings.IsShaderCollect()) {
-        module_related_pipelines[worker_sel.modules[0]].emplace_back(key);
-    }
-    compute_pipelines.try_emplace(key, std::move(pipeline));
+    // ComputePipeline reads no guest memory; fault recovery MUST stay disarmed across Vulkan
+    // driver calls and mutexes.
+    (void)CreateAndRegisterComputePipeline(key, *worker_sel.infos[0], worker_sel.modules[0],
+                                           &program->info, true);
 }
 
 bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
@@ -1034,8 +980,9 @@ bool PipelineCache::RefreshGraphicsKey(PipelineSelection& sel) {
             for (const auto& resource : vs->buffers) {
                 if (resource.IsSpecial()) continue;
                 const auto buffer = resource.GetSharp(*vs);
-                if (buffer.Valid() && buffer.GetStride() == 16 &&
-                    Motion::ClassifyBuffer(buffer.GetSize()) != Motion::BufferRole::Other) {
+                if (buffer.Valid() &&
+                    Motion::ClassifyConstantBuffer(buffer.GetSize(), buffer.GetStride()) !=
+                        Motion::BufferRole::Other) {
                     sel.motion = true;
                     break;
                 }

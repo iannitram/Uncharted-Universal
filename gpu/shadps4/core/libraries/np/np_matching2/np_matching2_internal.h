@@ -220,6 +220,8 @@ struct CallbackPayload {
 };
 
 struct ContextObject {
+    mutable std::mutex mutex;
+
     OrbisNpMatching2ContextId ctx_id = 0;
     bool started = false;
     bool stop_pending = false;
@@ -245,9 +247,7 @@ struct ContextObject {
 
     std::map<OrbisNpMatching2RoomId, RoomCache> room_cache;
 
-    CallbackPayload request_payload;
-    CallbackPayload* request_payload_override = nullptr;
-    CallbackPayload room_event_payload;
+    // Per-call CallbackPayload instances are owned by PendingEvent::request_payload_owner.
 
     OrbisNpMatching2ContextCallback context_callback = nullptr;
     void* context_callback_arg = nullptr;
@@ -266,46 +266,11 @@ struct ContextObject {
     OrbisNpMatching2SignalingCallback signaling_callback = nullptr;
     void* signaling_callback_arg = nullptr;
 
-    void Reset() {
-        ctx_id = 0;
-        started = false;
-        stop_pending = false;
-        destroy_pending = false;
-        a_variant = false;
-        server_id = 1;
-        service_label = 0;
-        owner_np_id = {};
-        online_id = {};
-        handler_registration_generation = 1;
-        world_id = 0;
-        lobby_id = 0;
-        room_id = 0;
-        my_member_id = 0;
-        is_room_owner = false;
-        max_slot = 5;
-        flag_attr = 0;
-        peers.clear();
-        room_cache.clear();
-        request_payload.Reset();
-        request_payload_override = nullptr;
-        room_event_payload.Reset();
-        context_callback = nullptr;
-        context_callback_arg = nullptr;
-        default_request_callback = nullptr;
-        default_request_callback_arg = nullptr;
-        per_request_callback = nullptr;
-        per_request_callback_arg = nullptr;
-        room_event_callback = nullptr;
-        room_event_callback_arg = nullptr;
-        room_message_callback = nullptr;
-        room_message_callback_arg = nullptr;
-        lobby_event_callback = nullptr;
-        lobby_event_callback_arg = nullptr;
-        lobby_message_callback = nullptr;
-        lobby_message_callback_arg = nullptr;
-        signaling_callback = nullptr;
-        signaling_callback_arg = nullptr;
-    }
+    ContextObject() = default;
+    ContextObject(const ContextObject&) = delete;
+    ContextObject& operator=(const ContextObject&) = delete;
+    ContextObject(ContextObject&&) = delete;
+    ContextObject& operator=(ContextObject&&) = delete;
 };
 
 struct RequestCallbackInfo {
@@ -323,7 +288,7 @@ public:
                       OrbisNpMatching2ContextId* out_ctx_id, bool a_variant = false);
 
     bool Check(OrbisNpMatching2ContextId ctx_id);
-    ContextObject* Get(OrbisNpMatching2ContextId ctx_id);
+    std::shared_ptr<ContextObject> Get(OrbisNpMatching2ContextId ctx_id);
     bool Destroy(OrbisNpMatching2ContextId ctx_id);
     void CompleteStop(OrbisNpMatching2ContextId ctx_id);
 
@@ -336,11 +301,10 @@ public:
 
 private:
     ContextManager() = default;
-    ContextObject* GetLocked(OrbisNpMatching2ContextId ctx_id);
+    std::shared_ptr<ContextObject> GetLocked(OrbisNpMatching2ContextId ctx_id);
 
     std::mutex m_mutex;
-    std::array<ContextObject, kMaxContexts + 1> m_contexts{};
-    std::array<bool, kMaxContexts + 1> m_used{};
+    std::array<std::shared_ptr<ContextObject>, kMaxContexts + 1> m_contexts{};
     OrbisNpMatching2ContextId m_next_id = 1;
 
     OrbisNpMatching2ContextCallback m_pending_context_callback = nullptr;
@@ -408,26 +372,31 @@ OrbisNpMatching2RequestId AllocRequestId();
 
 bool IsInitialized();
 void SetInitialized(bool initialized);
-void StoreRequestCallback(ContextObject* ctx, const OrbisNpMatching2RequestOptParam* requestOpt);
-RequestCallbackInfo ConsumeRequestCallback(ContextObject* ctx);
+void StoreRequestCallback(ContextObject& ctx, const OrbisNpMatching2RequestOptParam* requestOpt);
+RequestCallbackInfo ConsumeRequestCallback(ContextObject& ctx);
 
-void* BuildCreateJoinRoomPayload(ContextObject& ctx, const shadnet::CreateJoinRoomResponse& resp);
-void* BuildCreateJoinRoomPayloadA(ContextObject& ctx, const shadnet::CreateJoinRoomResponse& resp);
-void* BuildLeaveRoomPayload(ContextObject& ctx, const shadnet::LeaveRoomReply& resp);
-void* BuildGetWorldInfoListPayload(ContextObject& ctx, const shadnet::GetWorldInfoListReply& resp);
-void* BuildSearchRoomPayload(ContextObject& ctx, const shadnet::SearchRoomReply& resp);
-void* BuildSearchRoomPayloadA(ContextObject& ctx, const shadnet::SearchRoomReply& resp);
-void* BuildGetRoomDataExternalListPayload(ContextObject& ctx,
+void* BuildCreateJoinRoomPayload(ContextObject& ctx, CallbackPayload& p,
+                                 const shadnet::CreateJoinRoomResponse& resp);
+void* BuildCreateJoinRoomPayloadA(ContextObject& ctx, CallbackPayload& p,
+                                  const shadnet::CreateJoinRoomResponse& resp);
+void* BuildLeaveRoomPayload(ContextObject& ctx, CallbackPayload& p,
+                            const shadnet::LeaveRoomReply& resp);
+void* BuildGetWorldInfoListPayload(CallbackPayload& p,
+                                   const shadnet::GetWorldInfoListReply& resp);
+void* BuildSearchRoomPayload(CallbackPayload& p, const shadnet::SearchRoomReply& resp);
+void* BuildSearchRoomPayloadA(CallbackPayload& p, const shadnet::SearchRoomReply& resp);
+void* BuildGetRoomDataExternalListPayload(CallbackPayload& p,
                                           const shadnet::GetRoomDataExternalListReply& resp);
-void* BuildGetRoomDataExternalListPayloadA(ContextObject& ctx,
+void* BuildGetRoomDataExternalListPayloadA(CallbackPayload& p,
                                            const shadnet::GetRoomDataExternalListReply& resp);
 void* BuildGetRoomMemberDataExternalListPayload(
-    ContextObject& ctx, const shadnet::GetRoomMemberDataExternalListReply& resp);
+    CallbackPayload& p, const shadnet::GetRoomMemberDataExternalListReply& resp);
 void* BuildGetRoomMemberDataExternalListPayloadA(
-    ContextObject& ctx, const shadnet::GetRoomMemberDataExternalListReply& resp);
-void* BuildGetUserInfoListPayload(ContextObject& ctx, const shadnet::GetUserInfoListReply& resp);
-void* BuildGetUserInfoListPayloadA(ContextObject& ctx, const shadnet::GetUserInfoListReply& resp);
-void* BuildGetRoomDataInternalPayload(ContextObject& ctx, OrbisNpMatching2RoomId room_id);
+    CallbackPayload& p, const shadnet::GetRoomMemberDataExternalListReply& resp);
+void* BuildGetUserInfoListPayload(CallbackPayload& p, const shadnet::GetUserInfoListReply& resp);
+void* BuildGetUserInfoListPayloadA(CallbackPayload& p, const shadnet::GetUserInfoListReply& resp);
+void* BuildGetRoomDataInternalPayload(ContextObject& ctx, CallbackPayload& p,
+                                      OrbisNpMatching2RoomId room_id);
 void* BuildRoomMessagePayload(CallbackPayload& p, bool a_variant, OrbisNpMatching2CastType castType,
                               const std::vector<OrbisNpMatching2RoomMemberId>& dstMembers,
                               const MemberCache* srcMember, const std::vector<u8>& msg);

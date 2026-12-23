@@ -84,32 +84,11 @@ pub fn select(adapters: &[Adapter], gpu_id: Option<&str>) -> Result<usize, Strin
 /// ranking); on Windows both saturate to `i32::MAX`.
 pub fn bb_gpu_id(text: &str, long_bits: u32) -> i32 {
     let (min, max) = match long_bits {
-        32 => (i32::MIN.into(), i32::MAX.into()),
-        _ => (i64::MIN.into(), i64::MAX.into()),
+        32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
+        _ => (i64::MIN, i64::MAX),
     };
     // `as` keeps the low 32 bits, as the C++ cast does.
-    strtol(text).clamp(min, max) as i32
-}
-
-// C's strtol in base 10 before its `long` limit: leading white space (C's isspace: space, \t,
-// \n, \v, \f, \r), an optional sign, then digits; no digits is 0. The magnitude stops growing
-// past 2^64, beyond any `long`, so the caller's clamp gives strtol's LONG_MIN and LONG_MAX.
-fn strtol(text: &str) -> i128 {
-    let text = text.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'-') => (true, &text[1..]),
-        Some(b'+') => (false, &text[1..]),
-        _ => (false, text),
-    };
-    let value = digits
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .fold(0i128, |n, d| (n * 10 + i128::from(d - b'0')).min(1 << 64));
-    if negative {
-        -value
-    } else {
-        value
-    }
+    crate::c_int_parse::parse_c_i64_saturating(text.as_bytes(), 10).clamp(min, max) as i32
 }
 
 /// `amd`, `nvidia`, `intel` or `other`, from the PCI vendor id.

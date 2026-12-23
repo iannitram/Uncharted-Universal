@@ -2,6 +2,7 @@
   "save-relay": {
     "version": "v1.0.0-rc.3",
     "source_commit": "1bb84b888f43c531afe3181b0888098979df71cb",
+    "upstream_commit": "a6ce1ee948a9e9f5a61065b1f1ed95fdb0eeee50",
     "asset": "save-relay-1.0.0-rc.3-aarch64-apple-darwin",
     "sha256": "684f5bc44d83bb69c0227061918e1b69070127bdc5618e5c2a92a9d502cdc65d",
     "source": "https://github.com/iannitram/save-relay",

@@ -20,10 +20,6 @@ NpMatching2State g_state;
 
 namespace {
 
-CallbackPayload& RequestPayload(ContextObject& ctx) {
-    return ctx.request_payload_override ? *ctx.request_payload_override : ctx.request_payload;
-}
-
 u32 IpStringToAddr(std::string_view ip) {
     u32 a, b, c, d;
     if (std::sscanf(std::string(ip).c_str(), "%u.%u.%u.%u", &a, &b, &c, &d) != 4) {
@@ -62,9 +58,8 @@ void ReserveExternalRoomPayloadStorage(CallbackPayload& p, const Reply& resp) {
 
 } // namespace
 
-void BuildCreateJoinRoomPayloadCommon(ContextObject& ctx,
+void BuildCreateJoinRoomPayloadCommon(ContextObject& ctx, CallbackPayload& p,
                                       const shadnet::CreateJoinRoomResponse& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
     const auto& rd = resp.room_data();
 
     p.room_groups.resize(rd.groups_size());
@@ -114,6 +109,7 @@ void BuildCreateJoinRoomPayloadCommon(ContextObject& ctx,
     room.internalBinAttr = p.room_bin_attrs.empty() ? nullptr : p.room_bin_attrs.data();
     room.internalBinAttrs = p.room_bin_attrs.size();
 
+    std::lock_guard lock(ctx.mutex);
     if (ctx.room_id != 0 && ctx.room_id != room.roomId) {
         ctx.room_cache.erase(ctx.room_id);
     }
@@ -230,10 +226,10 @@ OrbisNpMatching2RoomMemberBinAttrInternal* AppendMemberBinAttrs(
     return count == 0 ? nullptr : &p.member_bin_attrs[first];
 }
 
-void* BuildCreateJoinRoomPayload(ContextObject& ctx, const shadnet::CreateJoinRoomResponse& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildCreateJoinRoomPayload(ContextObject& ctx, CallbackPayload& p,
+                                 const shadnet::CreateJoinRoomResponse& resp) {
     p.Reset();
-    BuildCreateJoinRoomPayloadCommon(ctx, resp);
+    BuildCreateJoinRoomPayloadCommon(ctx, p, resp);
 
     const int member_count = resp.members_size();
     p.member_data.resize(member_count);
@@ -277,10 +273,10 @@ void* BuildCreateJoinRoomPayload(ContextObject& ctx, const shadnet::CreateJoinRo
     return p.request_data;
 }
 
-void* BuildCreateJoinRoomPayloadA(ContextObject& ctx, const shadnet::CreateJoinRoomResponse& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildCreateJoinRoomPayloadA(ContextObject& ctx, CallbackPayload& p,
+                                  const shadnet::CreateJoinRoomResponse& resp) {
     p.Reset();
-    BuildCreateJoinRoomPayloadCommon(ctx, resp);
+    BuildCreateJoinRoomPayloadCommon(ctx, p, resp);
 
     const int member_count = resp.members_size();
     p.member_data_a.resize(member_count);
@@ -325,27 +321,30 @@ void* BuildCreateJoinRoomPayloadA(ContextObject& ctx, const shadnet::CreateJoinR
     return p.request_data;
 }
 
-void* BuildLeaveRoomPayload(ContextObject& ctx, const shadnet::LeaveRoomReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildLeaveRoomPayload(ContextObject& ctx, CallbackPayload& p,
+                            const shadnet::LeaveRoomReply& resp) {
     p.Reset();
 
     p.leave_room_response = std::make_unique<OrbisNpMatching2LeaveRoomResponse>();
     p.leave_room_response->roomId = static_cast<OrbisNpMatching2RoomId>(resp.room_id());
 
-    if (ctx.room_id == p.leave_room_response->roomId) {
-        ctx.room_cache.erase(ctx.room_id);
-        ctx.peers.clear();
-        ctx.room_id = 0;
-        ctx.my_member_id = 0;
-        ctx.is_room_owner = false;
+    {
+        std::lock_guard lock(ctx.mutex);
+        if (ctx.room_id == p.leave_room_response->roomId) {
+            ctx.room_cache.erase(ctx.room_id);
+            ctx.peers.clear();
+            ctx.room_id = 0;
+            ctx.my_member_id = 0;
+            ctx.is_room_owner = false;
+        }
     }
 
     p.request_data = p.leave_room_response.get();
     return p.request_data;
 }
 
-void* BuildGetWorldInfoListPayload(ContextObject& ctx, const shadnet::GetWorldInfoListReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildGetWorldInfoListPayload(CallbackPayload& p,
+                                   const shadnet::GetWorldInfoListReply& resp) {
     p.Reset();
 
     p.world_list.resize(resp.worlds_size());
@@ -372,8 +371,7 @@ void* BuildGetWorldInfoListPayload(ContextObject& ctx, const shadnet::GetWorldIn
     return p.request_data;
 }
 
-void* BuildSearchRoomPayload(ContextObject& ctx, const shadnet::SearchRoomReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildSearchRoomPayload(CallbackPayload& p, const shadnet::SearchRoomReply& resp) {
     p.Reset();
     ReserveExternalRoomPayloadStorage(p, resp);
 
@@ -476,8 +474,7 @@ void* BuildSearchRoomPayload(ContextObject& ctx, const shadnet::SearchRoomReply&
     return p.request_data;
 }
 
-void* BuildSearchRoomPayloadA(ContextObject& ctx, const shadnet::SearchRoomReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildSearchRoomPayloadA(CallbackPayload& p, const shadnet::SearchRoomReply& resp) {
     p.Reset();
     ReserveExternalRoomPayloadStorage(p, resp);
 
@@ -580,9 +577,8 @@ void* BuildSearchRoomPayloadA(ContextObject& ctx, const shadnet::SearchRoomReply
     return p.request_data;
 }
 
-void* BuildGetRoomDataExternalListPayload(ContextObject& ctx,
+void* BuildGetRoomDataExternalListPayload(CallbackPayload& p,
                                           const shadnet::GetRoomDataExternalListReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
     p.Reset();
     ReserveExternalRoomPayloadStorage(p, resp);
 
@@ -684,9 +680,8 @@ void* BuildGetRoomDataExternalListPayload(ContextObject& ctx,
     return p.request_data;
 }
 
-void* BuildGetRoomDataExternalListPayloadA(ContextObject& ctx,
+void* BuildGetRoomDataExternalListPayloadA(CallbackPayload& p,
                                            const shadnet::GetRoomDataExternalListReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
     p.Reset();
     ReserveExternalRoomPayloadStorage(p, resp);
 
@@ -789,8 +784,7 @@ void* BuildGetRoomDataExternalListPayloadA(ContextObject& ctx,
 }
 
 void* BuildGetRoomMemberDataExternalListPayload(
-    ContextObject& ctx, const shadnet::GetRoomMemberDataExternalListReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+    CallbackPayload& p, const shadnet::GetRoomMemberDataExternalListReply& resp) {
     p.Reset();
 
     const int member_count = resp.members_size();
@@ -818,8 +812,7 @@ void* BuildGetRoomMemberDataExternalListPayload(
 }
 
 void* BuildGetRoomMemberDataExternalListPayloadA(
-    ContextObject& ctx, const shadnet::GetRoomMemberDataExternalListReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+    CallbackPayload& p, const shadnet::GetRoomMemberDataExternalListReply& resp) {
     p.Reset();
 
     const int member_count = resp.members_size();
@@ -848,8 +841,7 @@ void* BuildGetRoomMemberDataExternalListPayloadA(
     return p.request_data;
 }
 
-void* BuildGetUserInfoListPayload(ContextObject& ctx, const shadnet::GetUserInfoListReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildGetUserInfoListPayload(CallbackPayload& p, const shadnet::GetUserInfoListReply& resp) {
     p.Reset();
 
     size_t total_bin_attrs = 0;
@@ -898,8 +890,7 @@ void* BuildGetUserInfoListPayload(ContextObject& ctx, const shadnet::GetUserInfo
     return p.request_data;
 }
 
-void* BuildGetUserInfoListPayloadA(ContextObject& ctx, const shadnet::GetUserInfoListReply& resp) {
-    CallbackPayload& p = RequestPayload(ctx);
+void* BuildGetUserInfoListPayloadA(CallbackPayload& p, const shadnet::GetUserInfoListReply& resp) {
     p.Reset();
 
     size_t total_bin_attrs = 0;
@@ -950,14 +941,15 @@ void* BuildGetUserInfoListPayloadA(ContextObject& ctx, const shadnet::GetUserInf
     return p.request_data;
 }
 
-void* BuildGetRoomDataInternalPayload(ContextObject& ctx, OrbisNpMatching2RoomId room_id) {
+void* BuildGetRoomDataInternalPayload(ContextObject& ctx, CallbackPayload& p,
+                                      OrbisNpMatching2RoomId room_id) {
+    std::lock_guard lock(ctx.mutex);
     const auto rc_it = ctx.room_cache.find(room_id);
     if (rc_it == ctx.room_cache.end()) {
         return nullptr;
     }
     const RoomCache& rc = rc_it->second;
 
-    CallbackPayload& p = RequestPayload(ctx);
     p.Reset();
 
     p.room_groups.clear();
@@ -1108,11 +1100,11 @@ ContextManager& ContextManager::Instance() {
     return instance;
 }
 
-ContextObject* ContextManager::GetLocked(OrbisNpMatching2ContextId ctx_id) {
-    if (ctx_id == 0 || ctx_id > kMaxContexts || !m_used[ctx_id]) {
+std::shared_ptr<ContextObject> ContextManager::GetLocked(OrbisNpMatching2ContextId ctx_id) {
+    if (ctx_id == 0 || ctx_id > kMaxContexts) {
         return nullptr;
     }
-    return &m_contexts[ctx_id];
+    return m_contexts[ctx_id];
 }
 
 s32 ContextManager::CreateContext(const OrbisNpId* owner_np_id, OrbisNpServiceLabel service_label,
@@ -1127,7 +1119,7 @@ s32 ContextManager::CreateContext(const OrbisNpId* owner_np_id, OrbisNpServiceLa
     for (u32 i = 0; i < kMaxContexts; ++i) {
         const OrbisNpMatching2ContextId candidate =
             static_cast<OrbisNpMatching2ContextId>(((m_next_id - 1 + i) % kMaxContexts) + 1);
-        if (!m_used[candidate]) {
+        if (!m_contexts[candidate]) {
             id = candidate;
             break;
         }
@@ -1137,22 +1129,21 @@ s32 ContextManager::CreateContext(const OrbisNpId* owner_np_id, OrbisNpServiceLa
     }
     m_next_id = static_cast<OrbisNpMatching2ContextId>((id % kMaxContexts) + 1);
 
-    ContextObject& ctx = m_contexts[id];
-    ctx.Reset();
-    ctx.ctx_id = id;
-    ctx.a_variant = a_variant;
-    ctx.service_label = service_label;
+    auto ctx = std::make_shared<ContextObject>();
+    ctx->ctx_id = id;
+    ctx->a_variant = a_variant;
+    ctx->service_label = service_label;
     if (owner_np_id) {
-        ctx.owner_np_id = *owner_np_id;
-        ctx.online_id = owner_np_id->handle;
+        ctx->owner_np_id = *owner_np_id;
+        ctx->online_id = owner_np_id->handle;
     }
-    ctx.context_callback = m_pending_context_callback;
-    ctx.context_callback_arg = m_pending_context_callback_arg;
-    m_used[id] = true;
+    ctx->context_callback = m_pending_context_callback;
+    ctx->context_callback_arg = m_pending_context_callback_arg;
+    m_contexts[id] = ctx;
 
     *out_ctx_id = id;
     LOG_DEBUG(Lib_NpMatching2, "context{} created: id={} online_id={} serviceLabel={:#x}",
-              a_variant ? "A" : "", id, ctx.online_id.data, service_label);
+              a_variant ? "A" : "", id, ctx->online_id.data, service_label);
     return ORBIS_OK;
 }
 
@@ -1161,49 +1152,57 @@ bool ContextManager::Check(OrbisNpMatching2ContextId ctx_id) {
     return GetLocked(ctx_id) != nullptr;
 }
 
-ContextObject* ContextManager::Get(OrbisNpMatching2ContextId ctx_id) {
+std::shared_ptr<ContextObject> ContextManager::Get(OrbisNpMatching2ContextId ctx_id) {
     std::lock_guard lock(m_mutex);
     return GetLocked(ctx_id);
 }
 
 bool ContextManager::Destroy(OrbisNpMatching2ContextId ctx_id) {
     std::lock_guard lock(m_mutex);
-    ContextObject* ctx = GetLocked(ctx_id);
+    auto ctx = GetLocked(ctx_id);
     if (!ctx) {
         return false;
     }
-    if (ctx->stop_pending) {
-        ctx->destroy_pending = true;
-        LOG_DEBUG(Lib_NpMatching2, "context destroy deferred until stop callback: id={}", ctx_id);
-        return true;
+    {
+        std::lock_guard ctx_lock(ctx->mutex);
+        if (ctx->stop_pending) {
+            ctx->destroy_pending = true;
+            LOG_DEBUG(Lib_NpMatching2, "context destroy deferred until stop callback: id={}",
+                      ctx_id);
+            return true;
+        }
     }
-    m_contexts[ctx_id].Reset();
-    m_used[ctx_id] = false;
+    m_contexts[ctx_id].reset();
     LOG_DEBUG(Lib_NpMatching2, "context destroyed: id={}", ctx_id);
     return true;
 }
 
 void ContextManager::CompleteStop(OrbisNpMatching2ContextId ctx_id) {
     std::lock_guard lock(m_mutex);
-    ContextObject* ctx = GetLocked(ctx_id);
+    auto ctx = GetLocked(ctx_id);
     if (!ctx) {
         return;
     }
-    ctx->stop_pending = false;
-    if (!ctx->destroy_pending) {
+    bool should_destroy = false;
+    {
+        std::lock_guard ctx_lock(ctx->mutex);
+        ctx->stop_pending = false;
+        should_destroy = ctx->destroy_pending;
+    }
+    if (!should_destroy) {
         return;
     }
-    m_contexts[ctx_id].Reset();
-    m_used[ctx_id] = false;
+    m_contexts[ctx_id].reset();
     LOG_DEBUG(Lib_NpMatching2, "context destroyed after stop callback: id={}", ctx_id);
 }
 
 s32 ContextManager::Start(OrbisNpMatching2ContextId ctx_id) {
     std::lock_guard lock(m_mutex);
-    ContextObject* ctx = GetLocked(ctx_id);
+    auto ctx = GetLocked(ctx_id);
     if (!ctx) {
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
+    std::lock_guard ctx_lock(ctx->mutex);
     if (ctx->started) {
         return ORBIS_NP_MATCHING2_ERROR_CONTEXT_ALREADY_STARTED;
     }
@@ -1216,10 +1215,11 @@ s32 ContextManager::Start(OrbisNpMatching2ContextId ctx_id) {
 
 s32 ContextManager::Stop(OrbisNpMatching2ContextId ctx_id) {
     std::lock_guard lock(m_mutex);
-    ContextObject* ctx = GetLocked(ctx_id);
+    auto ctx = GetLocked(ctx_id);
     if (!ctx) {
         return ORBIS_NP_MATCHING2_ERROR_INVALID_CONTEXT_ID;
     }
+    std::lock_guard ctx_lock(ctx->mutex);
     if (!ctx->started) {
         return ORBIS_NP_MATCHING2_ERROR_CONTEXT_NOT_STARTED;
     }
@@ -1234,9 +1234,10 @@ void ContextManager::ApplyContextCallback(OrbisNpMatching2ContextCallback callba
     m_pending_context_callback = callback;
     m_pending_context_callback_arg = arg;
     for (u32 id = 1; id <= kMaxContexts; ++id) {
-        if (m_used[id]) {
-            m_contexts[id].context_callback = callback;
-            m_contexts[id].context_callback_arg = arg;
+        if (m_contexts[id]) {
+            std::lock_guard ctx_lock(m_contexts[id]->mutex);
+            m_contexts[id]->context_callback = callback;
+            m_contexts[id]->context_callback_arg = arg;
         }
     }
 }
@@ -1244,9 +1245,8 @@ void ContextManager::ApplyContextCallback(OrbisNpMatching2ContextCallback callba
 void ContextManager::Reset() {
     std::lock_guard lock(m_mutex);
     for (auto& ctx : m_contexts) {
-        ctx.Reset();
+        ctx.reset();
     }
-    m_used = {};
     m_next_id = 1;
     m_pending_context_callback = nullptr;
     m_pending_context_callback_arg = nullptr;
@@ -1261,57 +1261,63 @@ OrbisNpMatching2RequestId AllocRequestId() {
     return id;
 }
 
-static bool g_initialized = false;
-
 bool IsInitialized() {
-    return g_initialized;
+    return g_state.initialized.load(std::memory_order_acquire);
 }
 
 void SetInitialized(bool initialized) {
-    g_initialized = initialized;
+    g_state.initialized.store(initialized, std::memory_order_release);
 }
 
-void StoreRequestCallback(ContextObject* ctx, const OrbisNpMatching2RequestOptParam* requestOpt) {
-    ctx->per_request_callback = nullptr;
-    ctx->per_request_callback_arg = nullptr;
+void StoreRequestCallback(ContextObject& ctx, const OrbisNpMatching2RequestOptParam* requestOpt) {
+    std::lock_guard lock(ctx.mutex);
+    ctx.per_request_callback = nullptr;
+    ctx.per_request_callback_arg = nullptr;
     if (requestOpt && requestOpt->callback) {
-        ctx->per_request_callback = requestOpt->callback;
-        ctx->per_request_callback_arg = requestOpt->arg;
+        ctx.per_request_callback = requestOpt->callback;
+        ctx.per_request_callback_arg = requestOpt->arg;
     }
 }
 
-RequestCallbackInfo ConsumeRequestCallback(ContextObject* ctx) {
+RequestCallbackInfo ConsumeRequestCallback(ContextObject& ctx) {
+    std::lock_guard lock(ctx.mutex);
     RequestCallbackInfo cb{};
-    if (ctx->per_request_callback) {
-        cb.callback = ctx->per_request_callback;
-        cb.arg = ctx->per_request_callback_arg;
-        ctx->per_request_callback = nullptr;
-        ctx->per_request_callback_arg = nullptr;
+    if (ctx.per_request_callback) {
+        cb.callback = ctx.per_request_callback;
+        cb.arg = ctx.per_request_callback_arg;
+        ctx.per_request_callback = nullptr;
+        ctx.per_request_callback_arg = nullptr;
         return cb;
     }
 
-    cb.callback = ctx->default_request_callback;
-    cb.arg = ctx->default_request_callback_arg;
+    cb.callback = ctx.default_request_callback;
+    cb.arg = ctx.default_request_callback_arg;
     return cb;
 }
 
 namespace {
 
 void FireEvent(const PendingEvent& ev) {
-    ContextObject* ctx = ContextManager::Instance().Get(ev.ctx_id);
+    auto ctx = ContextManager::Instance().Get(ev.ctx_id);
     if (!ctx) {
         LOG_WARNING(Lib_NpMatching2, "FireEvent type={} dropped: ctx={} not found",
                     static_cast<int>(ev.type), ev.ctx_id);
         return;
     }
     switch (ev.type) {
-    case PendingEvent::CONTEXT_CB:
-        if (ctx->context_callback) {
+    case PendingEvent::CONTEXT_CB: {
+        OrbisNpMatching2ContextCallback cb = nullptr;
+        void* cb_arg = nullptr;
+        {
+            std::lock_guard lock(ctx->mutex);
+            cb = ctx->context_callback;
+            cb_arg = ctx->context_callback_arg;
+        }
+        if (cb) {
             LOG_DEBUG(Lib_NpMatching2, "callback CONTEXT ctx={} event={:#x} cause={} err={:#x}",
                       ev.ctx_id, static_cast<u16>(ev.ctx_event),
                       static_cast<u8>(ev.ctx_event_cause), ev.error_code);
-            ctx->context_callback(ev.ctx_id, ev.ctx_event, ev.ctx_event_cause, ev.error_code,
-                                  ctx->context_callback_arg);
+            cb(ev.ctx_id, ev.ctx_event, ev.ctx_event_cause, ev.error_code, cb_arg);
         } else {
             LOG_WARNING(Lib_NpMatching2, "callback CONTEXT ctx={} event={:#x} SKIPPED: no callback",
                         ev.ctx_id, static_cast<u16>(ev.ctx_event));
@@ -1320,6 +1326,7 @@ void FireEvent(const PendingEvent& ev) {
             ContextManager::Instance().CompleteStop(ev.ctx_id);
         }
         break;
+    }
     case PendingEvent::REQUEST_CB:
         if (ev.request_cb) {
             LOG_DEBUG(Lib_NpMatching2,
@@ -1334,70 +1341,105 @@ void FireEvent(const PendingEvent& ev) {
                         ev.ctx_id, ev.req_id, static_cast<u16>(ev.req_event));
         }
         break;
-    case PendingEvent::SIGNALING_CB:
-        if (ctx->signaling_callback) {
+    case PendingEvent::SIGNALING_CB: {
+        OrbisNpMatching2SignalingCallback cb = nullptr;
+        void* cb_arg = nullptr;
+        {
+            std::lock_guard lock(ctx->mutex);
+            cb = ctx->signaling_callback;
+            cb_arg = ctx->signaling_callback_arg;
+        }
+        if (cb) {
             LOG_DEBUG(Lib_NpMatching2,
                       "callback SIGNALING ctx={} room={} member={} event={:#x} err={:#x}",
                       ev.ctx_id, ev.room_id, ev.member_id, static_cast<u16>(ev.sig_event),
                       ev.error_code);
-            ctx->signaling_callback(ev.ctx_id, ev.room_id, ev.member_id, ev.sig_event,
-                                    ev.error_code, ctx->signaling_callback_arg);
+            cb(ev.ctx_id, ev.room_id, ev.member_id, ev.sig_event, ev.error_code, cb_arg);
         } else {
             LOG_WARNING(Lib_NpMatching2,
                         "callback SIGNALING ctx={} room={} event={:#x} SKIPPED: no callback",
                         ev.ctx_id, ev.room_id, static_cast<u16>(ev.sig_event));
         }
         break;
-    case PendingEvent::ROOM_EVENT_CB:
-        if (ctx->room_event_callback) {
+    }
+    case PendingEvent::ROOM_EVENT_CB: {
+        OrbisNpMatching2RoomEventCallback cb = nullptr;
+        void* cb_arg = nullptr;
+        {
+            std::lock_guard lock(ctx->mutex);
+            cb = ctx->room_event_callback;
+            cb_arg = ctx->room_event_callback_arg;
+        }
+        if (cb) {
             LOG_DEBUG(Lib_NpMatching2, "callback ROOM_EVENT ctx={} room={} event={:#x} data={}",
                       ev.ctx_id, ev.room_id, static_cast<u16>(ev.room_event),
                       fmt::ptr(ev.room_event_data));
-            ctx->room_event_callback(ev.ctx_id, ev.room_id, ev.room_event, ev.room_event_data,
-                                     ctx->room_event_callback_arg);
+            cb(ev.ctx_id, ev.room_id, ev.room_event, ev.room_event_data, cb_arg);
         } else {
             LOG_WARNING(Lib_NpMatching2,
                         "callback ROOM_EVENT ctx={} room={} event={:#x} SKIPPED: no callback",
                         ev.ctx_id, ev.room_id, static_cast<u16>(ev.room_event));
         }
         break;
-    case PendingEvent::LOBBY_EVENT_CB:
-        if (ctx->lobby_event_callback) {
+    }
+    case PendingEvent::LOBBY_EVENT_CB: {
+        OrbisNpMatching2LobbyEventCallback cb = nullptr;
+        void* cb_arg = nullptr;
+        {
+            std::lock_guard lock(ctx->mutex);
+            cb = ctx->lobby_event_callback;
+            cb_arg = ctx->lobby_event_callback_arg;
+        }
+        if (cb) {
             LOG_DEBUG(Lib_NpMatching2, "callback LOBBY_EVENT ctx={} lobby={} event={:#x} data={}",
                       ev.ctx_id, ev.lobby_id, static_cast<u16>(ev.lobby_event),
                       fmt::ptr(ev.lobby_event_data));
-            ctx->lobby_event_callback(ev.ctx_id, ev.lobby_id, ev.lobby_event, ev.lobby_event_data,
-                                      ctx->lobby_event_callback_arg);
+            cb(ev.ctx_id, ev.lobby_id, ev.lobby_event, ev.lobby_event_data, cb_arg);
         } else {
             LOG_WARNING(Lib_NpMatching2,
                         "callback LOBBY_EVENT ctx={} lobby={} event={:#x} SKIPPED: no callback",
                         ev.ctx_id, ev.lobby_id, static_cast<u16>(ev.lobby_event));
         }
         break;
-    case PendingEvent::LOBBY_MESSAGE_CB:
-        if (ctx->lobby_message_callback) {
+    }
+    case PendingEvent::LOBBY_MESSAGE_CB: {
+        OrbisNpMatching2LobbyMessageCallback cb = nullptr;
+        void* cb_arg = nullptr;
+        {
+            std::lock_guard lock(ctx->mutex);
+            cb = ctx->lobby_message_callback;
+            cb_arg = ctx->lobby_message_callback_arg;
+        }
+        if (cb) {
             LOG_DEBUG(Lib_NpMatching2, "callback LOBBY_MESSAGE ctx={} lobby={} src={} event={:#x}",
                       ev.ctx_id, ev.lobby_id, ev.src_member_id, static_cast<u16>(ev.msg_event));
-            ctx->lobby_message_callback(ev.ctx_id, ev.lobby_id, ev.src_member_id, ev.msg_event,
-                                        ev.message_data, ctx->lobby_message_callback_arg);
+            cb(ev.ctx_id, ev.lobby_id, ev.src_member_id, ev.msg_event, ev.message_data, cb_arg);
         } else {
             LOG_WARNING(Lib_NpMatching2,
                         "callback LOBBY_MESSAGE ctx={} lobby={} SKIPPED: no callback", ev.ctx_id,
                         ev.lobby_id);
         }
         break;
-    case PendingEvent::ROOM_MESSAGE_CB:
-        if (ctx->room_message_callback) {
+    }
+    case PendingEvent::ROOM_MESSAGE_CB: {
+        OrbisNpMatching2RoomMessageCallback cb = nullptr;
+        void* cb_arg = nullptr;
+        {
+            std::lock_guard lock(ctx->mutex);
+            cb = ctx->room_message_callback;
+            cb_arg = ctx->room_message_callback_arg;
+        }
+        if (cb) {
             LOG_DEBUG(Lib_NpMatching2, "callback ROOM_MESSAGE ctx={} room={} src={} event={:#x}",
                       ev.ctx_id, ev.room_id, ev.src_member_id, static_cast<u16>(ev.msg_event));
-            ctx->room_message_callback(ev.ctx_id, ev.room_id, ev.src_member_id, ev.msg_event,
-                                       ev.message_data, ctx->room_message_callback_arg);
+            cb(ev.ctx_id, ev.room_id, ev.src_member_id, ev.msg_event, ev.message_data, cb_arg);
         } else {
             LOG_WARNING(Lib_NpMatching2,
                         "callback ROOM_MESSAGE ctx={} room={} SKIPPED: no callback", ev.ctx_id,
                         ev.room_id);
         }
         break;
+    }
     }
 }
 

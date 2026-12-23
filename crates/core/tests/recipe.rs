@@ -142,10 +142,8 @@ fn every_recipe_starts_with_the_dump_and_revision_checks() {
 
 #[test]
 fn patches_and_render_size_come_before_the_recompile() {
-    for os in [Os::Mac] {
-        let steps = recipe_for(os).steps;
-        let at = |s: &str| steps.iter().position(|x| *x == s).unwrap();
-        assert!(at(step::PATCHES) < at(step::RECOMPILE));
-        assert!(at(step::RENDER_SIZE) < at(step::RECOMPILE));
-    }
+    let steps = recipe_for(Os::Mac).steps;
+    let at = |s: &str| steps.iter().position(|x| *x == s).unwrap();
+    assert!(at(step::PATCHES) < at(step::RECOMPILE));
+    assert!(at(step::RENDER_SIZE) < at(step::RECOMPILE));
 }

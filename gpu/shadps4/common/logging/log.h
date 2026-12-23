@@ -45,6 +45,8 @@ void UpdateLogFlushLevel(std::string_view log_flush_level);
 static constexpr std::array level_string_views{"Trace", "Debug",    "Info", "Warning",
                                                "Error", "Critical", "Off"};
 
+// bbport: gpu/shim/common/logging/log.h shadows this vendored header across all CMake targets (Refs #842).
+// bbport: local basename constexpr helper edit kept in sync for standalone compilation (Refs #841).
 [[nodiscard]] static constexpr const char* basename(const char* path) noexcept {
     const char* name = path;
     for (const char* cursor = path; *cursor; ++cursor) {
@@ -55,6 +57,8 @@ static constexpr std::array level_string_views{"Trace", "Debug",    "Info", "War
 } // namespace Common::Log
 
 // Define the fmt lib macros
+// bbport: local LOG_GENERIC macro parameter edits (class_arg, level_arg, fmt_arg, Refs #841);
+// shadowed by gpu/shim/common/logging/log.h across CMake targets (Refs #842).
 #define LOG_GENERIC(class_arg, level_arg, fmt_arg, ...)                                            \
     do {                                                                                           \
         if (auto logger = Common::Log::ALL_LOGGERS[class_arg];                                     \

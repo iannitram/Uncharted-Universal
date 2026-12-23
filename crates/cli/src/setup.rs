@@ -320,7 +320,8 @@ fn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
         .into_iter()
         .find_map(|game| setup::dump_folder(game, cx.env, Some(&cx.dirs)));
     let images = setup::launcher_images(dump.as_deref());
-    let result = setup::add_to_steam(&userdata, &cx.app_exe, &images, cx.steam_running);
+    let target = steam_shortcut_target(cx);
+    let result = setup::add_to_steam(&userdata, &target, &images, cx.steam_running);
     if closed {
         if let Some(command) = setup::steam_command(cx.os, false) {
             progress("starting Steam again");
@@ -345,6 +346,18 @@ fn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
         }
         Err(err) => fail(message(&err)),
     }
+}
+
+/// The launcher path written into Steam's `shortcuts.vdf`: inside a Linux AppImage the AppImage
+/// file itself (`APPIMAGE`), else `cx.app_exe`. Keeping `cx.app_exe` untouched preserves
+/// `current_exe().parent()` resolution for bundled `save-relay` and `save-relay-manifests`.
+fn steam_shortcut_target(cx: &Cx) -> PathBuf {
+    if cx.os == Os::Linux {
+        if let Some(appimage) = (cx.env)("APPIMAGE").filter(|v| !v.is_empty()) {
+            return PathBuf::from(appimage);
+        }
+    }
+    cx.app_exe.clone()
 }
 
 fn close_steam(cx: &Cx) -> Result<(), String> {
@@ -427,31 +440,8 @@ fn relay_cmd(args: &[&str], cx: &Cx) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::TempDir;
     use std::path::Path;
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    /// A fresh temp folder under `std::env::temp_dir()`, removed on drop.
-    struct Temp(PathBuf);
-
-    impl Temp {
-        fn new() -> Temp {
-            static N: AtomicU32 = AtomicU32::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "uncharted-cli-setup-test-{}-{}",
-                std::process::id(),
-                N.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_dir_all(&path);
-            std::fs::create_dir_all(&path).unwrap();
-            Temp(path)
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn no_env(_: &str) -> Option<String> {
         None
@@ -483,8 +473,8 @@ mod tests {
 
     #[test]
     fn status_of_a_new_device_says_first_run() {
-        let temp = Temp::new();
-        let out = run_quiet(&[], &cx(&temp.0, &|| false));
+        let temp = TempDir::new("setup-status-new");
+        let out = run_quiet(&[], &cx(temp.path(), &|| false));
         assert_eq!(out.code, 0);
         assert_eq!(
             out.stdout,
@@ -492,15 +482,15 @@ mod tests {
              first run: needed (setup hub or setup client)\n"
         );
         assert_eq!(
-            run_quiet(&["status"], &cx(&temp.0, &|| false)).stdout,
+            run_quiet(&["status"], &cx(temp.path(), &|| false)).stdout,
             out.stdout
         );
     }
 
     #[test]
     fn status_lists_the_installs() {
-        let temp = Temp::new();
-        let cx = cx(&temp.0, &|| false);
+        let temp = TempDir::new("setup-status-installs");
+        let cx = cx(temp.path(), &|| false);
         let install = cx.dirs.install("u2");
         std::fs::create_dir_all(&install).unwrap();
         std::fs::write(install.join(uncharted_core::prepare::MANIFEST_FILE), "{}").unwrap();
@@ -511,24 +501,24 @@ mod tests {
 
     #[test]
     fn hub_without_a_dump_says_where_to_point_it() {
-        let temp = Temp::new();
-        let out = run_quiet(&["hub"], &cx(&temp.0, &|| false));
+        let temp = TempDir::new("setup-hub-no-dump");
+        let out = run_quiet(&["hub"], &cx(temp.path(), &|| false));
         assert_eq!(out.code, 1);
         assert!(out.stderr.contains("no dump found"), "{}", out.stderr);
-        let out = run_quiet(&["hub", "/x", "u9"], &cx(&temp.0, &|| false));
+        let out = run_quiet(&["hub", "/x", "u9"], &cx(temp.path(), &|| false));
         assert_eq!(out.code, 2);
         assert!(out.stderr.contains("unknown game 'u9'"));
     }
 
     #[test]
     fn hub_reports_a_folder_that_is_not_a_dump() {
-        let temp = Temp::new();
-        let folder = temp.0.join("empty");
+        let temp = TempDir::new("setup-hub-not-dump");
+        let folder = temp.path().join("empty");
         std::fs::create_dir_all(&folder).unwrap();
         let mut lines = Vec::new();
         let out = run(
             &args(&["hub", folder.to_str().unwrap()]),
-            &cx(&temp.0, &|| false),
+            &cx(temp.path(), &|| false),
             &mut |l| lines.push(l.to_owned()),
         );
         assert_eq!(out.code, 1);
@@ -537,8 +527,8 @@ mod tests {
 
     #[test]
     fn client_refuses_a_bad_address_and_needs_both_arguments() {
-        let temp = Temp::new();
-        let cx = cx(&temp.0, &|| false);
+        let temp = TempDir::new("setup-client-bad-addr");
+        let cx = cx(temp.path(), &|| false);
         let out = run_quiet(&["client", "192.168.1.20", "123456"], &cx);
         assert_eq!(out.code, 1);
         assert_eq!(
@@ -553,18 +543,18 @@ mod tests {
 
     #[test]
     fn steam_needs_its_userdata_and_stops_while_it_is_open() {
-        let temp = Temp::new();
-        let out = run_quiet(&["steam"], &cx(&temp.0, &|| false));
+        let temp = TempDir::new("setup-steam");
+        let out = run_quiet(&["steam"], &cx(temp.path(), &|| false));
         assert_eq!(out.code, 1);
         assert!(out.stderr.contains("no Steam userdata folder"));
 
-        let userdata = temp.0.join("home/.local/share/Steam/userdata");
+        let userdata = temp.path().join("home/.local/share/Steam/userdata");
         std::fs::create_dir_all(userdata.join("1234/config")).unwrap();
-        let out = run_quiet(&["steam"], &cx(&temp.0, &|| true));
+        let out = run_quiet(&["steam"], &cx(temp.path(), &|| true));
         assert_eq!(out.code, 1, "{}", out.stderr);
         assert!(out.stderr.contains("--close-steam"), "{}", out.stderr);
 
-        let out = run_quiet(&["steam"], &cx(&temp.0, &|| false));
+        let out = run_quiet(&["steam"], &cx(temp.path(), &|| false));
         assert_eq!(out.code, 0, "{}", out.stderr);
         assert!(out.stdout.contains("shortcuts.vdf"), "{}", out.stdout);
         assert!(out
@@ -574,20 +564,20 @@ mod tests {
 
     #[test]
     fn unknown_steps_show_the_usage() {
-        let temp = Temp::new();
-        let out = run_quiet(&["frob"], &cx(&temp.0, &|| false));
+        let temp = TempDir::new("setup-unknown");
+        let out = run_quiet(&["frob"], &cx(temp.path(), &|| false));
         assert_eq!(out.code, 2);
         assert!(out.stderr.contains("unknown step 'frob'"));
         assert_eq!(
-            run_quiet(&["--help"], &cx(&temp.0, &|| false)).stdout,
+            run_quiet(&["--help"], &cx(temp.path(), &|| false)).stdout,
             USAGE
         );
     }
 
     #[test]
     fn relay_setup_reports_usage_and_never_writes_passwords() {
-        let temp = Temp::new();
-        let c = cx(&temp.0, &|| false);
+        let temp = TempDir::new("setup-relay");
+        let c = cx(temp.path(), &|| false);
         assert_eq!(run_quiet(&["relay", "unknown"], &c).code, 2);
         assert_eq!(run_quiet(&["relay", "oauth", "box"], &c).code, 2);
         let out = run_quiet(
@@ -605,8 +595,8 @@ mod tests {
         use std::net::TcpListener;
         use uncharted_core::hub::{HubService, PairingServer, SystemClock};
 
-        let temp = Temp::new();
-        let hub_root = temp.0.join("hub");
+        let temp = TempDir::new("setup-client-uuhub1");
+        let hub_root = temp.path().join("hub");
         let prepared = hub_root.join("installs");
         std::fs::create_dir_all(prepared.join("u3")).unwrap();
         std::fs::write(
@@ -628,7 +618,7 @@ mod tests {
             let _ = service.accept(&listener);
         });
 
-        let client_cx = cx(&temp.0, &|| false);
+        let client_cx = cx(temp.path(), &|| false);
         let out = run_quiet(&["client", &addr.to_string(), "357 913"], &client_cx);
         // If legacy client only opened 1 connection and failed, wake listener so thread joins cleanly.
         let _ = std::net::TcpStream::connect(addr);
@@ -645,14 +635,14 @@ mod tests {
 
     #[test]
     fn hub_compiles_patches_and_prepares_trophy_cache_in_saved_language() {
-        let temp = Temp::new();
+        let temp = TempDir::new("setup-hub-patches-trophies");
         let dump = crate::fixtures::preparable_dump("hub-patches-trophies", "01.00");
         crate::fixtures::write_synthetic_trp(dump.path(), "trophy01.trp", "NPWR09798_00");
 
         let env_fn = |name: &str| -> Option<String> {
             (name == "BB_TROPHY_KEY").then(|| crate::fixtures::TEST_TROPHY_KEY_HEX.to_owned())
         };
-        let mut c = cx(&temp.0, &|| false);
+        let mut c = cx(temp.path(), &|| false);
         c.env = &env_fn;
 
         let patches_dir = c.dirs.data.join("patches");
@@ -679,5 +669,38 @@ mod tests {
             cached.trophies.iter().any(|t| t.name == "Primer Paso"),
             "setup hub should prepare trophies in saved Spanish ui_language"
         );
+    }
+
+    #[test]
+    fn steam_shortcut_target_uses_appimage_on_linux_and_preserves_app_exe() {
+        let temp = TempDir::new("setup-steam-appimage");
+        let userdata = temp.path().join("home/.local/share/Steam/userdata");
+        std::fs::create_dir_all(userdata.join("1234/config")).unwrap();
+
+        let appimage_path = "/opt/Uncharted-Universal.AppImage";
+        let env_fn = |k: &str| (k == "APPIMAGE").then(|| appimage_path.to_owned());
+        let mut c = cx(temp.path(), &|| false);
+        c.env = &env_fn;
+
+        assert_eq!(steam_shortcut_target(&c), PathBuf::from(appimage_path));
+        // Bundled helper resolution still points beside cx.app_exe, not APPIMAGE.
+        assert_eq!(c.app_exe, temp.path().join("uncharted-app"));
+
+        let out = run_quiet(&["steam"], &c);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let vdf_bytes = std::fs::read(userdata.join("1234/config/shortcuts.vdf")).unwrap();
+        let vdf_text = String::from_utf8_lossy(&vdf_bytes);
+        assert!(
+            vdf_text.contains(appimage_path),
+            "shortcuts.vdf missing APPIMAGE path"
+        );
+
+        // Empty APPIMAGE or non-Linux falls back to cx.app_exe.
+        let empty_env = |k: &str| (k == "APPIMAGE").then(String::new);
+        c.env = &empty_env;
+        assert_eq!(steam_shortcut_target(&c), c.app_exe);
+        c.os = Os::Windows;
+        c.env = &env_fn;
+        assert_eq!(steam_shortcut_target(&c), c.app_exe);
     }
 }

@@ -72,6 +72,7 @@ public:
         free_items.push_back(pool_idx);
     }
 
+    // bbport: std::invoke_result_t fix in ForEachItemBelow so early-stop predicates compile (Refs #841).
     template <typename Func>
     void ForEachItemBelow(TickType tick, Func&& func) {
         static constexpr bool RETURNS_BOOL =

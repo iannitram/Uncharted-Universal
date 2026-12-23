@@ -1,4 +1,4 @@
-// Teaching guide — What it does: Java Save Relay client managing credential files, shared sibling tokens, OAuth setup, and `pullSaves`/`pushSaves`.
+// Teaching guide — What it does: Java Save Relay client managing Keystore-encrypted credential files, shared sibling tokens, OAuth setup, and `pullSaves`/`pushSaves`.
 // How it fits: Called by CLI/launcher/build entry points; coordinates with standard library / OS primitives.
 // What to read next: android/scripts/build_apks.sh and android/driver_loader.h.
 package org.uncharted.universal;
@@ -6,6 +6,10 @@ package org.uncharted.universal;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Process;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.system.Os;
 
 import org.json.JSONObject;
 import org.saverelay.SaveRelay;
@@ -20,10 +24,19 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 final class Relay {
     static final int OFF = 0;
@@ -34,12 +47,139 @@ final class Relay {
     static final String DOWNLOAD_ACCOUNT = "download:dropbox";
     static volatile String lastHttpError;
 
+    private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
+    private static final String KEY_ALIAS = "org.uncharted.universal.relay.cred.v1";
+    private static final String CIPHER_TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final int KEY_SIZE_BITS = 256;
+    private static final int GCM_TAG_BITS = 128;
+    private static final int GCM_TAG_BYTES = GCM_TAG_BITS / 8;
+    private static final int MIN_IV_LEN = 12;
+    private static final int MAX_IV_LEN = 32;
+    private static final byte[] CRED_MAGIC = new byte[]{'U', 'R', 'C', '1'};
+
+    private static final Object KEY_LOCK = new Object();
+    private static final Object SYNC_LOCK = new Object();
     private static SaveRelay relay;
 
     private Relay() {}
 
     private static String files(Context c) {
         return c.getApplicationContext().getFilesDir().getAbsolutePath();
+    }
+
+    private static void applyPrivateDirPermissions(File dir) {
+        try {
+            Os.chmod(dir.getAbsolutePath(), 0700);
+        } catch (Throwable ignored) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.setReadable(false, false);
+            //noinspection ResultOfMethodCallIgnored
+            dir.setReadable(true, true);
+            //noinspection ResultOfMethodCallIgnored
+            dir.setWritable(false, false);
+            //noinspection ResultOfMethodCallIgnored
+            dir.setWritable(true, true);
+            //noinspection ResultOfMethodCallIgnored
+            dir.setExecutable(false, false);
+            //noinspection ResultOfMethodCallIgnored
+            dir.setExecutable(true, true);
+        }
+    }
+
+    private static void applyPrivateFilePermissions(File f) {
+        try {
+            Os.chmod(f.getAbsolutePath(), 0600);
+        } catch (Throwable ignored) {
+            //noinspection ResultOfMethodCallIgnored
+            f.setReadable(false, false);
+            //noinspection ResultOfMethodCallIgnored
+            f.setReadable(true, true);
+            //noinspection ResultOfMethodCallIgnored
+            f.setWritable(false, false);
+            //noinspection ResultOfMethodCallIgnored
+            f.setWritable(true, true);
+            //noinspection ResultOfMethodCallIgnored
+            f.setExecutable(false, false);
+        }
+    }
+
+    private static SecretKey getOrCreateSecretKey() throws Exception {
+        synchronized (KEY_LOCK) {
+            KeyStore ks = KeyStore.getInstance(KEYSTORE_PROVIDER);
+            ks.load(null);
+            if (ks.containsAlias(KEY_ALIAS)) {
+                KeyStore.Entry entry = ks.getEntry(KEY_ALIAS, null);
+                if (entry instanceof KeyStore.SecretKeyEntry) {
+                    SecretKey existing = ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+                    if (existing != null) {
+                        return existing;
+                    }
+                }
+                ks.deleteEntry(KEY_ALIAS);
+            }
+            KeyGenerator kg = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER);
+            KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(KEY_SIZE_BITS)
+                    .setRandomizedEncryptionRequired(true)
+                    .build();
+            kg.init(spec);
+            return kg.generateKey();
+        }
+    }
+
+    private static boolean hasCredMagic(byte[] raw) {
+        if (raw == null || raw.length < CRED_MAGIC.length + 1) {
+            return false;
+        }
+        for (int i = 0; i < CRED_MAGIC.length; i++) {
+            if (raw[i] != CRED_MAGIC[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static byte[] encryptCredential(String account, byte[] plaintext) throws Exception {
+        SecretKey key = getOrCreateSecretKey();
+        Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
+        cipher.init(Cipher.ENCRYPT_MODE, key);
+        cipher.updateAAD(account.getBytes(StandardCharsets.UTF_8));
+        byte[] iv = cipher.getIV();
+        if (iv == null || iv.length < MIN_IV_LEN || iv.length > MAX_IV_LEN) {
+            throw new IllegalStateException("Unexpected GCM IV length");
+        }
+        byte[] ciphertext = cipher.doFinal(plaintext);
+        ByteArrayOutputStream framed = new ByteArrayOutputStream(
+                CRED_MAGIC.length + 1 + iv.length + ciphertext.length);
+        framed.write(CRED_MAGIC);
+        framed.write(iv.length & 0xFF);
+        framed.write(iv);
+        framed.write(ciphertext);
+        return framed.toByteArray();
+    }
+
+    private static byte[] decryptCredential(String account, byte[] framed) throws Exception {
+        int headerLen = CRED_MAGIC.length + 1;
+        if (!hasCredMagic(framed) || framed.length < headerLen + MIN_IV_LEN + GCM_TAG_BYTES) {
+            throw new IllegalArgumentException("Malformed credential frame");
+        }
+        int ivLen = framed[CRED_MAGIC.length] & 0xFF;
+        if (ivLen < MIN_IV_LEN || ivLen > MAX_IV_LEN
+                || framed.length < headerLen + ivLen + GCM_TAG_BYTES) {
+            throw new IllegalArgumentException("Invalid credential IV length");
+        }
+        byte[] iv = Arrays.copyOfRange(framed, headerLen, headerLen + ivLen);
+        byte[] ciphertext = Arrays.copyOfRange(framed, headerLen + ivLen, framed.length);
+        SecretKey key = getOrCreateSecretKey();
+        Cipher cipher = Cipher.getInstance(CIPHER_TRANSFORMATION);
+        cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
+        cipher.updateAAD(account.getBytes(StandardCharsets.UTF_8));
+        return cipher.doFinal(ciphertext);
     }
 
     private static File credFile(String filesRoot, String account) {
@@ -54,6 +194,7 @@ final class Relay {
             if (!dir.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 dir.mkdirs();
+                applyPrivateDirPermissions(dir);
             }
             return new File(dir, hex.toString() + ".cred");
         } catch (Exception e) {
@@ -66,30 +207,61 @@ final class Relay {
         try {
             File f = credFile(filesRoot, account);
             if (!f.isFile()) return null;
-            return Files.readAllBytes(f.toPath());
+            byte[] raw = Files.readAllBytes(f.toPath());
+            if (!hasCredMagic(raw)) {
+                // Reject and delete legacy unencrypted credential files; never log secret bytes.
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                android.util.Log.w("UnchartedAPK", "Removed legacy unencrypted credential file; sign-in required");
+                return null;
+            }
+            return decryptCredential(account, raw);
         } catch (Throwable e) {
+            android.util.Log.w("UnchartedAPK", "Failed to decrypt credential; sign-in required");
             return null;
         }
     }
 
     static boolean credSet(String filesRoot, String account, String secret) {
         if (account == null || account.isEmpty() || secret == null) return false;
+        byte[] plaintext = secret.getBytes(StandardCharsets.UTF_8);
+        File tmp = null;
         try {
+            byte[] framed = encryptCredential(account, plaintext);
             File f = credFile(filesRoot, account);
-            try (FileOutputStream out = new FileOutputStream(f)) {
-                out.write(secret.getBytes(StandardCharsets.UTF_8));
+            File parent = f.getParentFile();
+            if (parent != null) {
+                if (!parent.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    parent.mkdirs();
+                }
+                applyPrivateDirPermissions(parent);
             }
-            //noinspection ResultOfMethodCallIgnored
-            f.setReadable(false, false);
-            //noinspection ResultOfMethodCallIgnored
-            f.setReadable(true, true);
-            //noinspection ResultOfMethodCallIgnored
-            f.setWritable(false, false);
-            //noinspection ResultOfMethodCallIgnored
-            f.setWritable(true, true);
+            tmp = new File(parent, f.getName() + ".tmp." + Process.myPid() + "." + Thread.currentThread().getId());
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(framed);
+                out.getFD().sync();
+            }
+            applyPrivateFilePermissions(tmp);
+            try {
+                Files.move(tmp.toPath(), f.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+            tmp = null;
+            applyPrivateFilePermissions(f);
             return true;
         } catch (Throwable e) {
+            android.util.Log.w("UnchartedAPK", "Failed to store encrypted credential");
             return false;
+        } finally {
+            Arrays.fill(plaintext, (byte) 0);
+            if (tmp != null && tmp.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
         }
     }
 
@@ -141,7 +313,6 @@ final class Relay {
                 "org.uncharted.universal.u1.saverelay.token",
                 "org.uncharted.universal.u2.saverelay.token",
                 "org.uncharted.universal.u3.saverelay.token",
-                "io.github.acnhrecomp.saverelay.token",
         };
         for (String auth : peerAuthorities) {
             if (selfAuthority.equals(auth)) continue;
@@ -154,6 +325,11 @@ final class Relay {
                     String sharedRefresh = tokIdx >= 0 ? cur.getString(tokIdx) : "";
                     if (sharedRefresh != null && !sharedRefresh.isEmpty()) {
                         String effectiveUser = (sharedUser == null || sharedUser.isEmpty()) ? "shared" : sharedUser;
+                        String f = files(c);
+                        if (!credSet(f, "dropbox:" + effectiveUser, sharedRefresh)) {
+                            continue;
+                        }
+                        credSet(f, DOWNLOAD_ACCOUNT, sharedRefresh);
                         File cfg = configFile(c);
                         File parent = cfg.getParentFile();
                         if (parent != null) parent.mkdirs();
@@ -164,9 +340,6 @@ final class Relay {
                         try (FileOutputStream out = new FileOutputStream(cfg)) {
                             out.write(json.toString().getBytes(StandardCharsets.UTF_8));
                         }
-                        String f = files(c);
-                        credSet(f, "dropbox:" + effectiveUser, sharedRefresh);
-                        credSet(f, DOWNLOAD_ACCOUNT, sharedRefresh);
                         android.util.Log.i("UnchartedAPK", "Imported shared Dropbox token from " + auth);
                         return true;
                     }
@@ -188,7 +361,9 @@ final class Relay {
             String user = config.optString("user");
             if (user.isEmpty()) return SIGN_IN_AGAIN;
             byte[] tok = credGet(files(c), "dropbox:" + user);
-            return (tok != null && tok.length > 0) ? ON : SIGN_IN_AGAIN;
+            boolean hasTok = tok != null && tok.length > 0;
+            if (tok != null) Arrays.fill(tok, (byte) 0);
+            return hasTok ? ON : SIGN_IN_AGAIN;
         } catch (Exception e) {
             return BROKEN;
         }
@@ -246,20 +421,24 @@ final class Relay {
     }
 
     static JSONObject pullSaves(Context c, GameInfo game, String resolve) {
-        try {
-            String raw = saveRelay(c).pull(game.manifestJson, game.savesDir(c).getAbsolutePath(), resolve);
-            return new JSONObject(raw);
-        } catch (Exception e) {
-            return errorEnvelope(e);
+        synchronized (SYNC_LOCK) {
+            try {
+                String raw = saveRelay(c).pull(game.manifestJson, game.savesDir(c).getAbsolutePath(), resolve);
+                return new JSONObject(raw);
+            } catch (Exception e) {
+                return errorEnvelope(e);
+            }
         }
     }
 
     static JSONObject pushSaves(Context c, GameInfo game, String resolve) {
-        try {
-            String raw = saveRelay(c).push(game.manifestJson, game.savesDir(c).getAbsolutePath(), resolve);
-            return new JSONObject(raw);
-        } catch (Exception e) {
-            return errorEnvelope(e);
+        synchronized (SYNC_LOCK) {
+            try {
+                String raw = saveRelay(c).push(game.manifestJson, game.savesDir(c).getAbsolutePath(), resolve);
+                return new JSONObject(raw);
+            } catch (Exception e) {
+                return errorEnvelope(e);
+            }
         }
     }
 

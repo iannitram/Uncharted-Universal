@@ -18,6 +18,7 @@ class Instance;
 
 namespace VideoCore {
 
+// bbport: custom border color helpers, deterministic SamplerKey, and extra_lod_bias support (Refs #843).
 [[nodiscard]] inline bool UsesCustomBorderColor(const AmdGpu::Sampler& sampler) noexcept {
     return sampler.border_color_type == AmdGpu::BorderColor::Custom;
 }

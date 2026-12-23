@@ -97,6 +97,18 @@ class AppRunEnvironmentTests(unittest.TestCase):
         self.assertEqual(program, 'uncharted-app')
         self.assert_cleaned(seen)
 
+    def test_report_and_cli_commands_route_to_uncharted_universal(self):
+        program, passed, seen = self.run_apprun('--report')
+        self.assertEqual((program, passed), ('uncharted-universal', 'report'))
+        self.assert_cleaned(seen)
+        program, passed, seen = self.run_apprun('--report', '/tmp/out')
+        self.assertEqual((program, passed), ('uncharted-universal', 'report /tmp/out'))
+        self.assert_cleaned(seen)
+        for cmd in ('report', 'setup', 'playtest'):
+            program, passed, seen = self.run_apprun(cmd, '--help')
+            self.assertEqual((program, passed), ('uncharted-universal', f'{cmd} --help'))
+            self.assert_cleaned(seen)
+
     def test_earlier_diagnostic_copy_is_kept_when_the_value_is_empty(self):
         """As bbport-entry.c: an empty value leaves an existing BB_HOST_ copy alone."""
         _, _, seen = self.run_apprun('play', 'u1', extra={'LD_PRELOAD': '',

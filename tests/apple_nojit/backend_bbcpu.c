@@ -15,12 +15,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-uint64_t bb_image_base = 0;
-
-void *runtime_low_map(size_t size, int prot) {
-    void *p = mmap(NULL, size, prot, MAP_ANON | MAP_PRIVATE, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-}
+/* Provided by bbcpu's weak default runtime_low_map/bb_image_base (cpu.c). */
+extern uint64_t bb_image_base;
+void *runtime_low_map(size_t size, int prot);
 
 /* Host functions the guest calls out to (host-call-callback family). */
 static uintptr_t guest_dbl; /* guest code: lea rax,[rdi+rdi]; ret */
@@ -70,8 +67,8 @@ static size_t assemble(uint8_t *b, const uint8_t *code, size_t len) {
 }
 
 static void child(const uint8_t *code_in, size_t len, const nojit_state *in, int out_fd) {
-    uint8_t *mem = mmap(NULL, CODE_SIZE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (mem == MAP_FAILED || len > 256) _exit(40);
+    uint8_t *mem = runtime_low_map(CODE_SIZE, PROT_READ | PROT_WRITE);
+    if (!mem || len > 256) _exit(40);
     uint8_t code[256];
     memcpy(code, code_in, len);
     const void *hosts[] = {NULL, (void *)host_mix, (void *)host_half, (void *)host_cb};
@@ -104,11 +101,23 @@ static void child(const uint8_t *code_in, size_t len, const nojit_state *in, int
 
 int nojit_run(const uint8_t *code, size_t len, const nojit_state *in, nojit_state *out,
               int *fault_vector) {
+    *fault_vector = 255;
     int po[2], pe[2];
-    if (pipe(po) || pipe(pe)) return NOJIT_FAULT;
+    if (pipe(po) != 0) return NOJIT_FAULT;
+    if (pipe(pe) != 0) {
+        close(po[0]);
+        close(po[1]);
+        return NOJIT_FAULT;
+    }
     fflush(NULL);
     pid_t pid = fork();
-    if (pid < 0) { *fault_vector = 255; return NOJIT_FAULT; }
+    if (pid < 0) {
+        close(po[0]);
+        close(po[1]);
+        close(pe[0]);
+        close(pe[1]);
+        return NOJIT_FAULT;
+    }
     if (pid == 0) {
         close(po[0]); close(pe[0]);
         dup2(pe[1], 2);
