@@ -452,14 +452,26 @@ extern "C" int bbgpu_init(const BbGpuConfig* config) {
 }
 
 namespace Libraries::Kernel { void StartKernelService(); }
+#if defined(BB_ONLINE) && BB_ONLINE
 extern "C" void bbnet_register(void); // bbnet/bbnet_glue.cpp: network and PSN (co-op)
+#else
+extern "C" void bbnet_configure(const char* app0, const char* serial, const char* title,
+                                const char* app_ver) {
+    (void)app0;
+    (void)serial;
+    (void)title;
+    (void)app_ver;
+}
+#endif
 extern "C" void bbgpu_register_kernel(void) {
     Libraries::Kernel::StartKernelService();
     Core::Loader::SymbolsResolver resolver;
     Libraries::Kernel::RegisterEventQueue(&resolver);
     Libraries::AvPlayer::RegisterLib(&resolver);
     Libraries::Videodec2::RegisterLib(&resolver);
+#if defined(BB_ONLINE) && BB_ONLINE
     bbnet_register();
+#endif
 }
 
 extern "C" uintptr_t bbgpu_resolve(const char* scoped_nid) {

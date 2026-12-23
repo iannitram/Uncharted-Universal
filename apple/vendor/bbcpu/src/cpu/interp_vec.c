@@ -2,6 +2,7 @@
 /* bbcpu interpreter: SSE/AVX instructions. Legacy SSE forms merge into the destination and keep
  * bits 128-255; VEX forms take a separate first source and zero the bits above their width. */
 #include "cpu_internal.h"
+#include "x86_sem.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,70 +70,23 @@ static float fmax_x86(float a, float b) { return a > b ? a : b; }
 static double dmin_x86(double a, double b) { return a < b ? a : b; }
 static double dmax_x86(double a, double b) { return a > b ? a : b; }
 
-static double round_mxcsr(double x, int truncate, uint32_t mxcsr) {
-    if (truncate) return trunc(x);
-    switch ((mxcsr >> 13) & 3) {
-    case 0: return nearbyint(x);
-    case 1: return floor(x);
-    case 2: return ceil(x);
-    default: return trunc(x);
-    }
-}
 static int32_t cvt_f2i32(double x, int truncate, uint32_t mxcsr) {
-    const double r = round_mxcsr(x, truncate, mxcsr);
-    if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
-    return (int32_t)r;
+    return bb_x86_f2i32(x, truncate, mxcsr);
 }
 static int64_t cvt_f2i64(double x, int truncate, uint32_t mxcsr) {
-    const double r = round_mxcsr(x, truncate, mxcsr);
-    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
-    return (int64_t)r;
+    return bb_x86_f2i64(x, truncate, mxcsr);
 }
 static double round_mode(double x, int imm, uint32_t mxcsr) {
-    const int mode = (imm & 4) ? (int)((mxcsr >> 13) & 3) : imm & 3;
-    switch (mode) {
-    case 0: return nearbyint(x);
-    case 1: return floor(x);
-    case 2: return ceil(x);
-    default: return trunc(x);
-    }
+    return bb_x86_round_mode(x, imm, mxcsr);
 }
 
 /* cmpps/cmpss predicates (0-31). */
 static int fcompare(double a, double b, int predicate) {
-    const int unordered = a != a || b != b;
-    int r;
-    switch (predicate & 7) {
-    case 0: r = !unordered && a == b; break;
-    case 1: r = !unordered && a < b; break;
-    case 2: r = !unordered && a <= b; break;
-    case 3: r = unordered; break;
-    case 4: r = unordered || a != b; break;
-    case 5: r = unordered || !(a < b); break;
-    case 6: r = unordered || !(a <= b); break;
-    default: r = !unordered; break;
-    }
-    if (predicate & 8) { /* the _UQ/_OQ/... variants of predicates 8-15: */
-        switch (predicate & 7) {
-        case 0: r = unordered || a == b; break;  /* EQ_UQ */
-        case 1: r = unordered || !(a >= b); break; /* NGE */
-        case 2: r = unordered || !(a > b); break;  /* NGT */
-        case 3: r = 0; break;                       /* FALSE */
-        case 4: r = !unordered && a != b; break;   /* NEQ_OQ */
-        case 5: r = !unordered && a >= b; break;   /* GE */
-        case 6: r = !unordered && a > b; break;    /* GT */
-        default: r = 1; break;                      /* TRUE */
-        }
-    }
-    return r;
+    return bb_x86_fcompare(a, b, predicate);
 }
 
 static void comis(BbCpu *cpu, double a, double b) {
-    uint64_t f = cpu->flags & ~(uint64_t)F_ARITH;
-    if (a != a || b != b) f |= F_ZF | F_PF | F_CF;
-    else if (a < b) f |= F_CF;
-    else if (a == b) f |= F_ZF;
-    cpu->flags = f;
+    cpu->flags = bb_x86_comis_flags(cpu->flags, a, b);
 }
 
 static uint16_t f32_to_f16(float value) {
@@ -174,10 +128,10 @@ static float f16_to_f32(uint16_t h) {
     return f;
 }
 
-static int16_t sat16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v; }
-static uint16_t usat16(int32_t v) { return v > 65535 ? 65535 : v < 0 ? 0 : (uint16_t)v; }
-static int8_t sat8(int32_t v) { return v > 127 ? 127 : v < -128 ? -128 : (int8_t)v; }
-static uint8_t usat8(int32_t v) { return v > 255 ? 255 : v < 0 ? 0 : (uint8_t)v; }
+static int16_t sat16(int32_t v) { return bb_x86_sat16(v); }
+static uint16_t usat16(int32_t v) { return bb_x86_usat16(v); }
+static int8_t sat8(int32_t v) { return bb_x86_sat8(v); }
+static uint8_t usat8(int32_t v) { return bb_x86_usat8(v); }
 
 /* Packed/scalar floating-point binary operations. kind: 0 add 1 sub 2 mul 3 div 4 min 5 max. */
 static void fbinary(BbCpu *cpu, const BbInsn *in, int kind, int dbl, int scalar) {
