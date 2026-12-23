@@ -662,16 +662,35 @@ impl ChildRunner {
         }
         map.into_iter().collect()
     }
+    /// Build the child-process `Command` for `program` with `args`, `env`, closed stdin,
+    /// optional stdout-to-stderr relay for interactive prompts, and `host_env` cleanups.
+    pub fn build_command(
+        program: &Path,
+        args: Vec<OsString>,
+        env: &[(String, String)],
+        relay_prompt_stdio: bool,
+        host: &[crate::host_env::Change],
+    ) -> Command {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null());
+        if relay_prompt_stdio {
+            command.stdout(Stdio::from(std::io::stderr()));
+        }
+        if !host.is_empty() {
+            crate::host_env::apply_to_command(&mut command, host);
+        }
+        command
+    }
 }
 
 impl Runner for ChildRunner {
     fn run(&self, game: Game, env: &[(String, String)], guest_argv: Option<&Path>) -> Result<i32> {
         let args = self.args_with_env(game, env, guest_argv)?;
         let child_env = Self::enrich_env(&self.program, &args, env, Os::current());
-        let status = Command::new(&self.program)
-            .args(args)
-            .envs(child_env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
+        let status = Self::build_command(&self.program, args, &child_env, false, &[])
             .status()
             .map_err(|e| {
                 Error::Launch(format!("could not start {}: {e}", self.program.display()))

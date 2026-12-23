@@ -859,6 +859,13 @@ impl Sha256 {
     }
 }
 
+/// Lowercase hex SHA-256 of an in-memory byte slice using [`Sha256`].
+pub(crate) fn sha256_bytes_hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.finalize_hex()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,7 +13,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use uncharted_core::artwork::{self, Art};
 use uncharted_core::dump::{self, DumpReport};
 use uncharted_core::fleet::{self, DeviceRecord, Drift};
@@ -33,10 +33,10 @@ use uncharted_core::{host_env, profile, saves, Error, Result};
 type Done = std::result::Result<Outcome, Outcome>;
 
 /// The Steam shortcut's name when it opens the collection (no game named).
-pub const COLLECTION_TITLE: &str = "Uncharted: The Nathan Drake Collection";
+pub const COLLECTION_TITLE: &str = uncharted_core::setup::SHORTCUT_NAME;
 
 /// The fleet records file under the launcher's config folder (one `fleet::to_line` per line).
-pub const FLEET_FILE: &str = "fleet.txt";
+pub const FLEET_FILE: &str = uncharted_core::setup::FLEET_FILE;
 
 pub fn dispatch(command: &str, args: &[String], ctx: &Ctx) -> Outcome {
     let done = match command {
@@ -599,16 +599,13 @@ impl RuntimeRunner {
     }
 
     fn with_args(&self, args: Vec<OsString>, env: &[(String, String)]) -> Command {
-        let mut command = Command::new(&self.program);
-        command
-            .args(args)
-            .envs(env.iter().map(|(name, value)| (name, value)))
-            .stdin(Stdio::null());
-        if self.relay_prompt_stdio {
-            command.stdout(Stdio::from(io::stderr()));
-        }
-        host_env::apply_to_command(&mut command, &self.host);
-        command
+        ChildRunner::build_command(
+            &self.program,
+            args,
+            env,
+            self.relay_prompt_stdio,
+            &self.host,
+        )
     }
 }
 
