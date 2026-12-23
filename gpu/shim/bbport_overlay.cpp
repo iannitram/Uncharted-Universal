@@ -538,7 +538,7 @@ void Menu() {
         for (int i = 0; i < BbSettings::PresetCount; ++i) {
             char label[64];
             const float scale = BbSettings::PresetScale(i);
-            const int output = s.output_res;
+            const int output = std::clamp(int(s.output_res), 0, BbSettings::OutputCount - 1);
             std::snprintf(label, sizeof(label), "%s (x%.1f, render %dx%d)",
                           BbSettings::PresetName(i), scale,
                           int(std::lround(BbSettings::OutputWidths[output] / scale / 2) * 2),
@@ -673,8 +673,11 @@ void Menu() {
     }
 
     ImGui::SeparatorText(T("Output resolution", "Выходное разрешение"));
-    static const char* outputs[] = {"1280 x 720", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
-    int output = s.output_res;
+    static const char* outputs[] = {
+        "1280 x 720",  "1920 x 1080", "2560 x 1440", "3840 x 2160", "1600 x 900",  "1920 x 1200",
+        "2560 x 1080", "2560 x 1600", "2880 x 1620", "3200 x 1800", "3440 x 1440", "5120 x 2160"};
+    static_assert(int(sizeof(outputs) / sizeof(outputs[0])) == BbSettings::OutputCount);
+    const int output = std::clamp(int(s.output_res), 0, BbSettings::OutputCount - 1);
     if (ImGui::BeginCombo(T("Output resolution", "Выходное разрешение"), outputs[output])) {
         for (int i = 0; i < BbSettings::OutputCount; ++i) {
             if (ImGui::Selectable(outputs[i], i == output)) {
