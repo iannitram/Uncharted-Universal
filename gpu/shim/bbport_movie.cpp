@@ -5,6 +5,7 @@
 // Ported from BilalReloaded's Uncharted PC port (gpu/shim/gow3_movie.cpp): movie frames at a
 // patched render resolution. See bbport_movie.h.
 #include "bbport_movie.h"
+#include "bbport_render_size.h"
 #include "../bbgpu.h"
 
 #include <algorithm>
@@ -28,8 +29,8 @@ const Size& Display() {
     static const Size size = [] {
         Size s;
         if (const char* env = std::getenv("BB_MOVIE_SIZE")) {
-            if (std::sscanf(env, "%ux%u", &s.width, &s.height) == 2 && s.width >= 64 && s.height >= 64 &&
-                s.width <= 7680 && s.height <= 4320) {
+            if (BbRenderSizeParse::ParseResolution(env, BbRenderSizeParse::ParseMode::MovieBounds,
+                                                   s.width, s.height)) {
                 return s;
             }
             s = {};
@@ -85,9 +86,11 @@ bool GameResolution(std::uint32_t& width, std::uint32_t& height) {
         if (automatic.width) {
             return Size{automatic.width, automatic.height};
         }
-        unsigned w = 0, h = 0;
+        std::uint32_t w = 0, h = 0;
         const char* res = std::getenv("BB_GAME_RES");
-        if (res && std::sscanf(res, "%ux%u", &w, &h) == 2 && w >= 640 && h >= 360 &&
+        if (res &&
+            BbRenderSizeParse::ParseResolution(res, BbRenderSizeParse::ParseMode::RenderBounds, w,
+                                               h) &&
             (w != 1920 || h != 1080)) {
             return Size{w & ~1u, h & ~1u};
         }
