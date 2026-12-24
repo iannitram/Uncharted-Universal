@@ -59,15 +59,15 @@ static void map_image(const char *path) {
     }
     uint64_t end = 0;
     for (int i = 0; i < eh->e_phnum; ++i) {
-        const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type != PT_LOAD) continue;
-        if (ph->p_filesz > ph->p_memsz || ph->p_offset > file_size ||
-            ph->p_filesz > file_size - ph->p_offset || ph->p_vaddr > UINT64_MAX - ph->p_memsz) {
+        Elf64_Phdr ph;
+        memcpy(&ph, data + eh->e_phoff + (uint64_t)i * (uint64_t)eh->e_phentsize, sizeof(ph));
+        if (ph.p_type != PT_LOAD) continue;
+        if (!bbrecomp_elf64_valid_load_segment(&ph, file_size)) {
             fprintf(stderr, "%s: PT_LOAD segment %d out of bounds\n", path, i);
             free(data);
             exit(1);
         }
-        if (ph->p_vaddr + ph->p_memsz > end) end = ph->p_vaddr + ph->p_memsz;
+        if (ph.p_vaddr + ph.p_memsz > end) end = ph.p_vaddr + ph.p_memsz;
     }
     if (end == 0 || end > UINT64_MAX - UINT64_C(16383)) {
         fprintf(stderr, "%s: empty or overflowing PT_LOAD span\n", path);
@@ -81,10 +81,11 @@ static void map_image(const char *path) {
     base = (uint64_t)(uintptr_t)image;
     image_size = mapped;
     for (int i = 0; i < eh->e_phnum; ++i) {
-        const Elf64_Phdr *ph = (const Elf64_Phdr *)(data + eh->e_phoff + (uint64_t)i * eh->e_phentsize);
-        if (ph->p_type != PT_LOAD) continue;
-        if (ph->p_filesz) memcpy(image + ph->p_vaddr, data + ph->p_offset, (size_t)ph->p_filesz);
-        if (ph->p_flags & PF_X) bbcpu_add_guest_code(base + ph->p_vaddr, ph->p_memsz);
+        Elf64_Phdr ph;
+        memcpy(&ph, data + eh->e_phoff + (uint64_t)i * (uint64_t)eh->e_phentsize, sizeof(ph));
+        if (ph.p_type != PT_LOAD) continue;
+        if (ph.p_filesz) memcpy(image + ph.p_vaddr, data + ph.p_offset, (size_t)ph.p_filesz);
+        if (ph.p_flags & PF_X) bbcpu_add_guest_code(base + ph.p_vaddr, ph.p_memsz);
     }
     free(data);
 }
