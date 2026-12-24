@@ -185,8 +185,7 @@ void bbcpu_trace_set_regs(BbCpu *cpu, const BbRecRegs *regs) {
 
 /* ---- the recorder ---- */
 
-extern uint64_t bb_image_base __attribute__((weak));
-static uint64_t image_base(void) { return &bb_image_base ? bb_image_base : 0; }
+static uint64_t image_base(void) { return bbcpu_image_base(); }
 
 enum { MAX_TARGETS = 1 << 16, TARGET_SLOTS = 1 << 17, LOG_LIMIT = 64 << 20 };
 /* The return address of the calls the recorded function makes (never guest code). */
