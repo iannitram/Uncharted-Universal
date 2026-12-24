@@ -243,10 +243,54 @@ static void test_elf64_load_vaddr_and_gpr64_helpers(void) {
     ++tests_passed;
 }
 
+static void test_rip_window_helpers(void) {
+    const uint64_t code_at = UINT64_C(0x30000000000);
+    const uint64_t scratch_at = UINT64_C(0x31000000000);
+    const size_t rip_size = 1u << 15; /* 32 KiB */
+    const size_t scratch_size = 1u << 16; /* 64 KiB */
+    uint64_t page = 0;
+
+    /* Valid target inside 32 KiB window */
+    CHECK(bbrecomp_valid_rip_window(UINT64_C(0x32000001234), 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 1 &&
+          page == UINT64_C(0x32000000000));
+    /* Exact boundary: target + 32 == page + rip_size */
+    CHECK(bbrecomp_valid_rip_window(UINT64_C(0x32000000000) + rip_size - 32u, 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 1);
+    /* Span crosses end of window (Note: target = base + 0x7fe1 aligns to page = base + 0x4000 -> ok;
+     * target = base + 0x3fe1 aligns to base -> offset 0x3fe1 + 32 <= 0x8000 ok;
+     * when window_bytes == page_size == 0x4000, offset 0x3fe1 + 32 > 0x4000 fails!) */
+    CHECK(bbrecomp_valid_rip_window(UINT64_C(0x32000003fe1), 32u, 0x4000u, 0x4000u,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    /* NULL page rejected */
+    CHECK(bbrecomp_valid_rip_window(0x100u, 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    /* UINT64_MAX wraparound (~0ull and ~0ull - 15) rejected */
+    CHECK(bbrecomp_valid_rip_window(UINT64_MAX, 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    CHECK(bbrecomp_valid_rip_window(UINT64_MAX - 15u, 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    CHECK(bbrecomp_valid_rip_window(UINT64_C(0xffffffffffff8010), 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    /* Overlap with CODE_AT (including page just below CODE_AT whose 32 KiB window reaches CODE_AT) */
+    CHECK(bbrecomp_valid_rip_window(code_at + 0x100u, 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    CHECK(bbrecomp_valid_rip_window(code_at - 0x4000u + 0x10u, 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    /* Overlap with SCRATCH_AT */
+    CHECK(bbrecomp_valid_rip_window(scratch_at + 0x8000u, 32u, 0x4000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, &page) == 0);
+    /* Invalid page_size (non-power-of-two or 0) */
+    CHECK(bbrecomp_valid_rip_window(UINT64_C(0x32000001000), 32u, 0x3000u, rip_size,
+                                    code_at, 0x4000u, scratch_at, scratch_size, NULL) == 0);
+}
+
 int main(void) {
     test_jump_table_underflow();
     test_jump_table_bounds_and_atomicity();
     test_elf64_load_vaddr_and_gpr64_helpers();
+    test_rip_window_helpers();
     printf("test_wave17_bbrecomp: %d/3 passed\n", tests_passed);
+    printf("test_wave17_bbrecomp_wave133: rip_window ok\n");
     return 0;
 }

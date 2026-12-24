@@ -33,14 +33,14 @@ static uint64_t rip_at;
 static int uses_rip;
 
 static int map_rip_target(uint64_t target) {
-    const uint64_t page = target & ~UINT64_C(0x3fff);
-    const uint64_t code_end = UINT64_C(0x30000000000) + 0x4000, scratch_end = UINT64_C(0x31000000000) + SCRATCH;
-    if (page < code_end && page + RIP_SIZE > UINT64_C(0x30000000000)) return 0;
-    if (page < scratch_end && page + RIP_SIZE > UINT64_C(0x31000000000)) return 0;
-    if (target + 32 > page + RIP_SIZE) return 0;
+    uint64_t page = 0;
+    if (!bbrecomp_valid_rip_window(target, 32u, UINT64_C(0x4000), RIP_SIZE,
+                                   CODE_AT, 0x4000u, SCRATCH_AT, SCRATCH, &page)) {
+        return 0;
+    }
     if (rip_mem && rip_at == page) return 1;
     if (rip_mem) munmap(rip_mem, RIP_SIZE);
-    rip_mem = mmap((void *)page, RIP_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+    rip_mem = mmap((void *)(uintptr_t)page, RIP_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
     if (rip_mem == MAP_FAILED) { rip_mem = NULL; return 0; }
     rip_at = page;
     return 1;

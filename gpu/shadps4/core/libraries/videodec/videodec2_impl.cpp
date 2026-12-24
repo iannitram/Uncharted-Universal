@@ -334,13 +334,19 @@ bool VdecDecoder::WriteMovieCopy(const AVFrame& frame, u64 base) {
     }
     // The movie keeps its own shape inside the display size: black bars at the top and bottom
     // (16:10) or at the sides (ultrawide) instead of a stretched picture.
-    u32 fit_width = width, fit_height = height;
-    if ((u64)frame.width * height > (u64)frame.height * width) {
-        fit_height = std::min(height, (u32)((u64)width * frame.height / frame.width) & ~1u);
-    } else {
-        fit_width = std::min(width, (u32)((u64)height * frame.width / frame.height) & ~1u);
+    // bbport: reject non-positive signed AVFrame dimensions before unsigned cast (#675, #940).
+    if (frame.width <= 0 || frame.height <= 0) {
+        return false;
     }
-    const u32 left = (width - fit_width) / 2 & ~1u, top = (height - fit_height) / 2 & ~1u;
+    // bbport: reuse shared NV12-even-aligned ComputeMovieFitRect and reject degenerate 0-extent fits (#675, #940).
+    const BbMovie::MovieFitRect fit =
+        BbMovie::ComputeMovieFitRect(width, height, static_cast<u32>(frame.width),
+                                     static_cast<u32>(frame.height));
+    if (fit.width == 0u || fit.height == 0u) {
+        return false;
+    }
+    const u32 fit_width = fit.width, fit_height = fit.height;
+    const u32 left = fit.left, top = fit.top;
     if ((u32)m_scaled->width != fit_width || (u32)m_scaled->height != fit_height) {
         av_frame_unref(m_scaled);
         m_scaled->format = AV_PIX_FMT_NV12;

@@ -492,6 +492,65 @@ static void test_tsc_scaling_and_hooked_max(void) {
     ++tests_passed;
 }
 
+static void test_f16c_and_minmax_sem_parity(void) {
+    /* Exact zeros, signs, normals, max finite half (65504), and overflow to +/-Inf */
+    CHECK(bb_x86_f32_to_f16(0.0f) == 0x0000u && rc_f32_to_f16(0.0f) == 0x0000u);
+    CHECK(bb_x86_f32_to_f16(-0.0f) == 0x8000u && rc_f32_to_f16(-0.0f) == 0x8000u);
+    CHECK(bb_x86_f32_to_f16(1.0f) == 0x3c00u && bb_x86_f16_to_f32(0x3c00u) == 1.0f);
+    CHECK(bb_x86_f32_to_f16(-2.0f) == 0xc000u && bb_x86_f16_to_f32(0xc000u) == -2.0f);
+    CHECK(bb_x86_f32_to_f16(65504.0f) == 0x7bffu && rc_f16_to_f32(0x7bffu) == 65504.0f);
+    /* 65520.0f = exact midpoint between 65504 (odd ulp=1) and 65536 (overflow) -> rounds to +Inf (0x7c00) */
+    CHECK(bb_x86_f32_to_f16(65520.0f) == 0x7c00u);
+    CHECK(bb_x86_f32_to_f16(INFINITY) == 0x7c00u && bb_x86_f32_to_f16(-INFINITY) == 0xfc00u);
+    CHECK(isinf(bb_x86_f16_to_f32(0x7c00u)) && !signbit(bb_x86_f16_to_f32(0x7c00u)));
+    CHECK(isinf(bb_x86_f16_to_f32(0xfc00u)) && signbit(bb_x86_f16_to_f32(0xfc00u)));
+
+    /* Subnormal tie-to-even and subnormal-to-normal carry */
+    const float two_neg25 = ldexpf(1.0f, -25); /* exact tie between 0 and 2^-24 (even=0) */
+    const float above_two_neg25 = ldexpf(1.5f, -25);
+    const float below_min_norm_round_up = ldexpf(2047.75f, -25); /* rounds up to 2^-14 = 0x0400 */
+    CHECK(bb_x86_f32_to_f16(two_neg25) == 0x0000u);
+    CHECK(bb_x86_f32_to_f16(above_two_neg25) == 0x0001u);
+    CHECK(bb_x86_f16_to_f32(0x0001u) == ldexpf(1.0f, -24));
+    CHECK(bb_x86_f32_to_f16(below_min_norm_round_up) == 0x0400u);
+
+    /* Signaling NaN -> quiet NaN with payload preservation */
+    uint32_t snan_bits = 0x7f802001u; /* sNaN with bit 13 set */
+    float snan_f = 0.0f;
+    memcpy(&snan_f, &snan_bits, sizeof(snan_f));
+    CHECK(bb_x86_f32_to_f16(snan_f) == 0x7e01u);
+    float back_nan = bb_x86_f16_to_f32(0x7c01u); /* f16 sNaN -> quieted f32 qNaN */
+    uint32_t back_bits = 0;
+    memcpy(&back_bits, &back_nan, sizeof(back_bits));
+    CHECK(isnan(back_nan) && (back_bits & 0x00402000u) == 0x00402000u);
+
+    /* x86 MINSS/MAXSS/MINSD/MAXSD ordered tie & NaN second-operand semantics */
+    CHECK(rc_fminf(NAN, 3.0f) == 3.0f);
+    CHECK(isnan(rc_fminf(3.0f, NAN)));
+    CHECK(rc_fmaxf(NAN, -3.0f) == -3.0f);
+    CHECK(isnan(rc_fmaxf(-3.0f, NAN)));
+    CHECK(signbit(rc_fminf(0.0f, -0.0f)) && !signbit(rc_fminf(-0.0f, 0.0f)));
+    CHECK(signbit(rc_fmaxd(0.0, -0.0)) && !signbit(rc_fmaxd(-0.0, 0.0)));
+
+    /* rc_vld / rc_vst / rc_vset bounds clamping */
+    uint8_t buf[32];
+    for (int i = 0; i < 32; ++i) buf[i] = (uint8_t)(i + 1);
+    BbVec zero_ld = rc_vld((uint64_t)(uintptr_t)buf, 0);
+    CHECK(zero_ld.q[0] == 0 && zero_ld.q[3] == 0);
+    BbVec clamped_ld = rc_vld((uint64_t)(uintptr_t)buf, 64);
+    CHECK(clamped_ld.b[0] == 1 && clamped_ld.b[31] == 32);
+    BbVec dst;
+    memset(&dst, 0xff, sizeof(dst));
+    rc_vset(&dst, clamped_ld, 16, 1);
+    CHECK(dst.b[15] == 16 && dst.b[16] == 0 && dst.b[31] == 0);
+    uint8_t out_buf[32];
+    memset(out_buf, 0, sizeof(out_buf));
+    rc_vst((uint64_t)(uintptr_t)out_buf, -4, clamped_ld);
+    CHECK(out_buf[0] == 0);
+    rc_vst((uint64_t)(uintptr_t)out_buf, 64, clamped_ld);
+    CHECK(out_buf[0] == 1 && out_buf[31] == 32);
+}
+
 int main(void) {
     bbcpu_add_guest_code((uintptr_t)code_buf, sizeof(code_buf));
     static BbCpu warm;
@@ -504,6 +563,8 @@ int main(void) {
     test_x86_sem_parity();
     test_x87_sem_and_image_base_parity();
     test_tsc_scaling_and_hooked_max();
+    test_f16c_and_minmax_sem_parity();
     printf("test_wave17_bbcpu: %d/8 passed\n", tests_passed);
+    printf("test_wave17_bbcpu_wave132: f16c/minmax/rc_vset ok\n");
     return 0;
 }

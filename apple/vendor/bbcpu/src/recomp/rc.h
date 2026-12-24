@@ -127,17 +127,24 @@ static inline uint64_t rc_shift_flags(uint64_t f, int kind, uint64_t a, unsigned
 static inline BbVec rc_vld(uint64_t address, int size) {
     BbVec v;
     memset(&v, 0, sizeof(v));
-    memcpy(v.b, (const void *)address, (size_t)size);
+    if (size <= 0) return v;
+    if (size > (int)sizeof(v.b)) size = (int)sizeof(v.b);
+    memcpy(v.b, (const void *)(uintptr_t)address, (size_t)size);
     bb_fence_load();
     return v;
 }
 static inline void rc_vst(uint64_t address, int size, BbVec v) {
+    if (size <= 0) return;
+    if (size > (int)sizeof(v.b)) size = (int)sizeof(v.b);
     bb_fence_store();
-    memcpy((void *)address, v.b, (size_t)size);
+    memcpy((void *)(uintptr_t)address, v.b, (size_t)size);
 }
 static inline void rc_vset(BbVec *d, BbVec v, int bytes, int vex) {
-    memcpy(d->b, v.b, (size_t)bytes);
-    if (vex && bytes < 32) memset(d->b + bytes, 0, (size_t)(32 - bytes));
+    if (!d) return;
+    if (bytes < 0) bytes = 0;
+    if (bytes > (int)sizeof(d->b)) bytes = (int)sizeof(d->b);
+    if (bytes > 0) memcpy(d->b, v.b, (size_t)bytes);
+    if (vex && bytes < (int)sizeof(d->b)) memset(d->b + bytes, 0, (size_t)((int)sizeof(d->b) - bytes));
 }
 static inline BbVec rc_vgpr(uint64_t value) {
     BbVec v;
@@ -161,6 +168,14 @@ static inline int16_t rc_sat16(int32_t v) { return bb_x86_sat16(v); }
 static inline uint16_t rc_usat16(int32_t v) { return bb_x86_usat16(v); }
 static inline int8_t rc_sat8(int32_t v) { return bb_x86_sat8(v); }
 static inline uint8_t rc_usat8(int32_t v) { return bb_x86_usat8(v); }
+
+/* x86 ordered min/max and IEEE-754 F16C conversions shared with interp_vec.c (Wave 132, #928). */
+static inline float rc_fminf(float a, float b) { return bb_x86_fminf(a, b); }
+static inline float rc_fmaxf(float a, float b) { return bb_x86_fmaxf(a, b); }
+static inline double rc_fmind(double a, double b) { return bb_x86_fmind(a, b); }
+static inline double rc_fmaxd(double a, double b) { return bb_x86_fmaxd(a, b); }
+static inline uint16_t rc_f32_to_f16(float value) { return bb_x86_f32_to_f16(value); }
+static inline float rc_f16_to_f32(uint16_t h) { return bb_x86_f16_to_f32(h); }
 
 /* rdtsc: the guest's 1.6 GHz counter, as bbcpu_tsc computes it (interp.c). */
 #if defined(__aarch64__)

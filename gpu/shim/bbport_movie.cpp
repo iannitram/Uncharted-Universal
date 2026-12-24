@@ -92,7 +92,7 @@ bool GameResolution(std::uint32_t& width, std::uint32_t& height) {
             BbRenderSizeParse::ParseResolution(res, BbRenderSizeParse::ParseMode::RenderBounds, w,
                                                h) &&
             (w != 1920 || h != 1080)) {
-            return Size{w & ~1u, h & ~1u};
+            return Size{AlignEvenExtent(w), AlignEvenExtent(h)};
         }
         return Size{};
     }();
@@ -151,17 +151,13 @@ bool NeedsCpuScale(std::uint32_t display_w, std::uint32_t display_h, std::uint32
     if (diff * 100 <= std::min(lhs, rhs)) {
         return false;
     }
-    std::uint32_t fit_w = display_w, fit_h = display_h;
-    if (lhs > rhs) {
-        fit_h = std::min(
-            display_h, static_cast<std::uint32_t>(std::uint64_t(display_w) * frame_h / frame_w) & ~1u);
-    } else {
-        fit_w = std::min(
-            display_w, static_cast<std::uint32_t>(std::uint64_t(display_h) * frame_w / frame_h) & ~1u);
+    const MovieFitRect fit = ComputeMovieFitRect(display_w, display_h, frame_w, frame_h);
+    if (fit.width == 0u || fit.height == 0u) {
+        return false;
     }
     // Same-aspect frames fill the display canvas completely, so the GPU movie shader samples
     // the native decoded planes directly via Remap + MovieShaderConstant with zero CPU scale.
-    return fit_w != display_w || fit_h != display_h;
+    return fit.width != display_w || fit.height != display_h;
 }
 
 void RecordFrame(std::uint64_t base, std::uint32_t width, std::uint32_t height, std::uint32_t pitch,
