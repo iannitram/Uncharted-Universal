@@ -704,5 +704,135 @@ impl Runner for ChildRunner {
     }
 }
 
+/// A program in the same folder as `exe`, with the OS's executable suffix.
+pub fn beside_exe(exe: &Path, name: &str) -> PathBuf {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    match exe.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(file),
+        _ => PathBuf::from(file),
+    }
+}
+
+/// Resolves the pure-Rust `uncharted-run` loader (#911, #803, #639).
+///
+/// Packaged desktop layouts stage the GPU-linked `uncharted-run` binary inside `bin/` next to its
+/// bundled shared libraries (`bin/uncharted-run.exe` on Windows, `bin/uncharted-run` on Linux);
+/// prefer that copy when it is a file and fall back to `uncharted-run` beside `exe`.
+pub fn resolve_runtime_program(exe: &Path, os: Os) -> PathBuf {
+    if matches!(os, Os::Windows | Os::Linux) {
+        if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
+            let bin_name = if os == Os::Windows {
+                "uncharted-run.exe"
+            } else {
+                "uncharted-run"
+            };
+            let candidate = dir.join("bin").join(bin_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    beside_exe(exe, "uncharted-run")
+}
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod exe_resolution_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "uncharted-launch-exe-{label}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn beside_exe_handles_parent_relative_and_root_paths() {
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let expected_cli = format!("uncharted-universal{suffix}");
+
+        assert_eq!(
+            beside_exe(
+                Path::new("/opt/uncharted/uncharted-app"),
+                "uncharted-universal"
+            ),
+            Path::new("/opt/uncharted").join(&expected_cli)
+        );
+        assert_eq!(
+            beside_exe(Path::new("uncharted-universal"), "uncharted-universal"),
+            PathBuf::from(&expected_cli)
+        );
+        assert_eq!(
+            beside_exe(Path::new("/"), "uncharted-universal"),
+            PathBuf::from(&expected_cli)
+        );
+        assert_eq!(
+            beside_exe(Path::new(""), "uncharted-universal"),
+            PathBuf::from(&expected_cli)
+        );
+    }
+
+    #[test]
+    fn resolve_runtime_program_prefers_packaged_bin_on_linux_and_ignores_dir() {
+        let temp = TempDir::new("linux-bin");
+        let exe = temp.0.join("uncharted-universal");
+        let bin_runner = temp.0.join("bin").join("uncharted-run");
+        fs::create_dir_all(&bin_runner).unwrap();
+        assert_eq!(
+            resolve_runtime_program(&exe, Os::Linux),
+            beside_exe(&exe, "uncharted-run")
+        );
+
+        fs::remove_dir_all(&bin_runner).unwrap();
+        fs::write(&bin_runner, b"runner").unwrap();
+        assert_eq!(resolve_runtime_program(&exe, Os::Linux), bin_runner);
+    }
+
+    #[test]
+    fn resolve_runtime_program_prefers_packaged_bin_on_windows() {
+        let temp = TempDir::new("win-bin");
+        let exe = temp.0.join("uncharted-universal.exe");
+        let bin_runner = temp.0.join("bin").join("uncharted-run.exe");
+        fs::create_dir_all(bin_runner.parent().unwrap()).unwrap();
+        fs::write(&bin_runner, b"runner").unwrap();
+
+        assert_eq!(resolve_runtime_program(&exe, Os::Windows), bin_runner);
+    }
+
+    #[test]
+    fn resolve_runtime_program_falls_back_when_bin_absent_or_on_mac() {
+        let temp = TempDir::new("fallback");
+        let exe = temp.0.join("uncharted-universal");
+        assert_eq!(
+            resolve_runtime_program(&exe, Os::Linux),
+            beside_exe(&exe, "uncharted-run")
+        );
+
+        let bin_runner = temp.0.join("bin").join("uncharted-run");
+        fs::create_dir_all(bin_runner.parent().unwrap()).unwrap();
+        fs::write(&bin_runner, b"runner").unwrap();
+        assert_eq!(
+            resolve_runtime_program(&exe, Os::Mac),
+            beside_exe(&exe, "uncharted-run")
+        );
+    }
+}
