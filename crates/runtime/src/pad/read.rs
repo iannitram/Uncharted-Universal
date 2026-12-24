@@ -1180,7 +1180,7 @@ impl Pad {
 
 use super::ControllerInfo;
 
-const PAD_FILE_BUTTON_NAMES: [(&str, u32); 16] = [
+const NAMES: [(&str, u32); 16] = [
     ("cross", button::CROSS),
     ("circle", button::CIRCLE),
     ("square", button::SQUARE),
@@ -1198,6 +1198,8 @@ const PAD_FILE_BUTTON_NAMES: [(&str, u32); 16] = [
     ("left", button::LEFT),
     ("right", button::RIGHT),
 ];
+
+const PAD_FILE_BUTTON_NAMES: [(&str, u32); 16] = NAMES;
 
 #[cfg(test)]
 mod pad_token_parity_tests {
