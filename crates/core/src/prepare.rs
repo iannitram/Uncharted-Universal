@@ -195,7 +195,7 @@ pub fn load_image(executable: &[u8]) -> Result<Image> {
     }
 
     // The PS4 SELF magic `4f 15 3d 1d` (`parse_self` in `prepare.py`); not `00 15 3d 1d`.
-    let is_self = executable.starts_with(b"\x4f\x15\x3d\x1d");
+    let is_self = executable.starts_with(&PS4_SELF_MAGIC);
     let base = if is_self {
         let count = u16le(executable, 24)? as u64;
         let table_bytes = count
@@ -257,10 +257,10 @@ pub fn load_image(executable: &[u8]) -> Result<Image> {
             let offset = u64le(executable, at + 8)?;
             let size = u64le(executable, at + 16)?;
             let mem = u64le(executable, at + 24)?;
-            if flags & 0x800 == 0 {
+            if flags & SELF_ENTRY_SEGMENT == 0 {
                 continue;
             }
-            if flags & 10 != 0 {
+            if !self_entry_is_plain(flags) {
                 return Err(fail("encrypted/compressed SELF segment is unsupported"));
             }
             let index = ((flags >> 20) & 4095) as usize;
@@ -1152,8 +1152,21 @@ fn inspect_libc(source: &[u8]) -> Result<LibcEvidence> {
     })
 }
 
+/// First four bytes of a PS4 SELF container (`0x1D3D154F` little-endian) (`#938`).
+pub const PS4_SELF_MAGIC: [u8; 4] = [0x4f, 0x15, 0x3d, 0x1d];
+/// SELF entry flag indicating the descriptor carries a loadable segment (`#938`).
+pub const SELF_ENTRY_SEGMENT: u64 = 0x800;
+/// SELF entry flags for encrypted (`0x2`) or compressed (`0x8`) segment payloads (`#938`).
+pub const SELF_ENTRY_ENCRYPTED_OR_COMPRESSED: u64 = 0x2 | 0x8;
+
+/// True when a SELF entry's 64-bit `flags` word either does not carry a segment or carries
+/// an unencrypted, uncompressed plain segment (`#938`).
+pub const fn self_entry_is_plain(flags: u64) -> bool {
+    flags & SELF_ENTRY_SEGMENT == 0 || flags & SELF_ENTRY_ENCRYPTED_OR_COMPRESSED == 0
+}
+
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::game_download::encode_hex_lower(bytes)
 }
 
 /// The symbol names `analysis.json` names when an import's NID is one of them
