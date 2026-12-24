@@ -65,10 +65,10 @@ static Ops ops1(const BbInsn *in) {
     return o;
 }
 
-static float fmin_x86(float a, float b) { return a < b ? a : b; }
-static float fmax_x86(float a, float b) { return a > b ? a : b; }
-static double dmin_x86(double a, double b) { return a < b ? a : b; }
-static double dmax_x86(double a, double b) { return a > b ? a : b; }
+static float fmin_x86(float a, float b) { return bb_x86_fminf(a, b); }
+static float fmax_x86(float a, float b) { return bb_x86_fmaxf(a, b); }
+static double dmin_x86(double a, double b) { return bb_x86_fmind(a, b); }
+static double dmax_x86(double a, double b) { return bb_x86_fmaxd(a, b); }
 
 static int32_t cvt_f2i32(double x, int truncate, uint32_t mxcsr) {
     return bb_x86_f2i32(x, truncate, mxcsr);
@@ -90,42 +90,10 @@ static void comis(BbCpu *cpu, double a, double b) {
 }
 
 static uint16_t f32_to_f16(float value) {
-    uint32_t x;
-    memcpy(&x, &value, 4);
-    const uint32_t sign = (x >> 16) & 0x8000;
-    int32_t exp = (int32_t)((x >> 23) & 0xff) - 127 + 15;
-    uint32_t mant = x & 0x7fffff;
-    if (((x >> 23) & 0xff) == 0xff) return (uint16_t)(sign | 0x7c00 | (mant ? 0x200 : 0));
-    if (exp >= 31) return (uint16_t)(sign | 0x7c00);
-    if (exp <= 0) {
-        if (exp < -10) return (uint16_t)sign;
-        mant |= 0x800000;
-        const int shift = 14 - exp;
-        uint32_t half = mant >> shift;
-        const uint32_t rest = mant & ((1u << shift) - 1), mid = 1u << (shift - 1);
-        if (rest > mid || (rest == mid && (half & 1))) ++half;
-        return (uint16_t)(sign | half);
-    }
-    uint32_t half = ((uint32_t)exp << 10) | (mant >> 13);
-    const uint32_t rest = mant & 0x1fff;
-    if (rest > 0x1000 || (rest == 0x1000 && (half & 1))) ++half;
-    return (uint16_t)(sign | half);
+    return bb_x86_f32_to_f16(value);
 }
 static float f16_to_f32(uint16_t h) {
-    const uint32_t sign = (uint32_t)(h & 0x8000) << 16;
-    uint32_t exp = (h >> 10) & 0x1f, mant = h & 0x3ff, x;
-    if (exp == 0) {
-        if (!mant) x = sign;
-        else {
-            exp = 127 - 15 + 1;
-            while (!(mant & 0x400)) { mant <<= 1; --exp; }
-            x = sign | (exp << 23) | ((mant & 0x3ff) << 13);
-        }
-    } else if (exp == 31) x = sign | 0x7f800000 | (mant << 13);
-    else x = sign | ((exp - 15 + 127) << 23) | (mant << 13);
-    float f;
-    memcpy(&f, &x, 4);
-    return f;
+    return bb_x86_f16_to_f32(h);
 }
 
 static int16_t sat16(int32_t v) { return bb_x86_sat16(v); }

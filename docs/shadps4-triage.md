@@ -148,3 +148,4 @@ Facts the public table leaves out (game names, comments, origins), for the porte
 - `gpu/shim/bbport_settings.{h,cpp}` & `gpu/shim/bbport_overlay.cpp`: 12-resolution `outputs[]` parity and dead-effect removal (`#1000`); stale Bloodborne patch comment replaced with `crates/core/src/patches.rs` / `crates/core/src/cheats.rs` (`#844`).
 - `gpu/shim/bbport_movie.{h,cpp}`: `constexpr MacroblockAlignedExtent` and `ActiveUvSpan` helpers alongside `FrameCropOffset` (`#675`).
 - Provenance catalog synced with `gpu/VENDOR.txt` (`#841`, `#843`, `#844`).
+- Wave 134 (`#675`, `#940`): `gpu/shim/bbport_movie.{h,cpp}` and `gpu/shadps4/core/libraries/videodec/videodec2_impl.cpp` share `constexpr BbMovie::ComputeMovieFitRect` and `BbMovie::AlignEvenExtent` with zero-extent guards before `av_frame_get_buffer` / `sws_scale`.
