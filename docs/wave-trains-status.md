@@ -273,3 +273,19 @@ Pending spec deltas recorded without mutating `SPEC.md` directly during stacked 
   - `crates/core/src/language.rs` & `app/src/settings_file.rs`: `read_existing_json_object` and crash-safe `write_json_object` (`#921`).
   - `crates/core/src/playtest.rs` & `crates/runtime/src/pad/read.rs`: `PAD_BUTTON_TOKENS`, `parse_pad_axis_token`, and `parse_pad_mouse_token` (`#937`).
   - Codemap, roadmap, pipeline, and train-status sync (`#823`, `#824`, `#830`), plus `check_wave117_119_*` and `check_wave120_121_*`.
+
+### Trains 60–61 (`Waves 122–131`: Imported TSC/eh_frame/SideWindow/MovieBounds & Native Patch/Runtime/UserDir Dedup)
+
+- **Merged Trains 56–57:** `#1212` (`train/wave102-106-imported-code`, Waves 102–106) merged into `main` @ `3c44965871edeaa8ecd726e75175f923be9ce588` (`3c44965871ed`); `#1213` (`train/wave107-111-native-codemap`, Waves 107–111) merged into `main` @ `eb28ed5ab32c9a887cecc4492c747503ed0a3d7c` (`eb28ed5ab32c`, current `main` HEAD).
+- **Open Stacked Trains 58–59:** `#1214` (`train/wave112-116-imported-code` @ `d6dab534068c8dea0786e785dbd215a41436b74f` / `d6dab534068c` -> `main`, Waves 112–116) and `#1215` (`train/wave117-121-native-codemap` @ `cb8227e83ad64af8da9926d448f520de49051e16` / `cb8227e83ad6` -> `train/wave112-116-imported-code`, Waves 117–121).
+- **Train 60 (`train/wave122-126-imported-code`, Waves 122–126 — Imported Code First):**
+  - `apple/vendor/bbcpu`: `BBCPU_HOOKED_MAX` in `bbcpu_config.h` + `recomp.c` `0`/`64` gating, `x86_sem.h` `bb_x86_tsc_scale_factors` & `bb_x86_tsc_from_timespec`, `rc.h` 16-helper delegation to `x86_sem.h`, and `interp.c` TSC unification (`#928`).
+  - `apple/vendor/bloodborne-recomp`: `bbrecomp_elf64_valid_eh_frame_segment`, `bbrecomp_elf64_parse_eh_frame_hdr`, and `bbrecomp_elf64_eh_frame_entry` in `bbrecomp_elf64.h` + `scan.c` `.eh_frame_hdr` routing & `realloc` OOM hardening (`#929`).
+  - `gpu/shadps4/video_core/buffer_cache/buffer_cache.{h,cpp}`: `IsRangeWithinArena`, `ComputeSideReadbackWindow`, `CollectPageSideCopies`, and `FlushIfCurrentLandingTick` / landing write-tick flush unification (`#967`).
+  - `gpu/shim/bbport_render_size.h`, `gpu/shim/bbport_movie.cpp`, & `tests/test_movie_scaling.cpp`: `ParseMode::MovieBounds` (`64..=7680` x `64..=4320`) replacing lax `std::sscanf("%ux%u")` in `Display()` (`BB_MOVIE_SIZE`) and `GameResolution()` (`BB_GAME_RES`) (`#952`, `#675`).
+  - Auditors: `check_wave122_123_imported_rc_sem_and_ehframe.py` and `check_wave124_126_shadps4_sidewindow_and_movie_parse.py`.
+- **Train 61 (`train/wave127-131-native-codemap`, Waves 127–131 — Native Rust & Codemap/Roadmaps Sync):**
+  - `crates/core/src/setup.rs` & `crates/cli/src/commands.rs`: `setup::read_patch_selection` single-BOM hardening & `commands::read_selection` deduplication (`#938`).
+  - `crates/core/src/launch.rs`, `crates/cli/src/commands.rs`, & `app/src/pages_io.rs`: `launch::beside_exe` & `launch::resolve_runtime_program` fixing packaged `bin/uncharted-run[.exe]` discovery in `pages_io::probe_path` (`#911`, `#803`, `#639`).
+  - `crates/core/src/saves.rs`, `app/src/load.rs`, `crates/cli/src/commands/hub.rs`, & `crates/cli/src/commands.rs`: `saves::resolve_user_dir_with_override` unifying trimmed `BB_USER_DIR` resolution (`#670`).
+  - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave127_129_native_patches_runtime_and_userdir_dedup.py` and `check_wave130_131_codemap_roadmap_and_train_sync.py`.
