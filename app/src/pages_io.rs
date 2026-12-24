@@ -22,7 +22,7 @@ use uncharted_core::tune::{self, Bench, HardwareReport};
 
 /// A game's backups: `<data>/backups/<game key>/<stamp>`.
 pub fn backups_dir(backups: &Path, game: Game) -> PathBuf {
-    backups.join(game.key())
+    backup::game_backups_dir(backups, game)
 }
 
 /// What the Saves page shows of `game`.
@@ -51,22 +51,6 @@ pub fn game_saves(game: Game, user_dir: &Path, backups: &Path) -> GameSaves {
     }
 }
 
-/// Pick `base` if `<dir>/<base>` does not exist yet; otherwise `<base>-2`, `<base>-3`, ...
-/// so a quick Back up + Delete (or two backups in the same second) do not collide.
-fn unique_stamp(dir: &Path, base: &str) -> String {
-    if !dir.join(base).exists() {
-        return base.to_owned();
-    }
-    let mut n = 2u32;
-    loop {
-        let candidate = format!("{base}-{n}");
-        if !dir.join(&candidate).exists() {
-            return candidate;
-        }
-        n = n.saturating_add(1);
-    }
-}
-
 /// Back the slot's saves up into a new stamped folder, then keep the newest `backup::KEEP`.
 /// Returns the stamp.
 pub fn back_up(
@@ -77,7 +61,7 @@ pub fn back_up(
     now: u64,
 ) -> Result<String, String> {
     let dir = backups_dir(backups, game);
-    let stamp = unique_stamp(&dir, &saves::stamp(now, slot));
+    let stamp = backup::unique_stamp(&dir, &saves::stamp(now, slot));
     backup::backup_saves(
         game,
         &core_saves::slot_dir(user_dir, game, slot),

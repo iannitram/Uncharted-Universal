@@ -61,6 +61,31 @@ pub fn list(backups: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
+/// Per-game backups directory: `<backups_root>/<game key>`.
+pub fn game_backups_dir(backups_root: &Path, game: Game) -> PathBuf {
+    backups_root.join(game.key())
+}
+
+/// Pick `base` if `<backups_dir>/<base>` does not exist yet (including broken symlinks);
+/// otherwise `<base>-2`, `<base>-3`, ... up to `9_999`, falling back to `<base>-<pid>`.
+pub fn unique_stamp(backups_dir: &Path, base: &str) -> String {
+    if backups_dir.join(base).symlink_metadata().is_err() {
+        return base.to_owned();
+    }
+    for n in 2..10_000u32 {
+        let candidate = format!("{base}-{n}");
+        if backups_dir.join(&candidate).symlink_metadata().is_err() {
+            return candidate;
+        }
+    }
+    format!("{base}-{}", std::process::id())
+}
+
+/// Collision-free stamp for an update backup (`update-<unix_secs>`, with `-2`, `-3`, ... suffix).
+pub fn unique_update_stamp(backups_dir: &Path, unix_secs: u64) -> String {
+    unique_stamp(backups_dir, &format!("update-{unix_secs}"))
+}
+
 /// Delete the oldest backups so that `keep` remain; return the deleted names, oldest first.
 pub fn prune(backups: &Path, keep: usize) -> Result<Vec<String>> {
     let mut names = list(backups)?;
@@ -69,4 +94,67 @@ pub fn prune(backups: &Path, keep: usize) -> Result<Vec<String>> {
         fs::remove_dir_all(backups.join(name))?;
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("uu-backup-unit-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn game_backups_dir_appends_game_key() {
+        let root = Path::new("/tmp/backups");
+        assert_eq!(game_backups_dir(root, Game::U1), root.join("u1"));
+        assert_eq!(game_backups_dir(root, Game::U2), root.join("u2"));
+        assert_eq!(game_backups_dir(root, Game::U3), root.join("u3"));
+    }
+
+    #[test]
+    fn unique_stamp_progresses_past_collisions() {
+        let dir = TempDir::new("unique-stamp");
+        assert_eq!(unique_stamp(&dir.0, "2026-12-23"), "2026-12-23");
+        fs::create_dir_all(dir.0.join("2026-12-23")).unwrap();
+        assert_eq!(unique_stamp(&dir.0, "2026-12-23"), "2026-12-23-2");
+        fs::create_dir_all(dir.0.join("2026-12-23-2")).unwrap();
+        assert_eq!(unique_stamp(&dir.0, "2026-12-23"), "2026-12-23-3");
+    }
+
+    #[test]
+    fn unique_update_stamp_uses_update_prefix() {
+        let dir = TempDir::new("unique-update-stamp");
+        assert_eq!(unique_update_stamp(&dir.0, 12345), "update-12345");
+        fs::create_dir_all(dir.0.join("update-12345")).unwrap();
+        assert_eq!(unique_update_stamp(&dir.0, 12345), "update-12345-2");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unique_stamp_skips_broken_symlink() {
+        let dir = TempDir::new("broken-symlink");
+        let dangling = dir.0.join("2026-12-23T12-00-00Z-s1");
+        std::os::unix::fs::symlink(dir.0.join("does-not-exist"), &dangling).unwrap();
+        assert!(!dangling.exists());
+        assert!(dangling.symlink_metadata().is_ok());
+        assert_eq!(
+            unique_stamp(&dir.0, "2026-12-23T12-00-00Z-s1"),
+            "2026-12-23T12-00-00Z-s1-2"
+        );
+    }
 }

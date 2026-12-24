@@ -139,20 +139,63 @@ pub fn read_json_object(path: &Path) -> Result<serde_json::Map<String, serde_jso
     }
 }
 
-/// Atomically write a JSON object file via a sibling `.tmp` file and rename. Handles bare
-/// filenames with an empty parent path without calling `create_dir_all("")`.
+/// Read a JSON object file if it exists and is valid, stripping an optional UTF-8 BOM.
+/// Returns `None` when the file is missing, unreadable, whitespace-only, corrupt, or not an object.
+pub fn read_existing_json_object(
+    path: &Path,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let body = text.strip_prefix('\u{feff}').unwrap_or(&text).trim();
+    if body.is_empty() {
+        return None;
+    }
+    match serde_json::from_str::<serde_json::Value>(body).ok()? {
+        serde_json::Value::Object(map) => Some(map),
+        _ => None,
+    }
+}
+
+/// Atomically write a JSON object file via a unique sibling temp file, `sync_all`, and rename.
+/// Handles bare filenames with an empty parent path without calling `create_dir_all("")`.
 pub fn write_json_object(
     path: &Path,
     map: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<()> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
+    use std::fs::OpenOptions;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| Error::Io("JSON path has no file name".to_owned()))?;
+    let folder = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            std::fs::create_dir_all(parent)?;
+            parent
+        }
+        _ => Path::new("."),
+    };
     let text = serde_json::to_string_pretty(map).expect("serializing a JSON map is infallible");
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    std::fs::write(&temporary, text + "\n")?;
-    std::fs::rename(&temporary, path)?;
+    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+    let tmp = folder.join(format!(
+        ".{}.{}-{seq}.tmp",
+        file_name.to_string_lossy(),
+        std::process::id()
+    ));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if let Err(err) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err.into());
+    }
     Ok(())
 }
 
@@ -347,6 +390,49 @@ mod tests {
         std::fs::write(&file, "{broken json").unwrap();
         assert!(write_setting(&file, "it").is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{broken json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_json_object_directory_failure_leaves_no_tmp() {
+        let dir = scratch("write-dir-fail");
+        let target = dir.join("settings.json");
+        std::fs::create_dir_all(&target).unwrap();
+        let mut map = serde_json::Map::new();
+        map.insert(
+            "ui_language".to_owned(),
+            serde_json::Value::String("en".to_owned()),
+        );
+        assert!(write_json_object(&target, &map).is_err());
+        let has_tmp = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
+        assert!(!has_tmp);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_existing_json_object_handles_missing_empty_bom_and_corrupt() {
+        let dir = scratch("read-existing");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+
+        assert_eq!(read_existing_json_object(&file), None);
+
+        std::fs::write(&file, "   \n\t").unwrap();
+        assert_eq!(read_existing_json_object(&file), None);
+
+        std::fs::write(&file, "\u{feff}{\"ui_language\":\"es\"}").unwrap();
+        let got = read_existing_json_object(&file).expect("valid BOM JSON object");
+        assert_eq!(got.get("ui_language").and_then(|v| v.as_str()), Some("es"));
+
+        std::fs::write(&file, "{not json").unwrap();
+        assert_eq!(read_existing_json_object(&file), None);
+
+        std::fs::write(&file, "[1, 2, 3]").unwrap();
+        assert_eq!(read_existing_json_object(&file), None);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
