@@ -212,6 +212,26 @@ pub fn user_dir(os: Os, vars: &Vars, install: &Path) -> Result<PathBuf> {
     Ok(AppDirs::new(vars).data.join("user"))
 }
 
+/// Resolve the saves user directory honoring a non-empty `BB_USER_DIR` override from `lookup`
+/// (trimmed of surrounding whitespace) before falling back to [`user_dir`] (`#670`).
+pub fn resolve_user_dir_with_override<F>(
+    os: Os,
+    vars: &Vars,
+    install: &Path,
+    mut lookup: F,
+) -> Result<PathBuf>
+where
+    F: FnMut(&str) -> Option<String>,
+{
+    if let Some(custom) = lookup("BB_USER_DIR") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+    user_dir(os, vars, install)
+}
+
 /// The folder a game's save lives in on a desktop OS (`<user dir>/Uncharted N`, slot 1; see
 /// [`user_dir`]). Android and iOS keep it inside the app, where save-relay runs:
 /// `Error::Unsupported("saves sync inside the app on <os key>")` from here.
@@ -676,3 +696,121 @@ pub fn mapping_for_layout(user_dir: &Path, layout: SaveLayout) -> Option<String>
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod resolve_user_dir_with_override_tests {
+    use super::*;
+
+    fn linux_vars(data: &Path) -> Vars {
+        let data_s = data.to_string_lossy().into_owned();
+        Vars::from_lookup(Os::Linux, move |key| match key {
+            "HOME" => Some("/home/p".into()),
+            "XDG_DATA_HOME" => Some(data_s.clone()),
+            _ => None,
+        })
+        .unwrap()
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "uncharted-saves-override-{}-{}",
+            label,
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn explicit_override_is_trimmed_and_wins() {
+        let install = temp_dir("explicit-install");
+        let data = temp_dir("explicit-data");
+        let custom = temp_dir("explicit-custom");
+        fs::create_dir_all(install.join("user")).unwrap();
+        let vars = linux_vars(&data);
+        let raw = format!("  {} \t", custom.display());
+
+        let got = resolve_user_dir_with_override(Os::Linux, &vars, &install, |name| {
+            assert_eq!(name, "BB_USER_DIR");
+            Some(raw.clone())
+        })
+        .unwrap();
+        assert_eq!(got, custom);
+
+        let _ = fs::remove_dir_all(&install);
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&custom);
+    }
+
+    #[test]
+    fn override_applies_on_mobile_when_non_empty() {
+        let install = temp_dir("android-install");
+        let data = temp_dir("android-data");
+        let custom = temp_dir("android-custom");
+        let vars = linux_vars(&data);
+
+        let got = resolve_user_dir_with_override(Os::Android, &vars, &install, |name| {
+            assert_eq!(name, "BB_USER_DIR");
+            Some(format!(" {} ", custom.display()))
+        })
+        .unwrap();
+        assert_eq!(got, custom);
+
+        let _ = fs::remove_dir_all(&install);
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&custom);
+    }
+
+    #[test]
+    fn empty_or_whitespace_override_falls_back_to_user_dir() {
+        let install = temp_dir("fallback-install");
+        let data = temp_dir("fallback-data");
+        let vars = linux_vars(&data);
+
+        // No legacy dir -> OS data dir
+        let got_data =
+            resolve_user_dir_with_override(Os::Linux, &vars, &install, |_| Some("   \t  ".into()))
+                .unwrap();
+        assert_eq!(got_data, user_dir(Os::Linux, &vars, &install).unwrap());
+        assert_eq!(got_data, AppDirs::new(&vars).data.join("user"));
+
+        // Legacy <install>/user dir exists -> legacy dir
+        fs::create_dir_all(install.join("user")).unwrap();
+        let got_legacy =
+            resolve_user_dir_with_override(Os::Linux, &vars, &install, |_| Some(String::new()))
+                .unwrap();
+        assert_eq!(got_legacy, install.join("user"));
+
+        // Mobile OS with whitespace override -> Error::Unsupported
+        let mobile_err =
+            resolve_user_dir_with_override(Os::Android, &vars, &install, |_| Some("   ".into()))
+                .unwrap_err();
+        assert!(matches!(mobile_err, Error::Unsupported(_)));
+
+        let _ = fs::remove_dir_all(&install);
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn none_override_delegates_to_user_dir() {
+        let install = temp_dir("none-install");
+        let data = temp_dir("none-data");
+        let vars = linux_vars(&data);
+
+        let got = resolve_user_dir_with_override(Os::Linux, &vars, &install, |_| None).unwrap();
+        assert_eq!(got, user_dir(Os::Linux, &vars, &install).unwrap());
+
+        fs::create_dir_all(install.join("user")).unwrap();
+        let got_legacy =
+            resolve_user_dir_with_override(Os::Linux, &vars, &install, |_| None).unwrap();
+        assert_eq!(got_legacy, install.join("user"));
+
+        let mobile_err =
+            resolve_user_dir_with_override(Os::Android, &vars, &install, |_| None).unwrap_err();
+        assert!(matches!(mobile_err, Error::Unsupported(_)));
+
+        let _ = fs::remove_dir_all(&install);
+        let _ = fs::remove_dir_all(&data);
+    }
+}

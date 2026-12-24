@@ -609,12 +609,12 @@ pub(crate) fn install_pulled_preserving_saves(
             continue;
         }
         let install = dirs.install(game.key());
-        let save_root = match ctx.var("BB_USER_DIR").map(PathBuf::from) {
-            Some(user_dir) => Some(uncharted_core::saves::relay_saves_dir(&user_dir, game)),
-            None => uncharted_core::saves::user_dir(ctx.os, v, &install)
-                .ok()
-                .map(|user_dir| uncharted_core::saves::relay_saves_dir(&user_dir, game)),
-        };
+        let save_root =
+            uncharted_core::saves::resolve_user_dir_with_override(ctx.os, v, &install, |name| {
+                ctx.var(name)
+            })
+            .ok()
+            .map(|user_dir| uncharted_core::saves::relay_saves_dir(&user_dir, game));
         if let Some(save_root) = save_root.filter(|root| root.is_dir()) {
             let backups = uncharted_core::backup::game_backups_dir(&dirs.backups(), game);
             let stamp = super::update_stamp(&backups);

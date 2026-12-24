@@ -823,7 +823,7 @@ pub fn read_patch_selection(path: &Path) -> Result<crate::patches::Selection> {
     };
     let bad = || Error::Patch(format!("{} is not a patch selection", path.display()));
     let value: serde_json::Value =
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| bad())?;
+        serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(|_| bad())?;
     let list = |key: &str| -> Result<Vec<String>> {
         match value.get(key) {
             None => Ok(Vec::new()),
@@ -914,3 +914,74 @@ pub fn prepare_trophies_for_results(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "uncharted-setup-sel-{label}-{}-{n}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn read_patch_selection_handles_missing_valid_bom_and_invalid_inputs() {
+        let dir = TempDir::new("cases");
+        let missing = dir.0.join("missing.json");
+        assert_eq!(
+            read_patch_selection(&missing).unwrap(),
+            crate::patches::Selection::default()
+        );
+
+        let file = dir.0.join("patches.json");
+        fs::write(
+            &file,
+            r#"{"enabled":["60 FPS"],"disabled":["Motion Blur"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_patch_selection(&file).unwrap(),
+            crate::patches::Selection {
+                enabled: vec!["60 FPS".to_owned()],
+                disabled: vec!["Motion Blur".to_owned()],
+            }
+        );
+
+        // Single UTF-8 BOM is stripped cleanly.
+        fs::write(&file, "\u{feff}{\"enabled\":[\"A\"]}").unwrap();
+        assert_eq!(
+            read_patch_selection(&file).unwrap(),
+            crate::patches::Selection {
+                enabled: vec!["A".to_owned()],
+                disabled: Vec::new(),
+            }
+        );
+
+        // Malformed double BOM, non-object JSON, and non-string array elements are rejected.
+        for bad in ["\u{feff}\u{feff}{}", "[]", r#"{"enabled":[123]}"#] {
+            fs::write(&file, bad).unwrap();
+            assert!(
+                matches!(read_patch_selection(&file), Err(Error::Patch(_))),
+                "expected Error::Patch for {bad:?}"
+            );
+        }
+    }
+}
