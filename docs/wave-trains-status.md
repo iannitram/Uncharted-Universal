@@ -258,3 +258,18 @@ Pending spec deltas recorded without mutating `SPEC.md` directly during stacked 
   - `crates/core` `prepare::env_dump_folder` (`#938`) & `ChildRunner::build_command` (`#931`, `#925`).
   - `crates/core` `game_download::sha256_bytes_hex` & `patches::encode_bbpatch2` deduplication (`#933`), routing `bundle::sha256_hex`, `patches::to_patches_bin`, `cheats::to_cheats_bin`, and `render_size::to_deck_720p_bin`.
   - Codemap/roadmap/pipeline sync (`#823`, `#824`, `#830`), plus `check_wave107_109_*` and `check_wave110_111_*`.
+
+### Trains 58–59 (`Waves 112–121`: Imported Recomp/GPU Hardening & Native JSON/Pad/Backup Dedup)
+
+- **Prior Trains 56–57:** `#1212` (`train/wave102-106-imported-code`, Waves 102–106) and `#1213` (`train/wave107-111-native-codemap`, Waves 107–111).
+- **Train 58 (`train/wave112-116-imported-code`, Waves 112–116 — Imported Code First):**
+  - `apple/vendor/` hardening: `bb_x86_fsw_compare`, `bb_x86_x87_to_int`, `bb_x86_f80_to_f64`, `bbcpu_image_base` (`#928`); `bbrecomp_elf64_valid_load_segment`, `bbrecomp_elf64_vaddr_to_offset` (`#929`).
+  - `gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp`: consolidated `CheckVkDeviceLost` and `WaitFenceOrDeviceLost` helpers (`#967`).
+  - `gpu/shim/bbport_movie.{h,cpp}` & `tests/test_movie_scaling.cpp`: `constexpr MacroblockAlignedExtent` and `ActiveUvSpan` helpers alongside `FrameCropOffset` (`#675`).
+  - `gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.h`, `gpu/shim/bbport_overlay.cpp`, `gpu/VENDOR.txt`, and `docs/shadps4-triage.md`: provenance hygiene and title-neutral comments (`#841`, `#843`, `#844`).
+  - Auditors & tests: `check_wave112_113_*` and `check_wave114_116_*`.
+- **Train 59 (`train/wave117-121-native-codemap`, Waves 117–121 — Native Rust & Codemap/Roadmaps Sync):**
+  - `crates/core/src/backup.rs`, `app/src/pages_io.rs`, `crates/cli/src/commands.rs`, and `crates/cli/src/commands/hub.rs`: shared `backup::game_backups_dir`, `backup::unique_stamp`, and `backup::unique_update_stamp` helpers (`#941`, `#932`).
+  - `crates/core/src/language.rs` & `app/src/settings_file.rs`: `read_existing_json_object` and crash-safe `write_json_object` (`#921`).
+  - `crates/core/src/playtest.rs` & `crates/runtime/src/pad/read.rs`: `PAD_BUTTON_TOKENS`, `parse_pad_axis_token`, and `parse_pad_mouse_token` (`#937`).
+  - Codemap, roadmap, pipeline, and train-status sync (`#823`, `#824`, `#830`), plus `check_wave117_119_*` and `check_wave120_121_*`.
