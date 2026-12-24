@@ -2122,3 +2122,56 @@ fn report_clean_logs_prints_no_problems_and_rejects_bad_args() {
     let bad_flag = exec(&["report", "--bogus"], &ctx);
     assert_eq!(bad_flag.code, USAGE);
 }
+
+#[test]
+fn play_plan_trims_bb_user_dir_and_falls_back_on_whitespace() {
+    let dir = TempDir::new("play-bb-user-dir-trim");
+    let (ctx, dirs) = prepared(dir.path(), &[Game::U2]);
+    let custom = dir.path().join("custom-user");
+    let padded = format!("  {} \t", custom.display());
+
+    let v = vars(&ctx).unwrap();
+    let default_user = saves::user_dir(ctx.os, &v, &dirs.install("u2")).unwrap();
+
+    let trimmed_ctx = set(ctx, "BB_USER_DIR", &padded);
+    let trimmed_plan = play_plan(Game::U2, &trimmed_ctx).unwrap();
+    assert_eq!(trimmed_plan.paths.user_dir, custom);
+
+    let ws_ctx = set(trimmed_ctx, "BB_USER_DIR", "   ");
+    let ws_plan = play_plan(Game::U2, &ws_ctx).unwrap();
+    assert_eq!(ws_plan.paths.user_dir, default_user);
+}
+
+#[test]
+fn hub_install_pulled_preserving_saves_falls_back_on_whitespace_bb_user_dir() {
+    let dir = TempDir::new("hub-pull-whitespace-user-dir");
+    let ctx = set(home(dir.path()), "BB_USER_DIR", "   ");
+    let v = vars(&ctx).unwrap();
+    let dirs = AppDirs::new(&v);
+
+    let old_u2 = dirs.install("u2");
+    fs::create_dir_all(&old_u2).unwrap();
+    fs::write(old_u2.join(prepare::MANIFEST_FILE), r#"{"old":true}"#).unwrap();
+    fs::write(old_u2.join("boot-linked.bin"), b"old-boot").unwrap();
+
+    let default_user = saves::user_dir(ctx.os, &v, &old_u2).unwrap();
+    let u2_slot = saves::slot_dir(&default_user, Game::U2, 1);
+    fs::create_dir_all(u2_slot.join("SAVEDATA020")).unwrap();
+    fs::write(u2_slot.join("SAVEDATA020/USR-DATA"), b"u2-ws-fallback").unwrap();
+
+    let staged = dir.path().join("staged");
+    let g = staged.join("u2");
+    fs::create_dir_all(&g).unwrap();
+    fs::write(g.join(prepare::MANIFEST_FILE), r#"{"new":true}"#).unwrap();
+    fs::write(g.join("boot-linked.bin"), b"new-u2").unwrap();
+
+    let installed = hub::install_pulled_preserving_saves(&staged, &dirs, &v, &ctx).unwrap();
+    assert_eq!(installed, vec![Game::U2]);
+    assert_eq!(
+        fs::read(dirs.install("u2").join("boot-linked.bin")).unwrap(),
+        b"new-u2"
+    );
+    let u2_backups = uncharted_core::backup::game_backups_dir(&dirs.backups(), Game::U2);
+    let kept = uncharted_core::backup::list(&u2_backups).unwrap();
+    assert_eq!(kept.len(), 1);
+}

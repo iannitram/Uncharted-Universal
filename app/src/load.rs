@@ -27,13 +27,7 @@ pub const BUNDLE_FILE: &str = "bundle.txt";
 /// Resolve `user_dir` honoring a non-empty `BB_USER_DIR` override before falling back to
 /// `saves::user_dir` (`#670`).
 pub fn user_dir(os: Os, vars: &Vars, install: &Path) -> uncharted_core::Result<PathBuf> {
-    if let Ok(custom) = std::env::var("BB_USER_DIR") {
-        let trimmed = custom.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed));
-        }
-    }
-    saves::user_dir(os, vars, install)
+    saves::resolve_user_dir_with_override(os, vars, install, |name| std::env::var(name).ok())
 }
 
 /// Every save of `game` under `user_dir`, newest first (the lower slot, then the lower name, on

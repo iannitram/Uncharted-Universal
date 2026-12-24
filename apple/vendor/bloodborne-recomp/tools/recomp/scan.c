@@ -100,7 +100,18 @@ static uint64_t next_start(const Function *f, uint32_t n, uint64_t va) {
 
 typedef struct { uint64_t *v; size_t n, cap; } List;
 static void push(List *l, uint64_t x) {
-    if (l->n == l->cap) { l->cap = l->cap ? l->cap * 2 : 1024; l->v = realloc(l->v, l->cap * sizeof(*l->v)); }
+    if (l->n == l->cap) {
+        size_t new_cap = l->cap ? l->cap : 1024;
+        if (l->cap) {
+            if (l->cap > SIZE_MAX / 2) { fprintf(stderr, "out of memory\n"); exit(1); }
+            new_cap = l->cap * 2;
+        }
+        if (new_cap > SIZE_MAX / sizeof(*l->v)) { fprintf(stderr, "out of memory\n"); exit(1); }
+        uint64_t *next = realloc(l->v, new_cap * sizeof(*l->v));
+        if (!next) { fprintf(stderr, "out of memory\n"); exit(1); }
+        l->v = next;
+        l->cap = new_cap;
+    }
     l->v[l->n++] = x;
 }
 static int by_u64(const void *a, const void *b) {
@@ -248,7 +259,16 @@ static uint32_t discover(Function **functions, uint32_t n, const char *pointers)
         candidates.n = 0;
         if (!fresh.n) break;
         /* Each new start is bounded by the next known or new start. */
-        *functions = realloc(*functions, (n + fresh.n) * sizeof(Function));
+        if (fresh.n > SIZE_MAX - n || ((size_t)n + fresh.n) > SIZE_MAX / sizeof(Function)) {
+            fprintf(stderr, "out of memory\n");
+            exit(1);
+        }
+        Function *grown = realloc(*functions, ((size_t)n + fresh.n) * sizeof(Function));
+        if (!grown) {
+            fprintf(stderr, "out of memory\n");
+            exit(1);
+        }
+        *functions = grown;
         uint32_t added = 0;
         for (size_t i = 0; i < fresh.n; ++i) {
             const uint64_t t = fresh.v[i];
@@ -300,30 +320,32 @@ int main(int argc, char **argv) {
         if (bbrecomp_elf64_valid_load_segment(&ph, (size_t)file_size) && nloads < 8)
             loads[nloads++] = ph;
         if (ph.p_type == PT_GNU_EH_FRAME &&
-            ph.p_offset <= file_size && ph.p_filesz <= file_size - ph.p_offset) {
+            ph.p_offset <= file_size && ph.p_filesz <= file_size - ph.p_offset &&
+            bbrecomp_elf64_valid_eh_frame_segment(&ph, (size_t)file_size)) {
             eh_frame = ph;
             has_eh_frame = 1;
         }
     }
     if (!has_eh_frame) { fprintf(stderr, "no PT_GNU_EH_FRAME\n"); free_scan_data(); return 1; }
-    const uint64_t eh_avail = eh_frame.p_filesz ? eh_frame.p_filesz : (file_size - eh_frame.p_offset);
-    if (eh_frame.p_offset > file_size || file_size - eh_frame.p_offset < 12 || eh_avail < 12) {
+
+    /* .eh_frame_hdr: version, eh_frame_ptr_enc, fde_count_enc, table_enc, then the search table
+     * of (initial location, FDE address) pairs, both datarel sdata4 (0x3b) from the header. */
+    const uint64_t eh_avail = eh_frame.p_filesz;
+    if (eh_avail < 12) { fprintf(stderr, "truncated .eh_frame_hdr\n"); free_scan_data(); return 1; }
+    uint32_t count = 0;
+    unsigned char bad_enc[3] = {0, 0, 0};
+    const int eh_rc = bbrecomp_elf64_parse_eh_frame_hdr(data, (size_t)file_size, &eh_frame, &count, bad_enc);
+    if (eh_rc == -1) {
         fprintf(stderr, "truncated .eh_frame_hdr\n");
         free_scan_data();
         return 1;
     }
-
-    /* .eh_frame_hdr: version, eh_frame_ptr_enc, fde_count_enc, table_enc, then the search table
-     * of (initial location, FDE address) pairs, both datarel sdata4 (0x3b) from the header. */
-    const unsigned char *hdr = data + eh_frame.p_offset;
-    if (hdr[0] != 1 || hdr[2] != 0x03 || hdr[3] != 0x3b) {
-        fprintf(stderr, "unexpected .eh_frame_hdr encodings %#x %#x %#x\n", hdr[1], hdr[2], hdr[3]);
+    if (eh_rc == -2) {
+        fprintf(stderr, "unexpected .eh_frame_hdr encodings %#x %#x %#x\n", bad_enc[0], bad_enc[1], bad_enc[2]);
         free_scan_data();
         return 1;
     }
-    uint32_t count;
-    memcpy(&count, hdr + 8, 4);
-    if ((uint64_t)count > (eh_avail - 12) / 8) {
+    if (eh_rc == -3) {
         fprintf(stderr, ".eh_frame_hdr table out of bounds\n");
         free_scan_data();
         return 1;
@@ -332,16 +354,15 @@ int main(int argc, char **argv) {
     if (count && !functions) { fprintf(stderr, "out of memory\n"); free_scan_data(); return 1; }
     uint32_t nfunctions = 0;
     for (uint32_t i = 0; i < count; ++i) {
-        int32_t loc, fde_rel;
-        memcpy(&loc, hdr + 12 + (uint64_t)8 * i, 4);
-        memcpy(&fde_rel, hdr + 16 + (uint64_t)8 * i, 4);
+        uint64_t initial_loc = 0, fde = 0;
+        if (!bbrecomp_elf64_eh_frame_entry(data, (size_t)file_size, &eh_frame, i, &initial_loc, &fde))
+            break;
         /* FDE: length, CIE pointer, pc_begin (pcrel sdata4: augmentation "zR" with 0x1b), pc_range. */
-        const uint64_t fde = eh_frame.p_vaddr + (uint64_t)(int64_t)fde_rel;
         const unsigned char *f = at(fde, 16);
         if (!f) continue;
         uint32_t range;
         memcpy(&range, f + 12, 4);
-        functions[nfunctions++] = (Function){eh_frame.p_vaddr + (uint64_t)(int64_t)loc, range};
+        functions[nfunctions++] = (Function){initial_loc, range};
     }
     if (nfunctions > 1) qsort(functions, nfunctions, sizeof(Function), by_start);
     const uint32_t unwound = nfunctions;

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* Wave 17 unit tests for apple/vendor/bbcpu (Issues #692 and #693). */
 #include "cpu/bbcpu.h"
+#include "cpu/bbcpu_config.h"
 #include "cpu/cpu_internal.h"
 #include "recomp/rc.h"
 
@@ -435,6 +436,62 @@ static void test_x87_sem_and_image_base_parity(void) {
     ++tests_passed;
 }
 
+static void test_tsc_scaling_and_hooked_max(void) {
+    uint64_t n = 0, d = 0;
+
+    /* 1.6 GHz / 24 MHz -> reduced ratio 200 / 3 */
+    bb_x86_tsc_scale_factors(UINT64_C(1600000000), UINT64_C(24000000), &n, &d);
+    CHECK(n == 200 && d == 3);
+
+    /* 1.6 GHz / 1 GHz -> reduced ratio 8 / 5 */
+    bb_x86_tsc_scale_factors(UINT64_C(1600000000), UINT64_C(1000000000), &n, &d);
+    CHECK(n == 8 && d == 5);
+
+    /* cnt_hz == 0 falls back to 24 MHz */
+    bb_x86_tsc_scale_factors(UINT64_C(1600000000), 0, &n, &d);
+    CHECK(n == 200 && d == 3);
+
+    /* tsc_hz == 0 guarded cleanly to 0 / 1 (no divide-by-zero) */
+    bb_x86_tsc_scale_factors(0, UINT64_C(24000000), &n, &d);
+    CHECK(n == 0 && d == 1);
+    bb_x86_tsc_scale_factors(0, 0, &n, &d);
+    CHECK(n == 0 && d == 1);
+
+    /* NULL outputs are safe no-ops */
+    bb_x86_tsc_scale_factors(UINT64_C(1600000000), UINT64_C(24000000), NULL, &d);
+    bb_x86_tsc_scale_factors(UINT64_C(1600000000), UINT64_C(24000000), &n, NULL);
+
+    /* Overflow-safe timespec -> 1.6 GHz TSC conversion */
+    CHECK(bb_x86_tsc_from_timespec(0, 0) == 0);
+    CHECK(bb_x86_tsc_from_timespec(1, 0) == UINT64_C(1600000000));
+    CHECK(bb_x86_tsc_from_timespec(0, 500000000) == UINT64_C(800000000));
+    CHECK(bb_x86_tsc_from_timespec(1, 999999999) ==
+          UINT64_C(1600000000) + (UINT64_C(999999999) * UINT64_C(8)) / UINT64_C(5));
+    /* Large tv_sec (~95 years) that overflows old ((tv_sec * 1e9 + tv_nsec) * 8) / 5 */
+    const uint64_t big_sec = UINT64_C(3000000000);
+    CHECK(bb_x86_tsc_from_timespec(big_sec, UINT64_C(250000000)) ==
+          big_sec * UINT64_C(1600000000) + UINT64_C(400000000));
+
+    /* rc_cas 1/2/4/8-byte success and failure paths */
+    uint8_t u8 = 0x12; uint16_t u16 = 0x1234; uint32_t u32 = 0x12345678u; uint64_t u64 = UINT64_C(0x1122334455667788);
+    uint64_t seen = 0;
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u8, 1, 0x12, 0xab, &seen) == 1 && u8 == 0xab && seen == 0x12);
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u8, 1, 0x12, 0xcd, &seen) == 0 && u8 == 0xab && seen == 0xab);
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u16, 2, 0x1234, 0x5678, &seen) == 1 && u16 == 0x5678 && seen == 0x1234);
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u16, 2, 0x1234, 0x9abc, &seen) == 0 && u16 == 0x5678 && seen == 0x5678);
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u32, 4, 0x12345678u, 0xdeadbeefu, &seen) == 1 && u32 == 0xdeadbeefu && seen == 0x12345678u);
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u32, 4, 0x12345678u, 0x0u, &seen) == 0 && u32 == 0xdeadbeefu && seen == 0xdeadbeefu);
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u64, 8, UINT64_C(0x1122334455667788), UINT64_C(0x99aabbccddeeff00), &seen) == 1 &&
+          u64 == UINT64_C(0x99aabbccddeeff00) && seen == UINT64_C(0x1122334455667788));
+    CHECK(rc_cas((uint64_t)(uintptr_t)&u64, 8, 0, 1, &seen) == 0 &&
+          u64 == UINT64_C(0x99aabbccddeeff00) && seen == UINT64_C(0x99aabbccddeeff00));
+
+    /* bbcpu_config.h default contract */
+    CHECK(BBCPU_HOOKED_MAX == 64);
+
+    ++tests_passed;
+}
+
 int main(void) {
     bbcpu_add_guest_code((uintptr_t)code_buf, sizeof(code_buf));
     static BbCpu warm;
@@ -446,6 +503,7 @@ int main(void) {
     test_x87_frndint_and_fist();
     test_x86_sem_parity();
     test_x87_sem_and_image_base_parity();
-    printf("test_wave17_bbcpu: %d/7 passed\n", tests_passed);
+    test_tsc_scaling_and_hooked_max();
+    printf("test_wave17_bbcpu: %d/8 passed\n", tests_passed);
     return 0;
 }

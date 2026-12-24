@@ -3,6 +3,7 @@
 // How it fits: Called by gpu/CMakeLists.txt; coordinates with bbport_movie.h, core/libraries/videodec/video_utils.h.
 // What to read next: docs/code-map.md and build.sh.
 #include "bbport_movie.h"
+#include "bbport_render_size.h"
 #include "portable.h"
 #if __has_include(<libavcodec/avcodec.h>) && __has_include(<fmt/ranges.h>)
 #define BB_MOVIE_TEST_HAVE_FFMPEG 1
@@ -184,9 +185,67 @@ void TestDecoder1620pNativePath() {
 }
 #endif
 
+void TestRenderSizeParsing() {
+    std::uint32_t w = 0;
+    std::uint32_t h = 0;
+
+    // Valid MovieBounds cases (64x64..=7680x4320), separators, and surrounding ASCII whitespace.
+    assert(BbRenderSizeParse::ParseResolution("64x64", BbRenderSizeParse::ParseMode::MovieBounds, w, h));
+    assert(w == 64 && h == 64);
+    assert(BbRenderSizeParse::ParseResolution("7680x4320", BbRenderSizeParse::ParseMode::MovieBounds, w, h));
+    assert(w == 7680 && h == 4320);
+    assert(BbRenderSizeParse::ParseResolution("2880X1620", BbRenderSizeParse::ParseMode::MovieBounds, w, h));
+    assert(w == 2880 && h == 1620);
+    assert(BbRenderSizeParse::ParseResolution("1920\xC3\x97" "1080", BbRenderSizeParse::ParseMode::MovieBounds, w, h));
+    assert(w == 1920 && h == 1080);
+    assert(BbRenderSizeParse::ParseResolution(" 2560 x 1440 ", BbRenderSizeParse::ParseMode::MovieBounds, w, h));
+    assert(w == 2560 && h == 1440);
+
+    // Invalid MovieBounds cases: bounds, trailing junk, extra separator, negative, 32-bit overflow.
+    const char* const invalid_movie[] = {
+        "63x64", "64x63", "7681x4320", "7680x4321",
+        "2560x1440junk", "1920x1080x60", "-1920x1080",
+        "4294969216x1080", "", "1920", "1920x", "x1080",
+    };
+    for (const char* input : invalid_movie) {
+        w = 0xDEADu;
+        h = 0xBEEFu;
+        assert(!BbRenderSizeParse::ParseResolution(input, BbRenderSizeParse::ParseMode::MovieBounds, w, h));
+        assert(w == 0xDEADu && h == 0xBEEFu);
+    }
+
+    // Valid RenderBounds cases (640x360..=7680x4320).
+    assert(BbRenderSizeParse::ParseResolution("640x360", BbRenderSizeParse::ParseMode::RenderBounds, w, h));
+    assert(w == 640 && h == 360);
+    assert(BbRenderSizeParse::ParseResolution("7680x4320", BbRenderSizeParse::ParseMode::RenderBounds, w, h));
+    assert(w == 7680 && h == 4320);
+    assert(BbRenderSizeParse::ParseResolution("2560X1440", BbRenderSizeParse::ParseMode::RenderBounds, w, h));
+    assert(w == 2560 && h == 1440);
+    assert(BbRenderSizeParse::ParseResolution("1920\xC3\x97" "1080", BbRenderSizeParse::ParseMode::RenderBounds, w, h));
+    assert(w == 1920 && h == 1080);
+    assert(BbRenderSizeParse::ParseResolution(" 2560 x 1440 ", BbRenderSizeParse::ParseMode::RenderBounds, w, h));
+    assert(w == 2560 && h == 1440);
+
+    // Invalid RenderBounds cases: below 640x360, above 8K, junk, extra separator, negative, overflow.
+    const char* const invalid_render[] = {
+        "639x360", "640x359", "64x64", "7681x4320", "7680x4321",
+        "2560x1440junk", "1920x1080x60", "-1920x1080",
+        "4294969216x1080", "", "1920x1080x",
+    };
+    for (const char* input : invalid_render) {
+        w = 0xDEADu;
+        h = 0xBEEFu;
+        assert(!BbRenderSizeParse::ParseResolution(input, BbRenderSizeParse::ParseMode::RenderBounds, w, h));
+        assert(w == 0xDEADu && h == 0xBEEFu);
+    }
+}
+
 } // namespace
 
 int main() {
+    // 0. Canonical resolution parser tests (#952, #675).
+    TestRenderSizeParsing();
+
     // Set BB_MOVIE_SIZE=2880x1620 before any BbMovie call caches Display().
     if (bb_test_setenv("BB_MOVIE_SIZE", "2880x1620") != 0) std::abort();
 

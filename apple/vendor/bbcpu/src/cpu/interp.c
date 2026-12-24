@@ -172,16 +172,16 @@ int bbcpu_trap_state(BbTrapState *state) {
 #if defined(__aarch64__)
 static uint64_t tsc_num, tsc_den;
 void bbcpu_tsc_scale(uint64_t *num, uint64_t *den) {
-    if (!__atomic_load_n(&tsc_den, __ATOMIC_ACQUIRE)) {
-        uint64_t hz;
+    uint64_t d = __atomic_load_n(&tsc_den, __ATOMIC_ACQUIRE);
+    if (!d) {
+        uint64_t hz, n;
         __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
-        uint64_t x = BBCPU_TSC_HZ, y = hz ? hz : 24000000;
-        while (y) { const uint64_t r = x % y; x = y; y = r; }
-        tsc_num = BBCPU_TSC_HZ / x;
-        __atomic_store_n(&tsc_den, (hz ? hz : 24000000) / x, __ATOMIC_RELEASE);
+        bb_x86_tsc_scale_factors(BBCPU_TSC_HZ, hz, &n, &d);
+        __atomic_store_n(&tsc_num, n, __ATOMIC_RELAXED);
+        __atomic_store_n(&tsc_den, d, __ATOMIC_RELEASE);
     }
-    *num = tsc_num;
-    *den = __atomic_load_n(&tsc_den, __ATOMIC_ACQUIRE);
+    *num = __atomic_load_n(&tsc_num, __ATOMIC_RELAXED);
+    *den = d;
 }
 uint64_t bbcpu_tsc(void) {
     uint64_t num, den, counter;
@@ -193,7 +193,8 @@ uint64_t bbcpu_tsc(void) {
 uint64_t bbcpu_tsc(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return ((uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec) * 8 / 5;
+    return bb_x86_tsc_from_timespec(t.tv_sec > 0 ? (uint64_t)t.tv_sec : 0,
+                                     t.tv_nsec > 0 ? (uint64_t)t.tv_nsec : 0);
 }
 #endif
 static uint64_t rdtsc(void) { return bbcpu_tsc(); }

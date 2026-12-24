@@ -1,5 +1,5 @@
 // Teaching guide — What it does: Canonical WIDTHxHEIGHT parser matching `crates/core/src/render_size.rs::parse_resolution` (#952).
-// How it fits: Included by gpu/shim/bbgpu.cpp and tested standalone against the Rust parser.
+// How it fits: Included by gpu/shim/bbgpu.cpp and gpu/shim/bbport_movie.cpp, and tested standalone against the Rust parser.
 // What to read next: crates/core/src/render_size.rs and gpu/shim/bbgpu.cpp.
 #pragma once
 
@@ -11,10 +11,12 @@ namespace BbRenderSizeParse {
 
 enum class ParseMode {
     Extent,        // 1..=16384
+    MovieBounds,   // 64x64..=7680x4320 (BB_MOVIE_SIZE)
     RenderBounds,  // 640x360..=7680x4320
     AlignedRender, // RenderBounds + width % 8 == 0 && height % 4 == 0
 };
 
+constexpr std::uint32_t kMinMovieExtent = 64;
 constexpr std::uint32_t kMinWidth = 640;
 constexpr std::uint32_t kMinHeight = 360;
 constexpr std::uint32_t kMaxWidth = 7680;
@@ -102,6 +104,9 @@ inline constexpr bool ParseResolution(std::string_view text,
     switch (mode) {
     case ParseMode::Extent:
         ok = w > 0 && h > 0 && w <= kMaxExtent && h <= kMaxExtent;
+        break;
+    case ParseMode::MovieBounds:
+        ok = w >= kMinMovieExtent && h >= kMinMovieExtent && w <= kMaxWidth && h <= kMaxHeight;
         break;
     case ParseMode::RenderBounds:
         ok = w >= kMinWidth && h >= kMinHeight && w <= kMaxWidth && h <= kMaxHeight;

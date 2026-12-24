@@ -304,11 +304,10 @@ fn update(args: &[String], ctx: &Ctx) -> Done {
                 }
             }
         };
-        let default_user = core("update", saves::user_dir(ctx.os, &v, &install))?;
-        let user_dir = ctx
-            .var("BB_USER_DIR")
-            .map(PathBuf::from)
-            .unwrap_or(default_user);
+        let user_dir = core(
+            "update",
+            saves::resolve_user_dir_with_override(ctx.os, &v, &install, |name| ctx.var(name)),
+        )?;
         let save_root = saves::relay_saves_dir(&user_dir, game);
         if !save_root.exists() {
             core("update", fs::create_dir_all(&save_root).map_err(Into::into))?;
@@ -377,11 +376,8 @@ pub struct PlayPlan {
 pub fn play_plan(game: Game, ctx: &Ctx) -> Result<PlayPlan> {
     let vars = vars(ctx)?;
     let install = AppDirs::new(&vars).install(game.key());
-    let default_user = saves::user_dir(ctx.os, &vars, &install)?;
-    let user_dir = ctx
-        .var("BB_USER_DIR")
-        .map(PathBuf::from)
-        .unwrap_or(default_user);
+    let user_dir =
+        saves::resolve_user_dir_with_override(ctx.os, &vars, &install, |name| ctx.var(name))?;
     let mut player_env: BTreeMap<String, String> = ctx
         .env
         .iter()
@@ -486,29 +482,12 @@ impl PlayPlan {
 /// bundled shared libraries (`bin/uncharted-run.exe` on Windows, `bin/uncharted-run` on Linux);
 /// prefer that copy when present and fall back to `uncharted-run` beside `exe`.
 fn resolve_runtime(exe: &Path, os: Os) -> PathBuf {
-    if matches!(os, Os::Windows | Os::Linux) {
-        if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {
-            let bin_name = if os == Os::Windows {
-                "uncharted-run.exe"
-            } else {
-                "uncharted-run"
-            };
-            let candidate = dir.join("bin").join(bin_name);
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    beside(exe, "uncharted-run")
+    uncharted_core::launch::resolve_runtime_program(exe, os)
 }
 
 /// A program in the same folder as `exe`, with the OS's executable suffix.
 fn beside(exe: &Path, name: &str) -> PathBuf {
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    match exe.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.join(file),
-        _ => PathBuf::from(file),
-    }
+    uncharted_core::launch::beside_exe(exe, name)
 }
 
 /// Platforms whose release does not yet carry the helper keep local play available.
@@ -920,33 +899,7 @@ pub fn steam_running() -> bool {
 
 /// `patches.json` (`{"enabled": [...], "disabled": [...]}`); a missing file is no selection.
 pub fn read_selection(path: &Path) -> Result<Selection> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Selection::default())
-        }
-        Err(error) => return Err(error.into()),
-    };
-    let bad = || Error::Patch(format!("{} is not a patch selection", path.display()));
-    let value: serde_json::Value =
-        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| bad())?;
-    let list = |key: &str| -> Result<Vec<String>> {
-        match value.get(key) {
-            None => Ok(Vec::new()),
-            Some(serde_json::Value::Array(items)) => items
-                .iter()
-                .map(|item| item.as_str().map(str::to_owned).ok_or_else(bad))
-                .collect(),
-            Some(_) => Err(bad()),
-        }
-    };
-    if !value.is_object() {
-        return Err(bad());
-    }
-    Ok(Selection {
-        enabled: list("enabled")?,
-        disabled: list("disabled")?,
-    })
+    uncharted_core::setup::read_patch_selection(path)
 }
 
 fn patches(args: &[String], ctx: &Ctx) -> Done {

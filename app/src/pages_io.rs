@@ -150,13 +150,15 @@ pub fn run(
 /// The cached probe report in the config folder.
 pub const TUNE_CACHE: &str = "tune.json";
 
-/// `uncharted-run` beside this program.
+/// `uncharted-run` for this program, preferring packaged `bin/uncharted-run[.exe]` (#911, #803, #639).
 pub fn probe_path() -> PathBuf {
-    let file = format!("uncharted-run{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(&file)))
-        .unwrap_or_else(|| PathBuf::from(file))
+    match std::env::current_exe() {
+        Ok(exe) => uncharted_core::launch::resolve_runtime_program(
+            &exe,
+            uncharted_core::platform::Os::current(),
+        ),
+        Err(_) => PathBuf::from(format!("uncharted-run{}", std::env::consts::EXE_SUFFIX)),
+    }
 }
 
 /// Run `uncharted-run --probe` and return its report (JSON text), or why not.
@@ -184,11 +186,13 @@ pub const DEFAULT_TUNE_BENCHMARK_SECS: u32 = 30;
 
 /// `uncharted-universal` CLI beside this program.
 pub fn cli_path() -> PathBuf {
-    let cli_name = format!("uncharted-universal{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(&cli_name)))
-        .unwrap_or_else(|| PathBuf::from(cli_name))
+    match std::env::current_exe() {
+        Ok(exe) => uncharted_core::launch::beside_exe(&exe, "uncharted-universal"),
+        Err(_) => PathBuf::from(format!(
+            "uncharted-universal{}",
+            std::env::consts::EXE_SUFFIX
+        )),
+    }
 }
 
 /// Parses `BB_TUNE_BENCHMARK` for Settings Tune (#857):
@@ -502,5 +506,23 @@ mod tests {
         assert_eq!(tune_benchmark_seconds(Some("")), None);
         assert_eq!(tune_benchmark_seconds(Some("bad")), None);
         assert_eq!(tune_benchmark_seconds(Some("45")), Some(45));
+    }
+
+    #[test]
+    fn probe_and_cli_paths_end_with_expected_names() {
+        let expected_probe = format!("uncharted-run{}", std::env::consts::EXE_SUFFIX);
+        let expected_cli = format!("uncharted-universal{}", std::env::consts::EXE_SUFFIX);
+
+        let probe = probe_path();
+        let cli = cli_path();
+
+        assert_eq!(
+            probe.file_name().and_then(|n| n.to_str()),
+            Some(expected_probe.as_str())
+        );
+        assert_eq!(
+            cli.file_name().and_then(|n| n.to_str()),
+            Some(expected_cli.as_str())
+        );
     }
 }
