@@ -480,11 +480,7 @@ pub const RESIZE_DEBOUNCE_MS: u64 = 250;
 /// Returns true when a live window resize or fold/unfold diverges enough from `startup` (>16 px
 /// in either dimension) that a restart prompt should be offered for a full re-render (M21e, #436).
 pub fn resize_needs_restart(startup: (u32, u32), current: (u32, u32)) -> bool {
-    startup.0 > 0
-        && startup.1 > 0
-        && current.0 > 0
-        && current.1 > 0
-        && (startup.0.abs_diff(current.0) > 16 || startup.1.abs_diff(current.1) > 16)
+    uncharted_core::aspect::resize_needs_restart(startup, current)
 }
 
 /// Snapshot of the debounced live-resize / fold-unfold state (M21e, #436).
@@ -518,8 +514,16 @@ impl ResizeMonitor {
         }
     }
 
+    pub fn from_first_extent(debounce_ms: u64) -> Self {
+        Self::new((0, 0), debounce_ms)
+    }
+
     pub fn with_default_debounce(startup: (u32, u32)) -> Self {
         Self::new(startup, RESIZE_DEBOUNCE_MS)
+    }
+
+    pub fn startup_size(&self) -> (u32, u32) {
+        self.startup
     }
 
     pub fn state(&self) -> ResizeState {
@@ -530,6 +534,16 @@ impl ResizeMonitor {
             settled_height,
             just_settled: false,
         }
+    }
+
+    pub fn observe_extent(&mut self, current: (u32, u32), now_ms: u64) -> ResizeState {
+        if current.0 == 0 || current.1 == 0 {
+            return self.state();
+        }
+        if self.startup.0 == 0 || self.startup.1 == 0 {
+            self.startup = current;
+        }
+        self.observe(current, now_ms)
     }
 
     pub fn observe(&mut self, current: (u32, u32), now_ms: u64) -> ResizeState {
@@ -548,7 +562,7 @@ impl ResizeMonitor {
         let Some((pending_size, since_ms)) = self.pending else {
             return self.state();
         };
-        if now_ms.saturating_sub(since_ms) < self.debounce_ms {
+        if now_ms < since_ms || now_ms - since_ms < self.debounce_ms {
             return self.state();
         }
 
@@ -605,14 +619,7 @@ fn automatic_patch(
     // BB_RESOLUTION is the launcher's preferred size. An explicit BB_GAME_RES opts out before
     // this path; a preference uses the same memory checks as a size from the window.
     let requested = var("BB_RESOLUTION")
-        .and_then(|size| {
-            let (width, height) = size.split_once('x')?;
-            Some((
-                width.trim().parse::<u32>().ok()?,
-                height.trim().parse::<u32>().ok()?,
-            ))
-        })
-        .filter(|&(width, height)| width > 0 && height > 0)
+        .and_then(|size| render_size::parse_resolution(&size, render_size::ParseMode::Extent))
         .unwrap_or(screen);
     if requested == render_size::OUTPUT_SIZE || !image.windows(14).any(is_display_block) {
         return None;
@@ -1140,6 +1147,44 @@ mod tests {
             (refolded.settled_width, refolded.settled_height),
             (2092, 1080)
         );
+    }
+
+    #[test]
+    fn resize_monitor_from_first_extent_latches_and_debounces() {
+        let mut monitor = ResizeMonitor::from_first_extent(RESIZE_DEBOUNCE_MS);
+        assert_eq!(monitor.startup_size(), (0, 0));
+
+        // Minimized 0x0 frames before first non-zero frame leave startup_size unlatched.
+        let pre = monitor.observe_extent((0, 0), 10);
+        assert_eq!(monitor.startup_size(), (0, 0));
+        assert!(!pre.needs_restart);
+        assert!(!pre.just_settled);
+
+        // First non-zero extent latches baseline without a false restart prompt.
+        let first = monitor.observe_extent((1600, 900), 100);
+        assert_eq!(monitor.startup_size(), (1600, 900));
+        assert!(!first.needs_restart);
+        assert!(!first.just_settled);
+
+        // Resize to 2560x1440 starts debounce; backwards timestamp does not settle early.
+        assert!(!monitor.observe_extent((2560, 1440), 500).needs_restart);
+        assert!(!monitor.observe_extent((2560, 1440), 400).needs_restart);
+
+        // Debounced resize fires needs_restart && just_settled once >= 250 ms elapsed.
+        let settled = monitor.observe_extent((2560, 1440), 750);
+        assert!(settled.needs_restart);
+        assert!(settled.just_settled);
+        assert_eq!(
+            (settled.settled_width, settled.settled_height),
+            (2560, 1440)
+        );
+
+        // Resizing back to 1600x900 clears needs_restart once debounced.
+        assert!(monitor.observe_extent((1600, 900), 1000).needs_restart);
+        let back = monitor.observe_extent((1600, 900), 1250);
+        assert!(!back.needs_restart);
+        assert!(!back.just_settled);
+        assert_eq!((back.settled_width, back.settled_height), (1600, 900));
     }
 
     #[test]

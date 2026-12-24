@@ -244,3 +244,17 @@ Pending spec deltas recorded without mutating `SPEC.md` directly during stacked 
   - **Neon Waves 97–98 (`#959`, `#942`):** `crates/runtime/src/{benchmark_run.rs,pad/host.rs,trophy.rs}` (`benchmark_run::current_pad()` safe Rust call in `pad/host.rs`; `trophy::Bound::user_dir` direct `crate::file::user_dir()` fallback with zero `cbindgen` drift) and `crates/core/src/hub.rs` + `crates/cli/src/{commands.rs,commands/hub.rs}` (`setup::pairing_code` and `setup::{steam_users,steam_running}` deduplication).
   - **Helium Waves 99–100 (`#941`, `#823`, `#824`, `#830`):** `crates/core/src/{saves,backup,update}.rs` (`saves::synced_files_matching` & `saves::synced_files`) and full `PIPELINE.md`, `ROADMAP.md`, `docs/code-map.md`, and `docs/wave-trains-status.md` synchronization.
   - **Carbon Wave 101:** `docs/wave97-101-native-runtime-core-dedup-and-codemap-sync.md`, 2 `--strict` auditors, and `48` unit tests.
+
+### Trains 56–57 (`Waves 102–111`: Merged `#1209`–`#1211` & Active 10-Wave Stack)
+
+- **Merged Trains 53–55:** `#1209` (`e889b8b9c7f4`, Waves 87–91), `#1210` (`36d66cabd176`, Waves 92–96), and `#1211` (`64e79dc6c440`, Waves 97–101).
+- **Train 56 (`train/wave102-106-imported-code`, Waves 102–106 — Imported Code First):**
+  - Imported `bbcpu` `x86_sem.h` scalar/SIMD/FP/flag/atomic unification (`bb_x86_f2i32`, `bb_x86_fcompare`, `bb_x86_carry_flags`, `#928`), `BBCPU_HOOKED_MAX` & `BB_ENABLE_RECOMP_ANNOTATIONS` compile-out gating (`#928`).
+  - `gpu/CMakeLists.txt` `option(BB_ONLINE ... OFF)` `bbnet` gating & offline `bbnet_configure` stub (`#963`).
+  - `gpu/shim/bbport_settings` Bloodborne patch/cheat/LOD purge + 12-resolution `OutputWidths` parity (`#1000`).
+  - Auditors & tests: `check_wave102_103_*` and `check_wave104_106_*`.
+- **Train 57 (`train/wave107-111-native-codemap`, Waves 107–111 — Native Rust & Codemap/Roadmaps Sync):**
+  - `crates/runtime/src/display.rs` `ResizeMonitor::observe_extent` & `aspect::resize_needs_restart` unification (`#940`).
+  - `crates/core` `prepare::env_dump_folder` (`#938`) & `ChildRunner::build_command` (`#931`, `#925`).
+  - `crates/core` `game_download::sha256_bytes_hex` & `patches::encode_bbpatch2` deduplication (`#933`), routing `bundle::sha256_hex`, `patches::to_patches_bin`, `cheats::to_cheats_bin`, and `render_size::to_deck_720p_bin`.
+  - Codemap/roadmap/pipeline sync (`#823`, `#824`, `#830`), plus `check_wave107_109_*` and `check_wave110_111_*`.

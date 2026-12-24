@@ -92,11 +92,8 @@ pub fn dump_folder(
     env: impl Fn(&str) -> Option<String>,
     dirs: Option<&AppDirs>,
 ) -> Option<PathBuf> {
-    let own = format!("BB_GAME_DIR_{}", game.key().to_ascii_uppercase());
-    env(&own)
-        .filter(|v| !v.is_empty())
-        .or_else(|| env("BB_GAME_DIR").filter(|v| !v.is_empty()))
-        .map(PathBuf::from)
+    prepare::env_dump_folder(game, env)
+        .map(|(folder, _)| folder)
         .or_else(|| dirs.and_then(remembered_dump))
 }
 
