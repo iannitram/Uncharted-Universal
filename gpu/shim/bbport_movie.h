@@ -46,6 +46,24 @@ std::uint64_t ScaledFrameBytes();
 bool NeedsCpuScale(std::uint32_t display_w, std::uint32_t display_h, std::uint32_t frame_w,
                    std::uint32_t frame_h);
 
+/// H.264 16-pixel macroblock-aligned coded extent for an active frame dimension (#675).
+/// For example: 1080 -> 1088, 1835 -> 1840, 1032 -> 1040, 0 -> 0.
+constexpr std::uint32_t MacroblockAlignedExtent(std::uint32_t active_extent) {
+    return active_extent == 0u
+               ? 0u
+               : (active_extent > 0xFFFFFFF0u ? 0xFFFFFFF0u : ((active_extent + 15u) & ~15u));
+}
+
+/// Clamped active UV sampling span [0.0f, 1.0f] so right/bottom padding texels beyond
+/// `active_extent` are never sampled (#675).
+constexpr float ActiveUvSpan(std::uint32_t active_extent, std::uint32_t coded_extent) {
+    return (active_extent == 0u || coded_extent == 0u)
+               ? 0.0f
+               : (active_extent >= coded_extent
+                      ? 1.0f
+                      : static_cast<float>(active_extent) / static_cast<float>(coded_extent));
+}
+
 /// Right/bottom crop offset relative to the macroblock-aligned coded extent (`frame_width` /
 /// `frame_height`), never the 64-byte row stride (`frame_pitch`) (#675).
 constexpr std::uint32_t FrameCropOffset(std::uint32_t coded_extent, std::uint32_t active_extent) {

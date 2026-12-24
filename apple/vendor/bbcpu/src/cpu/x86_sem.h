@@ -22,6 +22,14 @@ enum {
     BB_X86_F_ARITH = 0x08d5u,
 };
 
+/* x87 status-word condition code bitmasks (uu-local, Wave 112, #928). */
+enum {
+    BB_X86_FSW_C0 = 0x0100u,
+    BB_X86_FSW_C2 = 0x0400u,
+    BB_X86_FSW_C3 = 0x4000u,
+    BB_X86_FSW_CC = 0x4500u,
+};
+
 static inline uint64_t bb_x86_mask(int size) {
     if (size <= 0) return 0;
     return size >= 8 ? ~UINT64_C(0) : (UINT64_C(1) << (size * 8)) - 1;
@@ -167,6 +175,81 @@ static inline int16_t bb_x86_sat16(int32_t v) { return v > 32767 ? 32767 : v < -
 static inline uint16_t bb_x86_usat16(int32_t v) { return v > 65535 ? 65535 : v < 0 ? 0 : (uint16_t)v; }
 static inline int8_t bb_x86_sat8(int32_t v) { return v > 127 ? 127 : v < -128 ? -128 : (int8_t)v; }
 static inline uint8_t bb_x86_usat8(int32_t v) { return v > 255 ? 255 : v < 0 ? 0 : (uint8_t)v; }
+
+/* x87 status-word condition codes after FCOM/FUCOM/FTST (uu-local, Wave 112, #928). */
+static inline uint16_t bb_x86_fsw_compare(uint16_t fsw, double a, double b) {
+    uint16_t sw = (uint16_t)(fsw & ~(uint16_t)BB_X86_FSW_CC);
+    if (a != a || b != b) sw |= (uint16_t)BB_X86_FSW_CC;
+    else if (a < b) sw |= (uint16_t)BB_X86_FSW_C0;
+    else if (a == b) sw |= (uint16_t)BB_X86_FSW_C3;
+    return sw;
+}
+
+/* x87 rounding according to FCW.RC (bits 11:10), or truncate when truncate != 0. */
+static inline double bb_x86_round_fcw(double v, int truncate, uint16_t fcw) {
+    if (truncate) return __builtin_trunc(v);
+    switch ((fcw >> 10) & 3) {
+    case 0: return __builtin_nearbyint(v);
+    case 1: return __builtin_floor(v);
+    case 2: return __builtin_ceil(v);
+    default: return __builtin_trunc(v);
+    }
+}
+
+/* x87 float-to-integer conversion with round-before-range-check and integer indefinite. */
+static inline int64_t bb_x86_x87_to_int(double v, int truncate, uint16_t fcw, int size) {
+    const double r = bb_x86_round_fcw(v, truncate, fcw);
+    if (size == 2) {
+        if (r != r || r >= 32768.0 || r < -32768.0) return INT16_MIN;
+        return (int16_t)r;
+    }
+    if (size == 4) {
+        if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
+        return (int32_t)r;
+    }
+    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)r;
+}
+
+/* Portable 80-bit extended-precision float to IEEE-754 double conversion. */
+static inline double bb_x86_f80_to_f64(uint64_t mant, uint16_t se) {
+    const int sign = se >> 15, exp = se & 0x7fff;
+    double v;
+    if (exp == 0 && mant == 0) v = 0.0;
+    else if (exp == 0x7fff) v = (mant << 1) ? __builtin_nan("") : __builtin_inf();
+    else if (exp == 0) v = __builtin_ldexp((double)mant, 1 - 16383 - 63);
+    else v = __builtin_ldexp((double)mant, exp - 16383 - 63);
+    return sign ? -v : v;
+}
+
+/* Portable IEEE-754 double to 80-bit extended-precision float conversion. */
+static inline void bb_x86_f64_to_f80(double v, uint64_t *mant_out, uint16_t *se_out) {
+    if (!mant_out || !se_out) return;
+    uint64_t mant = 0;
+    uint16_t se = __builtin_signbit(v) ? 0x8000u : 0u;
+    if (__builtin_isnan(v)) {
+        mant = UINT64_C(0xC000000000000000);
+        se |= 0x7fffu;
+    } else if (__builtin_isinf(v)) {
+        mant = UINT64_C(0x8000000000000000);
+        se |= 0x7fffu;
+    } else if (v != 0.0) {
+        int exp = 0;
+        const double frac = __builtin_frexp(__builtin_fabs(v), &exp);
+        const int biased = exp - 1 + 16383;
+        if (biased >= 0x7fff) {
+            mant = UINT64_C(0x8000000000000000);
+            se |= 0x7fffu;
+        } else if (biased <= 0) {
+            mant = (uint64_t)__builtin_ldexp(frac, 64 + biased - 1);
+        } else {
+            mant = (uint64_t)__builtin_ldexp(frac, 64);
+            se |= (uint16_t)biased;
+        }
+    }
+    *mant_out = mant;
+    *se_out = se;
+}
 
 
 /* Evaluate x86-64 condition code cc (0..15: O, NO, B, NB, Z, NZ, BE, NBE, S, NS, P, NP, L, NL, LE, NLE). */

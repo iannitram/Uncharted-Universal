@@ -2,6 +2,7 @@
 /* bbcpu interpreter: x87 instructions, with values held as doubles (the game uses x87 in a few
  * plain computations and its libc's printf/strtod). 80-bit memory operands are converted. */
 #include "cpu_internal.h"
+#include "x86_sem.h"
 #include <math.h>
 
 #define M(name) ZYDIS_MNEMONIC_##name
@@ -13,35 +14,23 @@ static double fpop(BbCpu *cpu) { const double v = *st(cpu, 0); cpu->top = (cpu->
 static double load80(uint64_t address) {
     uint64_t mant;
     uint16_t se;
-    memcpy(&mant, (const void *)address, 8);
-    memcpy(&se, (const void *)(address + 8), 2);
-    const int sign = se >> 15, exp = se & 0x7fff;
-    double v;
-    if (exp == 0 && mant == 0) v = 0.0;
-    else if (exp == 0x7fff) v = (mant << 1) ? NAN : INFINITY;
-    else v = ldexp((double)mant, exp - 16383 - 63);
-    return sign ? -v : v;
+    memcpy(&mant, (const void *)(uintptr_t)address, 8);
+    memcpy(&se, (const void *)(uintptr_t)(address + 8), 2);
+    return bb_x86_f80_to_f64(mant, se);
 }
 static void store80(uint64_t address, double v) {
-    uint64_t mant = 0;
-    uint16_t se = signbit(v) ? 0x8000 : 0;
-    if (isnan(v)) { mant = UINT64_C(0xC000000000000000); se |= 0x7fff; }
-    else if (isinf(v)) { mant = UINT64_C(0x8000000000000000); se |= 0x7fff; }
-    else if (v != 0.0) {
-        int exp;
-        const double frac = frexp(fabs(v), &exp); /* v = frac * 2^exp, frac in [0.5, 1) */
-        mant = (uint64_t)ldexp(frac, 64);
-        se |= (uint16_t)(exp - 1 + 16383);
-    }
-    memcpy((void *)address, &mant, 8);
-    memcpy((void *)(address + 8), &se, 2);
+    uint64_t mant;
+    uint16_t se;
+    bb_x86_f64_to_f80(v, &mant, &se);
+    memcpy((void *)(uintptr_t)address, &mant, 8);
+    memcpy((void *)(uintptr_t)(address + 8), &se, 2);
 }
 
 static double load_mem(BbCpu *cpu, const BbInsn *in, const BbOp *op, int integer) {
     const uint64_t address = bbcpu_addr(cpu, in, op);
     if (integer) return (double)bb_sext(bb_load(address, op->size), op->size);
-    if (op->size == 4) { float f; memcpy(&f, (const void *)address, 4); return f; }
-    if (op->size == 8) { double d; memcpy(&d, (const void *)address, 8); return d; }
+    if (op->size == 4) { float f; memcpy(&f, (const void *)(uintptr_t)address, 4); return f; }
+    if (op->size == 8) { double d; memcpy(&d, (const void *)(uintptr_t)address, 8); return d; }
     return load80(address);
 }
 
@@ -51,43 +40,16 @@ static double operand(BbCpu *cpu, const BbInsn *in, const BbOp *op, int integer)
 }
 
 static void set_compare(BbCpu *cpu, double a, double b, int eflags) {
-    if (eflags) {
-        uint64_t f = cpu->flags & ~(uint64_t)F_ARITH;
-        if (a != a || b != b) f |= F_ZF | F_PF | F_CF;
-        else if (a < b) f |= F_CF;
-        else if (a == b) f |= F_ZF;
-        cpu->flags = f;
-    } else {
-        uint16_t sw = cpu->fsw & ~0x4500; /* C0 0x100, C2 0x400, C3 0x4000 */
-        if (a != a || b != b) sw |= 0x4500;
-        else if (a < b) sw |= 0x100;
-        else if (a == b) sw |= 0x4000;
-        cpu->fsw = sw;
-    }
+    if (eflags) cpu->flags = bb_x86_comis_flags(cpu->flags, a, b);
+    else cpu->fsw = bb_x86_fsw_compare(cpu->fsw, a, b);
 }
 
 static double round_x87(BbCpu *cpu, double v, int truncate) {
-    if (truncate) return trunc(v);
-    switch ((cpu->fcw >> 10) & 3) {
-    case 0: return nearbyint(v);
-    case 1: return floor(v);
-    case 2: return ceil(v);
-    default: return trunc(v);
-    }
+    return bb_x86_round_fcw(v, truncate, cpu->fcw);
 }
 
 static int64_t to_int(BbCpu *cpu, double v, int truncate, int size) {
-    const double r = round_x87(cpu, v, truncate);
-    if (size == 2) {
-        if (r != r || r >= 32768.0 || r < -32768.0) return INT16_MIN;
-        return (int16_t)r;
-    }
-    if (size == 4) {
-        if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
-        return (int32_t)r;
-    }
-    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
-    return (int64_t)r;
+    return bb_x86_x87_to_int(v, truncate, cpu->fcw, size);
 }
 
 /* Arithmetic: kind 0 add, 1 mul, 2 sub, 3 subr, 4 div, 5 divr. */
@@ -152,8 +114,8 @@ int bbcpu_exec_x87(BbCpu *cpu, const BbInsn *in) {
         if (op->type == OP_REG && op->kind == RK_X87) *st(cpu, op->reg) = v;
         else {
             const uint64_t address = bbcpu_addr(cpu, in, op);
-            if (op->size == 4) { const float f = (float)v; memcpy((void *)address, &f, 4); }
-            else if (op->size == 8) memcpy((void *)address, &v, 8);
+            if (op->size == 4) { const float f = (float)v; memcpy((void *)(uintptr_t)address, &f, 4); }
+            else if (op->size == 8) memcpy((void *)(uintptr_t)address, &v, 8);
             else store80(address, v);
         }
         if (m == M(FSTP)) fpop(cpu);
@@ -264,7 +226,7 @@ int bbcpu_exec_x87(BbCpu *cpu, const BbInsn *in) {
     case M(FNCLEX): cpu->fsw &= 0x7f00; return 1;
     case M(FNSTENV): { /* 28-byte protected-mode environment; then all exceptions masked */
         const uint64_t a = bbcpu_addr(cpu, in, &in->op[0]);
-        memset((void *)a, 0, 28);
+        memset((void *)(uintptr_t)a, 0, 28);
         bb_store(a, 2, cpu->fcw);
         bb_store(a + 4, 2, (uint16_t)((cpu->fsw & ~0x3800) | ((cpu->top & 7) << 11)));
         bb_store(a + 8, 2, 0); /* tag word: all valid (values are kept as doubles) */
@@ -281,7 +243,7 @@ int bbcpu_exec_x87(BbCpu *cpu, const BbInsn *in) {
     }
     case M(FNSAVE): { /* environment, then the 8 registers as 80-bit values; then finit */
         const uint64_t a = bbcpu_addr(cpu, in, &in->op[0]);
-        memset((void *)a, 0, 28);
+        memset((void *)(uintptr_t)a, 0, 28);
         bb_store(a, 2, cpu->fcw);
         bb_store(a + 4, 2, (uint16_t)((cpu->fsw & ~0x3800) | ((cpu->top & 7) << 11)));
         for (int i = 0; i < 8; ++i) store80(a + 28 + i * 10, *st(cpu, i));
@@ -299,14 +261,14 @@ int bbcpu_exec_x87(BbCpu *cpu, const BbInsn *in) {
     }
     case M(FXSAVE): case M(FXSAVE64): { /* 512 bytes: x87 state, MXCSR, XMM0-15 */
         const uint64_t a = bbcpu_addr(cpu, in, &in->op[0]);
-        memset((void *)a, 0, 512);
+        memset((void *)(uintptr_t)a, 0, 512);
         bb_store(a, 2, cpu->fcw);
         bb_store(a + 2, 2, (uint16_t)((cpu->fsw & ~0x3800) | ((cpu->top & 7) << 11)));
         bb_store(a + 4, 1, 0xff);
         bb_store(a + 24, 4, cpu->mxcsr);
         bb_store(a + 28, 4, 0xffff);
         for (int i = 0; i < 8; ++i) store80(a + 32 + i * 16, *st(cpu, i));
-        for (int i = 0; i < 16; ++i) memcpy((void *)(a + 160 + i * 16), cpu->v[i].b, 16);
+        for (int i = 0; i < 16; ++i) memcpy((void *)(uintptr_t)(a + 160 + i * 16), cpu->v[i].b, 16);
         return 1;
     }
     case M(FXRSTOR): case M(FXRSTOR64): {
@@ -318,7 +280,7 @@ int bbcpu_exec_x87(BbCpu *cpu, const BbInsn *in) {
         cpu->mxcsr = (uint32_t)bb_load(a + 24, 4);
         bbcpu_apply_host_fp(cpu->mxcsr);
         for (int i = 0; i < 8; ++i) *st(cpu, i) = load80(a + 32 + i * 16);
-        for (int i = 0; i < 16; ++i) memcpy(cpu->v[i].b, (const void *)(a + 160 + i * 16), 16);
+        for (int i = 0; i < 16; ++i) memcpy(cpu->v[i].b, (const void *)(uintptr_t)(a + 160 + i * 16), 16);
         return 1;
     }
     case M(FWAIT): case M(FNOP): case M(FFREE): case M(FDECSTP): case M(FINCSTP): return 1;

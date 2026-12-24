@@ -228,4 +228,8 @@ _Static_assert(__builtin_offsetof(BbHostArgs, xmm1) == 496, "hostcall.S layout")
 /* Sets this host thread's FPCR.FZ from the guest MXCSR (cpu.c). */
 void bbcpu_apply_host_fp(uint32_t mxcsr);
 
+/* Weak guest image base shared across jit_arm64.c and record.c (uu-local, Wave 112, #928). */
+extern uint64_t bb_image_base __attribute__((weak));
+static inline uint64_t bbcpu_image_base(void) { return &bb_image_base ? bb_image_base : 0; }
+
 #endif
