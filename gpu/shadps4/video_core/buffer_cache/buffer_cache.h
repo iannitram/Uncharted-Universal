@@ -297,6 +297,13 @@ private:
     /// (Finish waits for the whole queue). False when unavailable.
     struct SideQueue;
     std::unique_ptr<SideQueue> side_queue;
+    /// bbport: candidate page entry shared by DownloadOnSideQueue and ReadBackOnFaultThread (#967).
+    struct SideReadbackPage {
+        VAddr at;
+        u64 tick;
+    };
+    u64 CollectPageSideCopies(std::span<const SideReadbackPage> pages, VAddr arena_cpu_addr,
+                              boost::container::small_vector<vk::BufferCopy, 16>& copies) const;
     bool DownloadOnSideQueue(VAddr page, u64 length);
     /// bbport: the same read back for a guest thread's write fault on GPU data whose writes are
     /// submitted, made on the faulting thread instead of the GPU command thread (BB_GPU_MERGE=0).
@@ -323,6 +330,7 @@ private:
     bool WaitLandingTick(u64 tick);
     /// bbport: shared chain-tick normalization, readback-guard snapshot, and locked landing enqueue (#967).
     [[nodiscard]] u64 NormalizeLandingTick(u64 tick) const;
+    [[nodiscard]] u64 FlushIfCurrentLandingTick(u64 max_tick);
     void RecordLandingFlushStat();
     void SnapshotLandingGuard(Landing& landing, u64 total_bytes);
     [[nodiscard]] bool EnqueueLandings(std::span<std::shared_ptr<Landing>> landings, bool gated);

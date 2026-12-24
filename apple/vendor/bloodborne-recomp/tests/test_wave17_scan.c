@@ -203,10 +203,99 @@ static void test_elf_and_eh_frame_bounds(void) {
     ++tests_passed;
 }
 
+static void test_eh_frame_helpers(void) {
+    Elf64_Phdr ph;
+    memset(&ph, 0, sizeof(ph));
+    ph.p_type = PT_GNU_EH_FRAME;
+    ph.p_offset = 16;
+    ph.p_vaddr = 0x2000;
+    ph.p_filesz = 28; /* 12-byte header + 2 entries */
+
+    /* Segment validation */
+    CHECK(!bbrecomp_elf64_valid_eh_frame_segment(NULL, 64));
+    ph.p_type = PT_LOAD;
+    CHECK(!bbrecomp_elf64_valid_eh_frame_segment(&ph, 64));
+    ph.p_type = PT_GNU_EH_FRAME;
+    ph.p_offset = 65;
+    CHECK(!bbrecomp_elf64_valid_eh_frame_segment(&ph, 64));
+    ph.p_offset = 16;
+    ph.p_filesz = 49; /* 16 + 49 > 64 */
+    CHECK(!bbrecomp_elf64_valid_eh_frame_segment(&ph, 64));
+    ph.p_filesz = 28;
+    CHECK(bbrecomp_elf64_valid_eh_frame_segment(&ph, 64));
+
+    /* Build .eh_frame_hdr with 2 entries: one positive, one negative datarel offset */
+    uint8_t buf[64];
+    memset(buf, 0, sizeof(buf));
+    uint32_t count = 0;
+    unsigned char bad_enc[3] = {0, 0, 0};
+
+    /* Truncated (< 12 bytes) */
+    Elf64_Phdr ph_trunc = ph;
+    ph_trunc.p_filesz = 11;
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph_trunc, &count, bad_enc) == -1);
+    ph_trunc.p_offset = 56;
+    ph_trunc.p_filesz = 0; /* only 8 bytes remain */
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph_trunc, &count, bad_enc) == -1);
+
+    /* Bad version / encoding */
+    buf[16] = 2; buf[17] = 0x1b; buf[18] = 0x03; buf[19] = 0x3b;
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph, &count, bad_enc) == -2);
+    CHECK(bad_enc[0] == 0x1b && bad_enc[1] == 0x03 && bad_enc[2] == 0x3b);
+    buf[16] = 1; buf[18] = 0x04;
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph, &count, bad_enc) == -2);
+    buf[18] = 0x03; buf[19] = 0x3c;
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph, &count, bad_enc) == -2);
+    buf[19] = 0x3b;
+
+    /* Count out of bounds (available = 28 -> max 2 entries) */
+    uint32_t bad_count = 3;
+    memcpy(buf + 24, &bad_count, 4);
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph, &count, bad_enc) == -3);
+    bad_count = UINT32_MAX;
+    memcpy(buf + 24, &bad_count, 4);
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph, &count, bad_enc) == -3);
+
+    /* Valid 2-entry table */
+    uint32_t two = 2;
+    int32_t loc0 = 0x100, fde0 = 0x200;
+    int32_t loc1 = -0x80, fde1 = -0x40;
+    memcpy(buf + 24, &two, 4);
+    memcpy(buf + 28, &loc0, 4);
+    memcpy(buf + 32, &fde0, 4);
+    memcpy(buf + 36, &loc1, 4);
+    memcpy(buf + 40, &fde1, 4);
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph, &count, bad_enc) == 0);
+    CHECK(count == 2);
+
+    /* Entry lookups: positive, negative, and OOB / UINT32_MAX */
+    uint64_t initial_loc = 0, fde_vaddr = 0;
+    CHECK(bbrecomp_elf64_eh_frame_entry(buf, sizeof(buf), &ph, 0, &initial_loc, &fde_vaddr) == 1);
+    CHECK(initial_loc == 0x2100 && fde_vaddr == 0x2200);
+    CHECK(bbrecomp_elf64_eh_frame_entry(buf, sizeof(buf), &ph, 1, &initial_loc, &fde_vaddr) == 1);
+    CHECK(initial_loc == 0x1f80 && fde_vaddr == 0x1fc0);
+    CHECK(bbrecomp_elf64_eh_frame_entry(buf, sizeof(buf), &ph, 2, &initial_loc, &fde_vaddr) == 0);
+    CHECK(bbrecomp_elf64_eh_frame_entry(buf, sizeof(buf), &ph, UINT32_MAX, &initial_loc, &fde_vaddr) == 0);
+
+    /* p_filesz == 0 fallback uses remaining bytes in file_size (64 - 16 = 48 -> 4 entries max) */
+    Elf64_Phdr ph_zero = ph;
+    ph_zero.p_filesz = 0;
+    uint32_t four = 4;
+    memcpy(buf + 24, &four, 4);
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph_zero, &count, bad_enc) == 0);
+    CHECK(count == 4);
+    uint32_t five = 5;
+    memcpy(buf + 24, &five, 4);
+    CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph_zero, &count, bad_enc) == -3);
+
+    ++tests_passed;
+}
+
 int main(void) {
     test_at_overflow();
     test_follow_seen_and_file_rem();
     test_elf_and_eh_frame_bounds();
-    printf("test_wave17_scan: %d/3 passed\n", tests_passed);
+    test_eh_frame_helpers();
+    printf("test_wave17_scan: %d/4 passed\n", tests_passed);
     return 0;
 }

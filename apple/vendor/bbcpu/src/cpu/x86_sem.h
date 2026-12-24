@@ -268,6 +268,33 @@ static inline int bb_x86_cc_eval(int cc, int cf, int zf, int sf, int of, int pf)
     return (cc & 1) ? !r : r;
 }
 
+/* Reduced rational scale factor (num / den) converting cnt_hz ticks to tsc_hz ticks (#928).
+ * If cnt_hz == 0, defaults to 24 MHz. If tsc_hz == 0, outputs 0 / 1 to avoid divide-by-zero. */
+static inline void bb_x86_tsc_scale_factors(uint64_t tsc_hz, uint64_t cnt_hz,
+                                            uint64_t *num_out, uint64_t *den_out) {
+    if (!num_out || !den_out) return;
+    if (tsc_hz == 0) {
+        *num_out = 0;
+        *den_out = 1;
+        return;
+    }
+    const uint64_t effective_hz = cnt_hz ? cnt_hz : UINT64_C(24000000);
+    uint64_t x = tsc_hz, y = effective_hz;
+    while (y) {
+        const uint64_t r = x % y;
+        x = y;
+        y = r;
+    }
+    *num_out = tsc_hz / x;
+    *den_out = effective_hz / x;
+}
+
+/* Convert POSIX timespec (seconds, nanoseconds) to 1.6 GHz TSC ticks without overflowing
+ * the intermediate (tv_sec * 1e9 + tv_nsec) * 8 product (#928). */
+static inline uint64_t bb_x86_tsc_from_timespec(uint64_t tv_sec, uint64_t tv_nsec) {
+    return tv_sec * UINT64_C(1600000000) + (tv_nsec * UINT64_C(8)) / UINT64_C(5);
+}
+
 #ifdef ZYDIS_H
 /* Condition code of Jcc/SETcc/CMOVcc mnemonics (0..15), or -1 if not conditional. */
 static inline int bb_x86_cc_of(int mnemonic) {

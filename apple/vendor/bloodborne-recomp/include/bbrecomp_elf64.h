@@ -76,6 +76,59 @@ static inline int bbrecomp_elf64_vaddr_to_offset(const void *elf_bytes, size_t f
     return 0;
 }
 
+static inline int bbrecomp_elf64_valid_eh_frame_segment(const Elf64_Phdr *ph, size_t file_size) {
+    return ph != NULL &&
+           ph->p_type == PT_GNU_EH_FRAME &&
+           ph->p_offset <= file_size &&
+           ph->p_filesz <= file_size - ph->p_offset;
+}
+
+/* Parse .eh_frame_hdr (version 1, fde_count_enc 0x03, table_enc 0x3b).
+ * Returns: 0 on success, -1 if truncated (< 12 bytes or OOB), -2 on unexpected version/encodings
+ * (writing hdr[1..3] into bad_enc_out when non-NULL), -3 if fde_count exceeds available bytes. */
+static inline int bbrecomp_elf64_parse_eh_frame_hdr(const void *elf_bytes, size_t file_size,
+                                                    const Elf64_Phdr *eh_ph,
+                                                    uint32_t *fde_count_out,
+                                                    unsigned char bad_enc_out[3]) {
+    if (!elf_bytes || !eh_ph || !fde_count_out) return -1;
+    if (eh_ph->p_offset > file_size || eh_ph->p_filesz > file_size - eh_ph->p_offset) return -1;
+    const uint64_t avail = eh_ph->p_filesz ? eh_ph->p_filesz : (uint64_t)(file_size - eh_ph->p_offset);
+    if (file_size - eh_ph->p_offset < 12 || avail < 12) return -1;
+    const unsigned char *hdr = (const unsigned char *)elf_bytes + eh_ph->p_offset;
+    if (hdr[0] != 1 || hdr[2] != 0x03 || hdr[3] != 0x3b) {
+        if (bad_enc_out) {
+            bad_enc_out[0] = hdr[1];
+            bad_enc_out[1] = hdr[2];
+            bad_enc_out[2] = hdr[3];
+        }
+        return -2;
+    }
+    uint32_t count = 0;
+    memcpy(&count, hdr + 8, 4);
+    if ((uint64_t)count > (avail - 12) / 8) return -3;
+    *fde_count_out = count;
+    return 0;
+}
+
+/* Read one .eh_frame_hdr search-table entry (signed 32-bit datarel offsets from eh_ph->p_vaddr).
+ * Returns 1 on success, 0 if out of bounds or invalid arguments. */
+static inline int bbrecomp_elf64_eh_frame_entry(const void *elf_bytes, size_t file_size,
+                                                const Elf64_Phdr *eh_ph, uint32_t index,
+                                                uint64_t *initial_loc_out,
+                                                uint64_t *fde_vaddr_out) {
+    if (!elf_bytes || !eh_ph || !initial_loc_out || !fde_vaddr_out) return 0;
+    if (eh_ph->p_offset > file_size || eh_ph->p_filesz > file_size - eh_ph->p_offset) return 0;
+    const uint64_t avail = eh_ph->p_filesz ? eh_ph->p_filesz : (uint64_t)(file_size - eh_ph->p_offset);
+    if (avail < 12 || (uint64_t)index >= (avail - 12) / 8) return 0;
+    const unsigned char *hdr = (const unsigned char *)elf_bytes + eh_ph->p_offset;
+    int32_t loc = 0, fde_rel = 0;
+    memcpy(&loc, hdr + 12 + (uint64_t)8 * index, 4);
+    memcpy(&fde_rel, hdr + 16 + (uint64_t)8 * index, 4);
+    *initial_loc_out = eh_ph->p_vaddr + (uint64_t)(int64_t)loc;
+    *fde_vaddr_out = eh_ph->p_vaddr + (uint64_t)(int64_t)fde_rel;
+    return 1;
+}
+
 static inline int bbrecomp_gpr64_index_range(int reg, int reg_rax, int reg_r15) {
     return (reg >= reg_rax && reg <= reg_r15) ? (reg - reg_rax) : -1;
 }
