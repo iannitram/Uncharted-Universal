@@ -82,10 +82,7 @@ pub fn android_apk_rel_path(game: Game, version: &str) -> String {
 }
 
 fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    crate::game_download::is_sha256_hex(value)
 }
 
 fn is_clean_token(value: &str) -> bool {
@@ -96,28 +93,15 @@ fn is_clean_token(value: &str) -> bool {
 }
 
 fn regular_file_in_tree(root: &Path, rel_path: &str) -> Result<()> {
-    let mut current = root.to_path_buf();
-    let parts: Vec<&str> = rel_path.split('/').collect();
-    for (index, part) in parts.iter().enumerate() {
-        current.push(part);
-        let metadata = std::fs::symlink_metadata(&current).map_err(|err| {
-            Error::Hub(format!(
-                "cannot inspect {} in Android hub directory: {err}",
-                rel_path
-            ))
-        })?;
-        let expected_type = if index + 1 == parts.len() {
-            metadata.file_type().is_file()
+    bundle::verify_regular_file_in_tree(root, rel_path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::InvalidData {
+            Error::Hub(format!("refusing non-regular Android hub path {rel_path}"))
         } else {
-            metadata.file_type().is_dir()
-        };
-        if !expected_type {
-            return Err(Error::Hub(format!(
-                "refusing non-regular Android hub path {rel_path}"
-            )));
+            Error::Hub(format!(
+                "cannot inspect {rel_path} in Android hub directory: {err}"
+            ))
         }
-    }
-    Ok(())
+    })
 }
 
 /// Computes `(byte_len, lowercase_sha256_hex)` for a regular file on disk, refusing symlinks
