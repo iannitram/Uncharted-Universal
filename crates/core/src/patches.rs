@@ -397,26 +397,7 @@ fn parse_u64(value: &str) -> std::result::Result<u64, ()> {
 }
 
 fn decode_hex(value: &str) -> std::result::Result<Vec<u8>, String> {
-    let digits = value
-        .chars()
-        .filter(|ch| !ch.is_ascii_whitespace())
-        .collect::<Vec<_>>();
-    if digits.len() % 2 != 0 {
-        return Err("bytes value has an odd number of hexadecimal digits".to_owned());
-    }
-    if !digits.iter().all(|ch| ch.is_ascii_hexdigit()) {
-        return Err("bytes value has a non-hexadecimal character".to_owned());
-    }
-    digits
-        .as_slice()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| {
-            let hex = pair.iter().collect::<String>();
-            u8::from_str_radix(&hex, 16).map_err(|_| format!("invalid hexadecimal byte {hex:?}"))
-        })
-        .collect()
+    crate::game_download::decode_hex_bytes(value, true).map_err(str::to_owned)
 }
 
 fn patch_error(message: impl Into<String>) -> Error {

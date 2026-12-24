@@ -289,3 +289,18 @@ Pending spec deltas recorded without mutating `SPEC.md` directly during stacked 
   - `crates/core/src/launch.rs`, `crates/cli/src/commands.rs`, & `app/src/pages_io.rs`: `launch::beside_exe` & `launch::resolve_runtime_program` fixing packaged `bin/uncharted-run[.exe]` discovery in `pages_io::probe_path` (`#911`, `#803`, `#639`).
   - `crates/core/src/saves.rs`, `app/src/load.rs`, `crates/cli/src/commands/hub.rs`, & `crates/cli/src/commands.rs`: `saves::resolve_user_dir_with_override` unifying trimmed `BB_USER_DIR` resolution (`#670`).
   - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave127_129_native_patches_runtime_and_userdir_dedup.py` and `check_wave130_131_codemap_roadmap_and_train_sync.py`.
+
+### Trains 62–63 (`Waves 132–141`: Imported F16C/RIP-Window/MovieFit/Peers & Native Hex/Tree/SELF Dedup)
+
+- **Merged Trains 58–59 & Synced Trains 60–61 (`2026-12-24`):** `#1214` (`train/wave112-116-imported-code`, Waves 112–116) merged into `main` @ `8408954a63bdd34879410d829e807d6435eccbb7` (`8408954a63bd`); `#1215` (`train/wave117-121-native-codemap`, Waves 117–121) merged into `main` @ `963704c4b67d202bae3e0c99d79f947a6b95f0cd` (`963704c4b67d`); Trains 60–61 (`Waves 122–131`) re-anchored cleanly onto `main`.
+- **Train 62 (`train/wave132-136-imported-code`, Waves 132–136 — Imported Code First):**
+  - `apple/vendor/bbcpu`: `x86_sem.h` IEEE-754 F16C (`bb_x86_f32_to_f16`, `bb_x86_f16_to_f32`) and x86 ordered min/max (`bb_x86_fminf`, `bb_x86_fmaxf`, `bb_x86_fmind`, `bb_x86_fmaxd`), `interp_vec.c` delegation, and `rc.h` `uintptr_t` + `[0, 32]` vector clamping (`#928`).
+  - `apple/vendor/bloodborne-recomp`: `bbrecomp_valid_rip_window` in `bbrecomp_elf64.h` + `fuzz_recomp.c::map_rip_target` NULL-page & `UINT64_MAX` wraparound fix (`#929`).
+  - `gpu/shim/bbport_movie.{h,cpp}`, `gpu/shadps4/core/libraries/videodec/videodec2_impl.cpp`, & `tests/test_movie_scaling.cpp`: shared `constexpr ComputeMovieFitRect` and `AlignEvenExtent` with zero-extent `sws_scale` guards (`#675`, `#940`).
+  - `PEERS.md`: ADR 0006 Route A `gs-soft-it/lumen-emu` (`6127cba8`, `#834`) and `#140` / `#430` adopted/probation peer-fix notes (`#847`).
+  - Auditors: `check_wave132_133_imported_bbcpu_f16c_and_bbrecomp_rip.py` and `check_wave134_136_movie_fit_videodec_and_peers.py`.
+- **Train 63 (`train/wave137-141-native-codemap`, Waves 137–141 — Native Rust & Codemap/Roadmaps Sync):**
+  - `crates/core/src/{game_download,bundle,cheats,hub_android,patches,prepare,hub}.rs`: shared `is_sha256_hex`, `encode_hex_lower`, and `chars()`-counted `decode_hex_bytes` (`#933`).
+  - `crates/core/src/{bundle,hub,hub_android}.rs`: shared symlink-refusing `bundle::verify_regular_file_in_tree` (`#933`).
+  - `crates/core/src/{prepare,dump,render_size}.rs`: shared `PS4_SELF_MAGIC`, `SELF_ENTRY_SEGMENT`, `self_entry_is_plain` (`#938`) and `render_size::ParseMode::MovieBounds` (`64x64..=7680x4320`, `#940`, `#952`).
+  - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave137_139_native_hex_tree_and_self_dedup.py` and `check_wave140_141_codemap_roadmap_and_train_sync.py`.
