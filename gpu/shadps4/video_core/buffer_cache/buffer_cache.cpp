@@ -270,6 +270,24 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
     }
 }
 
+// bbport: overflow-safe arena containment check for readback/landing ranges (#967).
+static bool IsRangeWithinArena(const Buffer* arena, VAddr addr, u64 length) {
+    return arena != nullptr && length != 0 && addr >= arena->cpu_addr &&
+           addr - arena->cpu_addr <= arena->size_bytes &&
+           length <= arena->size_bytes - (addr - arena->cpu_addr);
+}
+
+// bbport: clamp a 64 KiB side-readback window around [page, page + length) to the owning arena (#967).
+static std::pair<VAddr, VAddr> ComputeSideReadbackWindow(const Buffer* arena, VAddr page,
+                                                         u64 length) {
+    constexpr u64 Window = 64_KB;
+    const VAddr aligned = Common::AlignDown(page, Window);
+    const VAddr window_start = std::max(aligned, arena->cpu_addr);
+    const VAddr window_end =
+        std::min(std::max(aligned + Window, page + length), arena->cpu_addr + arena->size_bytes);
+    return {window_start, window_end};
+}
+
 // bbport: shared 64-byte-aligned coalescing of gpu_modified_ranges into staging vk::BufferCopy slices (#967).
 template <typename CopyVec>
 static void AppendCoalescedSideCopy(CopyVec& copies, u64& total, VAddr arena_cpu_addr,
@@ -290,26 +308,35 @@ static void AppendCoalescedSideCopy(CopyVec& copies, u64& total, VAddr arena_cpu
     total += end - start;
 }
 
+// bbport: DownloadOnSideQueue and ReadBackOnFaultThread delegate to AppendCoalescedSideCopy(copies, ...) here (#967).
+u64 BufferCache::CollectPageSideCopies(
+    std::span<const SideReadbackPage> pages, VAddr arena_cpu_addr,
+    boost::container::small_vector<vk::BufferCopy, 16>& copies) const {
+    u64 total = 0;
+    for (const auto& candidate : pages) {
+        gpu_modified_ranges.ForEachInRange(
+            candidate.at, TRACKER_BYTES_PER_PAGE, [&](VAddr start, VAddr end) {
+                AppendCoalescedSideCopy(copies, total, arena_cpu_addr, start, end);
+            });
+    }
+    return total;
+}
+
 bool BufferCache::DownloadOnSideQueue(VAddr page, u64 length) {
-    if (!side_queue) {
+    if (!side_queue || length == 0) {
         return false;
     }
     const auto start_time = std::chrono::steady_clock::now();
     // The pages around the fault whose GPU data is complete come along: the guest fills its
     // rings page after page, and each would fault and wait for a round trip of its own.
-    constexpr u64 Window = 64_KB;
     const u64 first_block = page >> block_shift;
     const u64 last_block = (page + length - 1) >> block_shift;
     const Buffer* arena = GetArena(first_block, last_block);
-    const VAddr window_start = std::max(Common::AlignDown(page, Window), arena->cpu_addr);
-    const VAddr window_end = std::min(
-        std::max(Common::AlignDown(page, Window) + Window, page + length),
-        arena->cpu_addr + arena->size_bytes);
-    struct Candidate {
-        VAddr at;
-        u64 tick;
-    };
-    boost::container::small_vector<Candidate, 16> pages;
+    if (!IsRangeWithinArena(arena, page, length)) {
+        return false;
+    }
+    const auto [window_start, window_end] = ComputeSideReadbackWindow(arena, page, length);
+    boost::container::small_vector<SideReadbackPage, 16> pages;
     u64 write_tick = 0;
     // bbport: without merging (BB_GPU_MERGE=0) a faulting page whose GPU work is submitted but
     // not done is waited for here, by its own tick, instead of the full read back waiting for
@@ -368,12 +395,7 @@ bool BufferCache::DownloadOnSideQueue(VAddr page, u64 length) {
         }
     }
     boost::container::small_vector<vk::BufferCopy, 16> copies;
-    u64 total = 0;
-    for (const auto& [at, tick] : pages) {
-        gpu_modified_ranges.ForEachInRange(at, TRACKER_BYTES_PER_PAGE, [&](VAddr start, VAddr end) {
-            AppendCoalescedSideCopy(copies, total, arena->cpu_addr, start, end);
-        });
-    }
+    const u64 total = CollectPageSideCopies(pages, arena->cpu_addr, copies);
     auto& side = *side_queue;
     if (total > SideQueue::StagingSize) {
         return false;
@@ -466,25 +488,20 @@ bool BufferCache::ReadBackOnFaultThread(VAddr device_addr, u64 size) {
     const VAddr page = Common::AlignDown(device_addr, TRACKER_BYTES_PER_PAGE);
     const u64 length = Common::AlignUp(device_addr + size, TRACKER_BYTES_PER_PAGE) - page;
     // The arena of GPU data exists already; one is never created from here.
+    if (length == 0) {
+        return false;
+    }
     const u64 arena_page = (page >> block_shift) >> blocks_per_arena_page_shift;
     if (arena_page != (((page + length - 1) >> block_shift) >> blocks_per_arena_page_shift)) {
         return false;
     }
     const Buffer* arena = address_space[arena_page];
-    if (!arena || page < arena->cpu_addr || page + length > arena->cpu_addr + arena->size_bytes) {
+    if (!IsRangeWithinArena(arena, page, length)) {
         return false;
     }
     // As DownloadOnSideQueue: the completed GPU data of the pages around the fault comes along.
-    constexpr u64 Window = 64_KB;
-    const VAddr window_start = std::max(Common::AlignDown(page, Window), arena->cpu_addr);
-    const VAddr window_end =
-        std::min(std::max(Common::AlignDown(page, Window) + Window, page + length),
-                 arena->cpu_addr + arena->size_bytes);
-    struct Candidate {
-        VAddr at;
-        u64 tick;
-    };
-    boost::container::small_vector<Candidate, 16> pages;
+    const auto [window_start, window_end] = ComputeSideReadbackWindow(arena, page, length);
+    boost::container::small_vector<SideReadbackPage, 16> pages;
     auto& semaphore = *scheduler.GetWorkSemaphore();
     u64 fault_tick = 0;
     bool faulting_found = false;
@@ -511,13 +528,7 @@ bool BufferCache::ReadBackOnFaultThread(VAddr device_addr, u64 size) {
         return false;
     }
     boost::container::small_vector<vk::BufferCopy, 16> copies;
-    u64 total = 0;
-    for (const auto& candidate : pages) {
-        gpu_modified_ranges.ForEachInRange(
-            candidate.at, TRACKER_BYTES_PER_PAGE, [&](VAddr start, VAddr end) {
-                AppendCoalescedSideCopy(copies, total, arena->cpu_addr, start, end);
-            });
-    }
+    const u64 total = CollectPageSideCopies(pages, arena->cpu_addr, copies);
     if (total > SideQueue::StagingSize) {
         return false;
     }
@@ -682,6 +693,17 @@ void BufferCache::RecordLandingFlushStat() {
     }
 }
 
+// bbport: DeferGuestCopy and DeferGuestCopyBatch share FlushIfCurrentLandingTick + RecordLandingFlushStat(); (#967).
+u64 BufferCache::FlushIfCurrentLandingTick(u64 max_tick) {
+    const u64 current_tick = scheduler.CurrentTick();
+    const u64 clamped = std::min(max_tick, current_tick);
+    if (clamped >= current_tick && current_tick != 0) {
+        scheduler.Flush();
+        RecordLandingFlushStat();
+    }
+    return clamped;
+}
+
 void BufferCache::SnapshotLandingGuard(Landing& landing, u64 total_bytes) {
     // Readback guard: the guest bytes now (after any guest part), taken under landing_mutex
     // so they are ordered with landings and downloads updating queued snapshots.
@@ -760,7 +782,7 @@ bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part
     const u64 first_block = src >> block_shift;
     const u64 last_block = (src + size - 1) >> block_shift;
     const Buffer* arena = GetArena(first_block, last_block);
-    if (!arena || src < arena->cpu_addr || src + size > arena->cpu_addr + arena->size_bytes) {
+    if (!IsRangeWithinArena(arena, src, size)) {
         return false;
     }
     auto landing = std::make_shared<Landing>();
@@ -785,12 +807,7 @@ bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part
     // for something else to submit it.
     u64 tick = NormalizeLandingTick(memory_tracker->LatestGpuWriteTick(src, size));
     if (tick != 0) {
-        const u64 current_tick = scheduler.CurrentTick();
-        tick = std::min(tick, current_tick);
-        if (tick >= current_tick) {
-            scheduler.Flush();
-            RecordLandingFlushStat();
-        }
+        tick = FlushIfCurrentLandingTick(tick);
     }
     if (tick == 0) {
         return false; // page flags and written ranges disagree: nothing says when it lands
@@ -824,8 +841,7 @@ void BufferCache::DeferGuestCopyBatch(std::span<const std::pair<VAddr, u32>> ran
         const u64 first_block = address >> block_shift;
         const u64 last_block = (address + size - 1) >> block_shift;
         const Buffer* arena = GetArena(first_block, last_block);
-        if (!arena || address < arena->cpu_addr ||
-            address + size > arena->cpu_addr + arena->size_bytes) {
+        if (!IsRangeWithinArena(arena, address, size)) {
             unhandled.emplace_back(address, size);
             continue;
         }
@@ -865,16 +881,13 @@ void BufferCache::DeferGuestCopyBatch(std::span<const std::pair<VAddr, u32>> ran
     if (batches.empty()) {
         return;
     }
-    u64 max_tick = 0;
     const u64 current_tick = scheduler.CurrentTick();
+    u64 max_tick = 0;
     for (auto& batch : batches) {
         batch.tick = std::min(batch.tick, current_tick);
         max_tick = std::max(max_tick, batch.tick);
     }
-    if (max_tick >= current_tick) {
-        scheduler.Flush();
-        RecordLandingFlushStat();
-    }
+    (void)FlushIfCurrentLandingTick(max_tick);
     std::vector<std::shared_ptr<Landing>> landings;
     landings.reserve(batches.size());
     for (const auto& batch : batches) {
