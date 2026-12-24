@@ -28,5 +28,15 @@
 #ifndef BBCPU_FRAME_BASE
 #define BBCPU_FRAME_BASE UINT64_C(0x0000700100000000)
 #endif
+/* uu-local (Wave 103, #928): maximum static hooked-entry trampoline wrappers in recomp.c.
+ * Set -DBBCPU_HOOKED_MAX=0 to compile out all 64 static wrappers. */
+#ifndef BBCPU_HOOKED_MAX
+#define BBCPU_HOOKED_MAX 64
+#endif
+/* uu-local (Wave 103, #928): gate title-specific annotations/functions.tsv parsing in bbrecomp.c.
+ * Disabled by default; set -DBB_ENABLE_RECOMP_ANNOTATIONS=1 to opt in. */
+#ifndef BB_ENABLE_RECOMP_ANNOTATIONS
+#define BB_ENABLE_RECOMP_ANNOTATIONS 0
+#endif
 
 #endif

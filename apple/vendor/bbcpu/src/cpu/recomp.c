@@ -88,7 +88,9 @@ uint64_t bbcpu_recomp_hash(uint64_t start, uint64_t size) { return hash_more(0xc
  * wrapper of its own runs the trap handlers, as the int3 would, then the recompiled function (or
  * returns at once when a handler sent the guest back to the caller). Without it a hooked function
  * ran in the translator, as did everything it called that a translated caller reaches. */
-#define HOOKED_MAX 64
+#if BBCPU_HOOKED_MAX > 0
+_Static_assert(BBCPU_HOOKED_MAX == 64, "recomp.c hooked macro table expects BBCPU_HOOKED_MAX == 64");
+#define HOOKED_MAX BBCPU_HOOKED_MAX
 typedef struct { uint64_t entry, trap; RcFn fn; } Hooked;
 static Hooked hooked[HOOKED_MAX];
 static int hooked_count;
@@ -143,6 +145,13 @@ static RcFn hooked_entry(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) 
     }
     return NULL;
 }
+#else
+enum { hooked_count = 0 };
+static RcFn hooked_entry(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) {
+    (void)entry; (void)size; (void)hash; (void)fn;
+    return NULL;
+}
+#endif
 
 /* BB_RECOMP_THREADS / BB_RECOMP_NOT_THREADS=NAME,... (diagnostics): recompiled functions only on
  * the threads whose name contains one of the first, and none of the second (host thread names). */
@@ -357,8 +366,8 @@ static void rc_tail(BbCpu *cpu) {
 }
 
 /* rc_call and rc_tail with BB_RECOMP_NODIRECT or a thread filter: bbcpu_recomp_load gives these
- * to the library only then, so the calls of a normal run (11.5 million a second at the Sickroom
- * lamp) check neither. */
+ * to the library only then, so the calls of a normal run (millions per second in active gameplay)
+ * check neither. */
 static int recomp_here(void) {
     return !no_direct() && bbcpu_recomp_thread_ok();
 }

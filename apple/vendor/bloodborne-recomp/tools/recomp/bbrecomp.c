@@ -15,6 +15,7 @@
 #include "cpu/trace.h"
 #include <Zydis/Zydis.h>
 #include "cpu/x86_sem.h"
+#include "cpu/bbcpu_config.h"
 #include "../../include/bbrecomp_elf64.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -259,6 +260,7 @@ static const char *import_name(uint64_t t) {
 }
 /* The project's names for the game's functions (annotations/functions.tsv, given by
  * BB_RECOMP_ANNOTATIONS): written at each function and at calls of it ("?" when a guess). */
+#if defined(BB_ENABLE_RECOMP_ANNOTATIONS) && BB_ENABLE_RECOMP_ANNOTATIONS
 typedef struct { uint64_t offset; char name[256]; } Annotation;
 static Annotation *annotations;
 static size_t annotation_count;
@@ -291,6 +293,9 @@ static void load_annotations(const char *path) {
     }
     fclose(f);
 }
+#else
+static const char *annotation(uint64_t offset) { (void)offset; return NULL; }
+#endif
 static int by_offset(const void *a, const void *b);
 static int is_recompiled(uint64_t t) {
     return recompiled && bsearch(&t, recompiled, function_count, sizeof(*recompiled), by_offset) != NULL;
@@ -2186,7 +2191,9 @@ int main(int argc, char **argv) {
     static BbCpu warm;
     bbcpu_run(&warm, 0); /* the interpreter's tables */
     trace_points = getenv("BB_RECOMP_TRACE") && getenv("BB_RECOMP_TRACE")[0] == '1';
+#if defined(BB_ENABLE_RECOMP_ANNOTATIONS) && BB_ENABLE_RECOMP_ANNOTATIONS
     if (getenv("BB_RECOMP_ANNOTATIONS") && *getenv("BB_RECOMP_ANNOTATIONS")) load_annotations(getenv("BB_RECOMP_ANNOTATIONS"));
+#endif
     /* OFFSET... or @LIST (one offset a line). */
     size_t capacity = (size_t)argc;
     functions = calloc(capacity, sizeof(*functions));

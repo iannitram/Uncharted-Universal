@@ -129,6 +129,8 @@ if (bb_vk_found VERSION_LESS BB_VULKAN_HEADERS_MIN)
                         "${BB_VULKAN_HEADERS_MIN} (set BB_VULKAN_HEADERS_MIN to override)")
 endif()
 message(STATUS "Vulkan-Headers ${bb_vk_found} (minimum ${BB_VULKAN_HEADERS_MIN})")
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
 find_package(fmt REQUIRED)
 find_package(Boost REQUIRED)
 # bbport (Windows): MSYS2 has no magic_enum/miniz packages; the submodules are used instead.
@@ -280,58 +282,62 @@ add_library(bbgpu ${BBGPU_KIND} ${VIDEO_CORE} ${RECOMPILER} ${COMMON} ${SHIM_SOU
     ${BB_SHADPS4_CORE_DIR}/core/libraries/videodec/video_utils.cpp
     ${BB_SHADPS4_CORE_DIR}/core/libraries/videodec/videodec2.cpp ${BB_SHADPS4_CORE_DIR}/core/libraries/videodec/videodec2_impl.cpp)
 add_dependencies(bbgpu host_shaders)
-# bbport co-op: PS4 network and PSN libraries with the shadNet client, from shadp2p
+# bbport co-op (#963): PS4 network and PSN libraries with the shadNet client, from shadp2p
 # (github.com/Wozzardman/shadp2p, GPL-2.0), for private Bloodborne co-op servers.
-find_package(Protobuf CONFIG QUIET)
-if (NOT Protobuf_FOUND)
-    # distributions with protobuf 3.x (Debian) ship no CMake package.
-    find_package(Protobuf REQUIRED)
+option(BB_ONLINE "Build and link shadNet/bbnet online co-op support" OFF)
+if (BB_ONLINE)
+    find_package(Protobuf CONFIG QUIET)
+    if (NOT Protobuf_FOUND)
+        # distributions with protobuf 3.x (Debian) ship no CMake package.
+        find_package(Protobuf REQUIRED)
+    endif()
+    set(SHADNET_PROTO_OUT "${CMAKE_CURRENT_BINARY_DIR}/shadnet_proto_gen")
+    file(MAKE_DIRECTORY "${SHADNET_PROTO_OUT}")
+    add_custom_command(
+        OUTPUT "${SHADNET_PROTO_OUT}/shadnet.pb.cc" "${SHADNET_PROTO_OUT}/shadnet.pb.h"
+        COMMAND protobuf::protoc "--proto_path=${BB_SHADPS4_NET_DIR}/shadnet"
+                "--cpp_out=${SHADNET_PROTO_OUT}" "${BB_SHADPS4_NET_DIR}/shadnet/shadnet.proto"
+        DEPENDS "${BB_SHADPS4_NET_DIR}/shadnet/shadnet.proto")
+    file(GLOB_RECURSE BBNET_SOURCES CONFIGURE_DEPENDS ${BB_SHADPS4_NET_DIR}/core/libraries/network/*.cpp
+        ${BB_SHADPS4_NET_DIR}/core/libraries/np/*.cpp ${BB_SHADPS4_NET_DIR}/shadnet/*.cpp)
+    # System dialogs and trophies stay in crates/runtime (src/services.rs, src/trophy.rs);
+    # their shadPS4 versions need the emulator's UI layers (#839).
+    list(FILTER BBNET_SOURCES EXCLUDE REGEX
+        "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")
+    find_package(nlohmann_json CONFIG REQUIRED)
+    add_library(bbnet STATIC ${BBNET_SOURCES} "${SHADNET_PROTO_OUT}/shadnet.pb.cc" bbnet/bbnet_glue.cpp)
+    target_include_directories(bbnet PRIVATE shim "${BB_SHADPS4_NET_DIR}" "${BB_SHADPS4_NET_DIR}/shadnet" "${SHADNET_PROTO_OUT}"
+        third_party/imgui third_party/httplib)
+    target_link_libraries(bbnet PRIVATE nlohmann_json::nlohmann_json)
+    # HTTPS (the community game server only speaks TLS) and gzip replies in cpp-httplib.
+    find_package(OpenSSL REQUIRED)
+    find_package(ZLIB REQUIRED)
+    target_compile_definitions(bbnet PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT CPPHTTPLIB_ZLIB_SUPPORT)
+    target_link_libraries(bbnet PRIVATE OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB)
+    if (WIN32)
+        target_sources(bbnet PRIVATE third_party/wepoll/wepoll.c)
+        target_include_directories(bbnet PRIVATE third_party/wepoll)
+    endif()
+    find_path(MINIUPNPC_INCLUDE miniupnpc.h PATH_SUFFIXES miniupnpc REQUIRED)
+    find_library(MINIUPNPC_LIBRARY NAMES libminiupnpc.a miniupnpc REQUIRED)
+    target_include_directories(bbnet PRIVATE "${MINIUPNPC_INCLUDE}")
+    if (WIN32)
+        target_compile_definitions(bbnet PRIVATE MINIUPNP_STATICLIB)
+    endif()
+    target_link_libraries(bbnet PRIVATE "${MINIUPNPC_LIBRARY}")
+    target_compile_definitions(bbnet PRIVATE BOOST_ASIO_STANDALONE NDEBUG)
+    target_compile_options(bbnet PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
+    target_link_libraries(bbnet PUBLIC Vulkan::Headers fmt::fmt Boost::headers magic_enum::magic_enum
+        protobuf::libprotobuf)
+    if (WIN32)
+        target_compile_definitions(bbnet PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+        target_compile_options(bbnet PRIVATE
+            $<$<COMPILE_LANGUAGE:CXX>:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/bb_win_compat.h>)
+        target_link_libraries(bbnet PUBLIC ws2_32 iphlpapi bcrypt crypt32)
+    endif()
+    target_link_libraries(bbgpu PUBLIC bbnet)
+    target_compile_definitions(bbgpu PRIVATE BB_ONLINE=1)
 endif()
-set(SHADNET_PROTO_OUT "${CMAKE_CURRENT_BINARY_DIR}/shadnet_proto_gen")
-file(MAKE_DIRECTORY "${SHADNET_PROTO_OUT}")
-add_custom_command(
-    OUTPUT "${SHADNET_PROTO_OUT}/shadnet.pb.cc" "${SHADNET_PROTO_OUT}/shadnet.pb.h"
-    COMMAND protobuf::protoc "--proto_path=${BB_SHADPS4_NET_DIR}/shadnet"
-            "--cpp_out=${SHADNET_PROTO_OUT}" "${BB_SHADPS4_NET_DIR}/shadnet/shadnet.proto"
-    DEPENDS "${BB_SHADPS4_NET_DIR}/shadnet/shadnet.proto")
-file(GLOB_RECURSE BBNET_SOURCES CONFIGURE_DEPENDS ${BB_SHADPS4_NET_DIR}/core/libraries/network/*.cpp
-    ${BB_SHADPS4_NET_DIR}/core/libraries/np/*.cpp ${BB_SHADPS4_NET_DIR}/shadnet/*.cpp)
-# System dialogs and trophies stay in crates/runtime (src/services.rs, src/trophy.rs);
-# their shadPS4 versions need the emulator's UI layers (#839).
-list(FILTER BBNET_SOURCES EXCLUDE REGEX
-    "np_sns_facebook_dialog|np_profile_dialog/|np_commerce/")
-find_package(nlohmann_json CONFIG REQUIRED)
-add_library(bbnet STATIC ${BBNET_SOURCES} "${SHADNET_PROTO_OUT}/shadnet.pb.cc" bbnet/bbnet_glue.cpp)
-target_include_directories(bbnet PRIVATE shim "${BB_SHADPS4_NET_DIR}" "${BB_SHADPS4_NET_DIR}/shadnet" "${SHADNET_PROTO_OUT}"
-    third_party/imgui third_party/httplib)
-target_link_libraries(bbnet PRIVATE nlohmann_json::nlohmann_json)
-# HTTPS (the community game server only speaks TLS) and gzip replies in cpp-httplib.
-find_package(OpenSSL REQUIRED)
-find_package(ZLIB REQUIRED)
-target_compile_definitions(bbnet PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT CPPHTTPLIB_ZLIB_SUPPORT)
-target_link_libraries(bbnet PRIVATE OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB)
-if (WIN32)
-    target_sources(bbnet PRIVATE third_party/wepoll/wepoll.c)
-    target_include_directories(bbnet PRIVATE third_party/wepoll)
-endif()
-find_path(MINIUPNPC_INCLUDE miniupnpc.h PATH_SUFFIXES miniupnpc REQUIRED)
-find_library(MINIUPNPC_LIBRARY NAMES libminiupnpc.a miniupnpc REQUIRED)
-target_include_directories(bbnet PRIVATE "${MINIUPNPC_INCLUDE}")
-if (WIN32)
-    target_compile_definitions(bbnet PRIVATE MINIUPNP_STATICLIB)
-endif()
-target_link_libraries(bbnet PRIVATE "${MINIUPNPC_LIBRARY}")
-target_compile_definitions(bbnet PRIVATE BOOST_ASIO_STANDALONE NDEBUG)
-target_compile_options(bbnet PRIVATE -Wno-deprecated-declarations -Wno-missing-field-initializers)
-target_link_libraries(bbnet PUBLIC Vulkan::Headers fmt::fmt Boost::headers magic_enum::magic_enum
-    protobuf::libprotobuf)
-if (WIN32)
-    target_compile_definitions(bbnet PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_compile_options(bbnet PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:-include ${CMAKE_CURRENT_SOURCE_DIR}/shim/bb_win_compat.h>)
-    target_link_libraries(bbnet PUBLIC ws2_32 iphlpapi bcrypt crypt32)
-endif()
-target_link_libraries(bbgpu PUBLIC bbnet)
 # In-game settings menu: Dear ImGui (third_party/imgui, MIT) with its Vulkan backend, and an
 # embedded Cyrillic font (third_party/fonts).
 target_sources(bbgpu PRIVATE third_party/imgui/imgui.cpp third_party/imgui/imgui_draw.cpp
@@ -357,14 +363,14 @@ endif()
 target_link_libraries(bbgpu PRIVATE ffx-vulkan::portable ffx-vulkan::fsr4-v07-vulkan
     ffx-vulkan::fsr3-vk-framegeneration-3.1.6)
 target_link_libraries(bbgpu PUBLIC Vulkan::Headers fmt::fmt Boost::headers magic_enum::magic_enum
-    tsl::robin_map GPUOpen::VulkanMemoryAllocator PkgConfig::XXHASH PkgConfig::SDL3 PkgConfig::FFMPEG miniz::miniz Zydis::Zydis sirit)
+    tsl::robin_map GPUOpen::VulkanMemoryAllocator PkgConfig::XXHASH PkgConfig::SDL3 PkgConfig::FFMPEG miniz::miniz Zydis::Zydis sirit Threads::Threads)
 if (WIN32)
     # Guest code is entered with the System V ABI; NOMINMAX/WIN32_LEAN_AND_MEAN keep
     # <windows.h> out of the way of std::min/max and the Vulkan/SDL headers.
     target_compile_definitions(bbgpu PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
     target_compile_options(bbgpu PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shim/bb_win_compat.h)
     target_include_directories(bbgpu PRIVATE third_party/xbyak)
-    target_link_libraries(bbgpu PUBLIC Vulkan::Vulkan ws2_32 bcrypt ntdll synchronization winmm onecore)
+    target_link_libraries(bbgpu PUBLIC Vulkan::Vulkan ws2_32 iphlpapi bcrypt crypt32 ntdll synchronization winmm onecore dbghelp userenv unwind -pthread)
 else()
     if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
         target_include_directories(bbgpu PRIVATE third_party/xbyak)

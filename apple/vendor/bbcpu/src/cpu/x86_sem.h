@@ -5,9 +5,169 @@
 #ifndef BB_CPU_X86_SEM_H
 #define BB_CPU_X86_SEM_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Standard x86-64 RFLAGS arithmetic bitmasks (shared across interp, interp_vec, and rc.h, #928). */
+enum {
+    BB_X86_F_CF    = 0x0001u,
+    BB_X86_F_PF    = 0x0004u,
+    BB_X86_F_AF    = 0x0010u,
+    BB_X86_F_ZF    = 0x0040u,
+    BB_X86_F_SF    = 0x0080u,
+    BB_X86_F_OF    = 0x0800u,
+    BB_X86_F_ARITH = 0x08d5u,
+};
+
+static inline uint64_t bb_x86_mask(int size) {
+    if (size <= 0) return 0;
+    return size >= 8 ? ~UINT64_C(0) : (UINT64_C(1) << (size * 8)) - 1;
+}
+
+static inline uint64_t bb_x86_sign(int size) {
+    if (size <= 0) return 0;
+    return size >= 8 ? (UINT64_C(1) << 63) : (UINT64_C(1) << (size * 8 - 1));
+}
+
+/* SZP of a result into flags f. */
+static inline uint64_t bb_x86_szp_flags(uint64_t f, uint64_t r, int size) {
+    r &= bb_x86_mask(size);
+    f &= ~(uint64_t)(BB_X86_F_ZF | BB_X86_F_SF | BB_X86_F_PF);
+    if (!r) f |= BB_X86_F_ZF;
+    if (r & bb_x86_sign(size)) f |= BB_X86_F_SF;
+    if (!__builtin_parity((unsigned)(r & 0xff))) f |= BB_X86_F_PF;
+    return f;
+}
+
+/* Flags after add/adc (sub = 0) or sub/sbb (sub = 1) of a and b with carry giving r. */
+static inline uint64_t bb_x86_carry_flags(uint64_t f, int sub, uint64_t a, uint64_t b,
+                                          uint64_t carry, uint64_t r, int size) {
+    const uint64_t m = bb_x86_mask(size), sign = bb_x86_sign(size);
+    a &= m; b &= m; r &= m;
+    f &= ~(uint64_t)BB_X86_F_ARITH;
+    if (sub ? (carry ? a <= b : a < b) : (carry ? r <= a : r < a)) f |= BB_X86_F_CF;
+    if (sub ? ((a ^ b) & (a ^ r) & sign) : ((a ^ r) & (b ^ r) & sign)) f |= BB_X86_F_OF;
+    if ((a ^ b ^ r) & 0x10) f |= BB_X86_F_AF;
+    return bb_x86_szp_flags(f, r, size);
+}
+
+/* Flags after shl (0) / shr (1) / sar (2) of a by count giving r.
+ * count == 0 leaves all flags unchanged; for sar (kind == 2), caller passes sign-extended `a`. */
+static inline uint64_t bb_x86_shift_flags(uint64_t f, int kind, uint64_t a,
+                                          unsigned count, uint64_t r, int size) {
+    if (count == 0 || size <= 0) return f;
+    const unsigned bits = (unsigned)(size >= 8 ? 64 : size * 8);
+    const uint64_t m = bb_x86_mask(size), am = a & m, sign = bb_x86_sign(size);
+    int cf;
+    f &= ~(uint64_t)(BB_X86_F_CF | BB_X86_F_OF);
+    if (kind == 0) { /* shl */
+        cf = count <= bits ? (int)((am >> (bits - count)) & 1u) : 0;
+        if (((r & sign) != 0) != cf) f |= BB_X86_F_OF;
+    } else if (kind == 1) { /* shr */
+        cf = count <= bits ? (int)((am >> (count - 1u)) & 1u) : 0;
+        if (am & sign) f |= BB_X86_F_OF;
+    } else { /* sar: a sign-extended */
+        const unsigned sh = (count - 1u) < 63u ? (count - 1u) : 63u;
+        cf = (int)(((int64_t)a >> sh) & 1);
+    }
+    if (cf) f |= BB_X86_F_CF;
+    return bb_x86_szp_flags(f, r, size);
+}
+
+/* Flags after comiss/ucomiss/comisd/ucomisd. */
+static inline uint64_t bb_x86_comis_flags(uint64_t f, double a, double b) {
+    f &= ~(uint64_t)BB_X86_F_ARITH;
+    if (a != a || b != b) f |= BB_X86_F_ZF | BB_X86_F_PF | BB_X86_F_CF;
+    else if (a < b) f |= BB_X86_F_CF;
+    else if (a == b) f |= BB_X86_F_ZF;
+    return f;
+}
+
+/* One atomic compare-and-exchange; *seen receives the value observed in memory. */
+static inline int bb_x86_atomic_cas(uint64_t address, int size, uint64_t expected,
+                                    uint64_t desired, uint64_t *seen) {
+    int ok;
+    switch (size) {
+    case 1: { uint8_t e = (uint8_t)expected; ok = __atomic_compare_exchange_n((uint8_t *)(uintptr_t)address, &e, (uint8_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
+    case 2: { uint16_t e = (uint16_t)expected; ok = __atomic_compare_exchange_n((uint16_t *)(uintptr_t)address, &e, (uint16_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
+    case 4: { uint32_t e = (uint32_t)expected; ok = __atomic_compare_exchange_n((uint32_t *)(uintptr_t)address, &e, (uint32_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
+    default: { uint64_t e = expected; ok = __atomic_compare_exchange_n((uint64_t *)(uintptr_t)address, &e, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
+    }
+    return ok;
+}
+
+/* Rounding according to MXCSR.RC (bits 14:13), or truncate when truncate != 0. */
+static inline double bb_x86_round_mxcsr(double x, int truncate, uint32_t mxcsr) {
+    if (truncate) return __builtin_trunc(x);
+    switch ((mxcsr >> 13) & 3) {
+    case 0: return __builtin_nearbyint(x);
+    case 1: return __builtin_floor(x);
+    case 2: return __builtin_ceil(x);
+    default: return __builtin_trunc(x);
+    }
+}
+
+/* Float to signed integer conversions with round-before-range-check and integer indefinite. */
+static inline int32_t bb_x86_f2i32(double x, int truncate, uint32_t mxcsr) {
+    const double r = bb_x86_round_mxcsr(x, truncate, mxcsr);
+    if (r != r || r >= 2147483648.0 || r < -2147483648.0) return INT32_MIN;
+    return (int32_t)r;
+}
+
+static inline int64_t bb_x86_f2i64(double x, int truncate, uint32_t mxcsr) {
+    const double r = bb_x86_round_mxcsr(x, truncate, mxcsr);
+    if (r != r || r >= 9223372036854775808.0 || r < -9223372036854775808.0) return INT64_MIN;
+    return (int64_t)r;
+}
+
+/* roundss/roundps/roundsd/roundpd: rounding mode from imm[1:0], or MXCSR.RC when imm[2] is set. */
+static inline double bb_x86_round_mode(double x, int imm, uint32_t mxcsr) {
+    switch ((imm & 4) ? (int)((mxcsr >> 13) & 3) : (imm & 3)) {
+    case 0: return __builtin_nearbyint(x);
+    case 1: return __builtin_floor(x);
+    case 2: return __builtin_ceil(x);
+    default: return __builtin_trunc(x);
+    }
+}
+
+/* SSE/AVX floating-point compare predicates (0..31). */
+static inline int bb_x86_fcompare(double a, double b, int predicate) {
+    const int unordered = a != a || b != b;
+    int r;
+    switch (predicate & 7) {
+    case 0: r = !unordered && a == b; break;
+    case 1: r = !unordered && a < b; break;
+    case 2: r = !unordered && a <= b; break;
+    case 3: r = unordered; break;
+    case 4: r = unordered || a != b; break;
+    case 5: r = unordered || !(a < b); break;
+    case 6: r = unordered || !(a <= b); break;
+    default: r = !unordered; break;
+    }
+    if (predicate & 8) {
+        switch (predicate & 7) {
+        case 0: r = unordered || a == b; break;   /* EQ_UQ */
+        case 1: r = unordered || !(a >= b); break; /* NGE */
+        case 2: r = unordered || !(a > b); break;  /* NGT */
+        case 3: r = 0; break;                      /* FALSE */
+        case 4: r = !unordered && a != b; break;   /* NEQ_OQ */
+        case 5: r = !unordered && a >= b; break;   /* GE */
+        case 6: r = !unordered && a > b; break;    /* GT */
+        default: r = 1; break;                     /* TRUE */
+        }
+    }
+    return r;
+}
+
+/* Saturations for pack and saturating add/sub instructions. */
+static inline int16_t bb_x86_sat16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v; }
+static inline uint16_t bb_x86_usat16(int32_t v) { return v > 65535 ? 65535 : v < 0 ? 0 : (uint16_t)v; }
+static inline int8_t bb_x86_sat8(int32_t v) { return v > 127 ? 127 : v < -128 ? -128 : (int8_t)v; }
+static inline uint8_t bb_x86_usat8(int32_t v) { return v > 255 ? 255 : v < 0 ? 0 : (uint8_t)v; }
+
 
 /* Evaluate x86-64 condition code cc (0..15: O, NO, B, NB, Z, NZ, BE, NBE, S, NS, P, NP, L, NL, LE, NLE). */
 static inline int bb_x86_cc_eval(int cc, int cf, int zf, int sf, int of, int pf) {

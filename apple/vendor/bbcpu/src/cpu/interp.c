@@ -73,34 +73,15 @@ static uint64_t pop(BbCpu *cpu) {
 /* ---- flags ---- */
 
 static void set_szp(BbCpu *cpu, uint64_t result, int size) {
-    result &= bb_mask(size);
-    uint64_t f = cpu->flags & ~(uint64_t)(F_ZF | F_SF | F_PF);
-    if (!result) f |= F_ZF;
-    if (result & bb_sign(size)) f |= F_SF;
-    if (!__builtin_parity((unsigned)(result & 0xff))) f |= F_PF;
-    cpu->flags = f;
+    cpu->flags = bb_x86_szp_flags(cpu->flags, result, size);
 }
 
 static void flags_add(BbCpu *cpu, uint64_t a, uint64_t b, uint64_t carry, uint64_t r, int size) {
-    const uint64_t m = bb_mask(size);
-    a &= m; b &= m; r &= m;
-    uint64_t f = cpu->flags & ~(uint64_t)F_ARITH;
-    if (carry ? r <= a : r < a) f |= F_CF;
-    if ((a ^ r) & (b ^ r) & bb_sign(size)) f |= F_OF;
-    if ((a ^ b ^ r) & 0x10) f |= F_AF;
-    cpu->flags = f;
-    set_szp(cpu, r, size);
+    cpu->flags = bb_x86_carry_flags(cpu->flags, 0, a, b, carry, r, size);
 }
 
 static void flags_sub(BbCpu *cpu, uint64_t a, uint64_t b, uint64_t borrow, uint64_t r, int size) {
-    const uint64_t m = bb_mask(size);
-    a &= m; b &= m; r &= m;
-    uint64_t f = cpu->flags & ~(uint64_t)F_ARITH;
-    if (borrow ? a <= b : a < b) f |= F_CF;
-    if ((a ^ b) & (a ^ r) & bb_sign(size)) f |= F_OF;
-    if ((a ^ b ^ r) & 0x10) f |= F_AF;
-    cpu->flags = f;
-    set_szp(cpu, r, size);
+    cpu->flags = bb_x86_carry_flags(cpu->flags, 1, a, b, borrow, r, size);
 }
 
 static void flags_logic(BbCpu *cpu, uint64_t r, int size) {
@@ -325,29 +306,18 @@ static void shift(BbCpu *cpu, const BbInsn *in) {
     switch (in->mnemonic) {
     case M(SHL): {
         r = count >= (unsigned)bits ? 0 : (a << count) & m;
-        const int cf = count <= (unsigned)bits && ((a >> (bits - count)) & 1);
-        f = (f & ~(uint64_t)(F_CF | F_OF)) | (cf ? F_CF : 0);
-        if (((r & bb_sign(size)) != 0) != cf) f |= F_OF;
-        cpu->flags = f;
-        set_szp(cpu, r, size);
+        cpu->flags = bb_x86_shift_flags(f, 0, a, count, r, size);
         break;
     }
     case M(SHR): {
         r = count >= (unsigned)bits ? 0 : a >> count;
-        const int cf = (a >> (count - 1)) & 1;
-        f = (f & ~(uint64_t)(F_CF | F_OF)) | (cf ? F_CF : 0);
-        if (a & bb_sign(size)) f |= F_OF;
-        cpu->flags = f;
-        set_szp(cpu, r, size);
+        cpu->flags = bb_x86_shift_flags(f, 1, a, count, r, size);
         break;
     }
     case M(SAR): {
         const int64_t s = bb_sext(a, size);
-        r = (uint64_t)(s >> (count >= (unsigned)bits ? bits - 1 : count)) & m;
-        const int cf = (int)((s >> (count - 1)) & 1);
-        f = (f & ~(uint64_t)(F_CF | F_OF)) | (cf ? F_CF : 0);
-        cpu->flags = f;
-        set_szp(cpu, r, size);
+        r = (uint64_t)(s >> (count >= (unsigned)bits ? (unsigned)(bits - 1) : count)) & m;
+        cpu->flags = bb_x86_shift_flags(f, 2, (uint64_t)s, count, r, size);
         break;
     }
     case M(ROL): {
@@ -533,14 +503,7 @@ static void divide(BbCpu *cpu, const BbInsn *in) {
 
 /* One atomic compare-and-exchange; *seen gets the value the operation found (x86 cmpxchg's rax). */
 static int atomic_cas(uint64_t address, int size, uint64_t expected, uint64_t desired, uint64_t *seen) {
-    int ok;
-    switch (size) {
-    case 1: { uint8_t e = (uint8_t)expected; ok = __atomic_compare_exchange_n((uint8_t *)address, &e, (uint8_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    case 2: { uint16_t e = (uint16_t)expected; ok = __atomic_compare_exchange_n((uint16_t *)address, &e, (uint16_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    case 4: { uint32_t e = (uint32_t)expected; ok = __atomic_compare_exchange_n((uint32_t *)address, &e, (uint32_t)desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    default: { uint64_t e = expected; ok = __atomic_compare_exchange_n((uint64_t *)address, &e, desired, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); *seen = e; break; }
-    }
-    return ok;
+    return bb_x86_atomic_cas(address, size, expected, desired, seen);
 }
 /* add/or/adc/sbb/and/sub/xor/cmp/test and their locked forms. */
 static void alu(BbCpu *cpu, const BbInsn *in) {

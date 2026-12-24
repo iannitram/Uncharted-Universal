@@ -77,10 +77,8 @@ static void SetMenuValues(Values& s) {
     s.vblank_hz = 120;
     s.fps_limit = 90;
     s.stereo_mode = StereoAnaglyph; // #19
-    s.output_res = 3;
-    s.model_lod = -1;
+    s.output_res = 11;
     s.live_resolution = -1;
-    for (int e = 0; e < EffectCount; ++e) s.effects[e] = !Effects[e].default_on;
 }
 
 static void ScrambleMenuValues(Values& s) {
@@ -105,9 +103,7 @@ static void ScrambleMenuValues(Values& s) {
     s.fps_limit = -1;
     s.stereo_mode = StereoOff;
     s.output_res = 1;
-    s.model_lod = 0;
     s.live_resolution = 0;
-    for (int e = 0; e < EffectCount; ++e) s.effects[e] = Effects[e].default_on;
 }
 
 static void CheckMenuValues(const Values& s, const char* when) {
@@ -125,13 +121,8 @@ static void CheckMenuValues(const Values& s, const char* when) {
     Check(s.device_profile == ProfileDesktop, "per-device profile (#10) survives");
     Check(s.vblank_hz == 120 && s.fps_limit == 90, "target frame rate and cap (#10) survive");
     Check(s.stereo_mode == StereoAnaglyph, "stereo mode (#19) survives");
-    Check(s.output_res == 3 && s.model_lod == -1 && s.live_resolution == -1,
-          "output resolution, model LOD and live resolution survive");
-    bool effects = true;
-    for (int e = 0; e < EffectCount; ++e) {
-        effects = effects && s.effects[e] == !Effects[e].default_on;
-    }
-    Check(effects, "every game effect switch survives");
+    Check(s.output_res == 11 && s.live_resolution == -1,
+          "output resolution (5120x2160) and live resolution survive");
 }
 
 int main() {
@@ -152,6 +143,16 @@ int main() {
     Check(Save(), "Save() succeeds");
     Check(fs::exists(ini), "settings file is written at BB_CONFIG");
     Check(!fs::exists(WithSuffix(ini, ".tmp")), "no temp file is left after a save");
+    {
+        const std::string saved = ReadAll(ini);
+        Check(saved.find("output_res=5120x2160\n") != std::string::npos ||
+                  saved.find("output_res=5120x2160\r\n") != std::string::npos,
+              "saved INI writes output_res=5120x2160");
+        Check(saved.find("model_lod=") == std::string::npos,
+              "saved INI omits removed model_lod key");
+        Check(saved.find("cheat_no_death") == std::string::npos,
+              "saved INI omits removed Bloodborne cheat keys");
+    }
 
     ScrambleMenuValues(s);
     Load(); // a restart

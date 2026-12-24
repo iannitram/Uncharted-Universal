@@ -295,6 +295,96 @@ static void test_x87_frndint_and_fist(void) {
     ++tests_passed;
 }
 
+static void test_x86_sem_parity(void) {
+    const uint32_t rc_nearest = 0u << 13;
+    const uint32_t rc_floor   = 1u << 13;
+    const uint32_t rc_ceil    = 2u << 13;
+    const uint32_t rc_trunc   = 3u << 13;
+
+    /* Mask & sign checks */
+    CHECK(bb_x86_mask(1) == 0xffull && bb_x86_sign(1) == 0x80ull);
+    CHECK(bb_x86_mask(2) == 0xffffull && bb_x86_sign(2) == 0x8000ull);
+    CHECK(bb_x86_mask(4) == 0xffffffffull && bb_x86_sign(4) == 0x80000000ull);
+    CHECK(bb_x86_mask(8) == ~UINT64_C(0) && bb_x86_sign(8) == (UINT64_C(1) << 63));
+    CHECK(rc_mask(4) == bb_x86_mask(4));
+
+    /* FP -> int32/int64 indefinite & MXCSR rounding parity */
+    const double fvals[] = {0.0, -0.0, 1.5, -1.5, 2147483647.5, -2147483648.5,
+                            9223372036854775808.0, -9223372036854775808.0, NAN, INFINITY, -INFINITY};
+    const uint32_t modes[] = {rc_nearest, rc_floor, rc_ceil, rc_trunc};
+    for (size_t i = 0; i < sizeof(fvals) / sizeof(fvals[0]); ++i) {
+        for (size_t m = 0; m < 4; ++m) {
+            for (int tr = 0; tr <= 1; ++tr) {
+                CHECK(bb_x86_f2i32(fvals[i], tr, modes[m]) == rc_f2i32(fvals[i], tr, modes[m]));
+                CHECK(bb_x86_f2i64(fvals[i], tr, modes[m]) == rc_f2i64(fvals[i], tr, modes[m]));
+            }
+        }
+    }
+    CHECK(bb_x86_f2i32(NAN, 0, rc_nearest) == INT32_MIN);
+    CHECK(bb_x86_f2i32(2147483648.0, 1, rc_nearest) == INT32_MIN);
+    CHECK(bb_x86_f2i32(-2147483649.0, 1, rc_nearest) == INT32_MIN);
+    CHECK(bb_x86_f2i64(NAN, 0, rc_nearest) == INT64_MIN);
+    CHECK(bb_x86_f2i64(9223372036854775808.0, 1, rc_nearest) == INT64_MIN);
+    CHECK(bb_x86_f2i64(-1e30, 0, rc_floor) == INT64_MIN);
+
+    /* bb_x86_round_mode parity */
+    for (int imm = 0; imm < 8; ++imm) {
+        for (size_t m = 0; m < 4; ++m) {
+            const double got = bb_x86_round_mode(-2.7, imm, modes[m]);
+            const double exp = rc_round_mode(-2.7, imm, modes[m]);
+            CHECK(got == exp);
+        }
+    }
+
+    /* bb_x86_fcompare all predicates 0..31 on ordered and unordered pairs */
+    const double pairs[][2] = {{1.0, 2.0}, {2.0, 1.0}, {3.0, 3.0}, {NAN, 1.0}, {1.0, NAN}, {NAN, NAN}};
+    for (int pred = 0; pred < 32; ++pred) {
+        for (size_t p = 0; p < sizeof(pairs) / sizeof(pairs[0]); ++p) {
+            CHECK(bb_x86_fcompare(pairs[p][0], pairs[p][1], pred) == rc_fcompare(pairs[p][0], pairs[p][1], pred));
+        }
+    }
+    CHECK(bb_x86_fcompare(1.0, 2.0, 0) == 0 && bb_x86_fcompare(2.0, 2.0, 0) == 1);
+    CHECK(bb_x86_fcompare(1.0, 2.0, 1) == 1 && bb_x86_fcompare(NAN, 1.0, 3) == 1);
+    CHECK(bb_x86_fcompare(NAN, 1.0, 11) == 0 && bb_x86_fcompare(NAN, 1.0, 15) == 1);
+
+    /* Saturations */
+    CHECK(bb_x86_sat16(40000) == 32767 && bb_x86_sat16(-40000) == -32768 && bb_x86_sat16(123) == 123);
+    CHECK(bb_x86_usat16(70000) == 65535 && bb_x86_usat16(-5) == 0 && bb_x86_usat16(123) == 123);
+    CHECK(bb_x86_sat8(200) == 127 && bb_x86_sat8(-200) == -128 && bb_x86_sat8(-42) == -42);
+    CHECK(bb_x86_usat8(300) == 255 && bb_x86_usat8(-1) == 0 && bb_x86_usat8(42) == 42);
+    CHECK(rc_sat16(40000) == bb_x86_sat16(40000) && rc_usat16(-5) == bb_x86_usat16(-5));
+    CHECK(rc_sat8(200) == bb_x86_sat8(200) && rc_usat8(300) == bb_x86_usat8(300));
+
+    /* COMIS flags */
+    const uint64_t f_nan = bb_x86_comis_flags(F_DF | F_OF, NAN, 1.0);
+    CHECK((f_nan & (F_ZF | F_PF | F_CF)) == (F_ZF | F_PF | F_CF));
+    CHECK((f_nan & F_OF) == 0 && (f_nan & F_DF) != 0);
+    CHECK(f_nan == rc_comis(F_DF | F_OF, NAN, 1.0));
+    CHECK((bb_x86_comis_flags(0, 1.0, 2.0) & F_ARITH) == F_CF);
+    CHECK((bb_x86_comis_flags(0, 2.0, 2.0) & F_ARITH) == F_ZF);
+    CHECK((bb_x86_comis_flags(0, 3.0, 2.0) & F_ARITH) == 0);
+
+    /* Carry & shift flags parity with rc_* */
+    CHECK(bb_x86_carry_flags(F_DF, 0, 0x7fffffffu, 1u, 0, 0x80000000u, 4) ==
+          rc_carry_flags(F_DF, 0, 0x7fffffffu, 1u, 0, 0x80000000u, 4));
+    CHECK(bb_x86_carry_flags(F_DF, 1, 0u, 1u, 1, 0xfffffffeu, 4) ==
+          rc_carry_flags(F_DF, 1, 0u, 1u, 1, 0xfffffffeu, 4));
+    CHECK(bb_x86_shift_flags(F_DF, 0, 0x40000000u, 1, 0x80000000u, 4) ==
+          rc_shift_flags(F_DF, 0, 0x40000000u, 1, 0x80000000u, 4));
+    CHECK(bb_x86_shift_flags(F_DF, 1, 0x80000001u, 1, 0x40000000u, 4) ==
+          rc_shift_flags(F_DF, 1, 0x80000001u, 1, 0x40000000u, 4));
+    CHECK(bb_x86_shift_flags(F_DF, 2, (uint64_t)(int64_t)-8, 1, 0xfffffffcu, 4) ==
+          rc_shift_flags(F_DF, 2, (uint64_t)(int64_t)-8, 1, 0xfffffffcu, 4));
+
+    /* Carbon Wave 106 UB & dirty-upper-bit shift/mask edge cases */
+    CHECK(bb_x86_mask(0) == 0 && bb_x86_mask(8) == ~UINT64_C(0) && bb_x86_sign(0) == 0 && bb_x86_sign(8) == (UINT64_C(1) << 63));
+    CHECK(bb_x86_shift_flags(F_CF | F_OF | F_ZF, 1, 0xff80u, 0, 0x80u, 1) == (F_CF | F_OF | F_ZF));
+    CHECK((bb_x86_shift_flags(0, 1, 0xff80u, 8, 0x00u, 1) & (F_CF | F_OF | F_ZF)) == (F_CF | F_OF | F_ZF));
+    CHECK((bb_x86_shift_flags(0, 2, (uint64_t)(int64_t)-1, 70, 0xffu, 1) & (F_CF | F_OF | F_SF)) == (F_CF | F_SF));
+
+    ++tests_passed;
+}
+
 int main(void) {
     bbcpu_add_guest_code((uintptr_t)code_buf, sizeof(code_buf));
     static BbCpu warm;
@@ -304,6 +394,7 @@ int main(void) {
     test_cvt_f2i_and_rc();
     test_pmaddwd_overflow();
     test_x87_frndint_and_fist();
-    printf("test_wave17_bbcpu: %d/5 passed\n", tests_passed);
+    test_x86_sem_parity();
+    printf("test_wave17_bbcpu: %d/6 passed\n", tests_passed);
     return 0;
 }
