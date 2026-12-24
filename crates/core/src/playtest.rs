@@ -24,7 +24,7 @@ const MAX_LOG_EXCERPTS: usize = 10;
 const FREEZE_DIFF_EPSILON: f64 = 0.05;
 
 /// Known `BB_PAD_FILE` button/token names (`crates/runtime/src/pad/read.rs`).
-const PAD_BUTTON_TOKENS: &[&str] = &[
+pub const PAD_BUTTON_TOKENS: &[&str] = &[
     "cross",
     "circle",
     "square",
@@ -46,39 +46,67 @@ const PAD_BUTTON_TOKENS: &[&str] = &[
     "replay",
 ];
 
-const PAD_AXIS_PREFIXES: &[&str] = &["lx=", "ly=", "rx=", "ry="];
-const PAD_MOUSE_PREFIXES: &[&str] = &["mx=", "my="];
+pub const PAD_AXIS_PREFIXES: &[&str] = &["lx=", "ly=", "rx=", "ry="];
+pub const PAD_MOUSE_PREFIXES: &[&str] = &["mx=", "my="];
+
+/// Return `true` if `token` is a supported `BB_PAD_FILE` button or control token.
+pub fn is_pad_button_token(token: &str) -> bool {
+    PAD_BUTTON_TOKENS.contains(&token)
+}
+
+/// Parse a `BB_PAD_FILE` stick axis token (`lx=`, `ly=`, `rx=`, `ry=`) into its prefix and
+/// `0..=255` byte value.
+pub fn parse_pad_axis_token(token: &str) -> Option<(&str, u8)> {
+    let (prefix, val) = PAD_AXIS_PREFIXES
+        .iter()
+        .find_map(|p| token.strip_prefix(p).map(|v| (*p, v)))?;
+    let parsed: i32 = val.parse().ok()?;
+    if (0..=255).contains(&parsed) {
+        Some((prefix, parsed as u8))
+    } else {
+        None
+    }
+}
+
+/// Parse a `BB_PAD_FILE` mouse token (`mx=`, `my=`) into its prefix and finite `f32` value.
+pub fn parse_pad_mouse_token(token: &str) -> Option<(&str, f32)> {
+    let (prefix, val) = PAD_MOUSE_PREFIXES
+        .iter()
+        .find_map(|p| token.strip_prefix(p).map(|v| (*p, v)))?;
+    let parsed: f32 = val.parse().ok()?;
+    parsed.is_finite().then_some((prefix, parsed))
+}
 
 /// Validate that every whitespace-separated token in `tokens` is a supported `BB_PAD_FILE` token.
 pub fn validate_pad_tokens(tokens: &str) -> Result<()> {
     for token in tokens.split_whitespace() {
-        if PAD_BUTTON_TOKENS.contains(&token) {
+        if is_pad_button_token(token) {
             continue;
         }
         if let Some(val) = PAD_AXIS_PREFIXES.iter().find_map(|p| token.strip_prefix(p)) {
-            let parsed: i32 = val
+            if parse_pad_axis_token(token).is_some() {
+                continue;
+            }
+            let _: i32 = val
                 .parse()
                 .map_err(|_| Error::Launch(format!("invalid pad axis value in token '{token}'")))?;
-            if !(0..=255).contains(&parsed) {
-                return Err(Error::Launch(format!(
-                    "pad axis token '{token}' must be in 0..=255"
-                )));
-            }
-            continue;
+            return Err(Error::Launch(format!(
+                "pad axis token '{token}' must be in 0..=255"
+            )));
         }
         if let Some(val) = PAD_MOUSE_PREFIXES
             .iter()
             .find_map(|p| token.strip_prefix(p))
         {
-            let parsed: f32 = val.parse().map_err(|_| {
+            if parse_pad_mouse_token(token).is_some() {
+                continue;
+            }
+            let _: f32 = val.parse().map_err(|_| {
                 Error::Launch(format!("invalid pad mouse value in token '{token}'"))
             })?;
-            if !parsed.is_finite() {
-                return Err(Error::Launch(format!(
-                    "pad mouse token '{token}' must be finite"
-                )));
-            }
-            continue;
+            return Err(Error::Launch(format!(
+                "pad mouse token '{token}' must be finite"
+            )));
         }
         return Err(Error::Launch(format!("unknown pad token '{token}'")));
     }
