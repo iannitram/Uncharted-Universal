@@ -616,7 +616,7 @@ pub(crate) fn install_pulled_preserving_saves(
                 .map(|user_dir| uncharted_core::saves::relay_saves_dir(&user_dir, game)),
         };
         if let Some(save_root) = save_root.filter(|root| root.is_dir()) {
-            let backups = dirs.data.join("backups").join(game.key());
+            let backups = uncharted_core::backup::game_backups_dir(&dirs.backups(), game);
             let stamp = super::update_stamp(&backups);
             uncharted_core::update::update(game, &save_root, &backups, &stamp, &mut || {
                 uncharted_core::setup::install_pulled(&from, &install)

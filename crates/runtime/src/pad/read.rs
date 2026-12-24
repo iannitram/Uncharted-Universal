@@ -791,24 +791,6 @@ impl Pad {
         let Ok(text) = std::fs::read_to_string(&path) else {
             return;
         };
-        const NAMES: [(&str, u32); 16] = [
-            ("cross", button::CROSS),
-            ("circle", button::CIRCLE),
-            ("square", button::SQUARE),
-            ("triangle", button::TRIANGLE),
-            ("l1", button::L1),
-            ("r1", button::R1),
-            ("l2", button::L2),
-            ("r2", button::R2),
-            ("l3", button::L3),
-            ("r3", button::R3),
-            ("options", button::OPTIONS),
-            ("touchpad", button::TOUCHPAD),
-            ("up", button::UP),
-            ("down", button::DOWN),
-            ("left", button::LEFT),
-            ("right", button::RIGHT),
-        ];
         let inj = &mut self.injected;
         *inj = Injected {
             buttons: 0,
@@ -825,21 +807,25 @@ impl Pad {
                 inj.buttons |= button::TOUCHPAD;
                 inj.touch_side = i32::from(token == "touchpad_right");
             }
-            for (name, ps) in NAMES {
+            for (name, ps) in PAD_FILE_BUTTON_NAMES {
                 if token == name {
                     inj.buttons |= ps;
                 }
             }
-            for (i, prefix) in ["lx=", "ly=", "rx=", "ry="].into_iter().enumerate() {
-                if let Some(value) = token.strip_prefix(prefix) {
-                    inj.stick[i] = atoi(value).clamp(0, 255);
+            if let Some((prefix, value)) = uncharted_core::playtest::parse_pad_axis_token(token) {
+                if let Some(i) = uncharted_core::playtest::PAD_AXIS_PREFIXES
+                    .iter()
+                    .position(|p| *p == prefix)
+                {
+                    inj.stick[i] = i32::from(value);
                 }
             }
-            if let Some(value) = token.strip_prefix("mx=") {
-                inj.mouse[0] = atof(value) as f32;
-            }
-            if let Some(value) = token.strip_prefix("my=") {
-                inj.mouse[1] = atof(value) as f32;
+            if let Some((prefix, value)) = uncharted_core::playtest::parse_pad_mouse_token(token) {
+                if prefix == "mx=" {
+                    inj.mouse[0] = value;
+                } else if prefix == "my=" {
+                    inj.mouse[1] = value;
+                }
             }
         }
         note(&format!(
@@ -1193,3 +1179,44 @@ impl Pad {
 }
 
 use super::ControllerInfo;
+
+const NAMES: [(&str, u32); 16] = [
+    ("cross", button::CROSS),
+    ("circle", button::CIRCLE),
+    ("square", button::SQUARE),
+    ("triangle", button::TRIANGLE),
+    ("l1", button::L1),
+    ("r1", button::R1),
+    ("l2", button::L2),
+    ("r2", button::R2),
+    ("l3", button::L3),
+    ("r3", button::R3),
+    ("options", button::OPTIONS),
+    ("touchpad", button::TOUCHPAD),
+    ("up", button::UP),
+    ("down", button::DOWN),
+    ("left", button::LEFT),
+    ("right", button::RIGHT),
+];
+
+const PAD_FILE_BUTTON_NAMES: [(&str, u32); 16] = NAMES;
+
+#[cfg(test)]
+mod pad_token_parity_tests {
+    use super::PAD_FILE_BUTTON_NAMES;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn pad_file_button_names_match_core_playtest_tokens() {
+        let mut runtime_tokens: BTreeSet<&str> = PAD_FILE_BUTTON_NAMES
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        runtime_tokens.extend(["touchpad_left", "touchpad_right", "replay"]);
+        let core_tokens: BTreeSet<&str> = uncharted_core::playtest::PAD_BUTTON_TOKENS
+            .iter()
+            .copied()
+            .collect();
+        assert_eq!(runtime_tokens, core_tokens);
+    }
+}

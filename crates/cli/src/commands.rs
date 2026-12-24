@@ -250,17 +250,7 @@ pub(crate) fn update_stamp(backups: &Path) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let base = format!("update-{secs}");
-    if !backups.join(&base).exists() {
-        return base;
-    }
-    for n in 1..10_000u32 {
-        let candidate = format!("{base}-{n}");
-        if !backups.join(&candidate).exists() {
-            return candidate;
-        }
-    }
-    format!("{base}-{}", std::process::id())
+    uncharted_core::backup::unique_update_stamp(backups, secs)
 }
 
 fn update(args: &[String], ctx: &Ctx) -> Done {
@@ -323,7 +313,7 @@ fn update(args: &[String], ctx: &Ctx) -> Done {
         if !save_root.exists() {
             core("update", fs::create_dir_all(&save_root).map_err(Into::into))?;
         }
-        let backups = dirs.data.join("backups").join(game.key());
+        let backups = uncharted_core::backup::game_backups_dir(&dirs.backups(), game);
         let stamp = update_stamp(&backups);
 
         let mut manifest_out: Option<prepare::InstallManifest> = None;

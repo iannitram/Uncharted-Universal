@@ -11,23 +11,17 @@
 
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The file's name in the launcher's config folder (`AppDirs::config`).
 pub const SETTINGS_FILE: &str = "settings.json";
 
-static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
-
 /// The whole file as JSON; a missing, unreadable or damaged file (or one that is not an
 /// object) is `Null`.
 pub fn read(path: &Path) -> Value {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object)
+    uncharted_core::language::read_existing_json_object(path)
+        .map(Value::Object)
         .unwrap_or(Value::Null)
 }
 
@@ -48,10 +42,13 @@ pub fn extra(path: &Path) -> BTreeMap<String, String> {
 /// atomically via a sibling temporary file and rename (creating its folder). A damaged file is
 /// replaced by one with only this setting.
 pub fn set_extra(path: &Path, key: &str, value: &str) -> io::Result<()> {
-    let mut root = match read(path) {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
+    if path.file_name().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "settings path has no file name",
+        ));
+    }
+    let mut root = uncharted_core::language::read_existing_json_object(path).unwrap_or_default();
     let extra = root
         .entry("extra")
         .or_insert_with(|| Value::Object(Map::new()));
@@ -61,44 +58,14 @@ pub fn set_extra(path: &Path, key: &str, value: &str) -> io::Result<()> {
     if let Value::Object(map) = extra {
         map.insert(key.to_string(), Value::String(value.to_string()));
     }
-    let file_name = path.file_name().ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "settings path has no file name",
-        )
-    })?;
-    let folder = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => {
-            fs::create_dir_all(parent)?;
-            parent
-        }
-        _ => Path::new("."),
-    };
-    let text = serde_json::to_string_pretty(&Value::Object(root)).map_err(io::Error::other)?;
-    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-    let tmp = folder.join(format!(
-        ".{}.{}-{seq}.tmp",
-        file_name.to_string_lossy(),
-        std::process::id()
-    ));
-    let result = (|| {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)
-    })();
-    if let Err(err) = result {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    Ok(())
+    uncharted_core::language::write_json_object(path, &root)
+        .map_err(|err| io::Error::other(err.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::path::PathBuf;
 
     fn temp(name: &str) -> PathBuf {
@@ -149,6 +116,27 @@ mod tests {
         assert_eq!(read(&path), Value::Null);
         set_extra(&path, "BB_X", "on").unwrap();
         assert_eq!(extra(&path).get("BB_X").map(String::as_str), Some("on"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bom_read_and_set_extra_round_trip() {
+        let dir = temp("bom");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SETTINGS_FILE);
+        fs::write(
+            &path,
+            "\u{feff}{\"language\":\"fr\",\"extra\":{\"BB_OLD\":\"1\"}}",
+        )
+        .unwrap();
+        let got = read(&path);
+        assert_eq!(got["language"], "fr");
+        set_extra(&path, "BB_NEW", "2").unwrap();
+        let after = read(&path);
+        assert_eq!(after["language"], "fr");
+        assert_eq!(after["extra"]["BB_OLD"], "1");
+        assert_eq!(after["extra"]["BB_NEW"], "2");
+        assert!(!has_tmp_file(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
 
