@@ -1508,13 +1508,7 @@ fn hash_file(path: &Path) -> Result<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        text.push(HEX[(byte >> 4) as usize] as char);
-        text.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    text
+    crate::game_download::encode_hex_lower(bytes)
 }
 
 fn prepare_staging_root(root: &Path) -> Result<()> {
@@ -1880,21 +1874,13 @@ fn regular_file_in_tree(root: &Path, relative: &str) -> Result<()> {
     if !safe_transfer_path(relative) {
         return Err(Error::Hub("prepared game data has an unsafe path".into()));
     }
-    let parts: Vec<&str> = relative.split('/').collect();
-    let mut current = root.to_path_buf();
-    for (index, part) in parts.iter().enumerate() {
-        current.push(part);
-        let meta = fs::symlink_metadata(&current)?;
-        if meta.file_type().is_symlink()
-            || (index + 1 == parts.len() && !meta.is_file())
-            || (index + 1 != parts.len() && !meta.is_dir())
-        {
-            return Err(Error::Hub(
-                "prepared game data contains an unsafe path".into(),
-            ));
+    crate::bundle::verify_regular_file_in_tree(root, relative).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::InvalidData {
+            Error::Hub("prepared game data contains an unsafe path".into())
+        } else {
+            Error::from(err)
         }
-    }
-    Ok(())
+    })
 }
 
 #[cfg(test)]
