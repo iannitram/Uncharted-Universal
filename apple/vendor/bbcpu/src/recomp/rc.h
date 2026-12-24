@@ -166,24 +166,25 @@ static inline uint8_t rc_usat8(int32_t v) { return bb_x86_usat8(v); }
 #if defined(__aarch64__)
 static inline uint64_t rc_tsc(void) {
     static uint64_t num, den;
-    if (!__atomic_load_n(&den, __ATOMIC_ACQUIRE)) {
-        uint64_t hz;
+    uint64_t d = __atomic_load_n(&den, __ATOMIC_ACQUIRE);
+    if (!d) {
+        uint64_t hz, n;
         __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(hz));
-        uint64_t x = BBCPU_TSC_HZ, y = hz ? hz : 24000000;
-        while (y) { const uint64_t r = x % y; x = y; y = r; }
-        num = BBCPU_TSC_HZ / x;
-        __atomic_store_n(&den, (hz ? hz : 24000000) / x, __ATOMIC_RELEASE);
+        bb_x86_tsc_scale_factors(BBCPU_TSC_HZ, hz, &n, &d);
+        __atomic_store_n(&num, n, __ATOMIC_RELAXED);
+        __atomic_store_n(&den, d, __ATOMIC_RELEASE);
     }
     uint64_t counter;
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(counter));
-    return counter * num / __atomic_load_n(&den, __ATOMIC_ACQUIRE);
+    return counter * __atomic_load_n(&num, __ATOMIC_RELAXED) / d;
 }
 #else
 #include <time.h>
 static inline uint64_t rc_tsc(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    return ((uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec) * 8 / 5;
+    return bb_x86_tsc_from_timespec(t.tv_sec > 0 ? (uint64_t)t.tv_sec : 0,
+                                     t.tv_nsec > 0 ? (uint64_t)t.tv_nsec : 0);
 }
 #endif
 
