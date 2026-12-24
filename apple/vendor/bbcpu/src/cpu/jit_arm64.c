@@ -53,8 +53,7 @@ uint64_t bbcpu_jit_epoch(void) {
 #define M(name) ZYDIS_MNEMONIC_##name
 
 /* The game image's base (platform.c in the game; 0 in tests). */
-extern uint64_t bb_image_base __attribute__((weak));
-static uint64_t bb_image_base_for_reports(void) { return &bb_image_base ? bb_image_base : 0; }
+static uint64_t bb_image_base_for_reports(void) { return bbcpu_image_base(); }
 
 static const uint8_t G[16] = {19, 20, 21, 22, 23, 24, 25, 26, 9, 10, 11, 12, 13, 14, 15, 27};
 enum { T0 = 0, T1 = 1, T2 = 2, T3 = 3, T4 = 4, T5 = 5, TA = 16, TB = 17, FL = 8, FRES = 7,

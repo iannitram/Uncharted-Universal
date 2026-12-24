@@ -11,3 +11,6 @@ Never vendored, by rule: annotations/ (name tables for a specific title), signat
 Local modifications: "/* SPDX-License-Identifier: GPL-2.0-or-later */" added as the first line of each .c file
   (upstream has none). Wave 103 (#928): tools/recomp/bbrecomp.c includes cpu/bbcpu_config.h and gates
   annotations/functions.tsv loading and BB_RECOMP_ANNOTATIONS behind BB_ENABLE_RECOMP_ANNOTATIONS (default 0).
+  Wave 113 (#929): include/bbrecomp_elf64.h adds bbrecomp_elf64_valid_load_segment,
+  bbrecomp_elf64_vaddr_to_offset, and bbrecomp_gpr64_index_range; bbrecomp.c, scan.c, and fuzz_recomp.c
+  reuse them.

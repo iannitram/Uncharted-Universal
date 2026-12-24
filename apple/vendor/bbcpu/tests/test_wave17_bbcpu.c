@@ -385,6 +385,56 @@ static void test_x86_sem_parity(void) {
     ++tests_passed;
 }
 
+static void test_x87_sem_and_image_base_parity(void) {
+    /* FSW condition codes */
+    CHECK(bb_x86_fsw_compare(0x0200u, 1.0, 2.0) == (0x0200u | BB_X86_FSW_C0));
+    CHECK(bb_x86_fsw_compare(0x0200u | BB_X86_FSW_CC, 2.0, 2.0) == (0x0200u | BB_X86_FSW_C3));
+    CHECK(bb_x86_fsw_compare(0x0200u | BB_X86_FSW_CC, 3.0, 2.0) == 0x0200u);
+    CHECK(bb_x86_fsw_compare(0x0200u, NAN, 1.0) == (0x0200u | BB_X86_FSW_CC));
+    CHECK(bb_x86_fsw_compare(0x0200u, 1.0, NAN) == (0x0200u | BB_X86_FSW_CC));
+
+    /* FCW rounding & x87 to int */
+    const uint16_t fcw_near = 0u << 10;
+    const uint16_t fcw_floor = 1u << 10;
+    const uint16_t fcw_ceil = 2u << 10;
+    const uint16_t fcw_trunc = 3u << 10;
+    CHECK(bb_x86_round_fcw(1.5, 0, fcw_near) == 2.0);
+    CHECK(bb_x86_round_fcw(-1.2, 0, fcw_floor) == -2.0);
+    CHECK(bb_x86_round_fcw(1.2, 0, fcw_ceil) == 2.0);
+    CHECK(bb_x86_round_fcw(-1.9, 0, fcw_trunc) == -1.0);
+    CHECK(bb_x86_round_fcw(1.9, 1, fcw_ceil) == 1.0);
+    CHECK(bb_x86_x87_to_int(32767.6, 0, fcw_near, 2) == INT16_MIN);
+    CHECK(bb_x86_x87_to_int(32767.6, 1, fcw_ceil, 2) == INT16_MAX);
+    CHECK(bb_x86_x87_to_int(2147483647.5, 0, fcw_near, 4) == INT32_MIN);
+    CHECK(bb_x86_x87_to_int(2147483647.5, 1, fcw_ceil, 4) == INT32_MAX);
+    CHECK(bb_x86_x87_to_int(NAN, 0, fcw_near, 8) == INT64_MIN);
+    CHECK(bb_x86_x87_to_int(9223372036854775808.0, 0, fcw_near, 8) == INT64_MIN);
+
+    /* 80-bit extended-precision round-trips, denormal, -0.0, Inf, NaN */
+    uint64_t mant = 0;
+    uint16_t se = 0;
+    const double vals[] = {0.0, -0.0, 1.0, -3.5, 123456.789, 1e-100, 1e100};
+    for (size_t i = 0; i < sizeof(vals) / sizeof(vals[0]); ++i) {
+        bb_x86_f64_to_f80(vals[i], &mant, &se);
+        const double rt = bb_x86_f80_to_f64(mant, se);
+        CHECK(rt == vals[i]);
+        CHECK(!!signbit(rt) == !!signbit(vals[i]));
+    }
+    bb_x86_f64_to_f80(INFINITY, &mant, &se);
+    CHECK(isinf(bb_x86_f80_to_f64(mant, se)) && !signbit(bb_x86_f80_to_f64(mant, se)));
+    bb_x86_f64_to_f80(-INFINITY, &mant, &se);
+    CHECK(isinf(bb_x86_f80_to_f64(mant, se)) && signbit(bb_x86_f80_to_f64(mant, se)));
+    bb_x86_f64_to_f80(NAN, &mant, &se);
+    CHECK(isnan(bb_x86_f80_to_f64(mant, se)));
+    /* 80-bit denormal (exp == 0, mant != 0) */
+    CHECK(bb_x86_f80_to_f64(UINT64_C(1) << 62, 0) == 0.0);
+
+    /* Shared bbcpu_image_base() returns 0 when weak symbol is unset or zero */
+    CHECK(bbcpu_image_base() == 0);
+
+    ++tests_passed;
+}
+
 int main(void) {
     bbcpu_add_guest_code((uintptr_t)code_buf, sizeof(code_buf));
     static BbCpu warm;
@@ -395,6 +445,7 @@ int main(void) {
     test_pmaddwd_overflow();
     test_x87_frndint_and_fist();
     test_x86_sem_parity();
-    printf("test_wave17_bbcpu: %d/6 passed\n", tests_passed);
+    test_x87_sem_and_image_base_parity();
+    printf("test_wave17_bbcpu: %d/7 passed\n", tests_passed);
     return 0;
 }

@@ -23,3 +23,7 @@ Local modifications (all marked "uu-local" in the source):
     src/cpu/bbcpu_config.h adds BBCPU_HOOKED_MAX (default 64; 0 compiles out static hooked wrappers in
     recomp.c) and BB_ENABLE_RECOMP_ANNOTATIONS (default 0). Title-specific comment phrasing removed from
     recomp.c.
+  - Wave 112 (#928): src/cpu/x86_sem.h adds BB_X86_FSW_* constants, bb_x86_fsw_compare, bb_x86_round_fcw,
+    bb_x86_x87_to_int, bb_x86_f80_to_f64, and bb_x86_f64_to_f80; interp_x87.c routes through them with
+    clean uintptr_t pointer casts. cpu_internal.h declares weak bb_image_base and bbcpu_image_base();
+    jit_arm64.c and record.c delegate to it.

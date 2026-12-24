@@ -139,3 +139,12 @@ Facts the public table leaves out (game names, comments, origins), for the porte
 | `src/video_core/amdgpu/pm4_cmds.h` | general | Vendored at `gpu/shadps4/video_core/amdgpu/pm4_cmds.h`: `TestValue(u32)` extraction for `BB_DRAW_PIPE` (`#843`). |
 | `src/video_core/texture_cache/sampler.h` & `src/video_core/texture_cache/sampler.cpp` | general | Vendored at `gpu/shadps4/video_core/texture_cache/sampler.h` and `gpu/shadps4/video_core/texture_cache/sampler.cpp`: `SamplerKey`, `extra_lod_bias`, `TryReadHostRangeNoFault` null/unmapped border-color guard, and `maxLod >= minLod` clamp (`#843`). |
 | `src/shader_recompiler/ir/passes/lower_wave64_pass.cpp` | general | 16-lane Google Tensor / Mali-G710 and 32-lane Wave64 `Ballot`/`ReadLane` subgroup lowering (`#895` / `#536`). |
+| `src/video_core/buffer_cache/buffer_cache.cpp` | general | Consolidates Vulkan device-lost checks and fence waits into `CheckVkDeviceLost` and `WaitFenceOrDeviceLost` (`#967`). |
+| `src/video_core/renderer_vulkan/vk_temporal_upscaler.h` | general | Header comment updated to title-neutral guest HDR scene color phrasing (`#844`). |
+
+## Port-layer / CMake notes synced with Trains 56–58
+
+- `gpu/CMakeLists.txt`: `BB_ONLINE` default-OFF CMake gating for `bbnet`/shadNet (`#963`).
+- `gpu/shim/bbport_settings.{h,cpp}` & `gpu/shim/bbport_overlay.cpp`: 12-resolution `outputs[]` parity and dead-effect removal (`#1000`); stale Bloodborne patch comment replaced with `crates/core/src/patches.rs` / `crates/core/src/cheats.rs` (`#844`).
+- `gpu/shim/bbport_movie.{h,cpp}`: `constexpr MacroblockAlignedExtent` and `ActiveUvSpan` helpers alongside `FrameCropOffset` (`#675`).
+- Provenance catalog synced with `gpu/VENDOR.txt` (`#841`, `#843`, `#844`).

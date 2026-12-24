@@ -19,6 +19,7 @@
 #include "cpu/cpu_internal.h"
 #include "cpu/trace.h"
 #include "recomp/rc.h"
+#include "../include/bbrecomp_elf64.h"
 #include <dlfcn.h>
 
 extern uint64_t bb_image_base; /* provided weakly by bbcpu cpu.c (#929) */
@@ -82,8 +83,8 @@ static uint64_t random_double_bits(void) {
 static int reg_index(ZydisRegister r) {
     if (r == ZYDIS_REGISTER_NONE) return -1;
     const ZydisRegister l = ZydisRegisterGetLargestEnclosing(ZYDIS_MACHINE_MODE_LONG_64, r);
-    if (l >= ZYDIS_REGISTER_RAX && l <= ZYDIS_REGISTER_R15) return (int)(l - ZYDIS_REGISTER_RAX);
-    return -2;
+    const int idx = bbrecomp_gpr64_index_range((int)l, (int)ZYDIS_REGISTER_RAX, (int)ZYDIS_REGISTER_R15);
+    return idx >= 0 ? idx : -2;
 }
 
 static sigjmp_buf crash_jump;

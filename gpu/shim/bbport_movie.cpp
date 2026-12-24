@@ -250,7 +250,9 @@ bool MovieShaderConstant(std::uint32_t bits, float& patched) {
         return false;
     }
     // The frame is the display size now; vertically the shader keeps its 1080 / 1088 proportion.
-    const float width = float(display.width), height = float(display.height) * 1088.0f / 1080.0f;
+    constexpr float kCoded1080pHeight = static_cast<float>(MacroblockAlignedExtent(1080u));
+    const float width = float(display.width),
+                height = float(display.height) * kCoded1080pHeight / 1080.0f;
     switch (bits) {
     case kU:
         patched = 1.0f / width;

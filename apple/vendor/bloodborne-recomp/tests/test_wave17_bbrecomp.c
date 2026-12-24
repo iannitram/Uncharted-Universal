@@ -169,9 +169,84 @@ static void test_jump_table_bounds_and_atomicity(void) {
     ++tests_passed;
 }
 
+static void test_elf64_load_vaddr_and_gpr64_helpers(void) {
+    /* Valid PT_LOAD segment */
+    Elf64_Phdr ph = {0};
+    ph.p_type = PT_LOAD;
+    ph.p_offset = 0x100;
+    ph.p_filesz = 0x200;
+    ph.p_memsz = 0x300;
+    ph.p_vaddr = 0x1000;
+    CHECK(bbrecomp_elf64_valid_load_segment(&ph, 0x400) == 1);
+    CHECK(bbrecomp_elf64_valid_load_segment(NULL, 0x400) == 0);
+
+    /* Reject overflowing p_offset + p_filesz */
+    ph.p_offset = 0x300;
+    ph.p_filesz = 0x200;
+    CHECK(bbrecomp_elf64_valid_load_segment(&ph, 0x400) == 0);
+
+    /* Reject p_filesz > p_memsz */
+    ph.p_offset = 0x100;
+    ph.p_filesz = 0x200;
+    ph.p_memsz = 0x100;
+    CHECK(bbrecomp_elf64_valid_load_segment(&ph, 0x400) == 0);
+
+    /* Reject overflowing p_vaddr + p_memsz */
+    ph.p_memsz = 0x300;
+    ph.p_vaddr = UINT64_MAX - 0x100;
+    CHECK(bbrecomp_elf64_valid_load_segment(&ph, 0x400) == 0);
+
+    /* bbrecomp_elf64_vaddr_to_offset: valid range, BSS tail rejection, multi-byte span boundary */
+    unsigned char elf[0x400];
+    memset(elf, 0, sizeof(elf));
+    Elf64_Ehdr eh = {0};
+    memcpy(eh.e_ident, "\x7f""ELF", 4);
+    eh.e_ehsize = sizeof(Elf64_Ehdr);
+    eh.e_phentsize = sizeof(Elf64_Phdr);
+    eh.e_phnum = 1;
+    eh.e_phoff = sizeof(Elf64_Ehdr);
+    Elf64_Phdr valid_ph = {0};
+    valid_ph.p_type = PT_LOAD;
+    valid_ph.p_offset = 0x100;
+    valid_ph.p_filesz = 0x200;
+    valid_ph.p_memsz = 0x300;
+    valid_ph.p_vaddr = 0x1000;
+    memcpy(elf, &eh, sizeof(eh));
+    memcpy(elf + eh.e_phoff, &valid_ph, sizeof(valid_ph));
+
+    uint64_t off = 0;
+    CHECK(bbrecomp_elf64_vaddr_to_offset(elf, sizeof(elf), 0x1010, 4, &off) == 1 && off == 0x110);
+    /* Exact end of p_filesz */
+    CHECK(bbrecomp_elf64_vaddr_to_offset(elf, sizeof(elf), 0x11fc, 4, &off) == 1 && off == 0x2fc);
+    /* Span crosses end of p_filesz into BSS */
+    CHECK(bbrecomp_elf64_vaddr_to_offset(elf, sizeof(elf), 0x11fd, 4, &off) == 0);
+    /* BSS tail [p_filesz, p_memsz) rejected */
+    CHECK(bbrecomp_elf64_vaddr_to_offset(elf, sizeof(elf), 0x1200, 1, &off) == 0);
+    /* Out of range / NULL guards */
+    CHECK(bbrecomp_elf64_vaddr_to_offset(NULL, sizeof(elf), 0x1000, 1, &off) == 0);
+    CHECK(bbrecomp_elf64_vaddr_to_offset(elf, sizeof(elf), 0x1000, 1, NULL) == 0);
+
+    /* Unaligned e_phoff (65) must work without misaligned pointer UB */
+    eh.e_phoff = 65;
+    memcpy(elf, &eh, sizeof(eh));
+    memcpy(elf + eh.e_phoff, &valid_ph, sizeof(valid_ph));
+    off = 0;
+    CHECK(bbrecomp_elf64_vaddr_to_offset(elf, sizeof(elf), 0x1010, 4, &off) == 1 && off == 0x110);
+
+    /* bbrecomp_gpr64_index_range */
+    CHECK(bbrecomp_gpr64_index_range(ZYDIS_REGISTER_RAX, ZYDIS_REGISTER_RAX, ZYDIS_REGISTER_R15) == 0);
+    CHECK(bbrecomp_gpr64_index_range(ZYDIS_REGISTER_RSP, ZYDIS_REGISTER_RAX, ZYDIS_REGISTER_R15) == 4);
+    CHECK(bbrecomp_gpr64_index_range(ZYDIS_REGISTER_R15, ZYDIS_REGISTER_RAX, ZYDIS_REGISTER_R15) == 15);
+    CHECK(bbrecomp_gpr64_index_range(ZYDIS_REGISTER_XMM0, ZYDIS_REGISTER_RAX, ZYDIS_REGISTER_R15) == -1);
+    CHECK(bbrecomp_gpr64_index_range(ZYDIS_REGISTER_NONE, ZYDIS_REGISTER_RAX, ZYDIS_REGISTER_R15) == -1);
+
+    ++tests_passed;
+}
+
 int main(void) {
     test_jump_table_underflow();
     test_jump_table_bounds_and_atomicity();
-    printf("test_wave17_bbrecomp: %d/2 passed\n", tests_passed);
+    test_elf64_load_vaddr_and_gpr64_helpers();
+    printf("test_wave17_bbrecomp: %d/3 passed\n", tests_passed);
     return 0;
 }

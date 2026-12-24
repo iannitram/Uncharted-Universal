@@ -82,3 +82,18 @@ Local changes in gpu/shadps4/shader_recompiler/ (#895):
     (Google Tensor / ARM Valhall Mali-G710, #536) and 32-lane subgroups so 17..64+
     thread compute workgroups pack 4x16-bit or 2x32-bit ballot masks and broadcast
     ReadLane slices without LDS scratch collisions.
+
+Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
+  gpu/CMakeLists.txt:
+    gates bbnet/shadNet compilation behind default-OFF BB_ONLINE CMake option (#963).
+  gpu/shim/bbport_settings.{h,cpp} and gpu/shim/bbport_overlay.cpp:
+    12-resolution output parity and dead-effect removal (#1000); overlay comment
+    updated to reference crates/core/src/patches.rs and crates/core/src/cheats.rs (#844).
+  gpu/shadps4/video_core/buffer_cache/buffer_cache.cpp:
+    consolidates Vulkan device-lost checks and fence waits into CheckVkDeviceLost and
+    WaitFenceOrDeviceLost (#967).
+  gpu/shim/bbport_movie.{h,cpp}:
+    adds constexpr MacroblockAlignedExtent and ActiveUvSpan alongside FrameCropOffset
+    so movie frames never sample macroblock padding texels (#675).
+  gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.h:
+    updates stale header comment to title-neutral guest HDR scene color phrasing (#844).

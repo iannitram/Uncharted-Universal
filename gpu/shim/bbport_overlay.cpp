@@ -739,8 +739,8 @@ void Menu() {
     Hint(T("Stereoscopic 3D output mode for Uncharted 3. Applies after restarting the game.",
            "Режим стереоскопического 3D для Uncharted 3. Применяется после перезапуска игры."));
 
-    // No game-effect, cheat or model-detail toggles here: those were Bloodborne patches
-    // (scripts/patches.py, patches/Bloodborne.xml), which the Uncharted launch never applies.
+    // Game patches and cheats are configured at launch by crates/core/src/patches.rs and
+    // crates/core/src/cheats.rs rather than through in-overlay INI keys (#844).
     const bool resize_restart = resize_restart_needed.load(std::memory_order_relaxed);
     bool restart = s.object_motion != s.startup_object_motion ||
                    s.live_resolution != s.startup_live_resolution ||

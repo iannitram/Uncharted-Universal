@@ -297,9 +297,7 @@ int main(int argc, char **argv) {
     for (uint16_t p = 0; p < eh.e_phnum; ++p) {
         Elf64_Phdr ph;
         memcpy(&ph, data + eh.e_phoff + (uint64_t)p * (uint64_t)eh.e_phentsize, sizeof(ph));
-        if (ph.p_type == PT_LOAD && nloads < 8 &&
-            ph.p_offset <= file_size && ph.p_filesz <= file_size - ph.p_offset &&
-            ph.p_vaddr <= UINT64_MAX - ph.p_filesz)
+        if (bbrecomp_elf64_valid_load_segment(&ph, (size_t)file_size) && nloads < 8)
             loads[nloads++] = ph;
         if (ph.p_type == PT_GNU_EH_FRAME &&
             ph.p_offset <= file_size && ph.p_filesz <= file_size - ph.p_offset) {

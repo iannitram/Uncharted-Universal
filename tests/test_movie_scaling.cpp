@@ -225,9 +225,39 @@ int main() {
     // 64-byte-aligned frame_pitch is 1856. FrameCropOffset must crop relative to coded frame_width
     // (0 right-crop), never frame_pitch (which falsely cropped 16 right-edge pixels).
     assert(Align16(1840) == 1840 && Align64(1840) == 1856);
-    assert(BbMovie::FrameCropOffset(Align16(1840), 1840) == 0);
-    assert(BbMovie::FrameCropOffset(Align16(1032), 1032) == 8);
-    assert(BbMovie::FrameCropOffset(Align16(1366), 1366) == 10);
+    assert(BbMovie::MacroblockAlignedExtent(0) == 0);
+    assert(BbMovie::MacroblockAlignedExtent(1920) == 1920);
+    assert(BbMovie::MacroblockAlignedExtent(1080) == 1088);
+    assert(BbMovie::MacroblockAlignedExtent(1835) == 1840);
+    assert(BbMovie::MacroblockAlignedExtent(1032) == 1040);
+    assert(BbMovie::MacroblockAlignedExtent(2560) == 2560);
+    assert(BbMovie::MacroblockAlignedExtent(1440) == 1440);
+    assert(BbMovie::MacroblockAlignedExtent(3440) == 3440);
+    assert(BbMovie::MacroblockAlignedExtent(0xFFFFFFF0u) == 0xFFFFFFF0u);
+    assert(BbMovie::MacroblockAlignedExtent(0xFFFFFFF8u) == 0xFFFFFFF0u);
+    assert(BbMovie::MacroblockAlignedExtent(0xFFFFFFFFu) == 0xFFFFFFF0u);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(1840), 1840) == 0);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(1835), 1835) == 5);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(1032), 1032) == 8);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(1080), 1080) == 8);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(1366), 1366) == 10);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(2560), 2560) == 0);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(1440), 1440) == 0);
+    assert(BbMovie::FrameCropOffset(BbMovie::MacroblockAlignedExtent(3440), 3440) == 0);
+    assert(BbMovie::FrameCropOffset(0, 0) == 0);
+    assert(BbMovie::ActiveUvSpan(0, 1920) == 0.0f);
+    assert(BbMovie::ActiveUvSpan(1920, 0) == 0.0f);
+    assert(BbMovie::ActiveUvSpan(1920, BbMovie::MacroblockAlignedExtent(1920)) == 1.0f);
+    assert(std::fabs(BbMovie::ActiveUvSpan(1080, BbMovie::MacroblockAlignedExtent(1080)) -
+                     (1080.0f / 1088.0f)) < 1e-6f);
+    assert(std::fabs(BbMovie::ActiveUvSpan(1835, BbMovie::MacroblockAlignedExtent(1835)) -
+                     (1835.0f / 1840.0f)) < 1e-6f);
+    assert(std::fabs(BbMovie::ActiveUvSpan(1032, BbMovie::MacroblockAlignedExtent(1032)) -
+                     (1032.0f / 1040.0f)) < 1e-6f);
+    assert(BbMovie::ActiveUvSpan(2560, BbMovie::MacroblockAlignedExtent(2560)) == 1.0f);
+    assert(BbMovie::ActiveUvSpan(1440, BbMovie::MacroblockAlignedExtent(1440)) == 1.0f);
+    assert(BbMovie::ActiveUvSpan(3440, BbMovie::MacroblockAlignedExtent(3440)) == 1.0f);
+    assert(BbMovie::ActiveUvSpan(2000, 1920) == 1.0f);
 
     // 2. NeedsCpuScale skips CPU scaling when 16:9 movie fills the display canvas natively on GPU,
     // and enables it only for mismatched aspect ratios needing letterbox/pillarbox bars.
