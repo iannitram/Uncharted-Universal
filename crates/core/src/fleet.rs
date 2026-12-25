@@ -66,6 +66,15 @@ pub fn drift(here: &DeviceRecord, saved_by: &DeviceRecord) -> Drift {
 /// `Patches`: "<device> made this save with <theirs> of our fixes; this device has <ours>. ..."
 /// `Build`: "<device> made this save with a different build of the game (<theirs>); this device
 /// has <ours>. ..." Both end with the same choice.
+/// Short status phrase summarizing `drift` for fleet tables and CLI status rows (`#942`).
+pub fn describe_drift(drift: &Drift) -> String {
+    match drift {
+        Drift::None => "same build".to_string(),
+        Drift::Patches { theirs, ours } => format!("patch level {theirs}, this device {ours}"),
+        Drift::Build { .. } => "another build at the same patch level".to_string(),
+    }
+}
+
 pub fn warning(drift: &Drift, saved_by: &DeviceRecord) -> Option<String> {
     match drift {
         Drift::None => None,
@@ -249,6 +258,18 @@ mod tests {
         saved_by.os = Os::Windows;
         assert_eq!(drift(&here, &saved_by), Drift::None);
         assert_eq!(warning(&Drift::None, &saved_by), None);
+        assert_eq!(describe_drift(&Drift::None), "same build");
+        assert_eq!(
+            describe_drift(&Drift::Patches { theirs: 5, ours: 3 }),
+            "patch level 5, this device 3"
+        );
+        assert_eq!(
+            describe_drift(&Drift::Build {
+                theirs: "b".to_string(),
+                ours: "a".to_string(),
+            }),
+            "another build at the same patch level"
+        );
     }
 
     #[test]

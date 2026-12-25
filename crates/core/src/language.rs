@@ -117,13 +117,19 @@ pub fn resolve(setting: &str, system_locale: Option<&str>) -> Language {
         .unwrap_or(Language::English)
 }
 
+/// Strip at most one leading UTF-8 BOM (`U+FEFF`), returning the remaining slice (`#921`, `#933`).
+/// A malformed double BOM leaves the second BOM intact so downstream parsers reject corrupt headers.
+pub fn strip_utf8_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Read a JSON object file, stripping an optional UTF-8 BOM. Missing or whitespace-only files
 /// return an empty map; corrupt JSON or non-object JSON returns `Error::Io`.
 pub fn read_json_object(path: &Path) -> Result<serde_json::Map<String, serde_json::Value>> {
     match std::fs::read_to_string(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Map::new()),
         Err(e) => Err(e.into()),
-        Ok(text) => match text.strip_prefix('\u{feff}').unwrap_or(&text).trim() {
+        Ok(text) => match strip_utf8_bom(&text).trim() {
             "" => Ok(serde_json::Map::new()),
             body => match serde_json::from_str::<serde_json::Value>(body) {
                 Ok(serde_json::Value::Object(map)) => Ok(map),
@@ -145,7 +151,7 @@ pub fn read_existing_json_object(
     path: &Path,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     let text = std::fs::read_to_string(path).ok()?;
-    let body = text.strip_prefix('\u{feff}').unwrap_or(&text).trim();
+    let body = strip_utf8_bom(&text).trim();
     if body.is_empty() {
         return None;
     }
@@ -434,5 +440,12 @@ mod tests {
         assert_eq!(read_existing_json_object(&file), None);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_utf8_bom_strips_single_leading_bom_only() {
+        assert_eq!(strip_utf8_bom("plain"), "plain");
+        assert_eq!(strip_utf8_bom("\u{feff}{\"k\":1}"), "{\"k\":1}");
+        assert_eq!(strip_utf8_bom("\u{feff}\u{feff}{}"), "\u{feff}{}");
     }
 }

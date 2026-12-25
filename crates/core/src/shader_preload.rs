@@ -491,16 +491,11 @@ impl PreloadManifest {
 }
 
 fn parse_hex_u64(val: Option<&serde_json::Value>) -> Option<u64> {
-    let s = val?.as_str()?;
-    let trimmed = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
-    if trimmed.is_empty() {
-        return None;
-    }
-    u64::from_str_radix(trimmed, 16).ok()
+    crate::game_download::parse_prefixed_hex_u64(val?.as_str()?)
 }
 
 fn parse_hex_u32(val: Option<&serde_json::Value>) -> Option<u32> {
-    u32::try_from(parse_hex_u64(val)?).ok()
+    crate::game_download::parse_prefixed_hex_u32(val?.as_str()?)
 }
 
 fn parse_entry(item: &serde_json::Value) -> Option<ShaderEntry> {
