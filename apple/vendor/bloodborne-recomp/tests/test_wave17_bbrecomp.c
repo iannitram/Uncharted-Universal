@@ -312,6 +312,9 @@ int main(void) {
     CHECK(bbrecomp_parse_tsv_u64_pair("-1\t64\n", 16, 10, &col_a, &col_b) == 0);
     CHECK(bbrecomp_parse_tsv_u64_pair("0x100\t18446744073709551616\n", 16, 10, &col_a, &col_b) == 0);
     CHECK(bbrecomp_parse_tsv_u64_pair("0x100\t64junk\n", 16, 10, &col_a, &col_b) == 0);
+    CHECK(bbrecomp_parse_tsv_u64_pair("0x1040\t256\t12\t3\n", 16, 10, &col_a, &col_b) == 1 &&
+          col_a == 0x1040ULL && col_b == 256ULL);
+    CHECK(bbrecomp_parse_tsv_u64_pair("0x100\t64 junk\n", 16, 10, &col_a, &col_b) == 0);
     printf("test_wave17_bbrecomp: %d/3 passed\n", tests_passed);
     printf("test_wave17_bbrecomp_wave133: rip_window ok\n");
     printf("test_wave17_bbrecomp_wave143: tsv_and_parent_dir ok\n");

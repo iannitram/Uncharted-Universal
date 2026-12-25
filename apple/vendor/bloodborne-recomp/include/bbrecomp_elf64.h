@@ -211,9 +211,11 @@ static inline int bbrecomp_parse_u64_token(const char *s, int base, uint64_t *va
     return 1;
 }
 
-/* Strictly parses a two-column unsigned integer TSV row (`first<TAB/SPACE>second`), rejecting
- * leading '+'/'-' signs, uint64_t overflow, missing column separators, and trailing non-space
- * garbage (Wave 143, #929). */
+/* Strictly parses the leading two unsigned integer columns of a TSV row
+ * (`first<TAB/SPACE>second[<TAB>extra...]`), rejecting leading '+'/'-' signs, uint64_t
+ * overflow, missing column separators, and trailing non-whitespace garbage attached to
+ * column 2 while allowing optional subsequent TAB-delimited columns such as scan.c's
+ * 4-column `functions.tsv` rows (Wave 143, #929). */
 static inline int bbrecomp_parse_tsv_u64_pair(const char *line, int base_a, int base_b,
                                               uint64_t *a_out, uint64_t *b_out) {
     if (!line || !a_out || !b_out) return 0;
@@ -228,7 +230,12 @@ static inline int bbrecomp_parse_tsv_u64_pair(const char *line, int base_a, int 
     const char *after_b = NULL;
     if (!bbrecomp_parse_u64_token(p, base_b, &b, &after_b)) return 0;
     p = after_b;
-    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    while (*p == ' ') ++p;
+    if (*p == '\t') {
+        ++p;
+        while (*p != '\0' && *p != '\r' && *p != '\n') ++p;
+    }
+    while (*p == '\r' || *p == '\n') ++p;
     if (*p != '\0') return 0;
     *a_out = a;
     *b_out = b;
