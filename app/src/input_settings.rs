@@ -48,8 +48,11 @@ fn read(data: &Path) -> io::Result<String> {
 }
 
 fn assignment(line: &str) -> Option<(&str, &str)> {
-    let (key, value) = line.split_once('=')?;
-    Some((key.trim().trim_start_matches('\u{feff}'), value))
+    let (key, value) = uncharted_core::language::strip_utf8_bom(line).split_once('=')?;
+    Some((
+        uncharted_core::language::strip_utf8_bom(key.trim()).trim(),
+        value,
+    ))
 }
 
 fn value_end(value: &str) -> usize {
@@ -106,10 +109,8 @@ pub fn save(data: &Path, settings: Settings) -> io::Result<()> {
             output.push_str(&format!("{key}={value}{newline}"));
         }
     }
-    fs::create_dir_all(data)?;
-    let temp = data.join("input.ini.tmp");
-    fs::write(&temp, output)?;
-    fs::rename(temp, data.join(FILE))
+    uncharted_core::language::write_atomic_bytes(&data.join(FILE), output.as_bytes())
+        .map_err(|err| io::Error::other(err.to_string()))
 }
 
 #[cfg(test)]
@@ -187,5 +188,23 @@ mod tests {
             fs::read_to_string(temp.0.join(FILE)).unwrap(),
             "# no trailing newline\nmouse_raw=0\nmouse_aim_sensitivity=1.00\n"
         );
+    }
+
+    #[test]
+    fn bom_prefixed_settings_parse_and_save_leaves_no_tmp() {
+        let temp = Temp::new();
+        fs::write(
+            temp.0.join(FILE),
+            "\u{feff}mouse_raw=1\n  \u{feff}mouse_aim_sensitivity=1.75\n",
+        )
+        .unwrap();
+        assert_eq!(load(&temp.0).unwrap(), Settings::new(true, 1.75));
+        save(&temp.0, Settings::new(false, 1.25)).unwrap();
+        assert_eq!(load(&temp.0).unwrap(), Settings::new(false, 1.25));
+        let has_tmp = fs::read_dir(&temp.0)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
+        assert!(!has_tmp);
     }
 }
