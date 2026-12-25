@@ -41,7 +41,7 @@ static inline int bbrecomp_elf64_valid_phdrs(const Elf64_Ehdr *eh, size_t file_s
     if (eh->e_phnum > 0) {
         if (eh->e_phentsize < sizeof(Elf64_Phdr)) return 0;
         if (eh->e_phoff > file_size) return 0;
-        if ((uint64_t)eh->e_phnum * (uint64_t)eh.e_phentsize > file_size - eh->e_phoff) return 0;
+        if ((uint64_t)eh->e_phnum * (uint64_t)eh->e_phentsize > file_size - eh->e_phoff) return 0;
     }
     return 1;
 }

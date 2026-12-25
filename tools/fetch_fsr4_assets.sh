@@ -32,7 +32,20 @@ fi
 fetched=0
 for file in "${files[@]}"; do
     if [[ -s $dest/$file ]]; then continue; fi
-    curl -fsSL --retry 3 -o "$dest/$file.part" "$base/$file"
+    ok=0
+    for attempt in 1 2 3 4 5 6; do
+        rm -f "$dest/$file.part"
+        if curl -fsSL --connect-timeout 15 --max-time 120 --retry 3 -o "$dest/$file.part" "$base/$file" && [[ -s $dest/$file.part ]]; then
+            ok=1
+            break
+        fi
+        sleep $((attempt * 2))
+    done
+    if [[ $ok -ne 1 ]]; then
+        echo "FSR 4 asset error: failed to download $file after 6 attempts" >&2
+        rm -f "$dest/$file.part"
+        exit 1
+    fi
     mv "$dest/$file.part" "$dest/$file"
     fetched=$((fetched + 1))
 done
