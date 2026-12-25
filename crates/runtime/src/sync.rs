@@ -223,6 +223,12 @@ pub mod ffi {
     }
 }
 
+/// Casts a signed Orbis kernel return code (`0x8002_0000 | errno` as `i32`) to its raw `u32` hex word (`#959`).
+#[cfg(test)]
+pub(crate) const fn orbis_u32(value: i32) -> u32 {
+    value as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

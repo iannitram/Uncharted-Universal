@@ -552,35 +552,110 @@ impl BootImage {
     }
 }
 
-/// Parse a space-separated hex byte pattern with `"??"` wildcards and find all matches in `haystack`.
-pub fn find_pattern(haystack: &[u8], pattern: &str) -> Result<Vec<usize>, String> {
+fn decode_pattern_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Parses an ASCII hexadecimal byte pattern with `"??"` wildcards (`#911`, `#959`).
+/// Whitespace separates byte or instruction groups (`"48 8b ?? 10"` or `"488d05???????? 73??"`).
+/// Every non-wildcard byte must be two explicit ASCII hex nibbles (rejecting 1-nibble or signed
+/// tokens like `"a"` or `"+a"` that `u8::from_str_radix` would accept).
+pub fn parse_byte_pattern(pattern: &str) -> Result<Vec<Option<u8>>, String> {
     let mut parsed = Vec::new();
-    for token in pattern.split_whitespace() {
-        if token == "??" {
-            parsed.push(None);
-        } else {
-            let byte = u8::from_str_radix(token, 16)
-                .map_err(|_| format!("invalid pattern byte: {token}"))?;
-            parsed.push(Some(byte));
+    for token in pattern.split_ascii_whitespace() {
+        let raw = token.as_bytes();
+        if !raw.len().is_multiple_of(2) {
+            return Err(format!("invalid pattern byte: {token}"));
+        }
+        for pair in raw.as_chunks::<2>().0 {
+            if pair == b"??" {
+                parsed.push(None);
+            } else {
+                let (Some(hi), Some(lo)) = (
+                    decode_pattern_nibble(pair[0]),
+                    decode_pattern_nibble(pair[1]),
+                ) else {
+                    return Err(format!("invalid pattern byte: {token}"));
+                };
+                parsed.push(Some((hi << 4) | lo));
+            }
         }
     }
     if parsed.is_empty() {
         return Err("empty pattern".into());
     }
-    if haystack.len() < parsed.len() {
+    Ok(parsed)
+}
+
+#[inline]
+fn pattern_matches_at(haystack: &[u8], offset: usize, parsed: &[Option<u8>]) -> bool {
+    for (i, expected) in parsed.iter().enumerate() {
+        if let Some(b) = *expected {
+            if haystack[offset + i] != b {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Parse a hex byte pattern with `"??"` wildcards and find all matching offsets in `haystack`.
+pub fn find_pattern(haystack: &[u8], pattern: &str) -> Result<Vec<usize>, String> {
+    let parsed = parse_byte_pattern(pattern)?;
+    let n = parsed.len();
+    if haystack.len() < n {
         return Ok(Vec::new());
     }
+    let anchor = parsed
+        .iter()
+        .enumerate()
+        .find_map(|(idx, entry)| entry.map(|byte| (idx, byte)));
     let mut hits = Vec::new();
-    for offset in 0..=haystack.len() - parsed.len() {
-        let matched = parsed
-            .iter()
-            .enumerate()
-            .all(|(i, expected)| expected.is_none_or(|b| haystack[offset + i] == b));
-        if matched {
+    for offset in 0..=haystack.len() - n {
+        if let Some((anchor_idx, anchor_byte)) = anchor {
+            if haystack[offset + anchor_idx] != anchor_byte {
+                continue;
+            }
+        }
+        if pattern_matches_at(haystack, offset, &parsed) {
             hits.push(offset);
         }
     }
     Ok(hits)
+}
+
+/// Returns the unique offset of `pattern` in `haystack`, or `None` on parse failure, 0 matches,
+/// or 2+ matches (exiting immediately on the second match without allocating a hit list).
+pub fn find_unique_pattern(haystack: &[u8], pattern: &str) -> Option<usize> {
+    let parsed = parse_byte_pattern(pattern).ok()?;
+    let n = parsed.len();
+    if haystack.len() < n {
+        return None;
+    }
+    let anchor = parsed
+        .iter()
+        .enumerate()
+        .find_map(|(idx, entry)| entry.map(|byte| (idx, byte)));
+    let mut found: Option<usize> = None;
+    for offset in 0..=haystack.len() - n {
+        if let Some((anchor_idx, anchor_byte)) = anchor {
+            if haystack[offset + anchor_idx] != anchor_byte {
+                continue;
+            }
+        }
+        if pattern_matches_at(haystack, offset, &parsed) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(offset);
+        }
+    }
+    found
 }
 
 /// Pattern for U2 chapter 21 (convoy) animation-node flag bug:
@@ -606,11 +681,7 @@ pub fn patch_u2_convoy_sink_in_slice(bytes: &mut [u8], enabled: bool) -> Option<
     if !enabled {
         return None;
     }
-    let hits = find_pattern(bytes, CONVOY_SINK_PATTERN).ok()?;
-    if hits.len() != 1 {
-        return None;
-    }
-    let patch_at = hits[0] + 1;
+    let patch_at = find_unique_pattern(bytes, CONVOY_SINK_PATTERN)? + 1;
     bytes[patch_at..patch_at + CONVOY_SINK_PATCH.len()].copy_from_slice(&CONVOY_SINK_PATCH);
     Some(patch_at)
 }
@@ -773,6 +844,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hits, vec![0, 4]);
+        assert_eq!(
+            find_unique_pattern(
+                &[0x48, 0x8b, 0x05, 0x10, 0x48, 0x8b, 0xff, 0x10],
+                "488b??10"
+            ),
+            None
+        );
+        assert_eq!(
+            find_unique_pattern(
+                &[0x90, 0x48, 0x8d, 0x05, 0xaa, 0xbb, 0xcc, 0xdd, 0x73, 0x04],
+                "488d05???????? 73??"
+            ),
+            Some(1)
+        );
+        assert_eq!(find_unique_pattern(&[0xaa, 0xbb], "?? ??"), Some(0));
+        assert!(parse_byte_pattern("48 +a 10").is_err());
+        assert!(parse_byte_pattern("48 a 10").is_err());
+        assert!(parse_byte_pattern("48 ?a 10").is_err());
+        assert!(parse_byte_pattern("   ").is_err());
     }
 
     #[test]
