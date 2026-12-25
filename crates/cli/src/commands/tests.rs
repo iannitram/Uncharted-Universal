@@ -1171,7 +1171,7 @@ fn hub_commands_check_the_paired_device_file_first() {
     assert!(
         serve.stderr.contains("no builds folder at"),
         "{}",
-        out_or(&serve.stderr)
+        serve.stderr
     );
     // A hub that is not there is a failure, not a hang.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
