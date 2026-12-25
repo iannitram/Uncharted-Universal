@@ -407,20 +407,15 @@ void SharedMemoryBarrierPass(IR::Program& program, const RuntimeInfo& runtime_in
         cs_info.workgroup_size[0] * cs_info.workgroup_size[1] * cs_info.workgroup_size[2];
     // Opt-in while untested in Uncharted 1/2 (it did not fix Uncharted 3's flicker). Cached
     // shaders do not record the switch: clear the pipeline cache when changing it.
-    static const bool buffer_barriers = [] {
-        const char* env = std::getenv(BbShaderEnv::WaveBufferBarriers);
-        return env && env[0] == '1';
-    }();
+    static const bool buffer_barriers =
+        BbShaderEnv::ParseEnvExactOneToggle(BbShaderEnv::WaveBufferBarriers);
     if (buffer_barriers && threadgroup_size == GcnSubgroupSize &&
         profile.subgroup_size != GcnSubgroupSize) {
         EmitBufferBarriers(program);
     }
     // BilalReloaded's diagnostics (BB_LOG_LDS=1): compute shaders with shared memory, their group size and
     // whether LDS barriers are inserted.
-    static const bool log_lds = [] {
-        const char* env = std::getenv("BB_LOG_LDS");
-        return env && env[0] == '1';
-    }();
+    static const bool log_lds = BbShaderEnv::ParseEnvExactOneToggle(BbShaderEnv::LogLds);
     if (log_lds && shared_memory_size) {
         u32 lds_ops = 0, barriers = 0;
         for (const IR::Block* block : program.blocks) {

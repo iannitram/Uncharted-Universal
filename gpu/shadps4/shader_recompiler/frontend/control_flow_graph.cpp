@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+#include "bbport_shader_env.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "shader_recompiler/frontend/control_flow_graph.h"
@@ -109,10 +110,8 @@ static std::optional<u32> ResolveSetPcTarget(std::span<const GcnInst> list, u32 
 static constexpr size_t LabelReserveSize = 32;
 
 bool ScopeSplitBarrier() {
-    static const bool enabled = [] {
-        const char* value = std::getenv("BB_SCOPE_SPLIT_BARRIER");
-        return !value || value[0] != '0';
-    }();
+    static const bool enabled =
+        BbShaderEnv::ParseEnvBoolToggle(BbShaderEnv::ScopeSplitBarrier, true);
     return enabled;
 }
 
