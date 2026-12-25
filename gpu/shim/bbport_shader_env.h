@@ -1,5 +1,5 @@
-// Teaching guide — What it does: Shared shader-recompiler environment variable names and hash-list parsing helpers.
-// How it fits: Included by gpu/shim/bbport_shader_preload.h and gpu/shadps4/shader_recompiler/ir/passes/shared_memory_barrier_pass.cpp.
+// Teaching guide — What it does: Shared shader-recompiler environment variable names and hash-list/boolean toggle parsing helpers.
+// How it fits: Included by gpu/shim/bbport_shader_preload.h, control_flow_graph.cpp, effect_loop_clamp_pass.cpp, shared_memory_bounds_pass.cpp, and shared_memory_barrier_pass.cpp.
 // What to read next: gpu/shim/bbport_shader_preload.h and gpu/shadps4/shader_recompiler/ir/passes/shared_memory_barrier_pass.cpp.
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -26,6 +26,7 @@ inline constexpr const char* ScopeSplitBarrier = "BB_SCOPE_SPLIT_BARRIER";
 inline constexpr const char* LdsBarrierRegions = "BB_LDS_BARRIER_REGIONS";
 inline constexpr const char* WaveBufferBarriers = "BB_WAVE_BUFFER_BARRIERS";
 inline constexpr const char* LdsBounds = "BB_LDS_BOUNDS";
+inline constexpr const char* LogLds = "BB_LOG_LDS";
 
 inline constexpr std::uint64_t kAllShadersSentinel = ~0ULL;
 
@@ -50,6 +51,39 @@ inline constexpr std::string_view TrimAsciiWhitespace(std::string_view sv) {
 }
 
 } // namespace detail
+
+/// Parses a boolean shader toggle string (`raw`, Wave 154, #978):
+/// - empty or ASCII-whitespace-only -> `default_val`
+/// - `"0"` (ignoring surrounding ASCII whitespace) -> `false`
+/// - any other non-empty token -> `true`
+inline constexpr bool ParseBoolToggle(std::string_view raw, bool default_val) {
+    const std::string_view trimmed = detail::TrimAsciiWhitespace(raw);
+    if (trimmed.empty()) {
+        return default_val;
+    }
+    return trimmed != "0";
+}
+
+/// Reads `env_name` from the process environment and evaluates `ParseBoolToggle`.
+inline bool ParseEnvBoolToggle(const char* env_name, bool default_val) {
+    const char* env = env_name ? std::getenv(env_name) : nullptr;
+    if (!env) {
+        return default_val;
+    }
+    return ParseBoolToggle(env, default_val);
+}
+
+/// True iff `raw` (ignoring surrounding ASCII whitespace) equals `"1"` (Wave 154, #978).
+/// Rejects prefixes like `"10"` or `"1_debug"` that naive `env[0] == '1'` misclassified.
+inline constexpr bool ParseExactOneToggle(std::string_view raw) {
+    return detail::TrimAsciiWhitespace(raw) == "1";
+}
+
+/// Reads `env_name` from the process environment and evaluates `ParseExactOneToggle`.
+inline bool ParseEnvExactOneToggle(const char* env_name) {
+    const char* env = env_name ? std::getenv(env_name) : nullptr;
+    return env ? ParseExactOneToggle(env) : false;
+}
 
 /// Parses a delimited hex shader hash list from `env_name`:
 /// - unset (or null `env_name`): returns `default_hashes`

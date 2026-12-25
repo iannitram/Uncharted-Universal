@@ -50,16 +50,20 @@ static int by_start(const void *a, const void *b) {
     return x->start < y->start ? -1 : x->start > y->start;
 }
 
-/* A C string at `va`: at least 4 printable bytes (UTF-8 allowed) and a NUL; its length, or 0. */
+/* A C string at `va` wholly within one PT_LOAD segment: at least 4 printable bytes (UTF-8 allowed)
+ * and a NUL; its length, or 0 (hardened against disjoint PT_LOAD boundary crossings, Wave 153, #929). */
 static size_t c_string(uint64_t va) {
-    const unsigned char *s = at(va, 1);
-    if (!s) return 0;
+    if (!at(va, 1)) return 0;
     size_t n = 0;
-    while (at(va + n, 1) && s[n]) {
-        if (s[n] < 0x20 && s[n] != '\t' && s[n] != '\n' && s[n] != '\r') return 0;
+    for (;;) {
+        if (va > UINT64_MAX - (uint64_t)n) return 0;
+        const unsigned char *p = at(va + (uint64_t)n, 1);
+        if (!p) return 0;
+        if (*p == '\0') break;
+        if (*p < 0x20 && *p != '\t' && *p != '\n' && *p != '\r') return 0;
         if (++n > 4096) return 0;
     }
-    return at(va + n, 1) && n >= 4 ? n : 0;
+    return (n >= 4 && at(va, (uint64_t)n + 1)) ? n : 0;
 }
 
 static void write_string(FILE *f, const unsigned char *s, size_t n) {
@@ -203,14 +207,17 @@ static uint64_t follow(ZydisDecoder *dec, uint64_t start, uint64_t limit, List *
  * the import stubs, 16 bytes each after a 16-byte header, just past the last unwound function. */
 static uint64_t end_of_code(const Function *f, uint32_t n) {
     uint64_t end = 0;
-    for (uint32_t i = 0; i < n; ++i)
-        if (f[i].start + f[i].size > end) end = f[i].start + f[i].size;
-    for (uint64_t pc = end; pc < end + 0x10000 && pc + 16 <= code_hi; ++pc) {
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint64_t fn_end = f[i].start <= UINT64_MAX - f[i].size ? f[i].start + f[i].size : UINT64_MAX;
+        if (fn_end > end) end = fn_end;
+    }
+    for (uint64_t pc = end; pc < code_hi && code_hi - pc >= 16 && pc - end < 0x10000; ++pc) {
         const unsigned char *b = at(pc, 16);
         if (!b) break;
         if (b[0] == 0xff && b[1] == 0x35 && b[6] == 0xff && b[7] == 0x25) {
             pc += 16;
-            for (b = at(pc, 2); b && b[0] == 0xff && b[1] == 0x25; b = at(pc, 2)) pc += 16;
+            for (b = at(pc, 2); pc <= code_hi && code_hi - pc >= 16 && b && b[0] == 0xff && b[1] == 0x25; b = at(pc, 2))
+                pc += 16;
             return pc;
         }
     }
@@ -228,10 +235,16 @@ static uint32_t discover(Function **functions, uint32_t n, const char *pointers)
     if (pointers) {
         FILE *f = fopen(pointers, "r");
         if (!f) { perror(pointers); exit(1); }
-        char line[64];
+        char line[256];
         while (fgets(line, sizeof(line), f)) {
-            const uint64_t t = strtoull(line, NULL, 0);
-            if (t >= code_lo && t < code_hi) push(&candidates, t);
+            if (!strchr(line, '\n') && !feof(f)) {
+                int ch;
+                while ((ch = fgetc(f)) != EOF && ch != '\n') {}
+                continue;
+            }
+            uint64_t t = 0;
+            if (bbrecomp_parse_pointer_line(line, &t) > 0 && t >= code_lo && t < code_hi)
+                push(&candidates, t);
         }
         fclose(f);
     }
@@ -371,7 +384,15 @@ int main(int argc, char **argv) {
     char path[1024];
     FILE *out_functions = NULL, *out_calls = NULL, *out_slots = NULL, *out_strings = NULL;
 #define OPEN(var, name)                                                                   \
-    snprintf(path, sizeof(path), "%s/" name, argv[2]);                                    \
+    if (!bbrecomp_join_dir_file(argv[2], name, path, sizeof(path))) {                     \
+        fprintf(stderr, "output path too long: %s/%s\n", argv[2], name);                  \
+        if (out_functions) fclose(out_functions);                                         \
+        if (out_calls) fclose(out_calls);                                                 \
+        if (out_slots) fclose(out_slots);                                                 \
+        free(functions);                                                                  \
+        free_scan_data();                                                                 \
+        return 1;                                                                         \
+    }                                                                                     \
     if (!(var = fopen(path, "w"))) {                                                      \
         perror(path);                                                                     \
         if (out_functions) fclose(out_functions);                                         \
@@ -431,10 +452,11 @@ int main(int argc, char **argv) {
                         continue;
                     const uint64_t target = next + op->mem.disp.value;
                     const size_t n = ins.mnemonic == ZYDIS_MNEMONIC_LEA ? c_string(target) : 0;
-                    if (n) {
+                    const unsigned char *str_bytes = n ? at(target, (uint64_t)n) : NULL;
+                    if (str_bytes) {
                         fprintf(out_strings, "%#llx\t%#llx\t", (unsigned long long)fn.start,
                                 (unsigned long long)target);
-                        write_string(out_strings, at(target, n), n);
+                        write_string(out_strings, str_bytes, n);
                         fputc('\n', out_strings);
                         ++total_strings;
                     }
