@@ -520,16 +520,11 @@ fn parse_entry(item: &serde_json::Value) -> Option<ShaderEntry> {
     })
 }
 
-/// Writes `manifest` atomically (write temp + rename) to `path`.
+/// Writes `manifest` atomically via [`crate::language::write_atomic_bytes`] to `path`.
+/// Handles bare filenames with an empty parent path without calling `create_dir_all("")`.
 pub fn write_manifest(path: &Path, manifest: &PreloadManifest) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     let json = manifest.to_json_string()?;
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, json)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    crate::language::write_atomic_bytes(path, json.as_bytes())
 }
 
 /// Reads and validates a manifest from `path`.

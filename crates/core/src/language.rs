@@ -161,13 +161,15 @@ pub fn read_existing_json_object(
     }
 }
 
-/// Atomically write a JSON object file via a unique sibling temp file, `sync_all`, and rename.
-/// Handles bare filenames with an empty parent path without calling `create_dir_all("")`.
-pub fn write_json_object(
-    path: &Path,
-    map: &serde_json::Map<String, serde_json::Value>,
-) -> Result<()> {
+/// Atomically write raw `bytes` to `path` via a unique sibling temp file, `sync_all`, and rename.
+/// Handles bare filenames with an empty parent path without calling `create_dir_all("")`, retries
+/// temp-name allocation on `AlreadyExists`, and cleans up the temp file on any failure (`#921`, `#933`).
+fn open_new_tmp(path: &Path) -> std::io::Result<std::fs::File> {
     use std::fs::OpenOptions;
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -175,7 +177,7 @@ pub fn write_json_object(
 
     let file_name = path
         .file_name()
-        .ok_or_else(|| Error::Io("JSON path has no file name".to_owned()))?;
+        .ok_or_else(|| Error::Io("target path has no file name".to_owned()))?;
     let folder = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => {
             std::fs::create_dir_all(parent)?;
@@ -183,17 +185,21 @@ pub fn write_json_object(
         }
         _ => Path::new("."),
     };
-    let text = serde_json::to_string_pretty(map).expect("serializing a JSON map is infallible");
-    let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-    let tmp = folder.join(format!(
-        ".{}.{}-{seq}.tmp",
-        file_name.to_string_lossy(),
-        std::process::id()
-    ));
+    let (tmp, mut file) = loop {
+        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+        let candidate = folder.join(format!(
+            ".{}.{}-{seq}.tmp",
+            file_name.to_string_lossy(),
+            std::process::id()
+        ));
+        match open_new_tmp(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err.into()),
+        }
+    };
     let result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        file.write_all(text.as_bytes())?;
-        file.write_all(b"\n")?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&tmp, path)
@@ -203,6 +209,20 @@ pub fn write_json_object(
         return Err(err.into());
     }
     Ok(())
+}
+
+/// Atomically write a JSON object file via [`write_atomic_bytes`], preserving trailing newline.
+/// Handles bare filenames with an empty parent path without calling `create_dir_all("")`.
+pub fn write_json_object(
+    path: &Path,
+    map: &serde_json::Map<String, serde_json::Value>,
+) -> Result<()> {
+    if path.file_name().is_none() {
+        return Err(Error::Io("JSON path has no file name".to_owned()));
+    }
+    let mut text = serde_json::to_string_pretty(map).expect("serializing a JSON map is infallible");
+    text.push('\n');
+    write_atomic_bytes(path, text.as_bytes())
 }
 
 /// Read a JSON object file, apply `update` to its map, and atomically write it back. Refuses
@@ -447,5 +467,34 @@ mod tests {
         assert_eq!(strip_utf8_bom("plain"), "plain");
         assert_eq!(strip_utf8_bom("\u{feff}{\"k\":1}"), "{\"k\":1}");
         assert_eq!(strip_utf8_bom("\u{feff}\u{feff}{}"), "\u{feff}{}");
+    }
+
+    #[test]
+    fn write_atomic_bytes_handles_nested_bare_overwrite_and_leaves_no_tmp() {
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let dir = scratch("atomic-bytes");
+        let nested = dir.join("a/b/payload.bin");
+        write_atomic_bytes(&nested, b"first").unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"first");
+        write_atomic_bytes(&nested, b"second").unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"second");
+        let has_tmp = std::fs::read_dir(nested.parent().unwrap())
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"));
+        assert!(!has_tmp);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let bare_name = format!("uu-w167-atomic-{}.bin", std::process::id());
+        let _guard = Cleanup(PathBuf::from(&bare_name));
+        write_atomic_bytes(Path::new(&bare_name), b"bare").unwrap();
+        assert_eq!(std::fs::read(&bare_name).unwrap(), b"bare");
+        assert!(write_atomic_bytes(Path::new(""), b"nope").is_err());
     }
 }

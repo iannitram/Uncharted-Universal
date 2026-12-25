@@ -164,13 +164,7 @@ pub fn write_records(path: &Path, records: &[DeviceRecord]) -> Result<()> {
         out.push_str(&to_line(record)?);
         out.push('\n');
     }
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("txt.tmp");
-    fs::write(&tmp, out.as_bytes())?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    crate::language::write_atomic_bytes(path, out.as_bytes())
 }
 
 /// Reads `path` (if present), upserts `record` by `device` name, atomically writes the result,
