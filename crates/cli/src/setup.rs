@@ -352,12 +352,7 @@ fn steam(cx: &Cx, close: bool, progress: &mut dyn FnMut(&str)) -> Outcome {
 /// file itself (`APPIMAGE`), else `cx.app_exe`. Keeping `cx.app_exe` untouched preserves
 /// `current_exe().parent()` resolution for bundled `save-relay` and `save-relay-manifests`.
 fn steam_shortcut_target(cx: &Cx) -> PathBuf {
-    if cx.os == Os::Linux {
-        if let Some(appimage) = (cx.env)("APPIMAGE").filter(|v| !v.is_empty()) {
-            return PathBuf::from(appimage);
-        }
-    }
-    cx.app_exe.clone()
+    setup::resolve_shortcut_target(cx.os, (cx.env)("APPIMAGE").as_deref(), &cx.app_exe)
 }
 
 fn close_steam(cx: &Cx) -> Result<(), String> {

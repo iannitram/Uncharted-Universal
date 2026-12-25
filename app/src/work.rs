@@ -364,12 +364,26 @@ fn dump(cx: &Context) -> Option<PathBuf> {
 /// (`APPIMAGE`, set by its runtime; `current_exe()` is inside a mount that disappears when the
 /// launcher exits), else `current_exe()`.
 fn shortcut_target(cx: &Context) -> Result<PathBuf, String> {
-    if cx.os == Os::Linux {
-        if let Some(appimage) = (cx.env)("APPIMAGE").filter(|v| !v.is_empty()) {
-            return Ok(PathBuf::from(appimage));
+    let appimage = (cx.env)("APPIMAGE");
+    match std::env::current_exe() {
+        Ok(exe) => Ok(setup::resolve_shortcut_target(
+            cx.os,
+            appimage.as_deref(),
+            &exe,
+        )),
+        Err(e) => {
+            let candidate = setup::resolve_shortcut_target(
+                cx.os,
+                appimage.as_deref(),
+                std::path::Path::new(""),
+            );
+            if candidate.as_os_str().is_empty() {
+                Err(format!("Cannot find this program: {e}"))
+            } else {
+                Ok(candidate)
+            }
         }
     }
-    std::env::current_exe().map_err(|e| format!("Cannot find this program: {e}"))
 }
 
 /// Add this program to Steam, in a sentence.
