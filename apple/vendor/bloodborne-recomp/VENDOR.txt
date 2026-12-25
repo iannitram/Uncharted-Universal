@@ -19,3 +19,6 @@ Local modifications: "/* SPDX-License-Identifier: GPL-2.0-or-later */" added as 
   routes map_rip_target through it with uintptr_t mmap casts, rejecting NULL pages and UINT64_MAX wraparound.
   Wave 143 (#929): include/bbrecomp_elf64.h adds bbrecomp_is_setjmp_symbol, bbrecomp_parent_dir_prefix, and
   bbrecomp_parse_tsv_u64_pair; tools/recomp/bbrecomp.c wires them with OOM-checked bbrecomp_xrealloc_array growth.
+  Wave 153 (#929): include/bbrecomp_elf64.h adds truncation-safe bbrecomp_join_dir_file and overflow/sign-rejecting
+  bbrecomp_parse_pointer_line; tools/recomp/scan.c wires them with single-segment c_string bounds, wraparound-safe
+  end_of_code subtraction checks, and overlong pointer-line flushing.

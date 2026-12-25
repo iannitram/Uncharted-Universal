@@ -242,6 +242,53 @@ static inline int bbrecomp_parse_tsv_u64_pair(const char *line, int base_a, int 
     return 1;
 }
 
+/* Truncation-checked `<dir>/<file>` path builder for scan.c TSV outputs (Wave 153, #929).
+ * Avoids duplicate slashes when `dir` already ends in '/' and fails closed (0) on NULL,
+ * empty components, or truncation so callers never open a truncated output filename. */
+static inline int bbrecomp_join_dir_file(const char *dir, const char *file,
+                                         char *out, size_t out_cap) {
+    if (!out || out_cap == 0) return 0;
+    out[0] = '\0';
+    if (!dir || !file || dir[0] == '\0' || file[0] == '\0') return 0;
+    const size_t dir_len = strlen(dir);
+    const size_t file_len = strlen(file);
+    const size_t sep_len = (dir[dir_len - 1] == '/') ? 0u : 1u;
+    if (dir_len >= out_cap || sep_len >= out_cap - dir_len ||
+        file_len >= out_cap - dir_len - sep_len) {
+        return 0;
+    }
+    memcpy(out, dir, dir_len);
+    if (sep_len) out[dir_len] = '/';
+    memcpy(out + dir_len + sep_len, file, file_len);
+    out[dir_len + sep_len + file_len] = '\0';
+    return 1;
+}
+
+/* Parses one line of `pointers.txt` (unsigned `0x`/`0X` hex or base-10 integer, optional
+ * surrounding whitespace and `#` comments). Returns:
+ *   1 on valid unsigned uint64_t pointer,
+ *   0 on blank or comment-only line,
+ *  -1 on NULL arguments, leading sign, uint64_t overflow, or trailing garbage (Wave 153, #929). */
+static inline int bbrecomp_parse_pointer_line(const char *line, uint64_t *addr_out) {
+    if (!line || !addr_out) return -1;
+    const char *p = line;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p == '\0' || *p == '\r' || *p == '\n' || *p == '#') return 0;
+    int base = 10;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) base = 16;
+    uint64_t val = 0;
+    const char *after = NULL;
+    if (!bbrecomp_parse_u64_token(p, base, &val, &after)) return -1;
+    while (*after == ' ' || *after == '\t') ++after;
+    if (*after == '#') {
+        while (*after != '\0' && *after != '\r' && *after != '\n') ++after;
+    }
+    while (*after == '\r' || *after == '\n') ++after;
+    if (*after != '\0') return -1;
+    *addr_out = val;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

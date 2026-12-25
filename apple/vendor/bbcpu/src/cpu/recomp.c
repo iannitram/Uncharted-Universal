@@ -9,6 +9,7 @@
 #include <string.h>
 #include "trace.h"
 #include "bbcpu_config.h" /* uu-local */
+#include "x86_sem.h" /* uu-local */
 #include "../recomp/rc.h"
 #include <dlfcn.h>
 #include <pthread.h>
@@ -37,9 +38,9 @@ RcFn bbcpu_recomp_at(uint64_t address) {
 }
 
 static void reserve(size_t count) {
-    int bits = 10;
-    while ((UINT64_C(1) << bits) < 2 * (uint64_t)count) ++bits;
-    table = calloc(UINT64_C(1) << bits, sizeof(*table));
+    const int bits = bb_x86_pow2_table_bits(count, 10, 30); /* uu-local: overflow-safe (#928) */
+    if (!bits) abort();
+    table = calloc((size_t)(UINT64_C(1) << bits), sizeof(*table));
     if (!table) abort();
     table_mask = (UINT64_C(1) << bits) - 1;
     table_shift = 64 - bits;
@@ -60,27 +61,26 @@ int bbcpu_is_tcb_load(const BbInsn *in) {
 }
 
 static uint64_t hash_more(uint64_t h, uint64_t start, uint64_t size) {
-#define MIX(byte) (h = (h ^ (uint8_t)(byte)) * 0x100000001b3ull)
     for (uint64_t at = start; at < start + size;) {
         BbBlock *block = bbcpu_block_uncached(at);
         if (!block->count) { free(block); break; }
         for (uint32_t i = 0; i < block->count && at < start + size; ++i) {
             const BbInsn *in = &block->insn[i];
             if (bbcpu_is_tcb_load(in)) {
-                MIX(0xf5);
-                MIX(in->op[0].reg);
+                h = bb_x86_fnv1a64_byte(h, 0xf5u);
+                h = bb_x86_fnv1a64_byte(h, (uint8_t)in->op[0].reg);
             } else {
-                for (int b = 0; b < in->length; ++b) MIX(((const uint8_t *)at)[b]);
+                const uint8_t *bytes = (const uint8_t *)(uintptr_t)at;
+                for (int b = 0; b < in->length; ++b) h = bb_x86_fnv1a64_byte(h, bytes[b]);
             }
             at += in->length;
         }
         free(block);
     }
-#undef MIX
     return h;
 }
 
-uint64_t bbcpu_recomp_hash(uint64_t start, uint64_t size) { return hash_more(0xcbf29ce484222325ull, start, size); }
+uint64_t bbcpu_recomp_hash(uint64_t start, uint64_t size) { return hash_more(BB_X86_FNV1A64_INIT, start, size); }
 
 /* Functions whose entry the runtime hooked (bloodborne-runtime's guest code hooks): the entry
  * jumps to a stub `int3; the replaced instructions; jmp [rip + 0] back`. Such a function stays
@@ -138,7 +138,7 @@ static RcFn hooked_entry(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) 
         if (back != entry + n) continue;
         for (uint64_t k = 5; k < n; ++k)
             if (site[k] != 0x90) return NULL;
-        const uint64_t h = hash_more(hash_more(0xcbf29ce484222325ull, trap + 1, n), entry + n, size - n);
+        const uint64_t h = hash_more(hash_more(BB_X86_FNV1A64_INIT, trap + 1, n), entry + n, size - n);
         if (h != hash) return NULL;
         hooked[hooked_count] = (Hooked){entry, trap, fn};
         return hooked_fns[hooked_count++];
@@ -156,12 +156,7 @@ static RcFn hooked_entry(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) 
 /* BB_RECOMP_THREADS / BB_RECOMP_NOT_THREADS=NAME,... (diagnostics): recompiled functions only on
  * the threads whose name contains one of the first, and none of the second (host thread names). */
 static int name_matches(const char *list, const char *name) {
-    if (!list) return 0;
-    char copy[512];
-    snprintf(copy, sizeof(copy), "%s", list);
-    for (char *part = strtok(copy, ","); part; part = strtok(NULL, ","))
-        if (*part && strstr(name, part)) return 1;
-    return 0;
+    return bb_x86_csv_contains_substr(list, name); /* uu-local: thread-safe & truncation-free (#928) */
 }
 int bbcpu_recomp_threads_filtered;
 int bbcpu_recomp_thread_named(void) {
@@ -260,9 +255,13 @@ static void return_hook(BbCpu *cpu) {
  * caller left there, replaced by this frame's). */
 static void run_translated(BbCpu *cpu, uint64_t slot) {
     if (frame_depth == frame_capacity) {
-        frame_capacity = frame_capacity ? frame_capacity * 2 : 64;
-        frames = realloc(frames, frame_capacity * sizeof(*frames));
+        if (frame_capacity > UINT32_MAX / 2u) abort(); /* uu-local (#928) */
+        const uint32_t next_cap = frame_capacity ? frame_capacity * 2u : 64u;
+        const size_t next_count = (size_t)next_cap;
+        if (next_count > SIZE_MAX / sizeof(*frames)) abort();
+        frames = realloc(frames, (size_t)next_cap * sizeof(*frames));
         if (!frames) abort();
+        frame_capacity = next_cap;
     }
     const volatile uint32_t depth = frame_depth++;
     count_batched(&translated_runs, &pending_runs);
@@ -466,6 +465,7 @@ static OffsetSet offset_set(const char *name) {
         if (!f) { fprintf(stderr, "Recompiled: %s: cannot read %s\n", name, value + 1); return set; }
         fseek(f, 0, SEEK_END);
         const long size = ftell(f);
+        if (size < 0) { fclose(f); return set; } /* uu-local (#928) */
         fseek(f, 0, SEEK_SET);
         text = calloc((size_t)size + 1, 1);
         if (text && fread(text, 1, (size_t)size, f) != (size_t)size) text[0] = 0;
@@ -478,7 +478,12 @@ static OffsetSet offset_set(const char *name) {
         char *end;
         const uint64_t v = strtoull(p, &end, 0);
         if (end == p) { ++p; continue; }
-        if (set.n == capacity) { capacity = capacity ? capacity * 2 : 256; set.v = realloc(set.v, capacity * sizeof(*set.v)); }
+        if (set.n == capacity) {
+            if (capacity > SIZE_MAX / 2u / sizeof(*set.v)) abort(); /* uu-local (#928) */
+            capacity = capacity ? capacity * 2 : 256;
+            set.v = realloc(set.v, capacity * sizeof(*set.v));
+            if (!set.v) abort();
+        }
         set.v[set.n++] = v;
         p = end;
     }

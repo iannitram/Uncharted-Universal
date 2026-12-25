@@ -52,26 +52,19 @@ static int64_t to_int(BbCpu *cpu, double v, int truncate, int size) {
     return bb_x86_x87_to_int(v, truncate, cpu->fcw, size);
 }
 
-/* Arithmetic: kind 0 add, 1 mul, 2 sub, 3 subr, 4 div, 5 divr. */
+/* Arithmetic: delegates to shared BB_X86_X87_* and bb_x86_x87_arith (uu-local, Wave 152, #928). */
 static double arith(int kind, double a, double b) {
-    switch (kind) {
-    case 0: return a + b;
-    case 1: return a * b;
-    case 2: return a - b;
-    case 3: return b - a;
-    case 4: return a / b;
-    default: return b / a;
-    }
+    return bb_x86_x87_arith(kind, a, b);
 }
 
 static int arith_kind(int m) {
     switch (m) {
-    case M(FADD): case M(FADDP): case M(FIADD): return 0;
-    case M(FMUL): case M(FMULP): case M(FIMUL): return 1;
-    case M(FSUB): case M(FSUBP): case M(FISUB): return 2;
-    case M(FSUBR): case M(FSUBRP): case M(FISUBR): return 3;
-    case M(FDIV): case M(FDIVP): case M(FIDIV): return 4;
-    case M(FDIVR): case M(FDIVRP): case M(FIDIVR): return 5;
+    case M(FADD): case M(FADDP): case M(FIADD): return BB_X86_X87_ADD;
+    case M(FMUL): case M(FMULP): case M(FIMUL): return BB_X86_X87_MUL;
+    case M(FSUB): case M(FSUBP): case M(FISUB): return BB_X86_X87_SUB;
+    case M(FSUBR): case M(FSUBRP): case M(FISUBR): return BB_X86_X87_SUBR;
+    case M(FDIV): case M(FDIVP): case M(FIDIV): return BB_X86_X87_DIV;
+    case M(FDIVR): case M(FDIVRP): case M(FIDIVR): return BB_X86_X87_DIVR;
     default: return -1;
     }
 }
