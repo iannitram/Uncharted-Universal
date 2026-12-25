@@ -5,8 +5,11 @@
 #ifndef BB_CPU_X86_SEM_H
 #define BB_CPU_X86_SEM_H
 
+#include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef __cplusplus
@@ -586,6 +589,74 @@ static inline double bb_x86_x87_arith(int kind, double a, double b) {
     case BB_X86_X87_DIV:  return a / b;
     default:              return b / a;
     }
+}
+
+/* Overflow-safe range validity and half-open overlap helpers (Wave 162, #928). */
+static inline int bb_x86_range_valid(uint64_t start, uint64_t size) {
+    return size <= UINT64_MAX - start;
+}
+
+static inline int bb_x86_ranges_overlap(uint64_t a_start, uint64_t a_size,
+                                        uint64_t b_start, uint64_t b_size) {
+    if (a_size == 0 || b_size == 0) return 0;
+    if (!bb_x86_range_valid(a_start, a_size) || !bb_x86_range_valid(b_start, b_size)) return 0;
+    return a_start < b_start + b_size && b_start < a_start + a_size;
+}
+
+static inline int bb_x86_is_u64_delim(char ch) {
+    return ch == '\0' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
+           ch == ',' || ch == ':' || ch == '#' || ch == ';';
+}
+
+/* Strictly parses an unsigned 0x/0X hex or decimal uint64_t token, skipping leading ASCII
+ * whitespace and commas, rejecting NULL, empty, leading '+'/'-', ERANGE, and non-delimiter
+ * trailing characters (Wave 162, #928). */
+static inline int bb_x86_parse_u64_token(const char *s, const char **end_out, uint64_t *out) {
+    if (!s || !out) return 0;
+    const char *tok = s;
+    while (*tok == ' ' || *tok == '\t' || *tok == '\r' || *tok == '\n' || *tok == ',') ++tok;
+    if (*tok == '\0' || *tok == '+' || *tok == '-') return 0;
+    const int base = (tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) ? 16 : 10;
+    errno = 0;
+    char *end = NULL;
+    const unsigned long long val = strtoull(tok, &end, base);
+    if (errno == ERANGE || end == tok || !bb_x86_is_u64_delim(*end)) return 0;
+    *out = (uint64_t)val;
+    if (end_out) *end_out = end;
+    return 1;
+}
+
+/* Parses an OFFSET:SIZE (colon_only=1) or OFFSET:SIZE / OFFSET SIZE (colon_only=0) pair,
+ * requiring size > 0 and bb_x86_range_valid(offset, size) (Wave 162, #928). */
+static inline int bb_x86_parse_offset_size_pair(const char *s, const char **end_out,
+                                                uint64_t *offset_out, uint64_t *size_out,
+                                                int colon_only) {
+    if (!s || !offset_out || !size_out) return 0;
+    const char *p = NULL;
+    uint64_t offset = 0, size = 0;
+    if (!bb_x86_parse_u64_token(s, &p, &offset)) return 0;
+    if (colon_only) {
+        if (*p != ':') return 0;
+        ++p;
+    } else if (*p == ':') {
+        ++p;
+    } else if (*p == ' ' || *p == '\t') {
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == ':') {
+            ++p;
+            while (*p == ' ' || *p == '\t') ++p;
+        }
+    } else {
+        return 0;
+    }
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p == '\0' || *p == ',' || *p == '#' || *p == ';' || *p == '\r' || *p == '\n') return 0;
+    if (!bb_x86_parse_u64_token(p, &p, &size)) return 0;
+    if (size == 0 || !bb_x86_range_valid(offset, size)) return 0;
+    *offset_out = offset;
+    *size_out = size;
+    if (end_out) *end_out = p;
+    return 1;
 }
 
 #ifdef __cplusplus
