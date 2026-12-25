@@ -28,7 +28,7 @@ Local changes in gpu/shadps4/common/ (#841):
     and rewrites LOG_GENERIC macro parameters to avoid collisions. Commits:
     45929b2c157fac87971ab28e0596a5ed5696616f, 8d03e59b11fd18a76f98d77d0d0f3e25169c3616,
     c4035a29da0e470b131acf5fe41bea1992cc1d91, 61a88d580b22976ec292f8cbd422922e3e8d375e,
-    ff440274a33e4dbc1a32e24624b27b8a132f36bf, 590e70b9795233e5e5213021d84b3406a1cb5ee,
+    ff440274a33e4dbc1a32e24624b27b8a132f36bf, 590e70b9795233e5e5213021d984b3406a1cb5ee,
     2bd88270b2c8a56451b2fefb9d69cdcb35bbd569 (2026-11-07).
   gpu/shadps4/common/slot_vector.h:
     stable SlotVector reserving address space up front via SlotVectorReservePages /

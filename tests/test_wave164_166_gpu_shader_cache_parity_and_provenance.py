@@ -308,7 +308,7 @@ class TestWave164To166Audit(unittest.TestCase):
                 '  static_assert(BbShaderEnv::ParseNanGuardMode(" 2 ") == 2);\n'
                 '  static_assert(BbShaderEnv::ParseNanGuardMode("00") == 1);\n'
                 '  static_assert(BbShaderEnv::ParseNanGuardMode("20") == 1);\n'
-                '  static_assert(BbShaderEnv::ParseNanGuardMode(" 2 \\n") == 2);\n'
+                '  static_assert(BbNanGuard::ParseNanGuardMode(" 2 \\n") == 2);\n'
                 '  setenv("BB_NAN_GUARD", " 0 ", 1);\n'
                 '  auto f0 = BbShaderPreload::CurrentFeatureFlags();\n'
                 '  assert((f0 & BbShaderPreload::FeatureFlag::NanGuard) == 0);\n'
