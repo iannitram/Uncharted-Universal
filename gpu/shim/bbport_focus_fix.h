@@ -8,7 +8,15 @@
 
 #include <cstdlib>
 
+#include "bbport_shader_env.h"
+
 namespace BbFocusFix {
+
+/// Returns whether the aiming autofocus shader rewrite is enabled (BB_FOCUS_FIX, default on).
+inline bool FocusFixEnabled() noexcept {
+    static const bool on = BbShaderEnv::ParseEnvBoolToggle(BbShaderEnv::FocusFix, true);
+    return on;
+}
 
 /// Uncharted 2 and 3's aiming autofocus (pixel shader 9f801363) samples the scene depth around
 /// constants[0..1], the screen centre in 0..1, with constants[6..7] = 1 / render size. The game
@@ -18,11 +26,7 @@ namespace BbFocusFix {
 /// constants[1] / (constants[7] * 1080): unchanged at 1920x1080, 0.5 at any other size.
 /// BB_FOCUS_FIX=0: off.
 inline bool FocusCentreShader(unsigned long long hash) {
-    static const bool on = [] {
-        const char* env = std::getenv("BB_FOCUS_FIX");
-        return !(env && env[0] == '0');
-    }();
-    return on && static_cast<unsigned>(hash) == 0x9f801363u;
+    return FocusFixEnabled() && static_cast<unsigned>(hash) == 0x9f801363u;
 }
 
 } // namespace BbFocusFix
