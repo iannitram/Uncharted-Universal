@@ -318,6 +318,13 @@ fn hex_nibble(ch: char) -> Option<u8> {
 /// XML patch literal rules); when false, any whitespace is rejected as non-hexadecimal.
 /// Counts Unicode scalar values via `chars()` so even-character non-ASCII inputs like `"0é"`
 /// report `"bytes value has a non-hexadecimal character"` rather than an odd-digit-count error.
+fn parse_hex_digits_u64(digits: &str) -> Option<u64> {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(digits, 16).ok()
+}
+
 /// Parses a `0x`- or `0X`-prefixed unsigned 64-bit hexadecimal literal (`#933`), rejecting
 /// sign prefixes (`+` / `-`), whitespace, and non-ASCII-hex characters that `from_str_radix`
 /// would otherwise accept.
@@ -325,15 +332,30 @@ pub fn parse_prefixed_hex_u64(value: &str) -> Option<u64> {
     let digits = value
         .strip_prefix("0x")
         .or_else(|| value.strip_prefix("0X"))?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    u64::from_str_radix(digits, 16).ok()
+    parse_hex_digits_u64(digits)
 }
 
 /// Parses a `0x`- or `0X`-prefixed unsigned 32-bit hexadecimal literal (`#933`).
 pub fn parse_prefixed_hex_u32(value: &str) -> Option<u32> {
     u32::try_from(parse_prefixed_hex_u64(value)?).ok()
+}
+
+/// Parses an unsigned 64-bit hexadecimal literal with an optional single `0x` or `0X` prefix
+/// (`#933`), rejecting sign prefixes (`+` / `-`), repeated `"0x0x..."` prefixes, whitespace,
+/// and non-ASCII characters.
+pub fn parse_hex_u64(value: &str) -> Option<u64> {
+    let digits = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
+    parse_hex_digits_u64(digits)
+}
+
+/// Parses an unsigned 32-bit hexadecimal literal with an optional single `0x` or `0X` prefix
+/// (`#933`), rejecting sign prefixes (`+` / `-`), repeated `"0x0x..."` prefixes, whitespace,
+/// and values above `u32::MAX`.
+pub fn parse_hex_u32(value: &str) -> Option<u32> {
+    u32::try_from(parse_hex_u64(value)?).ok()
 }
 
 pub fn decode_hex_bytes(
@@ -1350,5 +1372,32 @@ mod tests {
         assert_eq!(parse_prefixed_hex_u32("0xffffffff"), Some(u32::MAX));
         assert_eq!(parse_prefixed_hex_u32("0x100000000"), None);
         assert_eq!(parse_prefixed_hex_u32("0x+1002"), None);
+    }
+
+    #[test]
+    fn parse_hex_u64_and_u32_accept_single_prefix_or_bare_and_reject_signs_or_double_prefix() {
+        assert_eq!(parse_hex_u64("0"), Some(0));
+        assert_eq!(parse_hex_u64("10eb"), Some(0x10eb));
+        assert_eq!(parse_hex_u64("0x10eb"), Some(0x10eb));
+        assert_eq!(
+            parse_hex_u64("0XCAFE_BABE".replace('_', "").as_str()),
+            Some(0xcafebabe)
+        );
+        assert_eq!(parse_hex_u64("ffffffffffffffff"), Some(u64::MAX));
+        assert_eq!(parse_hex_u64(""), None);
+        assert_eq!(parse_hex_u64("0x"), None);
+        assert_eq!(parse_hex_u64("+10eb"), None);
+        assert_eq!(parse_hex_u64("0x+10eb"), None);
+        assert_eq!(parse_hex_u64("-10"), None);
+        assert_eq!(parse_hex_u64("0x0x10eb"), None);
+        assert_eq!(parse_hex_u64(" 10eb "), None);
+
+        assert_eq!(parse_hex_u32("9fc0"), Some(0x9fc0));
+        assert_eq!(parse_hex_u32("0x9fc0"), Some(0x9fc0));
+        assert_eq!(parse_hex_u32("0XFFFFFFFF"), Some(u32::MAX));
+        assert_eq!(parse_hex_u32("0x100000000"), None);
+        assert_eq!(parse_hex_u32("+9fc0"), None);
+        assert_eq!(parse_hex_u32("0x+9fc0"), None);
+        assert_eq!(parse_hex_u32("0x0x9fc0"), None);
     }
 }
