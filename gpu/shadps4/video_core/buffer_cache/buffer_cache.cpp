@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <magic_enum/magic_enum.hpp>
 #include "bbport_copy.h"
+#include "bbport_threads.h"
 #include "bbport_toggles.h"
 #include "common/thread.h"
 #include "video_core/landing_gate.h"
@@ -632,14 +633,18 @@ struct BufferCache::Landing {
     std::vector<u8> before;
 };
 
+// bbport: unified range size and GPU-mapping check for CanDeferGuestCopy, DeferGuestCopy, and DeferGuestCopyBatch (#967).
+bool BufferCache::IsValidDeferredCopyRange(VAddr addr, u64 size) const {
+    return size != 0 && size <= SideQueue::StagingSize / 2 && memory->IsValidGpuMapping(addr, size);
+}
+
 bool BufferCache::CanDeferGuestCopy(VAddr src, VAddr dst, u64 size) const {
     static const bool enabled = [] {
         const char* env = std::getenv("BB_SCALAR_COPY64_DEFER");
         return env && env[0] == '1';
     }();
-    return enabled && side_queue && !land_stopping.load(std::memory_order_acquire) && size != 0 &&
-           size <= SideQueue::StagingSize / 2 && memory->IsValidGpuMapping(src, size) &&
-           memory->IsValidGpuMapping(dst, size);
+    return enabled && side_queue && !land_stopping.load(std::memory_order_acquire) &&
+           IsValidDeferredCopyRange(src, size) && IsValidDeferredCopyRange(dst, size);
 }
 
 namespace {
@@ -774,9 +779,8 @@ bool BufferCache::DeferGuestCopy(VAddr src, VAddr dst, u64 size, bool guest_part
         if (!CanDeferGuestCopy(src, dst, size)) {
             return false;
         }
-    } else if (!side_queue || land_stopping.load(std::memory_order_acquire) || size == 0 ||
-               size > SideQueue::StagingSize / 2 || !memory->IsValidGpuMapping(src, size) ||
-               !memory->IsValidGpuMapping(dst, size)) {
+    } else if (!side_queue || land_stopping.load(std::memory_order_acquire) ||
+               !IsValidDeferredCopyRange(src, size) || !IsValidDeferredCopyRange(dst, size)) {
         return false;
     }
     const u64 first_block = src >> block_shift;
@@ -834,7 +838,7 @@ void BufferCache::DeferGuestCopyBatch(std::span<const std::pair<VAddr, u32>> ran
         if (size == 0 || !IsRangeGpuWritten(address, size)) {
             continue; // none of these bytes is GPU data, the guest copy is current
         }
-        if (size > SideQueue::StagingSize / 2 || !memory->IsValidGpuMapping(address, size)) {
+        if (!IsValidDeferredCopyRange(address, size)) {
             unhandled.emplace_back(address, size);
             continue;
         }
@@ -3040,9 +3044,10 @@ void BufferCache::ReclaimArenaMemory() {
         return computed;
     }();
     static const u16 age_epochs = [] {
-        const char* env = std::getenv("BB_ARENA_RECLAIM_AGE_S");
-        const int seconds = env && env[0] ? std::atoi(env) : 60;
-        return static_cast<u16>(std::clamp(seconds, 6, 2 * (int(ReclaimEpochRing) - 4)) / 2);
+        constexpr int kMaxAgeSeconds = 2 * (int(ReclaimEpochRing) - 4);
+        const int seconds =
+            BbThreads::ParseEnvIntBounded(std::getenv("BB_ARENA_RECLAIM_AGE_S"), 6, kMaxAgeSeconds, 60);
+        return static_cast<u16>(seconds / 2);
     }();
     static const u16 probation_epochs = [] {
         const char* env = std::getenv("BB_ARENA_PROBATION");
