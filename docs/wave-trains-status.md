@@ -304,3 +304,18 @@ Pending spec deltas recorded without mutating `SPEC.md` directly during stacked 
   - `crates/core/src/{bundle,hub,hub_android}.rs`: shared symlink-refusing `bundle::verify_regular_file_in_tree` (`#933`).
   - `crates/core/src/{prepare,dump,render_size}.rs`: shared `PS4_SELF_MAGIC`, `SELF_ENTRY_SEGMENT`, `self_entry_is_plain` (`#938`) and `render_size::ParseMode::MovieBounds` (`64x64..=7680x4320`, `#940`, `#952`).
   - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave137_139_native_hex_tree_and_self_dedup.py` and `check_wave140_141_codemap_roadmap_and_train_sync.py`.
+
+### Trains 64–65 (`Waves 142–151`: Imported TSC/Flags/TSV/Pacing/DeferRange & Native BOM/Hex/Shortcut/Pattern Dedup)
+
+- **Merged Train 60–61 & `rustc 1.101.0` Clippy Parity (`2026-12-24`):** `#1218` (`Waves 122–131`) merged into `main` @ `ac48750740dfa0f438922f96e6fdb4d5859cb546` (`ac48750740df`); Trains 62–63 (`#1219` `train/wave132-136-imported-code` & `#1220` `train/wave137-141-native-codemap`) updated with `rustc 1.101.0` clippy cleanliness (`entry.rs`, `platform.rs`, `android/apk/src/save_relay.rs`).
+- **Train 64 (`train/wave142-146-imported-code`, Waves 142–146 — Imported Code First):**
+  - `apple/vendor/bbcpu`: `x86_sem.h` `bb_x86_tsc_scale_counter`, `BB_X86_FK_*` / `bb_x86_lazy_flags`, and `bb_x86_vec_clamp_bytes` unifying `rc.h`, `interp.c`, and `interp_vec.c` (`#928`).
+  - `apple/vendor/bloodborne-recomp`: `bbrecomp_is_setjmp_symbol`, truncation-safe `bbrecomp_parent_dir_prefix`, and overflow-safe `bbrecomp_parse_tsv_u64_pair` in `bbrecomp_elf64.h` + `bbrecomp_xrealloc_array` OOM guards and shard/import `snprintf` truncation guards in `bbrecomp.c` (`#929`).
+  - `gpu/shim/{bbport_threads.h,bbport_copy.cpp,bbport_video_pacing.h}` & `gpu/shadps4/video_core/buffer_cache/buffer_cache.{h,cpp}`: `BbThreads::ParseEnvIntBounded` (strict `strtol` + inverted-bounds guard), 64-bit `FlipVblankDivisor`, and `BufferCache::IsValidDeferredCopyRange` (`#967`, `#17`).
+  - `gpu/VENDOR.txt`, `docs/shadps4-triage.md`, & `PEERS.md`: provenance sync (`#844`, `#847`).
+  - Auditors: `check_wave142_143_imported_bbcpu_tsc_flags_and_bbrecomp_tsv.py` and `check_wave144_146_gpu_threads_pacing_and_buffercache_defer.py`.
+- **Train 65 (`train/wave147-151-native-codemap`, Waves 147–151 — Native Rust & Codemap/Roadmaps Sync):**
+  - `crates/core/src/{language,mods,trophies,game_download,shader_preload}.rs`: shared `language::strip_utf8_bom` (`#921`, `#933`), `TrophyKey::from_hex` via `decode_hex_bytes`, and sign-rejecting `game_download::{parse_prefixed_hex_u64,parse_prefixed_hex_u32}` (`#933`).
+  - `crates/core/src/{setup,fleet}.rs`, `crates/cli/src/{commands,setup}.rs`, & `app/src/work.rs`: shared `setup::resolve_shortcut_target` (fixing empty/whitespace `APPIMAGE` fallback in `commands.rs`) and `fleet::describe_drift` (`#862`, `#942`).
+  - `crates/runtime/src/{loader.rs,loader/game_patches.rs,sync.rs,sync/mutex.rs,sync/rwlock.rs,sync/sema.rs}` & `android/apk/src/save_relay.rs`: unified `loader::{parse_byte_pattern,find_unique_pattern}`, `sync::orbis_u32`, and `aarch64` `c_char` clippy 1.101 hygiene (`#911`, `#959`, `#853`).
+  - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave147_149_native_bom_hex_shortcut_and_pattern_dedup.py` and `check_wave150_151_codemap_roadmap_and_train_sync.py`.
