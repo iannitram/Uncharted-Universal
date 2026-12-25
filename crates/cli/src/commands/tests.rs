@@ -767,6 +767,13 @@ fn inside_the_appimage_the_shortcut_starts_the_appimage() {
     );
     assert_eq!(shortcut.launch_options, "play u2");
     // APPIMAGE means nothing off Linux.
+    linux.env.insert("APPIMAGE".into(), "   ".into());
+    assert_eq!(shortcut_target(&linux), linux.exe);
+    linux.env.insert(
+        "APPIMAGE".into(),
+        "/home/deck/Applications/Uncharted-x86_64.AppImage".into(),
+    );
+
     let mut windows = linux;
     windows.os = Os::Windows;
     windows.exe = PathBuf::from(r"C:\Games\uncharted-windows\uncharted-universal.exe");
@@ -1164,7 +1171,7 @@ fn hub_commands_check_the_paired_device_file_first() {
     assert!(
         serve.stderr.contains("no builds folder at"),
         "{}",
-        serve.stderr
+        out_or(&serve.stderr)
     );
     // A hub that is not there is a failure, not a hang.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
