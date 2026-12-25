@@ -93,9 +93,11 @@ static void comis(BbCpu *cpu, double a, double b) {
 }
 
 static uint16_t f32_to_f16(float value) {
-    return bb_x86_f32_to_f16(value);\n}
+    return bb_x86_f32_to_f16(value);
+}
 static float f16_to_f32(uint16_t h) {
-    return bb_x86_f16_to_f32(h);\n}
+    return bb_x86_f16_to_f32(h);
+}
 
 static int16_t sat16(int32_t v) { return bb_x86_sat16(v); }
 static uint16_t usat16(int32_t v) { return bb_x86_usat16(v); }
