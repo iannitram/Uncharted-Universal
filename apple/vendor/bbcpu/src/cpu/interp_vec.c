@@ -93,11 +93,9 @@ static void comis(BbCpu *cpu, double a, double b) {
 }
 
 static uint16_t f32_to_f16(float value) {
-    return bb_x86_f32_to_f16(value);
-}
+    return bb_x86_f32_to_f16(value);\n}
 static float f16_to_f32(uint16_t h) {
-    return bb_x86_f16_to_f32(h);
-}
+    return bb_x86_f16_to_f32(h);\n}
 
 static int16_t sat16(int32_t v) { return bb_x86_sat16(v); }
 static uint16_t usat16(int32_t v) { return bb_x86_usat16(v); }
@@ -608,7 +606,7 @@ int bbcpu_exec_vec(BbCpu *cpu, const BbInsn *in) {
         memset(&r, 0, sizeof(r));
         for (int h = 0; h < width(in) / 16; ++h) {
             r.fd[h * 2] = a.fd[h * 2] + a.fd[h * 2 + 1];
-            r.fd[h * 2 + 1] = b.fd[h * 2 + 1] + b.fd[h * 2 + 1];
+            r.fd[h * 2 + 1] = b.fd[h * 2] + b.fd[h * 2 + 1];
         }
         vwrite(cpu, in, o.dst, &r, width(in));
         return 1;
