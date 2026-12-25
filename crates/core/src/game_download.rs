@@ -318,6 +318,24 @@ fn hex_nibble(ch: char) -> Option<u8> {
 /// XML patch literal rules); when false, any whitespace is rejected as non-hexadecimal.
 /// Counts Unicode scalar values via `chars()` so even-character non-ASCII inputs like `"0é"`
 /// report `"bytes value has a non-hexadecimal character"` rather than an odd-digit-count error.
+/// Parses a `0x`- or `0X`-prefixed unsigned 64-bit hexadecimal literal (`#933`), rejecting
+/// sign prefixes (`+` / `-`), whitespace, and non-ASCII-hex characters that `from_str_radix`
+/// would otherwise accept.
+pub fn parse_prefixed_hex_u64(value: &str) -> Option<u64> {
+    let digits = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(digits, 16).ok()
+}
+
+/// Parses a `0x`- or `0X`-prefixed unsigned 32-bit hexadecimal literal (`#933`).
+pub fn parse_prefixed_hex_u32(value: &str) -> Option<u32> {
+    u32::try_from(parse_prefixed_hex_u64(value)?).ok()
+}
+
 pub fn decode_hex_bytes(
     value: &str,
     skip_ascii_whitespace: bool,
@@ -1320,5 +1338,17 @@ mod tests {
             decode_hex_bytes("0é", true).unwrap_err(),
             "bytes value has a non-hexadecimal character"
         );
+
+        assert_eq!(parse_prefixed_hex_u64("0x0"), Some(0));
+        assert_eq!(parse_prefixed_hex_u64("0XffffFFFFffffFFFF"), Some(u64::MAX));
+        assert_eq!(parse_prefixed_hex_u64("0x1_0000_0000_0000_0000"), None);
+        assert_eq!(parse_prefixed_hex_u64("0x+10eb"), None);
+        assert_eq!(parse_prefixed_hex_u64("0x-1"), None);
+        assert_eq!(parse_prefixed_hex_u64("10eb"), None);
+        assert_eq!(parse_prefixed_hex_u64("0x"), None);
+        assert_eq!(parse_prefixed_hex_u32("0x1002"), Some(0x1002));
+        assert_eq!(parse_prefixed_hex_u32("0xffffffff"), Some(u32::MAX));
+        assert_eq!(parse_prefixed_hex_u32("0x100000000"), None);
+        assert_eq!(parse_prefixed_hex_u32("0x+1002"), None);
     }
 }
