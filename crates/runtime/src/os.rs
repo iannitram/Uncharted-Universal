@@ -346,6 +346,7 @@ pub(crate) fn replace_atomic_file(temporary: &Path, target: &Path) -> io::Result
 #[cfg(windows)]
 pub(crate) fn replace_atomic_file(temporary: &Path, target: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
     use windows_sys::Win32::Storage::FileSystem::{
         MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
     };
@@ -361,23 +362,34 @@ pub(crate) fn replace_atomic_file(temporary: &Path, target: &Path) -> io::Result
         wide.push(0);
         Ok(wide)
     }
-    let temporary = wide_nul(temporary)?;
-    let target = wide_nul(target)?;
-    // SAFETY: Both paths are NUL-terminated UTF-16 buffers valid for the duration of the call
-    // and live in the same directory; MoveFileExW replaces target atomically and leaves the
-    // previous file in place on failure.
-    let replaced = unsafe {
-        MoveFileExW(
-            temporary.as_ptr(),
-            target.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if replaced == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
+    let temporary_w = wide_nul(temporary)?;
+    let target_w = wide_nul(target)?;
+    for attempt in 0..32u32 {
+        // SAFETY: Both paths are NUL-terminated UTF-16 buffers valid for the duration of the call
+        // and live in the same directory; MoveFileExW replaces target atomically and leaves the
+        // previous file in place on failure.
+        let replaced = unsafe {
+            MoveFileExW(
+                temporary_w.as_ptr(),
+                target_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if replaced != 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        let transient = matches!(
+            error.raw_os_error().map(|code| code as u32),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        ) && !fs::metadata(target)
+            .is_ok_and(|meta| meta.is_dir() || meta.permissions().readonly());
+        if !transient || attempt == 31 {
+            return Err(error);
+        }
+        std::thread::sleep(Duration::from_millis(1 << attempt.min(4)));
     }
+    unreachable!("loop returns on success or final attempt")
 }
 
 /// Windows refuses to delete read-only files and directories; the C shim cleared the attribute

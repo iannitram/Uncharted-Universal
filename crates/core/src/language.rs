@@ -164,12 +164,8 @@ pub fn read_existing_json_object(
 /// Atomically write raw `bytes` to `path` via a unique sibling temp file, `sync_all`, and rename.
 /// Handles bare filenames with an empty parent path without calling `create_dir_all("")`, retries
 /// temp-name allocation on `AlreadyExists`, and cleans up the temp file on any failure (`#921`, `#933`).
-fn open_new_tmp(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::fs::OpenOptions;
-    OpenOptions::new().write(true).create_new(true).open(path)
-}
-
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::fs::OpenOptions;
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -192,7 +188,8 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
             file_name.to_string_lossy(),
             std::process::id()
         ));
-        match open_new_tmp(&candidate) {
+        let p = &candidate;
+        match OpenOptions::new().write(true).create_new(true).open(p) {
             Ok(file) => break (candidate, file),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(err) => return Err(err.into()),
