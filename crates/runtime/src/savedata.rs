@@ -15,10 +15,8 @@
 // The guest calls (and what only they use) exist on x86-64 hosts alone, as in `file`.
 #![cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod guest;
@@ -63,29 +61,9 @@ fn commit_at(saves: &Path, game: &str, param: &SaveParam<'_>, at: SystemTime) ->
         "saved_at": utc_timestamp(at)?,
     });
     let bytes = serde_json::to_vec(&json).map_err(io::Error::other)?;
-    fs::create_dir_all(saves)?;
-
-    // create_new never follows or truncates a leftover temporary file. Unique names also
-    // allow concurrent commits; readers always see one complete, committed object.
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let (temporary, mut file) = loop {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = saves.join(format!(".where.json.{}.{id}.tmp", std::process::id()));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => break (path, file),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    };
-    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-    drop(file); // Windows requires the temporary file to be closed before replacement.
-    let result = written.and_then(|()| fs::rename(&temporary, saves.join("where.json")));
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    } else {
-        crate::memory::apply_chapter_toggles(game, param.title, param.subtitle);
-    }
-    result
+    crate::os::write_atomic_file(saves, "where.json", &bytes)?;
+    crate::memory::apply_chapter_toggles(game, param.title, param.subtitle);
+    Ok(())
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -120,7 +98,9 @@ mod store_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     struct TempDir(PathBuf);
