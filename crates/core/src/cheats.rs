@@ -283,7 +283,7 @@ pub fn compile_with(entries: &[Entry], executable: &[u8], enabled: &[Cheat]) -> 
                 entry.offset
             ));
             continue;
-        };
+        }
         compiled.writes.push(ByteWrite {
             offset: entry.offset,
             bytes: entry.replacement.clone(),

@@ -431,8 +431,7 @@ extern "sysv64" fn thread_get_id() -> i32 {
             id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
             cell.set(id);
         }
-        let _ = id;
-        cell.get()
+        id
     })
 }
 
