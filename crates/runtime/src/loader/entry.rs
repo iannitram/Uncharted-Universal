@@ -242,8 +242,9 @@ fn notify_benchmark_on_quit_with(code: i32, on_crash: impl FnOnce()) {
     }
 }
 
+#[allow(clippy::redundant_closure)]
 fn notify_benchmark_on_quit(code: i32) {
-    notify_benchmark_on_quit_with(code, crate::benchmark_run::uncharted_benchmark_crash);
+    notify_benchmark_on_quit_with(code, || crate::benchmark_run::uncharted_benchmark_crash());
 }
 
 /// Flushes streams, saves the shader cache once if GPU mode was active, and exits immediately
