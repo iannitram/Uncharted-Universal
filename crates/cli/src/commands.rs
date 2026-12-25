@@ -785,10 +785,7 @@ fn no_dump_folder(game: Game) -> Error {
 /// (`APPIMAGE`, set by its runtime; `ctx.exe` is in a mount that is gone once it quits, and
 /// the AppImage's `AppRun` hands `play` on to this program), else this program.
 pub fn shortcut_target(ctx: &Ctx) -> PathBuf {
-    match ctx.var("APPIMAGE") {
-        Some(appimage) if ctx.os == uncharted_core::platform::Os::Linux => PathBuf::from(appimage),
-        _ => ctx.exe.clone(),
-    }
+    uncharted_core::setup::resolve_shortcut_target(ctx.os, ctx.var("APPIMAGE").as_deref(), &ctx.exe)
 }
 
 /// The shortcut Steam gets: this program with `play <game>` (`play u1` opens the collection's
@@ -1169,11 +1166,7 @@ fn write_fleet(out: &mut Outcome, records: &[DeviceRecord], here: Option<&str>) 
 }
 
 fn describe_drift(drift: &Drift) -> String {
-    match drift {
-        Drift::None => "same build".into(),
-        Drift::Patches { theirs, ours } => format!("patch level {theirs}, this device {ours}"),
-        Drift::Build { .. } => "another build at the same patch level".into(),
-    }
+    fleet::describe_drift(drift)
 }
 
 /// Seconds since the epoch as a UTC date ("2023-11-14"), or "never" for 0.

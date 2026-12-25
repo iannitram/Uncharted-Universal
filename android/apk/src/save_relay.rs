@@ -931,6 +931,7 @@ impl Default for BbSaveRelayGameFilesResult {
     }
 }
 
+#[allow(clippy::unnecessary_cast)]
 fn c_buf_to_string(buf: &[c_char]) -> String {
     let bytes: Vec<u8> = buf
         .iter()
