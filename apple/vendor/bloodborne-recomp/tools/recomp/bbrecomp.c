@@ -16,6 +16,7 @@
 #include <Zydis/Zydis.h>
 #include "cpu/x86_sem.h"
 #include "cpu/bbcpu_config.h"
+#define BBRECOMP_CUSTOM_XREALLOC 1
 #include "../../include/bbrecomp_elf64.h"
 #include <inttypes.h>
 #include <stdarg.h>
@@ -27,6 +28,15 @@
 #define M(name) ZYDIS_MNEMONIC_##name
 
 extern uint64_t bb_image_base; /* weak default provided by bbcpu cpu.c (#929) */
+
+static void *bbrecomp_xrealloc_array(void *ptr, size_t count, size_t elem_size) {
+    if (elem_size != 0 && count > SIZE_MAX / elem_size) {
+        fprintf(stderr, "bbrecomp: allocation size overflow\n");
+        free(ptr);
+        exit(1);
+    }
+    return bbrecomp_realloc_checked(ptr, count, elem_size);
+}
 
 /* ---- the image ---- */
 
@@ -96,22 +106,6 @@ static void map_image(const char *path) {
 }
 
 /* ---- functions ---- */
-
-static void *bbrecomp_xrealloc_array(void *ptr, size_t count, size_t elem_size) {
-    if (elem_size != 0 && count > SIZE_MAX / elem_size) {
-        fprintf(stderr, "bbrecomp: allocation size overflow\n");
-        free(ptr);
-        exit(1);
-    }
-    const size_t total = count * elem_size;
-    void *next = realloc(ptr, total ? total : 1u);
-    if (!next) {
-        fprintf(stderr, "bbrecomp: out of memory\n");
-        free(ptr);
-        exit(1);
-    }
-    return next;
-}
 
 typedef struct { uint64_t offset, size; } Function;
 static Function *functions;
@@ -310,7 +304,8 @@ static void load_annotations(const char *path) {
             fprintf(stderr, "%s:%d: not offset, name, sure or guess, in offset order\n", path, number);
             exit(1);
         }
-        annotations = realloc(annotations, (annotation_count + 1) * sizeof(*annotations));
+        if (annotation_count == SIZE_MAX) { fprintf(stderr, "bbrecomp: annotations overflow\n"); exit(1); }
+        annotations = bbrecomp_xrealloc_array(annotations, annotation_count + 1, sizeof(*annotations));
         annotations[annotation_count].offset = offset;
         snprintf(annotations[annotation_count++].name, sizeof(annotations->name), "%s%s", name,
                  strcmp(confidence, "guess") ? "" : "?");
@@ -1704,9 +1699,11 @@ static int jump_table(Function fn, const Insn *list, size_t n, uint64_t *work, s
     if (*pending > work_capacity || to_push > work_capacity - *pending) return 0;
     if (table_target_count + entries > table_target_capacity) {
         size_t cap = table_target_capacity ? table_target_capacity : 256;
-        while (cap < table_target_count + entries) cap *= 2;
-        uint64_t *grown = realloc(table_targets, cap * sizeof(*table_targets));
-        if (!grown) return 0;
+        while (cap < table_target_count + entries) {
+            if (cap > SIZE_MAX / 2) return 0;
+            cap *= 2;
+        }
+        uint64_t *grown = bbrecomp_xrealloc_array(table_targets, cap, sizeof(*table_targets));
         table_targets = grown;
         table_target_capacity = cap;
     }
@@ -1741,8 +1738,9 @@ static Insn *decode(Function fn, size_t *count) {
                 const BbInsn *in = &block->insn[i];
                 seen[off - fn.offset] = 1;
                 if (n == capacity) {
+                    if (capacity > SIZE_MAX / 2) { fprintf(stderr, "bbrecomp: insn list overflow\n"); exit(1); }
                     capacity = capacity ? capacity * 2 : 256;
-                    list = realloc(list, capacity * sizeof(*list));
+                    list = bbrecomp_xrealloc_array(list, capacity, sizeof(*list));
                 }
                 list[n++] = (Insn){off, *in};
                 const int m = in->mnemonic, cc = recomp_cond_slot(m);
@@ -1808,8 +1806,9 @@ static int ident_char(char ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' &
 
 static void event(int kind, uint32_t mask, uint64_t target) {
     if (event_count == event_capacity) {
+        if (event_capacity > SIZE_MAX / 2) { fprintf(stderr, "bbrecomp: event list overflow\n"); exit(1); }
         event_capacity = event_capacity ? 2 * event_capacity : 4096;
-        events = realloc(events, event_capacity * sizeof(*events));
+        events = bbrecomp_xrealloc_array(events, event_capacity, sizeof(*events));
     }
     events[event_count++] = (SyncEvent){kind, mask, target};
 }
@@ -2193,7 +2192,7 @@ static int snippets(const char *encodings, const char *path) {
         snippet_line = number;
         generate((Function){0, (uint64_t)len}, stats);
         if (stats[0] == before) { fseek(out, mark, SEEK_SET); continue; }
-        if (count == capacity) { capacity = capacity ? capacity * 2 : 4096; lines = realloc(lines, capacity * 8); }
+        if (count == capacity) { if (capacity > SIZE_MAX / 2) { fprintf(stderr, "bbrecomp: snippet list overflow\n"); exit(1); } capacity = capacity ? capacity * 2 : 4096; lines = bbrecomp_xrealloc_array(lines, capacity, sizeof(*lines)); }
         lines[count++] = number;
     }
     emit("\nstatic const RcFunction table[] = {\n");
@@ -2225,19 +2224,38 @@ int main(int argc, char **argv) {
     for (int i = 4; i < argc; ++i) {
         FILE *list = argv[i][0] == '@' ? fopen(argv[i] + 1, "r") : NULL;
         if (argv[i][0] == '@' && !list) { perror(argv[i] + 1); return 1; }
-        char line[64];
+        char line[256];
         while (list ? fgets(line, sizeof(line), list) != NULL : (snprintf(line, sizeof(line), "%s", argv[i]), 1)) {
-            const uint64_t offset = strtoull(line, NULL, 0);
-            if (offset || !list) {
-                const uint64_t size = size_of(argv[2], offset);
-                if (!size) { fprintf(stderr, "%#" PRIx64 ": not in %s\n", offset, argv[2]); return 1; }
-                if (function_count == capacity) {
-                    if (capacity > SIZE_MAX / 2) { if (list) fclose(list); fprintf(stderr, "bbrecomp: function list overflow\n"); return 1; }
-                    capacity *= 2;
-                    functions = bbrecomp_xrealloc_array(functions, capacity, sizeof(*functions));
-                }
-                functions[function_count++] = (Function){offset, size};
+            if (list && !strchr(line, '\n') && !feof(list)) {
+                bbrecomp_flush_line_tail(line, list);
+                fprintf(stderr, "%s: line too long\n", argv[i] + 1);
+                fclose(list);
+                return 1;
             }
+            uint64_t offset = 0;
+            const int parsed = bbrecomp_parse_pointer_line(line, &offset);
+            if (parsed == 0) {
+                if (list) continue;
+                fprintf(stderr, "%s: invalid offset\n", argv[i]);
+                return 1;
+            }
+            if (parsed < 0) {
+                fprintf(stderr, "%s: invalid offset: %s\n", list ? argv[i] + 1 : argv[i], line);
+                if (list) fclose(list);
+                return 1;
+            }
+            const uint64_t size = size_of(argv[2], offset);
+            if (!size) {
+                fprintf(stderr, "%#" PRIx64 ": not in %s\n", offset, argv[2]);
+                if (list) fclose(list);
+                return 1;
+            }
+            if (function_count == capacity) {
+                if (capacity > SIZE_MAX / 2) { if (list) fclose(list); fprintf(stderr, "bbrecomp: function list overflow\n"); return 1; }
+                capacity *= 2;
+                functions = bbrecomp_xrealloc_array(functions, capacity, sizeof(*functions));
+            }
+            functions[function_count++] = (Function){offset, size};
             if (!list) break;
         }
         if (list) fclose(list);
@@ -2252,7 +2270,7 @@ int main(int argc, char **argv) {
             return 1;
         }
         char path[1100], line[512];
-        snprintf(path, sizeof(path), "%simports.tsv", dir);
+        if (!bbrecomp_join_dir_file(dir, "imports.tsv", path, sizeof(path))) { fprintf(stderr, "%s: imports.tsv path too long\n", dir); return 1; }
         uint64_t *jumps = NULL;
         size_t jump_count = 0, jump_cap = 0, import_cap = 0;
         FILE *f = fopen(path, "r");
@@ -2280,7 +2298,7 @@ int main(int argc, char **argv) {
         }
         if (f) fclose(f);
         else fprintf(stderr, "%s: none (functions that call setjmp are not known)\n", path);
-        snprintf(path, sizeof(path), "%scalls.tsv", dir);
+        if (!bbrecomp_join_dir_file(dir, "calls.tsv", path, sizeof(path))) { fprintf(stderr, "%s: calls.tsv path too long\n", dir); free(jumps); return 1; }
         f = jump_count ? fopen(path, "r") : NULL;
         size_t skipped = 0;
         while (f && fgets(line, sizeof(line), f)) {
