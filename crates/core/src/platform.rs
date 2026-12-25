@@ -176,6 +176,44 @@ impl Vars {
     }
 }
 
+/// The launcher's own folders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppDirs {
+    /// `<config>/uncharted-universal`: settings, `peers.json`, `mods.json`, `patches.json`.
+    pub config: PathBuf,
+    /// `<data>/uncharted-universal`: installs, backups, logs.
+    pub data: PathBuf,
+}
+
+impl AppDirs {
+    pub fn new(vars: &Vars) -> AppDirs {
+        AppDirs {
+            config: vars.config.join("uncharted-universal"),
+            data: vars.data.join("uncharted-universal"),
+        }
+    }
+
+    /// `<config>/settings.json`: the launcher's own settings (`language::SETTING_KEY`).
+    pub fn settings(&self) -> PathBuf {
+        self.config.join("settings.json")
+    }
+
+    /// `<data>/installs/<game key>`: one prepared install (`Game::key`).
+    pub fn install(&self, game_key: &str) -> PathBuf {
+        self.data.join("installs").join(game_key)
+    }
+
+    /// `<data>/backups`: save backups before an update (SPEC.md M19).
+    pub fn backups(&self) -> PathBuf {
+        self.data.join("backups")
+    }
+
+    /// `<data>/logs`: `launcher.log`, `playthrough.jsonl`.
+    pub fn logs(&self) -> PathBuf {
+        self.data.join("logs")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Os, Vars};
@@ -314,43 +352,5 @@ mod tests {
                 Error::Unsupported(format!("the app supplies its folders on {}", os.key()))
             );
         }
-    }
-}
-
-/// The launcher's own folders.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AppDirs {
-    /// `<config>/uncharted-universal`: settings, `peers.json`, `mods.json`, `patches.json`.
-    pub config: PathBuf,
-    /// `<data>/uncharted-universal`: installs, backups, logs.
-    pub data: PathBuf,
-}
-
-impl AppDirs {
-    pub fn new(vars: &Vars) -> AppDirs {
-        AppDirs {
-            config: vars.config.join("uncharted-universal"),
-            data: vars.data.join("uncharted-universal"),
-        }
-    }
-
-    /// `<config>/settings.json`: the launcher's own settings (`language::SETTING_KEY`).
-    pub fn settings(&self) -> PathBuf {
-        self.config.join("settings.json")
-    }
-
-    /// `<data>/installs/<game key>`: one prepared install (`Game::key`).
-    pub fn install(&self, game_key: &str) -> PathBuf {
-        self.data.join("installs").join(game_key)
-    }
-
-    /// `<data>/backups`: save backups before an update (SPEC.md M19).
-    pub fn backups(&self) -> PathBuf {
-        self.data.join("backups")
-    }
-
-    /// `<data>/logs`: `launcher.log`, `playthrough.jsonl`.
-    pub fn logs(&self) -> PathBuf {
-        self.data.join("logs")
     }
 }
