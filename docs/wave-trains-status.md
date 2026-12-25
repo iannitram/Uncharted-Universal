@@ -334,3 +334,17 @@ Pending spec deltas recorded without mutating `SPEC.md` directly during stacked 
   - `crates/core/src/launch.rs`, `crates/cli/src/setup.rs`, & `app/src/pages_io.rs`: shared `launch::beside_exe_for_os` (`#911`) and `pages_io::{read_reports,load_cache,save_cache}` routed through `language::{read_existing_json_object,write_json_object}` (`#921`, `#857`).
   - `crates/runtime/src/{benchmark,thread}.rs`: `benchmark::normalize_mask` routed through `game_download::parse_prefixed_hex_u64` with strict unsigned decimal validation and `thread::parse_guest_mxcsr` routed through `game_download::parse_hex_u32` (`#173`, `#127`, `#959`).
   - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave157_159_native_hex_exe_and_json_dedup.py` and `check_wave160_161_codemap_roadmap_and_train_sync.py`.
+
+### Trains 68–69 (`Waves 162–171`: Imported bbcpu Range/bbrecomp Alloc/GPU Shader Cache Parity & Native Atomic IO/Hex Dedup)
+
+- **Stacked on Trains 62–67 (`#1219`–`#1224`, `#1223` @ `1b2f54f64f9d`, `#1224` @ `7f702c2cb4ee`, `main` @ `ac48750740df`, `2026-12-25`):** Train 68 (`train/wave162-166-imported-code`) stacks atop `#1224` (`train/wave157-161-native-codemap` @ `7f702c2cb4ee`); Train 69 (`train/wave167-171-native-codemap`) stacks atop Train 68.
+- **Train 68 (`train/wave162-166-imported-code`, Waves 162–166 — Imported Code First):**
+  - `apple/vendor/bbcpu`: `x86_sem.h` `bb_x86_range_valid`, `bb_x86_ranges_overlap`, `bb_x86_parse_u64_token`, and `bb_x86_parse_offset_size_pair` across `recomp.c`, `record.c`, and `cpu.c` (`#928`).
+  - `apple/vendor/bloodborne-recomp`: `bbrecomp_xrealloc_array` and `bbrecomp_flush_line_tail` in `bbrecomp_elf64.h` across `scan.c` and `bbrecomp.c` (`#929`).
+  - `gpu/shim/bbport_shader_env.h`, `bbport_nan_guard.h`, `bbport_focus_fix.h`, `bbport_shader_preload.h`, & `vk_pipeline_cache.cpp`: `ParseNanGuardMode` / `ParseEnvNanGuardMode` / `FocusFix` / `PrepCompile`, `FeatureFlag::NanGuardClampInf`, `FeatureFlag::FocusFix`, `BB_INTERP_INT_FIX`, and `BB_PREP_COMPILE` (`#978`, `#905`, `#895`).
+  - Provenance sync (`#844`, `#847`), plus `check_wave162_163_imported_bbcpu_range_and_bbrecomp_alloc.py` and `check_wave164_166_gpu_shader_cache_parity_and_provenance.py`.
+- **Train 69 (`train/wave167-171-native-codemap`, Waves 167–171 — Native Rust & Codemap/Roadmaps Sync):**
+  - `crates/core/src/{language,saves,fleet,shader_preload,mods}.rs` & `app/src/input_settings.rs`: shared `language::write_atomic_bytes` and `saves.rs` BOM-tolerant `read_existing_json_object` / `write_json_object` (`#921`).
+  - `crates/core/src/{patches,hub}.rs`, `crates/recomp/tests/common/mod.rs`, & `crates/recomp/build.rs`: hex unification across `patches::parse_u64`, `hub::{peer_key,hex}`, test common helpers, and `parse_address` (`#933`, `#946`).
+  - `crates/runtime/src/{os,savedata,benchmark}.rs`: shared crash-safe `os::write_atomic_file` + `os::replace_atomic_file` unifying `savedata::commit` and `benchmark::Report::write_to` with Windows `MoveFileExW` write-through parity (`#168`, `#173`, `#959`).
+  - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave167_169_native_atomic_io_and_hex_dedup.py` and `check_wave170_171_codemap_roadmap_and_train_sync.py`.
