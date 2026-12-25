@@ -564,7 +564,23 @@ int main(void) {
     test_x87_sem_and_image_base_parity();
     test_tsc_scaling_and_hooked_max();
     test_f16c_and_minmax_sem_parity();
+    /* Wave 142 (#928): overflow-free TSC counter scaling, lazy flags, and vector byte clamping */
+    CHECK(bb_x86_tsc_scale_counter(0u, 200u, 3u) == 0u);
+    CHECK(bb_x86_tsc_scale_counter(12345u, 200u, 0u) == 0u);
+    CHECK(bb_x86_tsc_scale_counter(24000000u, 200u, 3u) == UINT64_C(1600000000));
+    /* Large 64-bit counter where raw counter * 200 overflows uint64_t */
+    const uint64_t big_cnt = (UINT64_C(1) << 57) + UINT64_C(2);
+    CHECK(bb_x86_tsc_scale_counter((UINT64_C(1) << 58) + UINT64_C(2), 200u, 3u) == UINT64_MAX);
+    CHECK(bb_x86_tsc_scale_counter(big_cnt, 200u, 3u) == (big_cnt / 3u) * 200u + ((big_cnt % 3u) * 200u) / 3u);
+    CHECK(bb_x86_tsc_scale_counter(UINT64_MAX, 200u, 3u) == UINT64_MAX);
+    /* Lazy/eager flags parity across INC/DEC/LOGIC/ADD/SUB */
+    CHECK(rc_flags(FK_INC, 0x7fu, 1u, 0x80u, 1, 1, 0u) == (BB_X86_F_CF | BB_X86_F_OF | BB_X86_F_AF | BB_X86_F_SF));
+    CHECK(rc_flags(FK_DEC, 0x80u, 1u, 0x7fu, 1, 0, BB_X86_F_CF) == (BB_X86_F_OF | BB_X86_F_AF));
+    CHECK((rc_flags(FK_LOGIC, 0u, 0u, 0u, 4, 1, BB_X86_F_ARITH) & BB_X86_F_ARITH) == (BB_X86_F_ZF | BB_X86_F_PF));
+    CHECK(bb_x86_vec_clamp_bytes(-5, 32) == 0 && bb_x86_vec_clamp_bytes(16, 32) == 16 &&
+          bb_x86_vec_clamp_bytes(64, 32) == 32);
     printf("test_wave17_bbcpu: %d/8 passed\n", tests_passed);
     printf("test_wave17_bbcpu_wave132: f16c/minmax/rc_vset ok\n");
+    printf("test_wave17_bbcpu_wave142: tsc_scale_counter/lazy_flags/vec_clamp ok\n");
     return 0;
 }

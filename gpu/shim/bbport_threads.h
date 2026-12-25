@@ -9,7 +9,9 @@
 #pragma once
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <thread>
@@ -140,13 +142,53 @@ inline std::uint64_t ReadTickCounter() noexcept {
 /// Returns the spin budget in microseconds for a worker/wait loop, overridden by `env_name`
 /// if set (clamped to >= 0). Defaults to `default_gte12_us` when >= 12 hardware threads are
 /// available, or `default_lt12_us` on smaller CPUs.
-inline int EnvSpinMicros(const char* env_name, int default_gte12_us, int default_lt12_us) {
-    if (env_name) {
-        if (const char* env = std::getenv(env_name); env && env[0]) {
-            return std::max(0, std::atoi(env));
-        }
+/// Parses a strict decimal integer string into `[min_val, max_val]`, returning `fallback` when
+/// `raw` is null, empty/whitespace-only, or contains non-numeric trailing characters. Out-of-range
+/// integers (`ERANGE` or outside `[min_val, max_val]`) clamp cleanly without `std::atoi` UB (#17, #967).
+inline int ParseEnvIntBounded(const char* raw, int min_val, int max_val, int fallback) noexcept {
+    if (min_val > max_val) {
+        std::swap(min_val, max_val);
     }
-    return Available() >= 12 ? default_gte12_us : default_lt12_us;
+    if (!raw) {
+        return fallback;
+    }
+    const char* p = raw;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        ++p;
+    }
+    if (*p == '\0') {
+        return fallback;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const long parsed = std::strtol(p, &end, 10);
+    if (end == p) {
+        return fallback;
+    }
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
+        ++end;
+    }
+    if (*end != '\0') {
+        return fallback;
+    }
+    if (errno == ERANGE) {
+        return parsed < 0 ? min_val : max_val;
+    }
+    if (parsed < static_cast<long>(min_val)) {
+        return min_val;
+    }
+    if (parsed > static_cast<long>(max_val)) {
+        return max_val;
+    }
+    return static_cast<int>(parsed);
+}
+
+inline int EnvSpinMicros(const char* env_name, int default_gte12_us, int default_lt12_us) {
+    const int fallback = Available() >= 12 ? default_gte12_us : default_lt12_us;
+    if (!env_name) {
+        return fallback;
+    }
+    return ParseEnvIntBounded(std::getenv(env_name), 0, INT_MAX, fallback);
 }
 
 /// Bounded spin-then-yield-then-sleep backoff for polling wait loops without a condvar.

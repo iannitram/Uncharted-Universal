@@ -17,3 +17,5 @@ Local modifications: "/* SPDX-License-Identifier: GPL-2.0-or-later */" added as 
   Wave 123 (#929): include/bbrecomp_elf64.h adds .eh_frame_hdr bounds helpers reused by scan.c with OOM-safe realloc checks.
   Wave 133 (#929): include/bbrecomp_elf64.h adds overflow-safe bbrecomp_valid_rip_window; tests/fuzz_recomp.c
   routes map_rip_target through it with uintptr_t mmap casts, rejecting NULL pages and UINT64_MAX wraparound.
+  Wave 143 (#929): include/bbrecomp_elf64.h adds bbrecomp_is_setjmp_symbol, bbrecomp_parent_dir_prefix, and
+  bbrecomp_parse_tsv_u64_pair; tools/recomp/bbrecomp.c wires them with OOM-checked bbrecomp_xrealloc_array growth.

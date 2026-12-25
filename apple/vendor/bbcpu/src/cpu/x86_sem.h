@@ -456,6 +456,79 @@ static inline float bb_x86_f16_to_f32(uint16_t h) {
     return f;
 }
 
+/* Overflow-free 64-bit TSC counter scaling: floor((counter * num) / den) without intermediate
+ * uint64_t counter * num wraparound on long-running Apple Silicon hosts (Wave 142, #928). */
+static inline uint64_t bb_x86_tsc_scale_counter(uint64_t counter, uint64_t num, uint64_t den) {
+    if (den == 0 || num == 0) return 0;
+    const uint64_t q = counter / den;
+    const uint64_t r = counter % den;
+#if defined(__SIZEOF_INT128__)
+    const unsigned __int128 scaled = (unsigned __int128)q * (unsigned __int128)num +
+                                     ((unsigned __int128)r * (unsigned __int128)num) / (unsigned __int128)den;
+    return scaled > (unsigned __int128)UINT64_MAX ? UINT64_MAX : (uint64_t)scaled;
+#else
+    if (q > UINT64_MAX / num) return UINT64_MAX;
+    const uint64_t head = q * num;
+    const uint64_t tail = (r <= UINT64_MAX / num) ? ((r * num) / den) : ((r / den) * num);
+    return head > UINT64_MAX - tail ? UINT64_MAX : head + tail;
+#endif
+}
+
+/* Lazy/eager integer flag kinds shared between rc.h and interp.c (Wave 142, #928). */
+enum {
+    BB_X86_FK_CPU = 0,
+    BB_X86_FK_ADD = 1,
+    BB_X86_FK_SUB = 2,
+    BB_X86_FK_LOGIC = 3,
+    BB_X86_FK_INC = 4,
+    BB_X86_FK_DEC = 5,
+};
+
+static inline uint64_t bb_x86_lazy_flags(int kind, uint64_t a, uint64_t b, uint64_t r, int size,
+                                         int saved_cf, uint64_t cpu_flags) {
+    if (kind == BB_X86_FK_CPU) return cpu_flags;
+    const uint64_t m = bb_x86_mask(size), sign = bb_x86_sign(size);
+    a &= m;
+    b &= m;
+    r &= m;
+    uint64_t f = cpu_flags & ~(uint64_t)BB_X86_F_ARITH;
+    int cf = 0, of = 0, af = 0;
+    switch (kind) {
+    case BB_X86_FK_ADD:
+        cf = r < a;
+        of = ((a ^ r) & (b ^ r) & sign) != 0;
+        af = ((a ^ b ^ r) & 0x10u) != 0;
+        break;
+    case BB_X86_FK_SUB:
+        cf = a < b;
+        of = ((a ^ b) & (a ^ r) & sign) != 0;
+        af = ((a ^ b ^ r) & 0x10u) != 0;
+        break;
+    case BB_X86_FK_INC:
+        cf = saved_cf != 0;
+        of = r == sign;
+        af = ((a ^ UINT64_C(1) ^ r) & 0x10u) != 0;
+        break;
+    case BB_X86_FK_DEC:
+        cf = saved_cf != 0;
+        of = r == sign - UINT64_C(1);
+        af = ((a ^ UINT64_C(1) ^ r) & 0x10u) != 0;
+        break;
+    default:
+        break; /* BB_X86_FK_LOGIC: CF, OF, AF clear */
+    }
+    if (cf) f |= BB_X86_F_CF;
+    if (of) f |= BB_X86_F_OF;
+    if (af) f |= BB_X86_F_AF;
+    return bb_x86_szp_flags(f, r, size);
+}
+
+/* Clamps vector memory/register byte spans to [0, cap] (Wave 142, #928). */
+static inline int bb_x86_vec_clamp_bytes(int bytes, int cap) {
+    if (cap <= 0 || bytes <= 0) return 0;
+    return bytes > cap ? cap : bytes;
+}
+
 #ifdef __cplusplus
 }
 #endif

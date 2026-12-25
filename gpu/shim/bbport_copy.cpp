@@ -31,7 +31,8 @@ public:
         // of the hardware threads available to the process (Steam Deck 2).
         unsigned count = std::clamp(BbThreads::Available() / 4, 1u, 4u);
         if (const char* env = std::getenv("BB_COPY_THREADS")) {
-            count = static_cast<unsigned>(std::clamp(std::atoi(env), 0, 16));
+            count = static_cast<unsigned>(
+                BbThreads::ParseEnvIntBounded(env, 0, 16, static_cast<int>(count)));
         }
         epochs.emplace_back();
         for (unsigned i = 0; i < count; ++i) {
