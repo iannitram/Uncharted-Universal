@@ -50,12 +50,7 @@ pub struct Cx<'a> {
 
 /// `uncharted-app` beside `exe`.
 fn app_exe(exe: &std::path::Path, os: Os) -> PathBuf {
-    let suffix = if os == Os::Windows { ".exe" } else { "" };
-    let file = format!("uncharted-app{suffix}");
-    exe.parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .map(|dir| dir.join(&file))
-        .unwrap_or_else(|| PathBuf::from(file))
+    uncharted_core::launch::beside_exe_for_os(exe, "uncharted-app", os)
 }
 
 /// Run `setup` using `ctx`, capturing progress lines into `Outcome::stderr` instead of reading
@@ -697,5 +692,27 @@ mod tests {
         c.os = Os::Windows;
         c.env = &env_fn;
         assert_eq!(steam_shortcut_target(&c), c.app_exe);
+    }
+
+    #[test]
+    fn app_exe_uses_target_os_suffix_and_parent_dir() {
+        assert_eq!(
+            app_exe(
+                std::path::Path::new("/opt/uu/uncharted-universal"),
+                Os::Linux
+            ),
+            PathBuf::from("/opt/uu/uncharted-app")
+        );
+        assert_eq!(
+            app_exe(
+                std::path::Path::new("/opt/uu/uncharted-universal.exe"),
+                Os::Windows
+            ),
+            PathBuf::from("/opt/uu/uncharted-app.exe")
+        );
+        assert_eq!(
+            app_exe(std::path::Path::new("uncharted-universal"), Os::Windows),
+            PathBuf::from("uncharted-app.exe")
+        );
     }
 }

@@ -218,13 +218,15 @@ pub fn benchmark_command(game: uncharted_core::games::Game, seconds: u32) -> std
 }
 
 /// The benchmark reports (`benchmark.json`) in these save folders; a missing or damaged one is
-/// left out.
+/// left out. Routes through [`uncharted_core::language::read_existing_json_object`] so a single
+/// leading UTF-8 BOM is tolerated (#921).
 pub fn read_reports(folders: &[PathBuf]) -> Vec<Value> {
     folders
         .iter()
-        .filter_map(|folder| fs::read_to_string(folder.join("benchmark.json")).ok())
-        .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object)
+        .filter_map(|folder| {
+            uncharted_core::language::read_existing_json_object(&folder.join("benchmark.json"))
+        })
+        .map(Value::Object)
         .collect()
 }
 
@@ -237,17 +239,15 @@ pub fn tune_from(probe: &str, reports: &[Value]) -> Result<(HardwareReport, Benc
 
 /// The probe text of the last tune, if any.
 pub fn load_cache(config: &Path) -> Option<String> {
-    let text = fs::read_to_string(config.join(TUNE_CACHE)).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    value["probe"].as_str().map(str::to_owned)
+    let map = uncharted_core::language::read_existing_json_object(&config.join(TUNE_CACHE))?;
+    map.get("probe").and_then(Value::as_str).map(str::to_owned)
 }
 
 pub fn save_cache(config: &Path, probe: &str) -> io::Result<()> {
-    fs::create_dir_all(config)?;
-    let text = serde_json::json!({ "probe": probe }).to_string();
-    let temp = config.join("tune.json.tmp");
-    fs::write(&temp, text)?;
-    fs::rename(&temp, config.join(TUNE_CACHE))
+    let mut map = serde_json::Map::with_capacity(1);
+    map.insert("probe".to_owned(), Value::String(probe.to_owned()));
+    uncharted_core::language::write_json_object(&config.join(TUNE_CACHE), &map)
+        .map_err(io::Error::other)
 }
 
 /// This device's profile: on Linux from the CPU model (`/proc/cpuinfo`) and `/etc/os-release`,
@@ -475,9 +475,22 @@ mod tests {
         assert_eq!(load_cache(&temp.0), None);
         save_cache(&temp.0, "{\"probe\": 1}").unwrap();
         assert_eq!(load_cache(&temp.0).as_deref(), Some("{\"probe\": 1}"));
+        save_cache(&temp.0, "{\"probe\": 2}").unwrap();
+        assert_eq!(load_cache(&temp.0).as_deref(), Some("{\"probe\": 2}"));
+        fs::write(
+            temp.0.join(TUNE_CACHE),
+            "\u{feff}{\"probe\": \"bom-probe\"}",
+        )
+        .unwrap();
+        assert_eq!(load_cache(&temp.0).as_deref(), Some("bom-probe"));
 
-        let (a, b, c) = (temp.0.join("a"), temp.0.join("b"), temp.0.join("c"));
-        for dir in [&a, &b, &c] {
+        let (a, b, c, d) = (
+            temp.0.join("a"),
+            temp.0.join("b"),
+            temp.0.join("c"),
+            temp.0.join("d"),
+        );
+        for dir in [&a, &b, &c, &d] {
             fs::create_dir_all(dir).unwrap();
         }
         fs::write(
@@ -486,9 +499,15 @@ mod tests {
         )
         .unwrap();
         fs::write(b.join("benchmark.json"), "damaged").unwrap();
-        let reports = read_reports(&[a, b, c]);
-        assert_eq!(reports.len(), 1);
+        fs::write(
+            d.join("benchmark.json"),
+            "\u{feff}{\"ended\": \"ok\", \"avg_fps\": 59.5}",
+        )
+        .unwrap();
+        let reports = read_reports(&[a, b, c, d]);
+        assert_eq!(reports.len(), 2);
         assert_eq!(reports[0]["avg_fps"], 61.0);
+        assert_eq!(reports[1]["avg_fps"], 59.5);
         assert!(tune_from("not json", &reports).is_err());
 
         let cmd = benchmark_command(uncharted_core::games::Game::U2, 90);

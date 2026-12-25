@@ -431,7 +431,8 @@ extern "sysv64" fn thread_get_id() -> i32 {
             id = NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
             cell.set(id);
         }
-        id
+        let _ = id;
+        cell.get()
     })
 }
 
@@ -659,15 +660,7 @@ fn set_host_name(name: &[u8; 32]) {
 fn set_host_name(_name: &[u8; 32]) {}
 
 pub(crate) fn parse_guest_mxcsr(raw: &str) -> u32 {
-    let trimmed = raw.trim();
-    let hex = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed);
-    if hex.is_empty() {
-        return 0;
-    }
-    u32::from_str_radix(hex, 16).unwrap_or(0)
+    uncharted_core::game_download::parse_hex_u32(raw.trim()).unwrap_or(0)
 }
 
 pub(crate) fn guest_mxcsr_value() -> u32 {
@@ -1324,6 +1317,10 @@ mod tests {
         assert_eq!(parse_guest_mxcsr("0"), 0);
         assert_eq!(parse_guest_mxcsr(""), 0);
         assert_eq!(parse_guest_mxcsr("not-hex"), 0);
+        assert_eq!(parse_guest_mxcsr("+1f80"), 0);
+        assert_eq!(parse_guest_mxcsr("0x+9fc0"), 0);
+        assert_eq!(parse_guest_mxcsr("0x0x1f80"), 0);
+        assert_eq!(parse_guest_mxcsr("0x100000000"), 0);
     }
 
     unsafe extern "sysv64" fn worker_self_detach(arg: *mut c_void) -> *mut c_void {
