@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "bbport_threads.h"
 #include "common/types.h"
 
 namespace Serialization {
@@ -35,12 +36,8 @@ constexpr u32 ReadConstSmallWindowDwords = 256;
 /// in U2). BB_READCONST_WINDOW_DWORDS=N sets it (256: as before); the shader cache is rebuilt
 /// when it changes (ShaderBinaryVersion).
 inline u32 ReadConstWindowDwords() {
-    static const u32 dwords = [] {
-        const char* env = std::getenv("BB_READCONST_WINDOW_DWORDS");
-        const u32 n = env ? u32(std::strtoul(env, nullptr, 10)) : 8192u;
-        return n < ReadConstSmallWindowDwords ? ReadConstSmallWindowDwords
-                                              : std::min<u32>(n, 32768u);
-    }();
+    static const u32 dwords = static_cast<u32>(BbThreads::ParseEnvU64Bounded(
+        std::getenv("BB_READCONST_WINDOW_DWORDS"), ReadConstSmallWindowDwords, 32768ull, 8192ull));
     return dwords;
 }
 

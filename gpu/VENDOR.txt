@@ -120,3 +120,9 @@ Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
     vk_vram.h (EnvMiB / BB_TEST_VRAM_MB), vk_staging_buffer_pool.cpp (BB_STAGING_KEEP_MB),
     texture_cache.cpp (BB_GC_BUDGET_MB / BB_GC_BUDGET_CAP_MB), and
     vk_shader_hle.cpp (BB_COPY_MERGE_KB) route through BbThreads.
+  Train 72 / Waves 182-186 (#967, #17): gnmdriver.cpp (BB_MAX_FRAMES_AHEAD),
+    p2p_sockets.cpp (SHADPS4_P2P_PORT), vk_runtime.h (BB_TRACKER_CAP),
+    srt.h (BB_READCONST_WINDOW_DWORDS), and liverpool.cpp (BB_SUBMIT_DELAY_US) replace
+    raw std::strtol/strtoul/strtoull/strtoll calls with strict bounded
+    BbThreads::ParseEnv*Bounded helpers (BB_READBACK_RANGE hex parser in liverpool.cpp
+    remains unchanged).
