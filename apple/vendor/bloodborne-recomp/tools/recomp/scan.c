@@ -105,15 +105,10 @@ static uint64_t next_start(const Function *f, uint32_t n, uint64_t va) {
 typedef struct { uint64_t *v; size_t n, cap; } List;
 static void push(List *l, uint64_t x) {
     if (l->n == l->cap) {
-        size_t new_cap = l->cap ? l->cap : 1024;
-        if (l->cap) {
-            if (l->cap > SIZE_MAX / 2) { fprintf(stderr, "out of memory\n"); exit(1); }
-            new_cap = l->cap * 2;
-        }
+        if (l->cap > SIZE_MAX / 2) { fprintf(stderr, "out of memory\n"); exit(1); }
+        const size_t new_cap = l->cap ? l->cap * 2 : 1024;
         if (new_cap > SIZE_MAX / sizeof(*l->v)) { fprintf(stderr, "out of memory\n"); exit(1); }
-        uint64_t *next = realloc(l->v, new_cap * sizeof(*l->v));
-        if (!next) { fprintf(stderr, "out of memory\n"); exit(1); }
-        l->v = next;
+        l->v = bbrecomp_xrealloc_array(l->v, new_cap, sizeof(*l->v));
         l->cap = new_cap;
     }
     l->v[l->n++] = x;
@@ -238,8 +233,7 @@ static uint32_t discover(Function **functions, uint32_t n, const char *pointers)
         char line[256];
         while (fgets(line, sizeof(line), f)) {
             if (!strchr(line, '\n') && !feof(f)) {
-                int ch;
-                while ((ch = fgetc(f)) != EOF && ch != '\n') {}
+                bbrecomp_flush_line_tail(line, f);
                 continue;
             }
             uint64_t t = 0;
@@ -272,16 +266,11 @@ static uint32_t discover(Function **functions, uint32_t n, const char *pointers)
         candidates.n = 0;
         if (!fresh.n) break;
         /* Each new start is bounded by the next known or new start. */
-        if (fresh.n > SIZE_MAX - n || ((size_t)n + fresh.n) > SIZE_MAX / sizeof(Function)) {
+        if (fresh.n > SIZE_MAX - n || (size_t)n + fresh.n > SIZE_MAX / sizeof(Function)) {
             fprintf(stderr, "out of memory\n");
             exit(1);
         }
-        Function *grown = realloc(*functions, ((size_t)n + fresh.n) * sizeof(Function));
-        if (!grown) {
-            fprintf(stderr, "out of memory\n");
-            exit(1);
-        }
-        *functions = grown;
+        *functions = bbrecomp_xrealloc_array(*functions, (size_t)n + fresh.n, sizeof(Function));
         uint32_t added = 0;
         for (size_t i = 0; i < fresh.n; ++i) {
             const uint64_t t = fresh.v[i];

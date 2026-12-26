@@ -108,3 +108,8 @@ Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
     ParseEnvBoolToggle, ParseExactOneToggle, and ParseEnvExactOneToggle; bbport_shader_preload.h,
     effect_loop_clamp_pass.cpp, shared_memory_bounds_pass.cpp, shared_memory_barrier_pass.cpp, and
     control_flow_graph.cpp align shader feature-flag cache keys with trimmed recompiler env toggles.
+  Wave 164-165 (#978, #905, #895): gpu/shim/bbport_shader_env.h adds FocusFix, PrepCompile,
+    ParseNanGuardMode, and ParseEnvNanGuardMode; bbport_nan_guard.h and bbport_focus_fix.h delegate
+    to them; bbport_shader_preload.h adds FeatureFlag::NanGuardClampInf and FeatureFlag::FocusFix
+    in CurrentFeatureFlags(); vk_pipeline_cache.cpp routes BB_INTERP_INT_FIX and BB_PREP_COMPILE
+    through BbShaderEnv::ParseBoolToggle (trimming whitespace and matching cache-key parity).

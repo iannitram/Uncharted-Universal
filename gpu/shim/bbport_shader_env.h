@@ -1,6 +1,6 @@
-// Teaching guide — What it does: Shared shader-recompiler environment variable names and hash-list/boolean toggle parsing helpers.
-// How it fits: Included by gpu/shim/bbport_shader_preload.h, control_flow_graph.cpp, effect_loop_clamp_pass.cpp, shared_memory_bounds_pass.cpp, and shared_memory_barrier_pass.cpp.
-// What to read next: gpu/shim/bbport_shader_preload.h and gpu/shadps4/shader_recompiler/ir/passes/shared_memory_barrier_pass.cpp.
+// Teaching guide — What it does: Shared shader-recompiler and pipeline-cache environment variable names and parsing helpers.
+// How it fits: Included by bbport_shader_preload.h, bbport_nan_guard.h, bbport_focus_fix.h, vk_pipeline_cache.cpp, and shader_recompiler passes.
+// What to read next: gpu/shim/bbport_shader_preload.h and gpu/shadps4/video_core/renderer_vulkan/vk_pipeline_cache.cpp.
 // SPDX-FileCopyrightText: Copyright 2026 Uncharted-Universal contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -19,6 +19,8 @@ namespace BbShaderEnv {
 
 inline constexpr const char* SafeShaders = "BB_SAFE_SHADERS";
 inline constexpr const char* NanGuard = "BB_NAN_GUARD";
+inline constexpr const char* FocusFix = "BB_FOCUS_FIX";
+inline constexpr const char* PrepCompile = "BB_PREP_COMPILE";
 inline constexpr const char* EffectLoopClamp = "BB_EFFECT_LOOP_CLAMP";
 inline constexpr const char* InterpIntFix = "BB_INTERP_INT_FIX";
 inline constexpr const char* LdsBarriersMultiwave = "BB_LDS_BARRIERS_MULTIWAVE";
@@ -83,6 +85,29 @@ inline constexpr bool ParseExactOneToggle(std::string_view raw) {
 inline bool ParseEnvExactOneToggle(const char* env_name) {
     const char* env = env_name ? std::getenv(env_name) : nullptr;
     return env ? ParseExactOneToggle(env) : false;
+}
+
+/// Parses the `BB_NAN_GUARD` mode token (Wave 164, #978):
+/// - `"0"` (ignoring surrounding ASCII whitespace) -> `0` (off)
+/// - `"2"` (ignoring surrounding ASCII whitespace) -> `2` (NaN -> 0 and +-Inf half-float clamp)
+/// - otherwise (`nullptr`, empty, `"1"`, `"00"`, `"20"`, etc.) -> `1` (NaN -> 0 only, default)
+inline constexpr int ParseNanGuardMode(const char* raw) noexcept {
+    if (!raw) {
+        return 1;
+    }
+    const std::string_view trimmed = detail::TrimAsciiWhitespace(raw);
+    if (trimmed == "0") {
+        return 0;
+    }
+    if (trimmed == "2") {
+        return 2;
+    }
+    return 1;
+}
+
+/// Reads `BB_NAN_GUARD` from the process environment and evaluates `ParseNanGuardMode`.
+inline int ParseEnvNanGuardMode() noexcept {
+    return ParseNanGuardMode(std::getenv(NanGuard));
 }
 
 /// Parses a delimited hex shader hash list from `env_name`:

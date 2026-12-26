@@ -474,10 +474,19 @@ static OffsetSet offset_set(const char *name) {
         text = strdup(value);
     }
     size_t capacity = 0;
-    for (char *p = text; p && *p;) {
-        char *end;
-        const uint64_t v = strtoull(p, &end, 0);
-        if (end == p) { ++p; continue; }
+    for (const char *p = text; p && *p;) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ',') ++p;
+        if (!*p) break;
+        if (*p == '#') {
+            while (*p && *p != '\n') ++p;
+            continue;
+        }
+        uint64_t v = 0;
+        const char *end = NULL;
+        if (!bb_x86_parse_u64_token(p, &end, &v)) {
+            while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && *p != ',' && *p != '#') ++p;
+            continue;
+        }
         if (set.n == capacity) {
             if (capacity > SIZE_MAX / 2u / sizeof(*set.v)) abort(); /* uu-local (#928) */
             capacity = capacity ? capacity * 2 : 256;
@@ -500,20 +509,21 @@ static size_t recomp_used;
 /* Code the runtime rewrites while the game runs (live switches): the functions that hold it stay
  * with the translator, whose blocks bbcpu_invalidate drops. */
 enum { MAX_EXCLUDED = 64 };
-static struct { uint64_t start, end; } excluded[MAX_EXCLUDED];
+static struct { uint64_t start, size; } excluded[MAX_EXCLUDED];
 static int excluded_count;
 void bbcpu_recomp_exclude(uint64_t address, size_t size) {
+    if (size == 0 || !bb_x86_range_valid(address, (uint64_t)size)) return; /* uu-local (#928) */
     if (excluded_count == MAX_EXCLUDED) {
         fputs("Recompiled: too many excluded ranges\n", stderr);
         abort();
     }
     excluded[excluded_count].start = address;
-    excluded[excluded_count].end = address + size;
+    excluded[excluded_count].size = (uint64_t)size;
     ++excluded_count;
 }
 static int is_excluded(uint64_t start, uint64_t size) {
     for (int i = 0; i < excluded_count; ++i)
-        if (excluded[i].start < start + size && start < excluded[i].end) return 1;
+        if (bb_x86_ranges_overlap(excluded[i].start, excluded[i].size, start, size)) return 1;
     return 0;
 }
 
@@ -546,6 +556,8 @@ void bbcpu_recomp_load(uint64_t image_base) {
     size_t used = 0, changed = 0, kept = 0;
     for (size_t i = 0; i < count; ++i) {
         if (in_set(&off, functions[i].offset) || (only.given && !in_set(&only, functions[i].offset))) continue;
+        if (!bb_x86_range_valid(image_base, functions[i].offset) ||
+            !bb_x86_range_valid(image_base + functions[i].offset, functions[i].size)) continue;
         if (is_excluded(image_base + functions[i].offset, functions[i].size)) {
             ++kept;
             continue;

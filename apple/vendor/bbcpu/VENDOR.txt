@@ -37,3 +37,6 @@ Local modifications (all marked "uu-local" in the source):
   - Wave 152 (#928): src/cpu/x86_sem.h adds BB_X86_FNV1A64_INIT / bb_x86_fnv1a64_byte, reentrant truncation-free
     bb_x86_csv_contains_substr, overflow-safe bb_x86_pow2_table_bits, and BB_X86_X87_* / bb_x86_x87_arith;
     recomp.c and interp_x87.c delegate to them with frame/offset_set growth overflow guards.
+  - Wave 162 (#928): src/cpu/x86_sem.h adds bb_x86_range_valid, bb_x86_ranges_overlap,
+    bb_x86_parse_u64_token, and bb_x86_parse_offset_size_pair; recomp.c, record.c, and cpu.c unify
+    range validation and token parsing through them.

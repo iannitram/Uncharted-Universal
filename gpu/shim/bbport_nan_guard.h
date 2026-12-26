@@ -7,17 +7,21 @@
 
 #include <cstdlib>
 
+#include "bbport_shader_env.h"
+
 namespace BbNanGuard {
+
+/// Parses BB_NAN_GUARD mode via BbShaderEnv::ParseNanGuardMode (Wave 164, #978).
+inline constexpr int ParseNanGuardMode(const char* raw) noexcept {
+    return BbShaderEnv::ParseNanGuardMode(raw);
+}
 
 /// Colour outputs to float render targets: NaN becomes 0, so one bad pixel cannot grow into a
 /// black 16x16 block through the games' tiled post-processing (Uncharted 2 on the Steam Deck).
 /// BB_NAN_GUARD: 1 (default) NaN only, 2 also clamps +-Inf to the half-float range (that broke
 /// Uncharted 1's lighting and fog: blue trees), 0 off.
 inline int NanGuardMode() {
-    static const int mode = [] {
-        const char* env = std::getenv("BB_NAN_GUARD");
-        return env && (env[0] == '0' || env[0] == '2') ? env[0] - '0' : 1;
-    }();
+    static const int mode = BbShaderEnv::ParseEnvNanGuardMode();
     return mode;
 }
 

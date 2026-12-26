@@ -22,3 +22,6 @@ Local modifications: "/* SPDX-License-Identifier: GPL-2.0-or-later */" added as 
   Wave 153 (#929): include/bbrecomp_elf64.h adds truncation-safe bbrecomp_join_dir_file and overflow/sign-rejecting
   bbrecomp_parse_pointer_line; tools/recomp/scan.c wires them with single-segment c_string bounds, wraparound-safe
   end_of_code subtraction checks, and overlong pointer-line flushing.
+  Wave 163 (#929): include/bbrecomp_elf64.h adds bbrecomp_xrealloc_array and bbrecomp_flush_line_tail;
+  tools/recomp/scan.c and tools/recomp/bbrecomp.c unify dynamic array growth (0 raw realloc calls),
+  @LIST line-tail/token hardening, and bbrecomp_join_dir_file for imports.tsv/calls.tsv.

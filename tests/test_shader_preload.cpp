@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "bbport_focus_fix.h"
+#include "bbport_nan_guard.h"
 #include "bbport_shader_preload.h"
 
 // Minimal standalone stubs for Common::Log / assert_fail_impl referenced by common/serdes.h.
@@ -267,6 +269,77 @@ void TestShaderEnvToggleAndPreloadFlagParity() {
     UnsetEnvVar(BbShaderEnv::WaveBufferBarriers);
 }
 
+void TestNanGuardAndFocusFixFlagParity() {
+    static_assert(BbShaderEnv::ParseNanGuardMode(nullptr) == 1);
+    static_assert(BbShaderEnv::ParseNanGuardMode("") == 1);
+    static_assert(BbShaderEnv::ParseNanGuardMode(" \t\n ") == 1);
+    static_assert(BbShaderEnv::ParseNanGuardMode("0") == 0);
+    static_assert(BbShaderEnv::ParseNanGuardMode(" 0 \n") == 0);
+    static_assert(BbShaderEnv::ParseNanGuardMode("1") == 1);
+    static_assert(BbShaderEnv::ParseNanGuardMode(" 1 ") == 1);
+    static_assert(BbShaderEnv::ParseNanGuardMode("2") == 2);
+    static_assert(BbShaderEnv::ParseNanGuardMode(" \t2\r\n ") == 2);
+    static_assert(BbShaderEnv::ParseNanGuardMode("00") == 1);
+    static_assert(BbShaderEnv::ParseNanGuardMode("20") == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode("0") == 0);
+    static_assert(BbNanGuard::ParseNanGuardMode(" 2 ") == 2);
+    static_assert(BbNanGuard::ParseNanGuardMode("20") == 1);
+
+    // BB_NAN_GUARD=0 clears both NanGuard and NanGuardClampInf.
+    SetEnvVar(BbShaderEnv::NanGuard, " 0 ");
+    u64 flags = BbShaderPreload::CurrentFeatureFlags();
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuard) == 0);
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuardClampInf) == 0);
+
+    // BB_NAN_GUARD=1 sets NanGuard only.
+    SetEnvVar(BbShaderEnv::NanGuard, "1");
+    flags = BbShaderPreload::CurrentFeatureFlags();
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuard) != 0);
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuardClampInf) == 0);
+
+    // BB_NAN_GUARD=2 sets both NanGuard and NanGuardClampInf.
+    SetEnvVar(BbShaderEnv::NanGuard, " 2 \n");
+    flags = BbShaderPreload::CurrentFeatureFlags();
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuard) != 0);
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuardClampInf) != 0);
+
+    // Invalid prefixes ("00", "20") fall back to mode 1 (NanGuard only).
+    SetEnvVar(BbShaderEnv::NanGuard, "00");
+    flags = BbShaderPreload::CurrentFeatureFlags();
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuard) != 0);
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuardClampInf) == 0);
+
+    SetEnvVar(BbShaderEnv::NanGuard, "20");
+    flags = BbShaderPreload::CurrentFeatureFlags();
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuard) != 0);
+    assert((flags & BbShaderPreload::FeatureFlag::NanGuardClampInf) == 0);
+
+    // BB_FOCUS_FIX toggles FeatureFlag::FocusFix.
+    SetEnvVar(BbShaderEnv::FocusFix, " 0 ");
+    assert((BbShaderPreload::CurrentFeatureFlags() & BbShaderPreload::FeatureFlag::FocusFix) == 0);
+    SetEnvVar(BbShaderEnv::FocusFix, "1");
+    assert((BbShaderPreload::CurrentFeatureFlags() & BbShaderPreload::FeatureFlag::FocusFix) != 0);
+    UnsetEnvVar(BbShaderEnv::FocusFix);
+    assert((BbShaderPreload::CurrentFeatureFlags() & BbShaderPreload::FeatureFlag::FocusFix) != 0);
+    assert(BbFocusFix::FocusFixEnabled());
+    assert(BbFocusFix::FocusCentreShader(0x9f801363u));
+    assert(!BbFocusFix::FocusCentreShader(0x12345678u));
+
+    // BB_INTERP_INT_FIX parity across trimmed/non-zero/empty values.
+    SetEnvVar(BbShaderEnv::InterpIntFix, " 1 ");
+    assert((BbShaderPreload::CurrentFeatureFlags() & BbShaderPreload::FeatureFlag::InterpIntFix) != 0);
+    SetEnvVar(BbShaderEnv::InterpIntFix, "true");
+    assert((BbShaderPreload::CurrentFeatureFlags() & BbShaderPreload::FeatureFlag::InterpIntFix) != 0);
+    SetEnvVar(BbShaderEnv::InterpIntFix, " 0 ");
+    assert((BbShaderPreload::CurrentFeatureFlags() & BbShaderPreload::FeatureFlag::InterpIntFix) == 0);
+    SetEnvVar(BbShaderEnv::InterpIntFix, "   ");
+    assert((BbShaderPreload::CurrentFeatureFlags() & BbShaderPreload::FeatureFlag::InterpIntFix) == 0);
+
+    UnsetEnvVar(BbShaderEnv::NanGuard);
+    UnsetEnvVar(BbShaderEnv::FocusFix);
+    UnsetEnvVar(BbShaderEnv::InterpIntFix);
+}
+
 } // namespace
 
 int main() {
@@ -275,5 +348,6 @@ int main() {
     TestWarmUpProgressAndCancellation();
     TestPortableIdentityAndPreloadImport();
     TestShaderEnvToggleAndPreloadFlagParity();
+    TestNanGuardAndFocusFixFlagParity();
     return 0;
 }

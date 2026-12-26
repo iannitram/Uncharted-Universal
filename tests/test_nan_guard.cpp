@@ -102,6 +102,19 @@ std::vector<u32> EmitFragmentMrtWrite() {
 } // namespace
 
 int main() {
+    static_assert(BbNanGuard::ParseNanGuardMode(nullptr) == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode("") == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode("   \t\n") == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode("0") == 0);
+    static_assert(BbNanGuard::ParseNanGuardMode(" 0 \r\n") == 0);
+    static_assert(BbNanGuard::ParseNanGuardMode("1") == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode(" 1 ") == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode("2") == 2);
+    static_assert(BbNanGuard::ParseNanGuardMode(" \t2\n ") == 2);
+    static_assert(BbNanGuard::ParseNanGuardMode("00") == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode("20") == 1);
+    static_assert(BbNanGuard::ParseNanGuardMode("10") == 1);
+
     // Default BB_NAN_GUARD mode (1: NaN -> 0 on float outputs).
     if (bb_test_unsetenv("BB_NAN_GUARD") != 0) std::abort();
     assert(BbNanGuard::NanGuardMode() == 1);

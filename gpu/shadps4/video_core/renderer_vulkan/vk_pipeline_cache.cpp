@@ -15,6 +15,7 @@
 #include <string>
 #include <unordered_set>
 
+#include "bbport_shader_env.h"
 #include "bbport_threads.h"
 #include "bbport_toggles.h"
 #include "common/hash.h"
@@ -371,8 +372,11 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
                                       instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
         // bbport: older NVIDIA (Pascal) has no barycentrics; BB_INTERP_INT_FIX=0/1 overrides.
         .needs_integer_interpolation_fix = [&] {
-            if (const char* env = std::getenv("BB_INTERP_INT_FIX")) {
-                return env[0] == '1';
+            if (const char* env = std::getenv(BbShaderEnv::InterpIntFix)) {
+                const auto trimmed = BbShaderEnv::detail::TrimAsciiWhitespace(env);
+                if (!trimmed.empty()) {
+                    return BbShaderEnv::ParseBoolToggle(env, false);
+                }
             }
             return !instance.IsFragmentShaderBarycentricSupported() &&
                    instance.GetDriverID() == vk::DriverId::eNvidiaProprietary;
@@ -394,8 +398,8 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     // bbport: the driver's own pipeline cache lives on disk beside the shader blobs, so a second
     // run does not have the driver compile the same pipelines again. The stored pipelines are
     // preloaded by StartWarmUp once the rasterizer is ready.
-    if (const char* env = std::getenv("BB_PREP_COMPILE")) {
-        worker_compile = env[0] != '0';
+    if (const char* env = std::getenv(BbShaderEnv::PrepCompile)) {
+        worker_compile = BbShaderEnv::ParseBoolToggle(env, worker_compile);
     }
     std::vector<char> initial_data;
     if (EmulatorSettings.IsPipelineCacheEnabled()) {

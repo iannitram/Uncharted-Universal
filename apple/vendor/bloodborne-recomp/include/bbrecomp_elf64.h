@@ -7,6 +7,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef __cplusplus
@@ -287,6 +289,41 @@ static inline int bbrecomp_parse_pointer_line(const char *line, uint64_t *addr_o
     if (*after != '\0') return -1;
     *addr_out = val;
     return 1;
+}
+
+/* Overflow-checked array reallocation core shared by scan.c and bbrecomp.c (Wave 163, #929). */
+static inline void *bbrecomp_realloc_checked(void *ptr, size_t count, size_t elem_size) {
+    if (elem_size != 0 && count > SIZE_MAX / elem_size) {
+        fprintf(stderr, "bbrecomp: allocation size overflow\n");
+        free(ptr);
+        exit(1);
+    }
+    const size_t total = count * elem_size;
+    void *next = realloc(ptr, total ? total : 1u);
+    if (!next) {
+        fprintf(stderr, "bbrecomp: out of memory\n");
+        free(ptr);
+        exit(1);
+    }
+    return next;
+}
+
+#ifndef BBRECOMP_CUSTOM_XREALLOC
+static inline void *bbrecomp_xrealloc_array(void *ptr, size_t count, size_t elem_size) {
+    if (elem_size != 0 && count > SIZE_MAX / elem_size) {
+        fprintf(stderr, "bbrecomp: allocation size overflow\n");
+        free(ptr);
+        exit(1);
+    }
+    return bbrecomp_realloc_checked(ptr, count, elem_size);
+}
+#endif
+
+/* Consumes the remainder of an overlong line read by fgets when no '\n' is present (Wave 163, #929). */
+static inline void bbrecomp_flush_line_tail(const char *buf, FILE *f) {
+    if (!buf || !f || strchr(buf, '\n') != NULL) return;
+    int ch;
+    while ((ch = fgetc(f)) != EOF && ch != '\n') {}
 }
 
 #ifdef __cplusplus

@@ -226,23 +226,32 @@ __attribute__((constructor)) static void record_init(void) {
         if (!f) { perror(spec + 1); return; }
         char line[256];
         while (fgets(line, sizeof(line), f)) {
-            char *end;
-            const uint64_t offset = strtoull(line, &end, 0);
-            if (end == line) continue;
-            while (*end == ':' || *end == ' ' || *end == '\t') ++end;
-            const uint64_t size = strtoull(end, NULL, 0);
-            if (size) add_target(offset, size);
+            if (!strchr(line, '\n') && !feof(f)) {
+                int ch;
+                while ((ch = fgetc(f)) != EOF && ch != '\n') {}
+                continue;
+            }
+            const char *p = line;
+            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+            if (*p == '\0' || *p == '#') continue;
+            uint64_t offset = 0, size = 0;
+            const char *end = NULL;
+            if (bb_x86_parse_offset_size_pair(p, &end, &offset, &size, 0))
+                add_target(offset, size);
         }
         fclose(f);
     } else {
         for (const char *p = spec; *p;) {
-            char *end;
-            const uint64_t offset = strtoull(p, &end, 0);
-            if (end == p) break;
-            uint64_t size = 0;
-            if (*end == ':') size = strtoull(end + 1, &end, 0);
-            if (size) add_target(offset, size);
-            else fprintf(stderr, "BB_RECORD: %#llx needs its size (OFFSET:SIZE)\n", (unsigned long long)offset);
+            while (*p == ' ' || *p == '\t' || *p == ',') ++p;
+            if (!*p || *p == '#') break;
+            uint64_t offset = 0, size = 0;
+            const char *end = NULL;
+            if (!bb_x86_parse_offset_size_pair(p, &end, &offset, &size, 1)) {
+                fprintf(stderr, "BB_RECORD: invalid entry (expected OFFSET:SIZE): %s\n", p);
+                while (*p && *p != ',' && *p != '#') ++p;
+                continue;
+            }
+            add_target(offset, size);
             p = *end == ',' ? end + 1 : end;
         }
     }
@@ -307,7 +316,7 @@ static Page *page_of(Recorder *r, uint64_t address) {
 
 static void log_bytes(Recorder *r, const void *data, size_t size) {
     if (r->failed) return;
-    if (r->log_size + size > LOG_LIMIT) {
+    if (size > LOG_LIMIT || r->log_size > LOG_LIMIT - size) {
         r->failed = BBREC_TOO_BIG;
         return;
     }
@@ -441,15 +450,19 @@ uint64_t bbcpu_record_call(BbCpu *cpu) {
     if (r->failed) ++target->failed;
     make_directory(directory);
     char path[1024];
-    snprintf(path, sizeof(path), "%s/%#llx.rec", directory, (unsigned long long)target->offset);
-    FILE *f = fopen(path, recorded == 1 ? "wb" : "ab");
-    if (f) {
-        fwrite(&header, sizeof(header), 1, f);
-        fwrite(&entry, sizeof(entry), 1, f);
-        if (!r->failed) fwrite(r->log, 1, r->log_size, f);
-        fclose(f);
+    const int path_len = snprintf(path, sizeof(path), "%s/%#llx.rec", directory, (unsigned long long)target->offset);
+    if (path_len < 0 || (size_t)path_len >= sizeof(path)) {
+        fprintf(stderr, "Record: path too long: %s/%#llx.rec\n", directory, (unsigned long long)target->offset);
     } else {
-        fprintf(stderr, "Record: %s: %s\n", path, strerror(errno));
+        FILE *f = fopen(path, recorded == 1 ? "wb" : "ab");
+        if (f) {
+            fwrite(&header, sizeof(header), 1, f);
+            fwrite(&entry, sizeof(entry), 1, f);
+            if (!r->failed) fwrite(r->log, 1, r->log_size, f);
+            fclose(f);
+        } else {
+            fprintf(stderr, "Record: %s: %s\n", path, strerror(errno));
+        }
     }
     if (target_count <= 16 && (recorded == (uint64_t)max_calls || recorded % 10 == 0))
         printf("Record: %#llx: %llu calls recorded of %llu seen (%llu with other threads' writes, "

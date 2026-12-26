@@ -2,6 +2,7 @@
 /* bbcpu: per-thread guest CPU state and host -> guest calls. */
 #include "cpu_internal.h"
 #include "bbcpu_config.h" /* uu-local */
+#include "x86_sem.h" /* uu-local */
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -161,6 +162,11 @@ void bbcpu_set_thread_label(const char *name) {
 static void watch_init(BbCpu *cpu) {
     const char *env = getenv("BB_JIT_WATCH");
     if (!env || !*env) return;
+    uint64_t target = 0;
+    const char *end = NULL;
+    if (!bb_x86_parse_u64_token(env, &end, &target)) return;
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+    if (*end != '\0') return;
     BbWatch *watch = calloc(1, sizeof(*watch));
     if (!watch) abort();
     snprintf(watch->name, sizeof(watch->name), "%s", *thread_label ? thread_label : "unnamed");
@@ -169,7 +175,7 @@ static void watch_init(BbCpu *cpu) {
     while (!__atomic_compare_exchange_n(&watch_threads, &head, watch, 0,
                                         __ATOMIC_RELEASE, __ATOMIC_ACQUIRE));
     cpu->watch = watch;
-    __atomic_store_n(&watch_target, strtoull(env, NULL, 0), __ATOMIC_RELAXED);
+    __atomic_store_n(&watch_target, target, __ATOMIC_RELAXED);
 }
 
 void bbcpu_watch_write(uintptr_t address, size_t size) {

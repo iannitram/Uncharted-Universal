@@ -33,6 +33,8 @@ inline constexpr u64 ScopeSplitBarrier = 1ull << 5;
 inline constexpr u64 LdsBarrierRegions = 1ull << 6;
 inline constexpr u64 WaveBufferBarriers = 1ull << 7;
 inline constexpr u64 LdsBounds = 1ull << 8;
+inline constexpr u64 NanGuardClampInf = 1ull << 9;
+inline constexpr u64 FocusFix = 1ull << 10;
 } // namespace FeatureFlag
 
 /// Reads the current shader-affecting feature flags from environment toggles.
@@ -72,8 +74,12 @@ inline u64 CurrentFeatureFlags() {
     if (flag_on(BbShaderEnv::SafeShaders, false)) {
         flags |= FeatureFlag::SafeShaders;
     }
-    if (flag_on(BbShaderEnv::NanGuard, true)) {
+    const int nan_mode = BbShaderEnv::ParseEnvNanGuardMode();
+    if (nan_mode != 0) {
         flags |= FeatureFlag::NanGuard;
+    }
+    if (nan_mode == 2) {
+        flags |= FeatureFlag::NanGuardClampInf;
     }
     if (flag_on(BbShaderEnv::EffectLoopClamp, true)) {
         flags |= FeatureFlag::EffectLoopClamp;
@@ -95,6 +101,9 @@ inline u64 CurrentFeatureFlags() {
     }
     if (flag_on(BbShaderEnv::LdsBounds, true)) {
         flags |= FeatureFlag::LdsBounds;
+    }
+    if (flag_on(BbShaderEnv::FocusFix, true)) {
+        flags |= FeatureFlag::FocusFix;
     }
     return flags;
 }
