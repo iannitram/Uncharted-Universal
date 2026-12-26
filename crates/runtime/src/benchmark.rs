@@ -10,10 +10,8 @@
 //! the loader and the GPU library call.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 pub use uncharted_core::games::Game;
 use uncharted_core::run_env::{benchmark_seconds, MAX_BENCHMARK_SECONDS};
 const STALL_THRESHOLD_MS: f64 = 40.0;
@@ -401,57 +399,8 @@ impl Report {
     /// Publish the finished report at the fixed, non-game-derived file name using a temporary
     /// file so a failed serialization or write does not expose a partial JSON document.
     pub fn write_to(&self, saves_folder: &Path) -> io::Result<()> {
-        fs::create_dir_all(saves_folder)?;
         let bytes = self.to_json()?;
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let (temporary, mut file) = loop {
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path =
-                saves_folder.join(format!(".benchmark.json.{}.{id}.tmp", std::process::id()));
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(file) => break (path, file),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-        };
-        let written = file.write_all(&bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let target = saves_folder.join("benchmark.json");
-        let result = written.and_then(|()| replace_report(&temporary, &target));
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result
-    }
-}
-
-#[cfg(not(windows))]
-fn replace_report(temporary: &Path, target: &Path) -> io::Result<()> {
-    fs::rename(temporary, target)
-}
-
-#[cfg(windows)]
-fn replace_report(temporary: &Path, target: &Path) -> io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{
-        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
-    };
-
-    let temporary: Vec<u16> = temporary.as_os_str().encode_wide().chain([0]).collect();
-    let target: Vec<u16> = target.as_os_str().encode_wide().chain([0]).collect();
-    // Both files live in the saves directory, so this is a same-volume replacement. If Windows
-    // cannot perform it, MoveFileExW leaves the previous report in place.
-    let replaced = unsafe {
-        MoveFileExW(
-            temporary.as_ptr(),
-            target.as_ptr(),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
-    };
-    if replaced == 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(())
+        crate::os::write_atomic_file(saves_folder, "benchmark.json", &bytes)
     }
 }
 
@@ -462,7 +411,9 @@ fn invalid(message: &'static str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_TEMP_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -630,7 +581,7 @@ mod tests {
         fs::write(&target, b"previous report").unwrap();
         let missing_temporary = dir.0.join("missing.tmp");
 
-        assert!(replace_report(&missing_temporary, &target).is_err());
+        assert!(crate::os::replace_atomic_file(&missing_temporary, &target).is_err());
         assert_eq!(fs::read(&target).unwrap(), b"previous report");
     }
 

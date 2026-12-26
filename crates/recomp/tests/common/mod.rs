@@ -51,7 +51,7 @@ impl HostRun {
         self.stdout()
             .lines()
             .find_map(|line| line.strip_prefix("tcb "))
-            .and_then(|hex| u64::from_str_radix(hex.trim(), 16).ok())
+            .and_then(|hex| uncharted_core::game_download::parse_hex_u64(hex.trim()))
             .expect("a `tcb <hex>` line")
     }
     /// The `call ...` and `scratch ...` lines, in order.
@@ -67,7 +67,7 @@ impl HostRun {
         self.stdout()
             .lines()
             .filter_map(|line| line.split("rax=").nth(1))
-            .map(|hex| u64::from_str_radix(hex.trim(), 16).unwrap())
+            .map(|hex| uncharted_core::game_download::parse_hex_u64(hex.trim()).unwrap())
             .collect()
     }
 }

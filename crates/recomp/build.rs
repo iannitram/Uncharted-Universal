@@ -57,9 +57,24 @@ fn sources(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
 
 #[cfg(target_vendor = "apple")]
 fn parse_address(name: &str, value: &str) -> u64 {
-    let parsed = match value.strip_prefix("0x") {
-        Some(hex) => u64::from_str_radix(hex, 16),
-        None => value.parse(),
+    let parsed = match value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        Some(hex) => {
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                Err(())
+            } else {
+                u64::from_str_radix(hex, 16).map_err(|_| ())
+            }
+        }
+        None => {
+            if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                Err(())
+            } else {
+                value.parse::<u64>().map_err(|_| ())
+            }
+        }
     };
     parsed.unwrap_or_else(|_| panic!("{name}={value}: not an address"))
 }

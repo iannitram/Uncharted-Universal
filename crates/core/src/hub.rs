@@ -1037,16 +1037,13 @@ struct GameFile {
 }
 
 fn peer_key(peer: &Peer) -> Result<[u8; 32]> {
+    let unpaired = || Error::Hub("this device has not paired with the hub".into());
     if peer.key_hex.len() != 64 {
-        return Err(Error::Hub("this device has not paired with the hub".into()));
+        return Err(unpaired());
     }
-    let mut key = [0u8; 32];
-    for (index, byte) in key.iter_mut().enumerate() {
-        let pair = &peer.key_hex[index * 2..index * 2 + 2];
-        *byte = u8::from_str_radix(pair, 16)
-            .map_err(|_| Error::Hub("this device has not paired with the hub".into()))?;
-    }
-    Ok(key)
+    let bytes =
+        crate::game_download::decode_hex_bytes(&peer.key_hex, false).map_err(|_| unpaired())?;
+    bytes.try_into().map_err(|_| unpaired())
 }
 
 /// HMAC over `label`, the receiver's `challenge` and the sender's `name` (length-prefixed).

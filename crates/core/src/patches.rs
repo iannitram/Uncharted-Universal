@@ -382,18 +382,14 @@ fn encode_line(line: Node<'_, '_>) -> std::result::Result<ByteWrite, String> {
 
 fn parse_u64(value: &str) -> std::result::Result<u64, ()> {
     let trimmed = value.trim();
-    let (digits, radix) = match trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-    {
-        Some(hex) => (hex, 16),
-        None => (trimmed, 10),
-    };
-    // `from_str_radix` accepts a leading sign; a literal must be plain digits.
-    if digits.is_empty() || !digits.chars().all(|ch| ch.is_digit(radix)) {
+    if trimmed.starts_with("0x") || trimmed.starts_with("0X") {
+        return crate::game_download::parse_prefixed_hex_u64(trimmed).ok_or(());
+    }
+    // `parse` accepts a leading sign; a decimal literal must be plain ASCII digits.
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return Err(());
     }
-    u64::from_str_radix(digits, radix).map_err(|_| ())
+    trimmed.parse::<u64>().map_err(|_| ())
 }
 
 fn decode_hex(value: &str) -> std::result::Result<Vec<u8>, String> {

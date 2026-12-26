@@ -468,14 +468,7 @@ fn write_list(game: &Path, out: &Path, overlay: &Overlay) -> Result<()> {
     let mut text = serde_json::to_string_pretty(&list)
         .map_err(|_| Error::Mods("the overlay list could not be written".into()))?;
     text.push('\n');
-    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
-    }
-    let mut temp = out.as_os_str().to_os_string();
-    temp.push(".tmp");
-    fs::write(&temp, text)?;
-    fs::rename(&temp, out)?;
-    Ok(())
+    crate::language::write_atomic_bytes(out, text.as_bytes())
 }
 
 #[cfg(test)]

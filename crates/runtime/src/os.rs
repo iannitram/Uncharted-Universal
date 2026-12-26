@@ -12,9 +12,10 @@
 //!
 //! The guest file layer ([`crate::file`], roadmap 3.09) keeps one per open guest file.
 
-use std::fs::{self, File};
-use std::io::{self, SeekFrom};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, SeekFrom, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -293,6 +294,104 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Atomically writes `bytes` to `dir/file_name` through a unique sibling temporary file.
+///
+/// Rejects empty names and path traversal characters in `file_name` (`InvalidInput`), creates
+/// missing parent directories when `dir` is non-empty, flushes with `sync_all`, closes the
+/// handle before replacement (required on Windows), and removes the temporary file on error.
+pub(crate) fn write_atomic_file(dir: &Path, file_name: &str, bytes: &[u8]) -> io::Result<()> {
+    if file_name.is_empty()
+        || file_name == "."
+        || file_name.contains('/')
+        || file_name.contains('\\')
+        || file_name.contains("..")
+        || file_name.contains('\0')
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "atomic file name must be a single path component",
+        ));
+    }
+    if !dir.as_os_str().is_empty() {
+        fs::create_dir_all(dir)?;
+    }
+
+    // create_new never follows or truncates a leftover temporary file. Unique names also
+    // allow concurrent commits; readers always see one complete, committed object.
+    static NEXT_ATOMIC_TMP: AtomicU64 = AtomicU64::new(0);
+    let (temporary, mut file) = loop {
+        let id = NEXT_ATOMIC_TMP.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(".{file_name}.{}.{id}.tmp", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => break (path, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file); // Windows requires the temporary file to be closed before replacement.
+    let target = dir.join(file_name);
+    let result = written.and_then(|()| replace_atomic_file(&temporary, &target));
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+#[cfg(not(windows))]
+pub(crate) fn replace_atomic_file(temporary: &Path, target: &Path) -> io::Result<()> {
+    fs::rename(temporary, target)
+}
+
+#[cfg(windows)]
+pub(crate) fn replace_atomic_file(temporary: &Path, target: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+
+    fn wide_nul(path: &Path) -> io::Result<Vec<u16>> {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path contains interior NUL byte",
+            ));
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+    let temporary_w = wide_nul(temporary)?;
+    let target_w = wide_nul(target)?;
+    for attempt in 0..32u32 {
+        // SAFETY: Both paths are NUL-terminated UTF-16 buffers valid for the duration of the call
+        // and live in the same directory; MoveFileExW replaces target atomically and leaves the
+        // previous file in place on failure.
+        let replaced = unsafe {
+            MoveFileExW(
+                temporary_w.as_ptr(),
+                target_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if replaced != 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        let transient = matches!(
+            error.raw_os_error().map(|code| code as u32),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        ) && !fs::metadata(target)
+            .is_ok_and(|meta| meta.is_dir() || meta.permissions().readonly());
+        if !transient || attempt == 31 {
+            return Err(error);
+        }
+        std::thread::sleep(Duration::from_millis(1 << attempt.min(4)));
+    }
+    unreachable!("loop returns on success or final attempt")
+}
+
 /// Windows refuses to delete read-only files and directories; the C shim cleared the attribute
 /// first, and so does this. POSIX deletion depends on the directory, not the file's mode.
 #[cfg(windows)]
@@ -531,6 +630,88 @@ mod shim_tests {
             let error = cpu_times(false).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::Unsupported);
         }
+    }
+
+    #[test]
+    fn write_atomic_file_creates_nested_dirs_and_overwrites_without_tmp_leftovers() {
+        let root = std::env::temp_dir().join(format!(
+            "uncharted-os-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let nested = root.join("a/b/c");
+        write_atomic_file(&nested, "state.json", br#"{"step":1}"#).unwrap();
+        assert_eq!(
+            fs::read(nested.join("state.json")).unwrap(),
+            br#"{"step":1}"#
+        );
+        write_atomic_file(&nested, "state.json", br#"{"step":2}"#).unwrap();
+        assert_eq!(
+            fs::read(nested.join("state.json")).unwrap(),
+            br#"{"step":2}"#
+        );
+        let entries: Vec<_> = fs::read_dir(&nested)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, [std::ffi::OsString::from("state.json")]);
+        remove_tree(&root).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_file_rejects_invalid_file_names() {
+        let root = std::env::temp_dir().join(format!(
+            "uncharted-os-atomic-invalid-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for bad in ["", "sub/file.json", "sub\\file.json", "../escape", "a..b"] {
+            let error = write_atomic_file(&root, bad, b"nope").unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "name={bad:?}");
+        }
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn write_atomic_file_handles_concurrent_writers_to_same_target() {
+        let root = std::env::temp_dir().join(format!(
+            "uncharted-os-atomic-race-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let writers: Vec<_> = (0..4usize)
+            .map(|worker| {
+                let dir = root.clone();
+                std::thread::spawn(move || {
+                    let payload = format!("writer-{worker}-{}", "x".repeat(128));
+                    for _ in 0..16 {
+                        write_atomic_file(&dir, "shared.txt", payload.as_bytes()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let final_text = fs::read_to_string(root.join("shared.txt")).unwrap();
+        assert!(final_text.starts_with("writer-"));
+        assert_eq!(final_text.len(), "writer-0-".len() + 128);
+        let entries: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, [std::ffi::OsString::from("shared.txt")]);
+        remove_tree(&root).unwrap();
     }
 }
 

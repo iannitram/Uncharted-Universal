@@ -433,23 +433,11 @@ pub fn slot_dir(user_dir: &Path, game: Game, slot: u8) -> PathBuf {
 
 /// The state file as a JSON object; missing, unreadable or not an object is empty.
 fn load(user_dir: &Path) -> Map<String, Value> {
-    fs::read_to_string(user_dir.join(STATE))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| match value {
-            Value::Object(map) => Some(map),
-            _ => None,
-        })
-        .unwrap_or_default()
+    crate::language::read_existing_json_object(&user_dir.join(STATE)).unwrap_or_default()
 }
 
 fn store(user_dir: &Path, state: &Map<String, Value>) -> Result<()> {
-    fs::create_dir_all(user_dir)?;
-    let text = serde_json::to_string_pretty(state).map_err(|e| Error::Saves(e.to_string()))?;
-    let temp = user_dir.join("save_slots.tmp");
-    fs::write(&temp, text)?;
-    fs::rename(&temp, user_dir.join(STATE))?;
-    Ok(())
+    crate::language::write_json_object(&user_dir.join(STATE), state)
 }
 
 /// The object at `key`, made (or replaced, when it was not an object) if needed.
