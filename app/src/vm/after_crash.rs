@@ -19,7 +19,6 @@
 
 use crate::lang::Texts;
 use serde_json::{json, Value};
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use uncharted_core::games::Game;
@@ -36,18 +35,17 @@ pub fn mark_started(logs: &Path, game: Game) -> io::Result<()> {
 /// The game of a run the app started but did not see end; `None` when the last run was seen
 /// to its end or there is no readable note.
 pub fn unfinished(logs: &Path) -> Option<Game> {
-    let text = fs::read_to_string(logs.join(RUN_MARK)).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    if value.get("done").and_then(Value::as_bool) != Some(false) {
+    let map = uncharted_core::language::read_existing_json_object(&logs.join(RUN_MARK))?;
+    if map.get("done").and_then(Value::as_bool) != Some(false) {
         return None;
     }
-    Game::from_key(value.get("game")?.as_str()?)
+    Game::from_key(map.get("game")?.as_str()?)
 }
 
 fn write_mark(logs: &Path, game: Game, done: bool) -> io::Result<()> {
-    fs::create_dir_all(logs)?;
     let text = json!({"game": game.key(), "done": done}).to_string();
-    fs::write(logs.join(RUN_MARK), text + "\n")
+    uncharted_core::language::write_atomic_bytes(&logs.join(RUN_MARK), (text + "\n").as_bytes())
+        .map_err(io::Error::other)
 }
 
 /// What the after-run step reads besides the run itself.

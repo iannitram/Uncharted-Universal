@@ -487,13 +487,18 @@ pub fn apply_chapter_toggles(game: &str, title: &str, subtitle: &str) {
         let next2 = (base2 & !CHAPTER_OVERRIDE_MASK) | chapter_bits;
         DISABLED_OPTIMIZATIONS.store(mask1, Ordering::Release);
         DISABLED_OPTIMIZATIONS2.store(next2, Ordering::Release);
-        let _ = std::fs::write(
-            &path,
-            format!(
-                "{mask1} {next2}
-"
-            ),
-        );
+        let toggle_path = std::path::Path::new(&path);
+        if let Some(file_name) = toggle_path.file_name().and_then(|n| n.to_str()) {
+            let parent = toggle_path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| std::path::Path::new("."));
+            let _ = crate::os::write_atomic_file(
+                parent,
+                file_name,
+                format!("{mask1} {next2}\n").as_bytes(),
+            );
+        }
     } else {
         let mut old = DISABLED_OPTIMIZATIONS2.load(Ordering::Acquire);
         loop {
@@ -2628,5 +2633,34 @@ mod tests {
         assert_eq!(nid_symbol(b"cQke9UuBQOk#p#J"), Some("sceKernelMunmap"));
         assert_eq!(nid_symbol(b"cQke9UuBQOk#q#q"), None);
         assert!(NIDS.iter().all(|(_, symbol)| SYMBOLS.contains(symbol)));
+    }
+
+    #[test]
+    fn wave179_apply_chapter_toggles_writes_atomically_without_tmp_files() {
+        let dir =
+            std::env::temp_dir().join(format!("uncharted-wave179-toggle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let toggle_file = dir.join("toggles.txt");
+        std::fs::write(&toggle_file, b"3 0\n").unwrap();
+
+        let prev = std::env::var_os("BB_TOGGLE_FILE");
+        std::env::set_var("BB_TOGGLE_FILE", &toggle_file);
+        apply_chapter_toggles("u1", "Chapter 1", "");
+        match prev {
+            Some(v) => std::env::set_var("BB_TOGGLE_FILE", v),
+            None => std::env::remove_var("BB_TOGGLE_FILE"),
+        }
+
+        let entries: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["toggles.txt".to_owned()]);
+        let content = std::fs::read_to_string(&toggle_file).unwrap();
+        assert!(content.starts_with("3 "));
+        assert!(content.ends_with('\n'));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

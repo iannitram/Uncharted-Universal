@@ -348,3 +348,16 @@ Pending spec deltas recorded without mutating `SPEC.md` directly during stacked 
   - `crates/core/src/{patches,hub}.rs`, `crates/recomp/tests/common/mod.rs`, & `crates/recomp/build.rs`: hex unification across `patches::parse_u64`, `hub::{peer_key,hex}`, test common helpers, and `parse_address` (`#933`, `#946`).
   - `crates/runtime/src/{os,savedata,benchmark}.rs`: shared crash-safe `os::write_atomic_file` + `os::replace_atomic_file` unifying `savedata::commit` and `benchmark::Report::write_to` with Windows `MoveFileExW` write-through parity (`#168`, `#173`, `#959`).
   - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave167_169_native_atomic_io_and_hex_dedup.py` and `check_wave170_171_codemap_roadmap_and_train_sync.py`.
+
+### Trains 70–71 (`Waves 172–181`: Imported bbcpu Watch/bbrecomp Hex/GPU Unsigned Env & Native BOM/Atomic/Runtime Dedup)
+
+- **Stacked on merged `#1219`–`#1226` (`main` @ `af7094bce18d0d65d33e8d21e3dfcb0c023e2d9a`, `2026-12-26`):** Train 70 (`train/wave172-176-imported-code`) stacks atop `main`; Train 71 (`train/wave177-181-native-codemap`) stacks atop Train 70.
+- **Train 70 (`train/wave172-176-imported-code`, Waves 172–176 — Imported Code First):**
+  - `apple/vendor/bbcpu`: `bb_x86_range_contains`, `bb_x86_snprintf_clamped_len`, and `bb_x86_parse_int_bounded` (`#928`).
+  - `apple/vendor/bloodborne-recomp`: `bbrecomp_parse_hex_bytes_line`, `bbrecomp_parse_hex_span`, `bbrecomp_parse_int_bounded`, and `bbrecomp_buf_append_advance` (`#929`).
+  - `gpu/shim/bbport_threads.h` & 8 `gpu/shadps4` env sites (`vk_pipeline_serialization.cpp`, `vk_draw_prep.cpp`, `vk_presenter.cpp`, `vk_temporal_upscaler.cpp`, `vk_vram.h`, `vk_staging_buffer_pool.cpp`, `texture_cache.cpp`, `vk_shader_hle.cpp`): `BbThreads::ParseEnvU64Bounded` and `BbThreads::ParseEnvMiBBytes` (`#967`, `#17`).
+  - Provenance sync in `gpu/VENDOR.txt`, `docs/shadps4-triage.md`, and `PEERS.md` (`#844`, `#847`), plus `check_wave172_173_imported_bbcpu_watch_and_bbrecomp_hex.py` and `check_wave174_176_gpu_mib_thread_env_and_provenance.py`.
+- **Train 71 (`train/wave177-181-native-codemap`, Waves 177–181 — Native Rust & Codemap/Roadmaps Sync):**
+  - `crates/core` & `app/`: `launch_settings::load_for_launch`, `tune::parse_probe`, `playtest::Route::from_json`, `trophies::write_cache`, and `after_crash::{unfinished,mark_started}` (`#921`, `#933`).
+  - `crates/runtime/src/{memory,savedata/store,file}.rs`: `memory::apply_chapter_toggles` and `savedata::store::{write_param,save_icon}` routed through `crate::os::write_atomic_file`; `file::parse_json_string` (`unescape_json_str`) routed through `uncharted_core::game_download::parse_hex_u32` (`#168`, `#933`, `#959`).
+  - Codemap, roadmap, pipeline, and wave-trains-status sync (`#823`, `#824`, `#830`), plus `check_wave177_179_native_bom_atomic_and_runtime_dedup.py` and `check_wave180_181_codemap_roadmap_and_train_sync.py`.

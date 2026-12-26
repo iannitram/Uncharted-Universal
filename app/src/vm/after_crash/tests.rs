@@ -9,6 +9,7 @@
 use super::*;
 use crate::settings_file;
 use serde_json::json;
+use std::fs;
 use uncharted_core::language::Language;
 use uncharted_core::logs::{parse_known_issues, read, RUN_LOG};
 
@@ -362,4 +363,25 @@ fn fix_names_read_as_words() {
     assert_eq!(fix_name("BB_SAFE_SHADERS"), "safe shaders");
     assert_eq!(fix_name("VSYNC"), "vsync");
     assert_eq!(fix_name(""), "");
+}
+
+#[test]
+fn unfinished_accepts_utf8_bom_and_mark_started_leaves_no_tmp() {
+    let dir = TempDir::new("bom-atomic");
+    mark_started(&dir.logs(), Game::U2).unwrap();
+    assert_eq!(unfinished(&dir.logs()), Some(Game::U2));
+    let has_tmp = fs::read_dir(dir.logs())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.ends_with(".tmp") || name.contains(".tmp.")
+        });
+    assert!(!has_tmp, "unexpected .tmp residue in logs dir");
+    fs::write(
+        dir.logs().join(RUN_MARK),
+        "\u{feff}{\"game\":\"u1\",\"done\":false}\n",
+    )
+    .unwrap();
+    assert_eq!(unfinished(&dir.logs()), Some(Game::U1));
 }

@@ -541,3 +541,39 @@ fn search_handles_empty_spec_segments_and_deduplicates_shared_folders() {
         .collect();
     assert_eq!(found2, ["SAVEDATA01A", "SAVEDATA02A"]);
 }
+
+#[test]
+fn wave179_write_param_and_save_icon_are_atomic_without_tmp_files() {
+    let dir = TempDir::new("wave179-atomic");
+    let mut store = dir.store(None);
+    let (m, _) = store
+        .mount(1, None, Some(&name("SAVEDATA01")), MODE_CREATE, true)
+        .unwrap();
+    let p = point(&m);
+    assert_eq!(store.save_icon(&p, b"\x89PNGtest"), 0);
+    assert_eq!(store.set_param(&p, 1, b"Atomic Test"), 0);
+    assert_eq!(store.umount(Some(&p)).code, 0);
+
+    let mut stack = vec![dir.0.clone()];
+    let mut saw_icon = false;
+    while let Some(cur) = stack.pop() {
+        for entry in fs::read_dir(&cur).unwrap().filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let fname = entry.file_name().to_string_lossy().into_owned();
+                assert!(
+                    !fname.ends_with(".tmp"),
+                    "unexpected .tmp sibling left at {}",
+                    path.display()
+                );
+                if fname == "icon0.png" {
+                    assert_eq!(fs::read(&path).unwrap(), b"\x89PNGtest");
+                    saw_icon = true;
+                }
+            }
+        }
+    }
+    assert!(saw_icon, "expected icon0.png to be written");
+}

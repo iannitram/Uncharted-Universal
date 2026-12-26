@@ -359,7 +359,10 @@ fn unescape_json_str(raw: &str) -> Option<(String, &str)> {
                         for _ in 0..4 {
                             hex.push(chars.next()?.1);
                         }
-                        let code = u32::from_str_radix(&hex, 16).ok()?;
+                        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return None;
+                        }
+                        let code = uncharted_core::game_download::parse_hex_u32(&hex)?;
                         out.push(char::from_u32(code)?);
                     }
                     other => out.push(other),

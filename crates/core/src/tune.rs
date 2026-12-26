@@ -91,7 +91,8 @@ pub struct HardwareReport {
 /// without echoing their contents. RTX support is derived, never trusted as a separate flag.
 pub fn parse_probe(json: &str) -> Result<HardwareReport> {
     let damaged = || Error::Launch("The hardware probe report is damaged".into());
-    let report: Value = serde_json::from_str(json).map_err(|_| damaged())?;
+    let report: Value =
+        serde_json::from_str(crate::language::strip_utf8_bom(json)).map_err(|_| damaged())?;
     let text = |key: &str| report[key].as_str().ok_or_else(damaged);
     let boolean = |key: &str| report[key].as_bool().ok_or_else(damaged);
     let number = |key: &str| {
@@ -714,5 +715,26 @@ mod tests {
         assert!(!summary.report.finished);
         assert_eq!(summary.report.avg_fps, 0.0);
         assert_eq!(summary.vblank_hz.as_deref(), Some("60"));
+    }
+
+    #[test]
+    fn parse_probe_accepts_utf8_bom() {
+        let json = serde_json::json!({
+            "vendor": "amd",
+            "name": "Test GPU",
+            "generation": "rdna3",
+            "vram_mib": 8192,
+            "shared_memory": false,
+            "integrated_gpu": false,
+            "hybrid_graphics": false,
+            "refresh_hz": 60,
+            "cpu_cores": 8,
+            "cpu_supported": true,
+        })
+        .to_string();
+        let report = parse_probe(&format!("\u{feff}{json}")).unwrap();
+        assert_eq!(report.device.vendor, Vendor::Amd);
+        assert_eq!(report.device.vram_mib, 8192);
+        assert_eq!(report.device.refresh_hz, Some(60));
     }
 }
