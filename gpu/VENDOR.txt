@@ -113,3 +113,10 @@ Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
     to them; bbport_shader_preload.h adds FeatureFlag::NanGuardClampInf and FeatureFlag::FocusFix
     in CurrentFeatureFlags(); vk_pipeline_cache.cpp routes BB_INTERP_INT_FIX and BB_PREP_COMPILE
     through BbShaderEnv::ParseBoolToggle (trimming whitespace and matching cache-key parity).
+  Wave 174 (#967, #17): gpu/shim/bbport_threads.h adds strict unsigned
+    BbThreads::ParseEnvU64Bounded and overflow-safe BbThreads::ParseEnvMiBBytes;
+    vk_pipeline_serialization.cpp (BB_WARM_THREADS), vk_draw_prep.cpp (BB_PREP_WORKERS),
+    vk_presenter.cpp (BB_FRAMES_AHEAD), vk_temporal_upscaler.cpp (BB_DUMP_FRAMES),
+    vk_vram.h (EnvMiB / BB_TEST_VRAM_MB), vk_staging_buffer_pool.cpp (BB_STAGING_KEEP_MB),
+    texture_cache.cpp (BB_GC_BUDGET_MB / BB_GC_BUDGET_CAP_MB), and
+    vk_shader_hle.cpp (BB_COPY_MERGE_KB) route through BbThreads.

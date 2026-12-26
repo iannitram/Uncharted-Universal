@@ -43,6 +43,35 @@ int main() {
     assert(BbThreads::ParseEnvIntBounded("-999999999999999999999999", 0, 16, 4) == 0);
     assert(BbThreads::ParseEnvIntBounded("999999999999999999999999", 0, 16, 4) == 16);
 
+    // 1c. ParseEnvU64Bounded & ParseEnvMiBBytes: strict unsigned base-10 parsing, no sign wrap,
+    // and overflow-safe MiB->bytes conversion (#17, #967).
+    assert(BbThreads::ParseEnvU64Bounded(nullptr, 0, 1024, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("", 0, 1024, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("  \t\r\n ", 0, 1024, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("0", 0, 1024, 512) == 0);
+    assert(BbThreads::ParseEnvU64Bounded("  256  ", 0, 1024, 512) == 256);
+    assert(BbThreads::ParseEnvU64Bounded("5", 10, 1024, 512) == 10);
+    assert(BbThreads::ParseEnvU64Bounded("2048", 0, 1024, 512) == 1024);
+    assert(BbThreads::ParseEnvU64Bounded("-100", 0, 1024, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("+64", 0, 1024, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("512MB", 0, 1024, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("auto", 0, 1024, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("64", 100, 10, 512) == 512);
+    assert(BbThreads::ParseEnvU64Bounded("99999999999999999999999", 0, 1024, 512) == 1024);
+
+    assert(BbThreads::ParseEnvMiBBytes(nullptr, 512) == (512ull << 20));
+    assert(BbThreads::ParseEnvMiBBytes("", 512) == (512ull << 20));
+    assert(BbThreads::ParseEnvMiBBytes("  \t ", 512) == (512ull << 20));
+    assert(BbThreads::ParseEnvMiBBytes("0", 512) == 0);
+    assert(BbThreads::ParseEnvMiBBytes("128", 512) == (128ull << 20));
+    assert(BbThreads::ParseEnvMiBBytes("-100", 512) == (512ull << 20));
+    assert(BbThreads::ParseEnvMiBBytes("+64", 512) == (512ull << 20));
+    assert(BbThreads::ParseEnvMiBBytes("512MB", 512) == (512ull << 20));
+    assert(BbThreads::ParseEnvMiBBytes("99999999999999999999999", 512) ==
+           ((1ull << 24) << 20));
+    assert(BbThreads::ParseEnvMiBBytes("99999999999999999999999", 0, (1ull << 50)) ==
+           ((std::numeric_limits<std::uint64_t>::max() >> 20) << 20));
+
     // 2. WaitBackoff: progresses through pause -> yield -> sleep and resets cleanly.
     BbThreads::WaitBackoff backoff{0, 2, 2, std::chrono::microseconds{200}};
     assert(backoff.step == 0);

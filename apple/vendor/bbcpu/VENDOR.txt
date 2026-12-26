@@ -40,3 +40,4 @@ Local modifications (all marked "uu-local" in the source):
   - Wave 162 (#928): src/cpu/x86_sem.h adds bb_x86_range_valid, bb_x86_ranges_overlap,
     bb_x86_parse_u64_token, and bb_x86_parse_offset_size_pair; recomp.c, record.c, and cpu.c unify
     range validation and token parsing through them.
+  - Wave 172 (#928): src/cpu/x86_sem.h adds bb_x86_range_contains, bb_x86_snprintf_clamped_len, and bb_x86_parse_int_bounded; cpu.c and record.c route watch bounds/dump clamping and BB_RECORD_CALLS/BB_RECORD_EVERY parsing through them.

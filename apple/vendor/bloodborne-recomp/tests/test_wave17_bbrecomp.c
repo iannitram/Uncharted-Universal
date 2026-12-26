@@ -315,8 +315,48 @@ int main(void) {
     CHECK(bbrecomp_parse_tsv_u64_pair("0x1040\t256\t12\t3\n", 16, 10, &col_a, &col_b) == 1 &&
           col_a == 0x1040ULL && col_b == 256ULL);
     CHECK(bbrecomp_parse_tsv_u64_pair("0x100\t64 junk\n", 16, 10, &col_a, &col_b) == 0);
+    /* Wave 173 (#929): hex byte-line decoder, bounded hex-span, bounded int, and buf-append advance */
+    {
+        uint8_t out_bytes[16];
+        CHECK(bbrecomp_parse_hex_bytes_line("4889e5\n", out_bytes, 15u) == 3u &&
+              out_bytes[0] == 0x48u && out_bytes[1] == 0x89u && out_bytes[2] == 0xe5u);
+        CHECK(bbrecomp_parse_hex_bytes_line("4889E5 comment\n", out_bytes, 15u) == 3u &&
+              out_bytes[2] == 0xe5u);
+        CHECK(bbrecomp_parse_hex_bytes_line(" 4889e5\n", out_bytes, 15u) == 0u);
+        CHECK(bbrecomp_parse_hex_bytes_line("+489e5\n", out_bytes, 15u) == 0u);
+        CHECK(bbrecomp_parse_hex_bytes_line("-489e5\n", out_bytes, 15u) == 0u);
+        CHECK(bbrecomp_parse_hex_bytes_line("4\n", out_bytes, 15u) == 0u);
+        CHECK(bbrecomp_parse_hex_bytes_line("48a\n", out_bytes, 15u) == 1u && out_bytes[0] == 0x48u);
+        CHECK(bbrecomp_parse_hex_bytes_line(NULL, out_bytes, 15u) == 0u);
+        CHECK(bbrecomp_parse_hex_bytes_line("4889e5", NULL, 15u) == 0u);
+        CHECK(bbrecomp_parse_hex_bytes_line("4889e5", out_bytes, 0u) == 0u);
+        CHECK(bbrecomp_parse_hex_bytes_line("00112233445566778899aabbccddeeff00\n", out_bytes, 15u) == 15u &&
+              out_bytes[14] == 0xeeu);
+        uint64_t hv = 0;
+        CHECK(bbrecomp_parse_hex_span("1a2B3c", 6u, &hv) == 1 && hv == UINT64_C(0x1a2b3c));
+        CHECK(bbrecomp_parse_hex_span("deadbeef_extra", 8u, &hv) == 1 && hv == UINT64_C(0xdeadbeef));
+        CHECK(bbrecomp_parse_hex_span("0x10", 4u, &hv) == 0);
+        CHECK(bbrecomp_parse_hex_span(" 10", 3u, &hv) == 0);
+        CHECK(bbrecomp_parse_hex_span("+10", 3u, &hv) == 0);
+        CHECK(bbrecomp_parse_hex_span("", 0u, &hv) == 0);
+        CHECK(bbrecomp_parse_hex_span("10000000000000000", 17u, &hv) == 0);
+        CHECK(bbrecomp_parse_hex_span(NULL, 4u, &hv) == 0);
+        CHECK(bbrecomp_parse_int_bounded("200", 1, 10000000, 50) == 200);
+        CHECK(bbrecomp_parse_int_bounded("  -3\n", 1, 10000000, 50) == 1);
+        CHECK(bbrecomp_parse_int_bounded("999999999999999999999999", 1, 10000000, 50) == 10000000);
+        CHECK(bbrecomp_parse_int_bounded("20x", 1, 10000000, 50) == 50);
+        CHECK(bbrecomp_parse_int_bounded(NULL, 1, 10000000, 50) == 50);
+        CHECK(bbrecomp_parse_int_bounded("5", 10, 1, 50) == 50);
+        CHECK(bbrecomp_buf_append_advance(0u, 16u, 5) == 5u);
+        CHECK(bbrecomp_buf_append_advance(10u, 16u, 10) == 15u);
+        CHECK(bbrecomp_buf_append_advance(15u, 16u, 4) == 15u);
+        CHECK(bbrecomp_buf_append_advance(5u, 16u, -1) == 5u);
+        CHECK(bbrecomp_buf_append_advance(5u, 16u, 0) == 5u);
+        CHECK(bbrecomp_buf_append_advance(0u, 0u, 5) == 0u);
+    }
     printf("test_wave17_bbrecomp: %d/3 passed\n", tests_passed);
     printf("test_wave17_bbrecomp_wave133: rip_window ok\n");
     printf("test_wave17_bbrecomp_wave143: tsv_and_parent_dir ok\n");
+    printf("test_wave17_bbrecomp_wave173: hex_bytes/hex_span/parse_int/buf_append ok\n");
     return 0;
 }

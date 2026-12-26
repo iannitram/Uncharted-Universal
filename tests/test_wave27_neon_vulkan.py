@@ -269,10 +269,12 @@ int main() {
         with tempfile.TemporaryDirectory() as tmp:
             # Verify existing tests/test_vram_fallback.cpp still builds and passes untouched.
             existing_exe = Path(tmp) / "test_vram_fallback"
+            shim_dir = ROOT / "gpu" / "shim"
             subprocess.run(
                 [
                     "g++", "-std=c++20", "-Wall", "-Wextra",
                     f"-I{SHADPS4_DIR}",
+                    f"-I{shim_dir}",
                     str(ROOT / "tests" / "test_vram_fallback.cpp"),
                     "-o", str(existing_exe),
                 ],
@@ -285,7 +287,13 @@ int main() {
             exe = Path(tmp) / "test_vram_alloc"
             src.write_text(code, encoding="utf-8")
             subprocess.run(
-                ["g++", "-std=c++20", "-Wall", "-Wextra", f"-I{SHADPS4_DIR}", str(src), "-o", str(exe)],
+                [
+                    "g++", "-std=c++20", "-Wall", "-Wextra",
+                    f"-I{SHADPS4_DIR}",
+                    f"-I{shim_dir}",
+                    str(src),
+                    "-o", str(exe),
+                ],
                 check=True,
             )
             subprocess.run([str(exe)], check=True)

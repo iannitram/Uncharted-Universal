@@ -72,7 +72,7 @@ static uint32_t random_float_bits(void) {
 }
 static uint64_t random_double_bits(void) {
     switch (rnd() % 3) {
-    case 0: { double d = (double)((int64_t)(rnd() % 2000001) - 1000000) / 64.0; uint64_t u; memcpy(&u, &d, 8); return u; }
+    case 0: { double d = (double)((int64_t)(rnd() % 2000001) - 1000000) / 64.0f; uint64_t u; memcpy(&u, &d, 8); return u; }
     case 1: { static const uint64_t v[] = {0, 0x8000000000000000ull, 0x3ff0000000000000ull, 0x7ff0000000000000ull,
                                            0x7ff8000000000000ull, 0x41e0000000000000ull, 0xc3e0000000000000ull, 1};
               return v[rnd() % 8]; }
@@ -160,31 +160,48 @@ static void random_state(BbCpu *cpu, uint8_t *scratch) {
 
 static int compare(const BbCpu *a, const BbCpu *b, const uint8_t *ma, const uint8_t *mb, uint32_t flag_mask,
                    char *out, size_t size) {
+    if (!out || size == 0) return 0;
+    out[0] = '\0';
     size_t n = 0;
+    int diff = 0;
     for (int i = 0; i < 16; ++i)
-        if (a->r[i] != b->r[i])
-            n += (size_t)snprintf(out + n, size - n, " r%d: interp %#" PRIx64 " recomp %#" PRIx64 ";", i, a->r[i], b->r[i]);
-    if ((a->flags ^ b->flags) & flag_mask)
-        n += (size_t)snprintf(out + n, size - n, " flags: interp %#" PRIx64 " recomp %#" PRIx64 " (mask %#x);",
-                              a->flags & flag_mask, b->flags & flag_mask, flag_mask);
-    for (int i = 0; i < 16 && n < size - 200; ++i)
-        if (memcmp(&a->v[i], &b->v[i], 32))
-            n += (size_t)snprintf(out + n, size - n, " ymm%d: interp %016" PRIx64 "%016" PRIx64 "%016" PRIx64 "%016" PRIx64
-                                  " recomp %016" PRIx64 "%016" PRIx64 "%016" PRIx64 "%016" PRIx64 ";", i,
-                                  a->v[i].q[3], a->v[i].q[2], a->v[i].q[1], a->v[i].q[0],
-                                  b->v[i].q[3], b->v[i].q[2], b->v[i].q[1], b->v[i].q[0]);
-    for (int i = 0; i < SCRATCH && n < size - 100; ++i)
+        if (a->r[i] != b->r[i]) {
+            diff = 1;
+            n = bbrecomp_buf_append_advance(n, size,
+                snprintf(out + n, size - n, " r%d: interp %#" PRIx64 " recomp %#" PRIx64 ";", i, a->r[i], b->r[i]));
+        }
+    if ((a->flags ^ b->flags) & flag_mask) {
+        diff = 1;
+        n = bbrecomp_buf_append_advance(n, size,
+            snprintf(out + n, size - n, " flags: interp %#" PRIx64 " recomp %#" PRIx64 " (mask %#x);",
+                     a->flags & flag_mask, b->flags & flag_mask, flag_mask));
+    }
+    for (int i = 0; i < 16; ++i)
+        if (memcmp(&a->v[i], &b->v[i], 32)) {
+            diff = 1;
+            if (size > 200 && n < size - 200)
+                n = bbrecomp_buf_append_advance(n, size,
+                    snprintf(out + n, size - n, " ymm%d: interp %016" PRIx64 "%016" PRIx64 "%016" PRIx64 "%016" PRIx64
+                             " recomp %016" PRIx64 "%016" PRIx64 "%016" PRIx64 "%016" PRIx64 ";", i,
+                             a->v[i].q[3], a->v[i].q[2], a->v[i].q[1], a->v[i].q[0],
+                             b->v[i].q[3], b->v[i].q[2], b->v[i].q[1], b->v[i].q[0]));
+        }
+    for (int i = 0; i < SCRATCH; ++i)
         if (ma[i] != mb[i]) {
-            n += (size_t)snprintf(out + n, size - n, " mem[+%#x]: interp %02x recomp %02x;", i, ma[i], mb[i]);
+            diff = 1;
+            if (size > 100 && n < size - 100)
+                n = bbrecomp_buf_append_advance(n, size,
+                    snprintf(out + n, size - n, " mem[+%#x]: interp %02x recomp %02x;", i, ma[i], mb[i]));
             break;
         }
-    return n != 0;
+    return diff;
 }
 
 
 int main(int argc, char **argv) {
     if (argc < 3) { fprintf(stderr, "usage: fuzz_recomp FILE LIB [trials] [max reports]\n"); return 2; }
-    const int trials = argc > 3 ? atoi(argv[3]) : 200, max_reports = argc > 4 ? atoi(argv[4]) : 50;
+    const int trials = argc > 3 ? bbrecomp_parse_int_bounded(argv[3], 1, 10000000, 200) : 200;
+    const int max_reports = argc > 4 ? bbrecomp_parse_int_bounded(argv[4], 1, 10000000, 50) : 50;
     static RcApi api;
     api = (RcApi){.version = BB_RECOMP_API_VERSION, .image_base = CODE_AT};
     void *library = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
@@ -200,7 +217,7 @@ int main(int argc, char **argv) {
     uint8_t *scratch = mmap((void *)SCRATCH_AT, SCRATCH, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
     uint8_t *mem_jit = malloc(SCRATCH), *mem_start = malloc(SCRATCH);
     uint8_t *rip_jit = malloc(RIP_SIZE), *rip_start = malloc(RIP_SIZE);
-    if (code == MAP_FAILED || scratch == MAP_FAILED || !mem_jit || !mem_start) { perror("mmap"); return 2; }
+    if (code == MAP_FAILED || scratch == MAP_FAILED || !mem_jit || !mem_start || !rip_jit || !rip_start) { perror("mmap"); return 2; }
     bbcpu_add_guest_code(CODE_AT, 0x4000);
     signal(SIGSEGV, on_crash);
     signal(SIGBUS, on_crash);
@@ -211,6 +228,7 @@ int main(int argc, char **argv) {
     ZydisFormatter formatter;
     ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_ATT);
     BbCpu *ci = calloc(1, sizeof(BbCpu)), *cj = calloc(1, sizeof(BbCpu)), *c0 = calloc(1, sizeof(BbCpu));
+    if (!ci || !cj || !c0) { perror("calloc"); return 2; }
     char line[128];
     int tested = 0, skipped = 0, failed = 0, crashed = 0, reports = 0, native = 0;
     uint64_t line_number = 0;
@@ -222,12 +240,7 @@ int main(int argc, char **argv) {
         if (next_snippet >= snippet_count || snippets[next_snippet].offset != line_number) continue;
         const RcFn generated = snippets[next_snippet].fn;
         uint8_t bytes[16];
-        int len = 0;
-        for (const char *p = line; p[0] && p[1] && p[0] != '\n' && len < 15; p += 2) {
-            unsigned v;
-            if (sscanf(p, "%2x", &v) != 1) break;
-            bytes[len++] = (uint8_t)v;
-        }
+        const int len = (int)bbrecomp_parse_hex_bytes_line(line, bytes, 15u);
         Insn x;
         if (!len || !ZYAN_SUCCESS(ZydisDecoderDecodeFull(&decoder, bytes, (ZyanUSize)len, &x.zi, x.zo))) continue;
         char text[96];

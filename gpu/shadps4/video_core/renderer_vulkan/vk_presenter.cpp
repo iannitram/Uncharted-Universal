@@ -38,6 +38,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include "bbport_threads.h"
 #include <memory>
 #include <span>
 #include <sstream>
@@ -703,8 +704,8 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // ahead and then blocked wherever a resource ran out, so flips (and the guest's frame
     // timing) came in bursts: 12.5/25 ms alternation at 80 FPS. 0 turns it off.
     static const u32 frames_ahead = [] {
-        const char* env = std::getenv("BB_FRAMES_AHEAD");
-        return env ? u32(std::max(0, std::atoi(env))) : 1u;
+        return static_cast<u32>(
+            BbThreads::ParseEnvIntBounded(std::getenv("BB_FRAMES_AHEAD"), 0, 16, 1));
     }();
     if (frames_ahead) {
         recent_frame_ticks.push_back(frame->ready_tick);

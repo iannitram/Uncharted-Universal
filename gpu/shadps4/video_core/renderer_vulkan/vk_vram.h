@@ -11,18 +11,18 @@
 #include <atomic>
 #include <cstdlib>
 
+#include "bbport_threads.h"
 #include "common/types.h"
 
 namespace Vulkan::Vram {
 
 inline u64 EnvMiB(const char* name) {
-    const char* env = std::getenv(name);
-    return env ? std::strtoull(env, nullptr, 10) : 0;
+    return name ? BbThreads::ParseEnvU64Bounded(std::getenv(name), 0, (1ull << 24), 0) : 0;
 }
 
 /// The simulated device-local size in bytes, 0 when not simulating.
 inline u64 TestLimit() {
-    static const u64 limit = EnvMiB("BB_TEST_VRAM_MB") << 20;
+    static const u64 limit = BbThreads::ParseEnvMiBBytes(std::getenv("BB_TEST_VRAM_MB"), 0);
     return limit;
 }
 
