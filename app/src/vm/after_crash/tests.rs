@@ -9,6 +9,7 @@
 use super::*;
 use crate::settings_file;
 use serde_json::json;
+use std::fs;
 use uncharted_core::language::Language;
 use uncharted_core::logs::{parse_known_issues, read, RUN_LOG};
 
