@@ -182,7 +182,7 @@ void bbcpu_watch_write(uintptr_t address, size_t size) {
 #if defined(__aarch64__) && defined(__APPLE__)
     if (!tls_cpu || !tls_cpu->watch) return;
     const uint64_t target = __atomic_load_n(&watch_target, __ATOMIC_RELAXED);
-    if (target < address || target - address > size || size - (target - address) < 8) return;
+    if (!bb_x86_range_contains((uint64_t)address, (uint64_t)size, target, 8u)) return; /* uu-local */
     BbWatch *w = tls_cpu->watch;
     const uint64_t n = w->count;
     BbWatchRecord *r = &w->records[n % WATCH_RECORDS];
@@ -217,7 +217,8 @@ void bbcpu_watch_dump(void) {
                 "  JIT watch thread %s tick %llu %s rip %#llx address %#llx value %#llx seq %llu\n",
                 w->name, (unsigned long long)tick, seq >> 63 ? "store" : "load",
                 (unsigned long long)rip, (unsigned long long)address, (unsigned long long)value, (unsigned long long)(n + 1));
-            if (len > 0) { ssize_t written = write(2, line, (size_t)len); (void)written; }
+            const size_t out_len = bb_x86_snprintf_clamped_len(len, sizeof(line)); /* uu-local */
+            if (out_len > 0) { ssize_t written = write(2, line, out_len); (void)written; }
         }
     }
 }
