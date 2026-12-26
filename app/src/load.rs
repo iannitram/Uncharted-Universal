@@ -308,8 +308,8 @@ pub fn last_started(config: &Path) -> Option<Game> {
 
 /// Note `game` as the one last started.
 pub fn remember_started(config: &Path, game: Game) -> std::io::Result<()> {
-    fs::create_dir_all(config)?;
-    fs::write(config.join(LAST_GAME), game.key())
+    uncharted_core::language::write_atomic_bytes(&config.join(LAST_GAME), game.key().as_bytes())
+        .map_err(std::io::Error::other)
 }
 
 #[cfg(test)]

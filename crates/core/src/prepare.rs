@@ -676,7 +676,10 @@ fn prepare_with(
         app_ver,
         files,
     };
-    fs::write(install_dir.join(MANIFEST_FILE), manifest.to_json())?;
+    crate::language::write_atomic_bytes(
+        &install_dir.join(MANIFEST_FILE),
+        manifest.to_json().as_bytes(),
+    )?;
     Ok(manifest)
 }
 

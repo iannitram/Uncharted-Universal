@@ -1290,7 +1290,7 @@ fn report(args: &[String], ctx: &Ctx) -> Done {
         .unwrap_or(0);
     let settings = fs::read_to_string(dirs.settings())
         .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
+        .and_then(|text| serde_json::from_str(uncharted_core::language::strip_utf8_bom(&text)).ok())
         .unwrap_or(serde_json::Value::Null);
     let details = uncharted_core::logs::ReportDetails {
         version: env!("CARGO_PKG_VERSION").to_owned(),

@@ -343,7 +343,8 @@ pub struct BenchSummary {
 /// error without echoing its contents.
 pub fn parse_bench(json: &str) -> Result<BenchReport> {
     let damaged = || Error::Launch("The benchmark report is damaged".into());
-    let report: Value = serde_json::from_str(json).map_err(|_| damaged())?;
+    let report: Value =
+        serde_json::from_str(crate::language::strip_utf8_bom(json)).map_err(|_| damaged())?;
     let positive = |value: &Value| value.as_f64().filter(|n| n.is_finite() && *n > 0.0);
     let non_negative = |value: &Value| value.as_f64().filter(|n| n.is_finite() && *n >= 0.0);
     let game = report["game"].as_str().ok_or_else(damaged)?;
@@ -403,7 +404,8 @@ pub fn parse_bench(json: &str) -> Result<BenchReport> {
 pub fn parse_bench_summary(json: &str) -> Result<BenchSummary> {
     let report = parse_bench(json)?;
     let damaged = || Error::Launch("The benchmark report is damaged".into());
-    let value: Value = serde_json::from_str(json).map_err(|_| damaged())?;
+    let value: Value =
+        serde_json::from_str(crate::language::strip_utf8_bom(json)).map_err(|_| damaged())?;
     let ended = value["ended"].as_str().ok_or_else(damaged)?.to_owned();
     let settings = value["settings"].as_object().ok_or_else(damaged)?;
     let setting_str = |key: &str| settings.get(key).and_then(Value::as_str).map(str::to_owned);

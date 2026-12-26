@@ -347,10 +347,7 @@ pub fn sync_cheats_bin(
         remove_stale()?;
         return Ok(None);
     }
-    if let Some(parent) = cheats_bin.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(cheats_bin, to_cheats_bin(&compiled.writes))?;
+    crate::language::write_atomic_bytes(cheats_bin, &to_cheats_bin(&compiled.writes))?;
     Ok(Some(cheats_bin.to_path_buf()))
 }
 
