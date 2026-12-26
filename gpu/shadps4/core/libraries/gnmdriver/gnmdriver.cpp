@@ -3,6 +3,7 @@
 
 #include "gnm_error.h"
 #include "gnmdriver.h"
+#include "bbport_threads.h"
 
 #include "common/assert.h"
 #include "common/debug.h"
@@ -2286,10 +2287,8 @@ s32 PS4_SYSV_ABI sceGnmSubmitAndFlipCommandBuffersForWorkload(
     // tick and stops (assertion m_gfxEopTick in FrameBegin). That check now waits instead (via
     // the Rust loader's EOP tick-wait patch in crates/runtime/src/loader/), so this limit is off
     // by default. BB_MAX_FRAMES_AHEAD=N turns it on.
-    static const u64 max_ahead = [] {
-        const char* env = std::getenv("BB_MAX_FRAMES_AHEAD");
-        return env ? std::strtoull(env, nullptr, 10) : 0ull;
-    }();
+    static const u64 max_ahead = BbThreads::ParseEnvU64Bounded(
+        std::getenv("BB_MAX_FRAMES_AHEAD"), 0ull, std::numeric_limits<u64>::max(), 0ull);
     static std::atomic<u64> flips_submitted{0};
     u64 frame = 0;
     s32 result;
