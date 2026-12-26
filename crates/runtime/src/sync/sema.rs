@@ -337,9 +337,7 @@ mod tests {
         }
     }
 
-    fn hex(value: i32) -> u32 {
-        value as u32
-    }
+    use crate::sync::orbis_u32 as hex;
 
     fn create(api: &Api, attr: u32, initial: i32, maximum: i32) -> u32 {
         let mut id = 0;

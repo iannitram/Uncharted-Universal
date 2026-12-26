@@ -643,6 +643,19 @@ pub fn record_local_fleet(
 /// The launcher's Steam shortcut: [`SHORTCUT_NAME`], the app at `app_exe`, started in its
 /// folder, with the collection icon `icon` when one was written. Steam's Play button opens the
 /// launcher, whose Continue screen starts the game (M13).
+/// Resolves the executable written into a Steam `shortcuts.vdf` entry (`#862`, `#942`).
+/// Inside a Linux AppImage (`Os::Linux` with a non-empty trimmed `APPIMAGE` path), the outer
+/// AppImage path is used because `current_exe()` points inside a transient FUSE mount; empty or
+/// whitespace-only `APPIMAGE` values and non-Linux hosts fall back to `fallback_exe`.
+pub fn resolve_shortcut_target(os: Os, appimage_env: Option<&str>, fallback_exe: &Path) -> PathBuf {
+    if os == Os::Linux {
+        if let Some(appimage) = appimage_env.map(str::trim).filter(|v| !v.is_empty()) {
+            return PathBuf::from(appimage);
+        }
+    }
+    fallback_exe.to_path_buf()
+}
+
 pub fn launcher_shortcut(app_exe: &Path, icon: Option<&Path>) -> Shortcut {
     Shortcut {
         name: SHORTCUT_NAME.to_owned(),
@@ -983,5 +996,31 @@ mod selection_tests {
                 "expected Error::Patch for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn resolve_shortcut_target_honors_trimmed_linux_appimage_and_fallbacks() {
+        let fallback = Path::new("/tmp/.mount_UU/usr/bin/uncharted-app");
+        assert_eq!(
+            resolve_shortcut_target(Os::Linux, Some(" /opt/UU.AppImage "), fallback),
+            PathBuf::from("/opt/UU.AppImage")
+        );
+        assert_eq!(
+            resolve_shortcut_target(Os::Linux, Some(""), fallback),
+            fallback
+        );
+        assert_eq!(
+            resolve_shortcut_target(Os::Linux, Some("   \t\n "), fallback),
+            fallback
+        );
+        assert_eq!(resolve_shortcut_target(Os::Linux, None, fallback), fallback);
+        assert_eq!(
+            resolve_shortcut_target(Os::Windows, Some("/opt/UU.AppImage"), fallback),
+            fallback
+        );
+        assert_eq!(
+            resolve_shortcut_target(Os::Mac, Some("/opt/UU.AppImage"), fallback),
+            fallback
+        );
     }
 }

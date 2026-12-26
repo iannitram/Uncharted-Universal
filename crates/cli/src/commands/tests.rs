@@ -767,6 +767,13 @@ fn inside_the_appimage_the_shortcut_starts_the_appimage() {
     );
     assert_eq!(shortcut.launch_options, "play u2");
     // APPIMAGE means nothing off Linux.
+    linux.env.insert("APPIMAGE".into(), "   ".into());
+    assert_eq!(shortcut_target(&linux), linux.exe);
+    linux.env.insert(
+        "APPIMAGE".into(),
+        "/home/deck/Applications/Uncharted-x86_64.AppImage".into(),
+    );
+
     let mut windows = linux;
     windows.os = Os::Windows;
     windows.exe = PathBuf::from(r"C:\Games\uncharted-windows\uncharted-universal.exe");

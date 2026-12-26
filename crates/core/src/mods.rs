@@ -59,7 +59,7 @@ impl ModConfig {
     /// when present, are lists of folder names; other keys are ignored. Anything else is
     /// `Error::Mods`.
     pub fn parse(text: &str) -> Result<ModConfig> {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let text = crate::language::strip_utf8_bom(text);
         let value: Value = serde_json::from_str(text)
             .map_err(|_| Error::Mods("mods.json is not valid JSON".into()))?;
         let settings = value

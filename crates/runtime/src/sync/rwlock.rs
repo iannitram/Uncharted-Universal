@@ -368,9 +368,7 @@ mod tests {
         }
     }
 
-    fn hex(value: i32) -> u32 {
-        value as u32
-    }
+    use crate::sync::orbis_u32 as hex;
 
     /// A guest rwlock variable that threads share.
     fn shared_slot() -> &'static AtomicUsize {

@@ -30,68 +30,7 @@ fn hardware_threads() -> usize {
         .unwrap_or(4)
 }
 
-/// Parses a hex pattern string (spaces ignored, `??` = wildcard byte) into `(bytes, mask)`.
-fn parse_pattern(pattern: &str) -> Option<(Vec<u8>, Vec<bool>)> {
-    let mut bytes = Vec::new();
-    let mut mask = Vec::new();
-    let raw = pattern.as_bytes();
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == b' ' {
-            i += 1;
-            continue;
-        }
-        if i + 1 >= raw.len() {
-            return None;
-        }
-        if raw[i] == b'?' && raw[i + 1] == b'?' {
-            bytes.push(0);
-            mask.push(false);
-        } else {
-            let pair = std::str::from_utf8(&raw[i..i + 2]).ok()?;
-            let b = u8::from_str_radix(pair, 16).ok()?;
-            bytes.push(b);
-            mask.push(true);
-        }
-        i += 2;
-    }
-    if bytes.is_empty() {
-        None
-    } else {
-        Some((bytes, mask))
-    }
-}
-
-/// Returns the unique offset of `pattern` in `haystack`, or `None` if 0 or >= 2 matches.
-fn find_unique_pattern(haystack: &[u8], pattern: &str) -> Option<usize> {
-    let (bytes, mask) = parse_pattern(pattern)?;
-    let n = bytes.len();
-    if haystack.len() < n {
-        return None;
-    }
-    let first = mask.iter().position(|&m| m)?;
-    let first_byte = bytes[first];
-    let mut found: Option<usize> = None;
-    for at in 0..=haystack.len() - n {
-        if haystack[at + first] != first_byte {
-            continue;
-        }
-        let mut ok = true;
-        for k in 0..n {
-            if mask[k] && haystack[at + k] != bytes[k] {
-                ok = false;
-                break;
-            }
-        }
-        if ok {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(at);
-        }
-    }
-    found
-}
+use super::find_unique_pattern;
 
 /// Writes `jmp [rip+0]; dq target` (14 bytes) into `dst` and returns 14.
 fn write_jump_abs(dst: &mut [u8], target: u64) -> usize {
@@ -1127,8 +1066,11 @@ mod tests {
     use super::*;
 
     fn hex_bytes(s: &str) -> Vec<u8> {
-        let (b, _) = parse_pattern(s).expect("valid hex");
-        b
+        super::super::parse_byte_pattern(s)
+            .expect("valid hex")
+            .into_iter()
+            .map(|b| b.unwrap_or(0))
+            .collect()
     }
 
     #[test]

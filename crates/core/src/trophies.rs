@@ -415,17 +415,16 @@ impl TrophyKey {
     /// `Error::Trophies`, and the message never repeats the text.
     pub fn from_hex(text: &str) -> Result<TrophyKey> {
         let text = text.trim();
-        let digits = text.as_bytes();
-        if digits.len() != 32 || !digits.iter().all(u8::is_ascii_hexdigit) {
+        if text.len() != 32 {
             return Err(Error::Trophies(
                 "the trophy key must be 32 hex digits".into(),
             ));
         }
-        let mut key = [0u8; 16];
-        for (byte, pair) in key.iter_mut().zip(digits.as_chunks::<2>().0) {
-            let pair = std::str::from_utf8(pair).expect("hex digits are ASCII");
-            *byte = u8::from_str_radix(pair, 16).expect("checked hex digits");
-        }
+        let bytes = crate::game_download::decode_hex_bytes(text, false)
+            .map_err(|_| Error::Trophies("the trophy key must be 32 hex digits".into()))?;
+        let key: [u8; 16] = bytes
+            .try_into()
+            .map_err(|_| Error::Trophies("the trophy key must be 32 hex digits".into()))?;
         Ok(TrophyKey::from_bytes(key))
     }
 
@@ -677,7 +676,7 @@ pub fn parse_xml(text: &str) -> Result<TrophyXml> {
     if text.len() > MAX_XML_BYTES {
         return Err(trophy_error("trophy text exceeds the 8 MiB limit"));
     }
-    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    let text = crate::language::strip_utf8_bom(text);
     precheck_xml_depth(text)?;
     let options = ParsingOptions {
         allow_dtd: false,
