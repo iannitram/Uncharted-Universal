@@ -14,3 +14,6 @@ Local modifications: "/* SPDX-License-Identifier: GPL-2.0-or-later */" added as 
   Wave 113 (#929): include/bbrecomp_elf64.h adds bbrecomp_elf64_valid_load_segment,
   bbrecomp_elf64_vaddr_to_offset, and bbrecomp_gpr64_index_range; bbrecomp.c, scan.c, and fuzz_recomp.c
   reuse them.
+  Wave 123 (#929): include/bbrecomp_elf64.h adds .eh_frame_hdr bounds helpers reused by scan.c with OOM-safe realloc checks.
+  Wave 133 (#929): include/bbrecomp_elf64.h adds overflow-safe bbrecomp_valid_rip_window; tests/fuzz_recomp.c
+  routes map_rip_target through it with uintptr_t mmap casts, rejecting NULL pages and UINT64_MAX wraparound.

@@ -285,11 +285,65 @@ pub fn is_safe_relative_path(rel_path: &str) -> bool {
     true
 }
 
-fn is_sha256_hex(value: &str) -> bool {
+/// True when `value` is a 64-character lowercase ASCII hexadecimal SHA-256 digest (`#933`).
+pub fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Encodes `bytes` as lowercase ASCII hexadecimal (`2 * bytes.len()` chars) (`#933`).
+pub fn encode_hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn hex_nibble(ch: char) -> Option<u8> {
+    match ch {
+        '0'..='9' => Some((ch as u8) - b'0'),
+        'a'..='f' => Some((ch as u8) - b'a' + 10),
+        'A'..='F' => Some((ch as u8) - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decodes an ASCII hexadecimal byte string (`#933`). When `skip_ascii_whitespace` is true,
+/// ASCII whitespace characters are ignored before pairing nibbles (matching GoldHEN/shadPS4
+/// XML patch literal rules); when false, any whitespace is rejected as non-hexadecimal.
+/// Counts Unicode scalar values via `chars()` so even-character non-ASCII inputs like `"0é"`
+/// report `"bytes value has a non-hexadecimal character"` rather than an odd-digit-count error.
+pub fn decode_hex_bytes(
+    value: &str,
+    skip_ascii_whitespace: bool,
+) -> std::result::Result<Vec<u8>, &'static str> {
+    let digits: Vec<char> = if skip_ascii_whitespace {
+        value
+            .chars()
+            .filter(|ch| !ch.is_ascii_whitespace())
+            .collect()
+    } else {
+        value.chars().collect()
+    };
+    if !digits.len().is_multiple_of(2) {
+        return Err("bytes value has an odd number of hexadecimal digits");
+    }
+    let mut out = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_chunks::<2>().0 {
+        let Some(hi) = hex_nibble(pair[0]) else {
+            return Err("bytes value has a non-hexadecimal character");
+        };
+        let Some(lo) = hex_nibble(pair[1]) else {
+            return Err("bytes value has a non-hexadecimal character");
+        };
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -803,12 +857,11 @@ impl Sha256 {
         let block = self.buf;
         Self::compress(&mut self.state, &block);
 
-        let mut out = String::with_capacity(64);
-        for word in self.state {
-            use std::fmt::Write as _;
-            let _ = write!(out, "{word:08x}");
+        let mut digest = [0u8; 32];
+        for (chunk, word) in digest.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
+            *chunk = word.to_be_bytes();
         }
-        out
+        encode_hex_lower(&digest)
     }
 
     fn compress(state: &mut [u32; 8], block: &[u8]) {
@@ -1236,5 +1289,36 @@ mod tests {
         assert!(transport.requests.is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hex_helpers_accept_valid_and_preserve_char_error_precedence() {
+        let valid = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let upper = "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef";
+        assert!(is_sha256_hex(valid));
+        assert!(!is_sha256_hex(upper));
+        assert!(!is_sha256_hex(&valid[..63]));
+
+        assert_eq!(encode_hex_lower(&[]), "");
+        assert_eq!(encode_hex_lower(&[0x00, 0x7f, 0xab, 0xff]), "007fabff");
+
+        assert_eq!(decode_hex_bytes("", false).unwrap(), Vec::<u8>::new());
+        assert_eq!(
+            decode_hex_bytes("deADbeEF", false).unwrap(),
+            vec![0xde, 0xad, 0xbe, 0xef]
+        );
+        assert!(decode_hex_bytes("de ad", false).is_err());
+        assert_eq!(
+            decode_hex_bytes("de ad\n\tbe ef", true).unwrap(),
+            vec![0xde, 0xad, 0xbe, 0xef]
+        );
+        assert_eq!(
+            decode_hex_bytes("abc", true).unwrap_err(),
+            "bytes value has an odd number of hexadecimal digits"
+        );
+        assert_eq!(
+            decode_hex_bytes("0é", true).unwrap_err(),
+            "bytes value has a non-hexadecimal character"
+        );
     }
 }

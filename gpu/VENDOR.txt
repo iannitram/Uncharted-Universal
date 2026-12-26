@@ -97,3 +97,6 @@ Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
     so movie frames never sample macroblock padding texels (#675).
   gpu/shadps4/video_core/renderer_vulkan/vk_temporal_upscaler.h:
     updates stale header comment to title-neutral guest HDR scene color phrasing (#844).
+  Wave 134 (#675, #940): gpu/shim/bbport_movie.{h,cpp} and
+    gpu/shadps4/core/libraries/videodec/videodec2_impl.cpp share constexpr
+    BbMovie::ComputeMovieFitRect and BbMovie::AlignEvenExtent with zero-extent sws_scale guards.

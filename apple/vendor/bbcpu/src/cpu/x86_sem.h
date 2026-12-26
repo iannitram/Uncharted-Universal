@@ -6,6 +6,7 @@
 #define BB_CPU_X86_SEM_H
 
 #include <stdint.h>
+#include <string.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -385,6 +386,75 @@ static inline int bb_x86_string_width(int mnemonic) {
     }
 }
 #endif /* ZYDIS_H */
+
+/* x86 ordered scalar/packed min/max (MINSS/MAXSS/MINSD/MAXSD: second operand wins on NaN or +/-0.0 tie, Wave 132, #928). */
+static inline float bb_x86_fminf(float a, float b) { return a < b ? a : b; }
+static inline float bb_x86_fmaxf(float a, float b) { return a > b ? a : b; }
+static inline double bb_x86_fmind(double a, double b) { return a < b ? a : b; }
+static inline double bb_x86_fmaxd(double a, double b) { return a > b ? a : b; }
+
+/* IEEE-754 F16C round-to-nearest-even float32 -> float16 (VCVTPS2PH imm=0, Wave 132, #928). */
+static inline uint16_t bb_x86_f32_to_f16(float value) {
+    uint32_t x = 0;
+    memcpy(&x, &value, sizeof(x));
+    const uint32_t sign = (x >> 16) & 0x8000u;
+    const uint32_t raw_exp = (x >> 23) & 0xffu;
+    uint32_t mant = x & 0x7fffffu;
+    if (raw_exp == 0xffu) {
+        return (uint16_t)(sign | 0x7c00u | (mant ? (0x0200u | (mant >> 13)) : 0u));
+    }
+    const int32_t exp = (int32_t)raw_exp - 127 + 15;
+    if (exp >= 31) {
+        return (uint16_t)(sign | 0x7c00u);
+    }
+    if (exp <= 0) {
+        if (exp < -10) {
+            return (uint16_t)sign;
+        }
+        mant |= 0x800000u;
+        const int shift = 14 - exp;
+        uint32_t half = mant >> shift;
+        const uint32_t rest = mant & ((1u << shift) - 1u);
+        const uint32_t mid = 1u << (shift - 1);
+        if (rest > mid || (rest == mid && (half & 1u))) {
+            ++half;
+        }
+        return (uint16_t)(sign | half);
+    }
+    uint32_t half = ((uint32_t)exp << 10) | (mant >> 13);
+    const uint32_t rest = mant & 0x1fffu;
+    if (rest > 0x1000u || (rest == 0x1000u && (half & 1u))) {
+        ++half;
+    }
+    return (uint16_t)(sign | half);
+}
+
+/* IEEE-754 F16C float16 -> float32 (VCVTPH2PS, quieting sNaN to qNaN, Wave 132, #928). */
+static inline float bb_x86_f16_to_f32(uint16_t h) {
+    const uint32_t sign = (uint32_t)(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1fu;
+    uint32_t mant = h & 0x3ffu;
+    uint32_t x = 0;
+    if (exp == 0u) {
+        if (!mant) {
+            x = sign;
+        } else {
+            exp = 127u - 15u + 1u;
+            while (!(mant & 0x400u)) {
+                mant <<= 1;
+                --exp;
+            }
+            x = sign | (exp << 23) | ((mant & 0x3ffu) << 13);
+        }
+    } else if (exp == 31u) {
+        x = sign | 0x7f800000u | (mant ? (0x00400000u | (mant << 13)) : 0u);
+    } else {
+        x = sign | ((exp - 15u + 127u) << 23) | (mant << 13);
+    }
+    float f = 0.0f;
+    memcpy(&f, &x, sizeof(f));
+    return f;
+}
 
 #ifdef __cplusplus
 }

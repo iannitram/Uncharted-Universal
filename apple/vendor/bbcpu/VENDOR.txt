@@ -27,3 +27,8 @@ Local modifications (all marked "uu-local" in the source):
     bb_x86_x87_to_int, bb_x86_f80_to_f64, and bb_x86_f64_to_f80; interp_x87.c routes through them with
     clean uintptr_t pointer casts. cpu_internal.h declares weak bb_image_base and bbcpu_image_base();
     jit_arm64.c and record.c delegate to it.
+  - Wave 122 (#928): src/cpu/x86_sem.h adds bb_x86_tsc_scale_factors and bb_x86_tsc_from_timespec; interp.c
+    and src/recomp/rc.h share race-free C11 atomic TSC initialization and negative timespec clamping.
+  - Wave 132 (#928): src/cpu/x86_sem.h adds bb_x86_fminf, bb_x86_fmaxf, bb_x86_fmind, bb_x86_fmaxd,
+    bb_x86_f32_to_f16, and bb_x86_f16_to_f32; interp_vec.c and src/recomp/rc.h delegate to them, and
+    rc_vld/rc_vst/rc_vset use uintptr_t pointer casts with [0, 32]-byte clamping.

@@ -378,6 +378,25 @@ int main() {
     TestDecoder1620pNativePath();
 #endif
 
+    // 6. Wave 134 constexpr ComputeMovieFitRect & AlignEvenExtent parity (#675, #940).
+    static_assert(BbMovie::AlignEvenExtent(1921u) == 1920u);
+    static_assert(BbMovie::AlignEvenExtent(1920u) == 1920u);
+    static_assert(BbMovie::ComputeMovieFitRect(0, 1080, 1920, 1080).width == 0u);
+    static_assert(BbMovie::ComputeMovieFitRect(1920, 0, 1920, 1080).height == 0u);
+    static_assert(BbMovie::ComputeMovieFitRect(1920, 1080, 0, 1080).width == 0u);
+    static_assert(BbMovie::ComputeMovieFitRect(1920, 1080, 1920, 0).height == 0u);
+    static_assert(BbMovie::ComputeMovieFitRect(1, 1080, 1920, 1080).width == 0u);
+    constexpr auto kFit16x9 = BbMovie::ComputeMovieFitRect(2880, 1620, 1920, 1080);
+    static_assert(kFit16x9.width == 2880u && kFit16x9.height == 1620u && kFit16x9.left == 0u && kFit16x9.top == 0u);
+    constexpr auto kFit16x10 = BbMovie::ComputeMovieFitRect(1280, 800, 1920, 1080);
+    static_assert(kFit16x10.width == 1280u && kFit16x10.height == 720u && kFit16x10.left == 0u && kFit16x10.top == 40u);
+    constexpr auto kFit21x9 = BbMovie::ComputeMovieFitRect(3440, 1440, 1920, 1080);
+    static_assert(kFit21x9.width == 2560u && kFit21x9.height == 1440u && kFit21x9.left == 440u && kFit21x9.top == 0u);
+    const auto odd_fit = BbMovie::ComputeMovieFitRect(2561, 1441, 1920, 1080);
+    assert((odd_fit.width & 1u) == 0u && (odd_fit.height & 1u) == 0u);
+    assert((odd_fit.left & 1u) == 0u && (odd_fit.top & 1u) == 0u);
+    assert(!BbMovie::NeedsCpuScale(1, 1080, 1920, 1080));
+
     std::printf("test_movie_scaling: ok\n");
     return 0;
 }

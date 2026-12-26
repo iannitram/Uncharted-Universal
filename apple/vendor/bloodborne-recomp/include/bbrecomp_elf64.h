@@ -133,6 +133,34 @@ static inline int bbrecomp_gpr64_index_range(int reg, int reg_rax, int reg_r15) 
     return (reg >= reg_rax && reg <= reg_r15) ? (reg - reg_rax) : -1;
 }
 
+/* Overflow-safe RIP-relative fuzzing page-window validator (Wave 133, #929).
+ * Rejects NULL pages, uint64_t wraparound near UINT64_MAX (~0ull), access spans crossing the end
+ * of the mapped window, and half-open overlaps with the code or scratch arenas. */
+static inline int bbrecomp_valid_rip_window(uint64_t target, size_t access_bytes,
+                                            uint64_t page_size, size_t window_bytes,
+                                            uint64_t code_at, size_t code_bytes,
+                                            uint64_t scratch_at, size_t scratch_bytes,
+                                            uint64_t *page_out) {
+    if (page_size == 0 || (page_size & (page_size - UINT64_C(1))) != 0) return 0;
+    if ((uint64_t)window_bytes < page_size || access_bytes > window_bytes) return 0;
+    const uint64_t page = target & ~(page_size - UINT64_C(1));
+    if (page == 0) return 0;
+    if (page > UINT64_MAX - (uint64_t)window_bytes) return 0;
+    if (target > UINT64_MAX - (uint64_t)access_bytes) return 0;
+    if (target - page > (uint64_t)window_bytes - (uint64_t)access_bytes) return 0;
+    const uint64_t win_end = page + (uint64_t)window_bytes;
+    if (code_bytes > 0) {
+        if (code_at > UINT64_MAX - (uint64_t)code_bytes) return 0;
+        if (page < code_at + (uint64_t)code_bytes && win_end > code_at) return 0;
+    }
+    if (scratch_bytes > 0) {
+        if (scratch_at > UINT64_MAX - (uint64_t)scratch_bytes) return 0;
+        if (page < scratch_at + (uint64_t)scratch_bytes && win_end > scratch_at) return 0;
+    }
+    if (page_out) *page_out = page;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

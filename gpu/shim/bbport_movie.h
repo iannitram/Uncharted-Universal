@@ -70,6 +70,51 @@ constexpr std::uint32_t FrameCropOffset(std::uint32_t coded_extent, std::uint32_
     return coded_extent >= active_extent ? coded_extent - active_extent : 0u;
 }
 
+struct MovieFitRect {
+    std::uint32_t width;
+    std::uint32_t height;
+    std::uint32_t left;
+    std::uint32_t top;
+};
+
+/// Even-pixel alignment required for NV12 4:2:0 2x2 chroma subsampling (#675, #940).
+constexpr std::uint32_t AlignEvenExtent(std::uint32_t extent) {
+    return extent & ~1u;
+}
+
+/// Aspect-preserving, NV12-even-aligned destination rectangle inside `display_w x display_h`
+/// for a `frame_w x frame_h` decoded video frame (#675, #940). Returns `{0, 0, 0, 0}` if any
+/// input dimension is zero or if even alignment collapses an extent to zero.
+constexpr MovieFitRect ComputeMovieFitRect(std::uint32_t display_w, std::uint32_t display_h,
+                                           std::uint32_t frame_w, std::uint32_t frame_h) {
+    if (display_w == 0u || display_h == 0u || frame_w == 0u || frame_h == 0u) {
+        return {0u, 0u, 0u, 0u};
+    }
+    std::uint32_t fit_w = AlignEvenExtent(display_w);
+    std::uint32_t fit_h = AlignEvenExtent(display_h);
+    const std::uint64_t lhs = static_cast<std::uint64_t>(frame_w) * display_h;
+    const std::uint64_t rhs = static_cast<std::uint64_t>(frame_h) * display_w;
+    if (lhs > rhs) {
+        const std::uint32_t scaled_h = AlignEvenExtent(
+            static_cast<std::uint32_t>(static_cast<std::uint64_t>(display_w) * frame_h / frame_w));
+        if (scaled_h < fit_h) {
+            fit_h = scaled_h;
+        }
+    } else if (rhs > lhs) {
+        const std::uint32_t scaled_w = AlignEvenExtent(
+            static_cast<std::uint32_t>(static_cast<std::uint64_t>(display_h) * frame_w / frame_h));
+        if (scaled_w < fit_w) {
+            fit_w = scaled_w;
+        }
+    }
+    if (fit_w == 0u || fit_h == 0u) {
+        return {0u, 0u, 0u, 0u};
+    }
+    const std::uint32_t left = AlignEvenExtent((display_w - fit_w) / 2u);
+    const std::uint32_t top = AlignEvenExtent((display_h - fit_h) / 2u);
+    return {fit_w, fit_h, left, top};
+}
+
 // The movie player's conversion shader samples a frame at u = (x + 0.5) / 1920 and
 // v = (y + 0.5) / 1088 with those factors as literals, so above 1080p it covers only the top-left
 // 1920x1080. A shader holding both literals is a movie shader: its cache key gets the display size
