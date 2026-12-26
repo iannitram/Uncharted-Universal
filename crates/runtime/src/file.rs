@@ -359,7 +359,10 @@ fn unescape_json_str(raw: &str) -> Option<(String, &str)> {
                         for _ in 0..4 {
                             hex.push(chars.next()?.1);
                         }
-                        let code = u32::from_str_radix(&hex, 16).ok()?;
+                        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return None;
+                        }
+                        let code = uncharted_core::game_download::parse_hex_u32(&hex)?;
                         out.push(char::from_u32(code)?);
                     }
                     other => out.push(other),
@@ -1201,7 +1204,7 @@ fn reopen_read_handle(file: &File) -> Option<File> {
     };
     if handle.is_null() || handle == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
         None
-    } else {
+     } else {
         // SAFETY: ReOpenFile returned a new owned handle.
         Some(unsafe { File::from_raw_handle(handle.cast()) })
     }
@@ -1619,7 +1622,7 @@ pub fn access(guest: &[u8], mode: c_int) -> Result<()> {
         }
         Err(Errno::ENOENT) if !overlay_dir_children(guest).is_empty() => {
             if mode & 2 != 0 {
-                Err(if ro { Errno::EROFS } else { Errno::EACCES })
+                Err(if ro { Errno::EROFS } else { Errno::EACCES });
             } else {
                 Ok(())
             }
