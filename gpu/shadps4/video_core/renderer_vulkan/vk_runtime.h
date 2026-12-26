@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdlib>
+#include "bbport_threads.h"
 #include "bbport_toggles.h"
 #include "common/types.h"
 #include "video_core/buffer_cache/buffer.h"
@@ -105,10 +106,8 @@ public:
     /// even when it needs none. BB_TRACKER_CAP=N: ranges inserted since the last flush (64).
     /// Toggle bit TrackerCap: no such flushes.
     [[nodiscard]] bool TrackerFull() const {
-        static const u32 cap = [] {
-            const char* env = std::getenv("BB_TRACKER_CAP");
-            return env ? u32(std::strtoul(env, nullptr, 10)) : 64u;
-        }();
+        static const u32 cap = static_cast<u32>(BbThreads::ParseEnvU64Bounded(
+            std::getenv("BB_TRACKER_CAP"), 0ull, std::numeric_limits<u32>::max(), 64ull));
         return cap && inserts_since_flush >= cap && !BbToggle::Disabled(BbToggle::TrackerCap);
     }
 

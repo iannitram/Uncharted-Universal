@@ -46,10 +46,9 @@ namespace AmdGpu {
 // after the guest submitted it, as a GPU still busy with earlier work would. Tests whether the
 // guest finishes data a command buffer reads only after submitting it.
 static std::chrono::microseconds SubmitDelay() {
-    static const std::chrono::microseconds delay{[] {
-        const char* env = std::getenv("BB_SUBMIT_DELAY_US");
-        return env ? std::strtoll(env, nullptr, 10) : 0LL;
-    }()};
+    static const std::chrono::microseconds delay{
+        static_cast<std::int64_t>(BbThreads::ParseEnvU64Bounded(
+            std::getenv("BB_SUBMIT_DELAY_US"), 0, 60'000'000ull, 0))};
     return delay;
 }
 
