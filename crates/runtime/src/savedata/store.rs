@@ -110,7 +110,7 @@ fn write_param(meta: &str, param: &Param) -> std::io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     copy.set_mtime(now);
-    fs::write(Path::new(meta).join(PARAM_FILE), copy.0)
+    crate::os::write_atomic_file(Path::new(meta), PARAM_FILE, &copy.0)
 }
 
 /// `param.bin` of `meta`: zeros for a missing file, a short file fills what it has, and the
@@ -504,7 +504,7 @@ impl Store {
             return ERR_NOT_MOUNTED;
         };
         entry.dirty = true;
-        match fs::write(Path::new(&entry.meta).join("icon0.png"), icon) {
+        match crate::os::write_atomic_file(Path::new(&entry.meta), "icon0.png", icon) {
             Ok(()) => 0,
             Err(_) => ERR_INTERNAL,
         }

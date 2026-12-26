@@ -321,7 +321,8 @@ impl Route {
 
     pub fn from_json(text: &str) -> Result<Self> {
         let invalid = |msg: &str| Error::Launch(format!("invalid playtest route: {msg}"));
-        let v: Value = serde_json::from_str(text).map_err(|e| invalid(&e.to_string()))?;
+        let v: Value = serde_json::from_str(crate::language::strip_utf8_bom(text))
+            .map_err(|e| invalid(&e.to_string()))?;
         let game_key = v["game"]
             .as_str()
             .ok_or_else(|| invalid("missing 'game'"))?;
@@ -778,7 +779,8 @@ impl BuildReport {
 
     pub fn from_json(text: &str) -> Result<Self> {
         let invalid = |msg: &str| Error::Launch(format!("invalid build report: {msg}"));
-        let v: Value = serde_json::from_str(text).map_err(|e| invalid(&e.to_string()))?;
+        let v: Value = serde_json::from_str(crate::language::strip_utf8_bom(text))
+            .map_err(|e| invalid(&e.to_string()))?;
         let build = v["build"]
             .as_str()
             .ok_or_else(|| invalid("missing 'build'"))?
@@ -1457,5 +1459,18 @@ mod tests {
         assert_eq!(report.sections[0].frozen_frames, 0);
         assert_eq!(report.sections[1].status, SectionStatus::Pass);
         assert_eq!(report.sections[1].frozen_frames, 1);
+    }
+
+    #[test]
+    fn from_json_accepts_utf8_bom() {
+        let route = Route {
+            game: Game::U2,
+            name: "bom-route".into(),
+            sections: vec![Section::new("s1", "Intro")],
+        };
+        let parsed = Route::from_json(&format!("\u{feff}{}", route.to_json())).unwrap();
+        assert_eq!(parsed.game, Game::U2);
+        assert_eq!(parsed.name, "bom-route");
+        assert_eq!(parsed.sections.len(), 1);
     }
 }

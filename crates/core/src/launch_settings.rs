@@ -255,10 +255,8 @@ pub struct Resolved {
 
 /// Read the file afresh; invalid/missing data retains detected profile and launch defaults.
 pub fn load_for_launch(settings_file: &Path, detected: &'static DeviceProfile) -> Resolved {
-    let json = std::fs::read_to_string(settings_file)
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .filter(Value::is_object)
+    let json = crate::language::read_existing_json_object(settings_file)
+        .map(Value::Object)
         .unwrap_or(Value::Null);
     let display = Display::from_json(&json);
     let button_prompts = parse_button_prompts(json.get("button_prompts"));
@@ -585,6 +583,30 @@ mod tests {
                 .get("BB_CHEATS")
                 .map(String::as_str),
             Some("u3:ammo")
+        );
+    }
+
+    #[test]
+    fn load_for_launch_accepts_utf8_bom_settings_json() {
+        let file = File::new();
+        let desktop = profile::by_id("amd-handheld").unwrap();
+        let raw = "\u{feff}{\"device_profile\":\"amd-handheld\",\"render_resolution\":\"1920x1080\",\"button_prompts\":\"xbox\",\"u1_infinite_health\":true,\"extra\":{\"BB_TEST_KEY\":\"bom_ok\"}}";
+        std::fs::write(&file.0, raw).unwrap();
+        let resolved = load_for_launch(&file.0, desktop);
+        assert_eq!(resolved.profile.id, "amd-handheld");
+        assert_eq!(resolved.settings.resolution.as_deref(), Some("1920x1080"));
+        assert_eq!(resolved.button_prompts.as_deref(), Some("xbox"));
+        assert_eq!(
+            resolved.settings.extra.get("BB_CHEATS").map(String::as_str),
+            Some("u1:health")
+        );
+        assert_eq!(
+            resolved
+                .settings
+                .extra
+                .get("BB_TEST_KEY")
+                .map(String::as_str),
+            Some("bom_ok")
         );
     }
 }

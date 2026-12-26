@@ -1318,3 +1318,29 @@ fn configure_loads_overlay_json_from_app0_when_env_unset_and_respects_bb_mods_0(
     let _ = fs::remove_dir_all(&root);
     drop(guard);
 }
+
+#[test]
+fn wave179_parse_json_string_uses_strict_hex_u32() {
+    assert_eq!(
+        unescape_json_str(r#""\u0041\u00e9""#),
+        Some(("A\u{00e9}".to_owned(), ""))
+    );
+    assert_eq!(
+        unescape_json_str(r#""\u00e9""#),
+        Some(("\u{00e9}".to_owned(), ""))
+    );
+    assert_eq!(unescape_json_str(r#""\u+041""#), None);
+    assert_eq!(unescape_json_str(r#""\u-041""#), None);
+    assert_eq!(unescape_json_str(r#""\u004g""#), None);
+    // Reject 0x/0X prefixes that parse_hex_u32 accepts for bare literals.
+    assert_eq!(unescape_json_str(r#""\u0x41""#), None);
+    assert_eq!(unescape_json_str(r#""\u0X41""#), None);
+    // Reject multi-byte UTF-8 without panicking on char boundaries.
+    assert_eq!(unescape_json_str(r#""\u12é""#), None);
+    assert_eq!(unescape_json_str(r#""\ué123""#), None);
+    // Reject truncated escapes and lone UTF-16 surrogates.
+    assert_eq!(unescape_json_str(r#""\u""#), None);
+    assert_eq!(unescape_json_str(r#""\u12""#), None);
+    assert_eq!(unescape_json_str(r#""\u123""#), None);
+    assert_eq!(unescape_json_str(r#""\uD800""#), None);
+}
