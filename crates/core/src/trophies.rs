@@ -861,12 +861,12 @@ pub fn write_cache(set: &TrophySet, out: &Path, stamp: &str) -> Result<()> {
     }
     for (name, blob) in &set.icons {
         if is_icon(name) {
-            std::fs::write(out.join(name), blob)?;
+            crate::language::write_atomic_bytes(&out.join(name), blob)?;
         }
     }
     let mut text = lines.join("\n");
     text.push('\n');
-    std::fs::write(out.join(CACHE_FILE), text)?;
+    crate::language::write_atomic_bytes(&out.join(CACHE_FILE), text.as_bytes())?;
     Ok(())
 }
 
@@ -1002,7 +1002,7 @@ pub fn parse_unlocks(text: &str) -> BTreeMap<u32, u64> {
             .entry(id)
             .and_modify(|earliest: &mut u64| *earliest = (*earliest).min(when))
             .or_insert(when);
-    }
+        }
     unlocked
 }
 
@@ -1188,5 +1188,46 @@ mod tests {
         assert_eq!(unlocks.get(&1), Some(&300));
         assert_eq!(unlocks.get(&3), Some(&0));
         assert_eq!(unlocks.len(), 2);
+    }
+
+    #[test]
+    fn write_cache_writes_atomically_without_tmp_residue() {
+        let dir = std::env::temp_dir().join(format!(
+            "uu-trophy-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut icons = std::collections::BTreeMap::new();
+        icons.insert("TROP000.PNG".to_string(), b"\x89PNG\r\n\x1a\n".to_vec());
+        let set = TrophySet {
+            npcommid: "NPWR00001_00".into(),
+            title: "Atomic Test".into(),
+            detail: "Detail".into(),
+            groups: 1,
+            trophies: vec![Trophy {
+                id: 0,
+                group: "0".into(),
+                grade: Grade::Platinum,
+                hidden: false,
+                name: "Plat".into(),
+                detail: "All".into(),
+            }],
+            icons,
+        };
+        write_cache(&set, &dir, "stamp-1").unwrap();
+        assert!(dir.join(CACHE_FILE).is_file());
+        assert!(dir.join("TROP000.PNG").is_file());
+        let leftover_tmp = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                name.ends_with(".tmp") || name.contains(".tmp.")
+            });
+        assert!(!leftover_tmp, "unexpected .tmp residue in trophy cache");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
