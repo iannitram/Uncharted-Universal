@@ -119,6 +119,8 @@ const NAMED_IMPORTS: [&str; 10] = [
 /// function of at most two instructions that jumps through an import slot; the name is one of
 /// `NAMED_IMPORTS` when the slot's NID is that name's, else the NID.
 pub fn imports_tsv(functions_tsv: &str, slots_tsv: &str, inputs: &RecompInputs) -> (String, u64) {
+    let functions_tsv = uncharted_core::language::strip_utf8_bom(functions_tsv);
+    let slots_tsv = uncharted_core::language::strip_utf8_bom(slots_tsv);
     let names: BTreeMap<String, &str> = NAMED_IMPORTS.iter().map(|n| (nid(n), *n)).collect();
     let slot_nid: BTreeMap<u64, &str> = inputs
         .import_slots
@@ -217,9 +219,9 @@ fn claim_output(out: &Path) -> Result<(), String> {
         }
     }
     fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    fs::write(
+    uncharted_core::language::write_atomic_bytes(
         &marker,
-        "made by uu-recomp: scan, gen and obj here are rebuilt on every run\n",
+        b"made by uu-recomp: scan, gen and obj here are rebuilt on every run\n",
     )
     .map_err(|e| format!("{}: {e}", marker.display()))
 }
@@ -270,7 +272,8 @@ pub fn run_with_render_patch(
         reset(dir)?;
     }
     let write = |path: PathBuf, bytes: &[u8]| {
-        fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+        uncharted_core::language::write_atomic_bytes(&path, bytes)
+            .map_err(|e| format!("{}: {e}", path.display()))
     };
     let elf = out.join("image.elf");
     write(elf.clone(), prepared_elf.as_ref())?;
@@ -293,11 +296,13 @@ pub fn run_with_render_patch(
     )?;
     let _ = fs::remove_file(scan_dir.join("strings.tsv"));
     let functions_tsv = scan_dir.join("functions.tsv");
-    let functions_text =
+    let functions_raw =
         fs::read_to_string(&functions_tsv).map_err(|e| format!("functions.tsv: {e}"))?;
-    let slots_text =
+    let functions_text = uncharted_core::language::strip_utf8_bom(&functions_raw);
+    let slots_raw =
         fs::read_to_string(scan_dir.join("slots.tsv")).map_err(|e| format!("slots.tsv: {e}"))?;
-    let (imports, import_stubs) = imports_tsv(&functions_text, &slots_text, request.inputs);
+    let slots_text = uncharted_core::language::strip_utf8_bom(&slots_raw);
+    let (imports, import_stubs) = imports_tsv(functions_text, slots_text, request.inputs);
     write(scan_dir.join("imports.tsv"), imports.as_bytes())?;
     let mut list = String::new();
     for line in functions_text.lines().skip(1) {
@@ -466,6 +471,12 @@ mod tests {
         let (text, count) = imports_tsv(functions, slots, &inputs);
         assert_eq!(count, 2);
         assert_eq!(text, "stub\tname\n0x1000\tsetjmp\n0x1010\tUNKNOWNNID1\n");
+
+        let bom_functions = format!("\u{feff}{functions}");
+        let bom_slots = format!("\u{feff}{slots}");
+        let (bom_text, bom_count) = imports_tsv(&bom_functions, &bom_slots, &inputs);
+        assert_eq!(bom_count, 2);
+        assert_eq!(bom_text, text);
     }
 
     #[test]

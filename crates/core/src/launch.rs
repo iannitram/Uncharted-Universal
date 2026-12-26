@@ -200,12 +200,13 @@ impl Session<'_> {
         let save_dir = saves::mapped_save_dir(game, &env_vec)
             .unwrap_or_else(|_| saves::relay_saves_dir(&paths.user_dir, game));
         if let Ok(where_json) = fs::read_to_string(save_dir.join(crate::logs::WHERE_FILE)) {
+            let where_json = crate::language::strip_utf8_bom(&where_json);
             let mut explicit = self.settings.extra.clone();
             explicit.extend(self.player_env.iter().map(|(k, v)| (k.clone(), v.clone())));
             env.extend(crate::recipe::chapter_env(
                 &explicit,
                 game,
-                Some(&where_json),
+                Some(where_json),
             ));
         }
         Ok(env.into_iter().collect())
@@ -333,11 +334,8 @@ fn run_collection_with<T>(
 }
 
 fn write_guest_argv(file: &Path, argv: &[String]) -> Result<()> {
-    if let Some(dir) = file.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    fs::write(file, argv.join("\n") + "\n")?;
-    Ok(())
+    let content = argv.join("\n") + "\n";
+    crate::language::write_atomic_bytes(file, content.as_bytes())
 }
 
 fn remove_if_present(path: &Path) -> Result<()> {
@@ -869,6 +867,17 @@ mod exe_resolution_tests {
                 Os::Windows
             ),
             PathBuf::from("uncharted-app.exe")
+        );
+    }
+
+    #[test]
+    fn write_guest_argv_writes_atomically_with_trailing_newline() {
+        let temp = TempDir::new("guest-argv-atomic");
+        let target = temp.0.join("nested").join("guest_argv.txt");
+        write_guest_argv(&target, &["/app0/eboot.bin".into(), "arg1".into()]).unwrap();
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "/app0/eboot.bin\narg1\n"
         );
     }
 }
