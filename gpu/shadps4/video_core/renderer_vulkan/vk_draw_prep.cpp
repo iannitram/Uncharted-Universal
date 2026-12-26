@@ -55,12 +55,14 @@ void ForEachPacket(std::span<const u32> commands, Func&& func) {
 }
 
 u32 DefaultWorkerCount() {
-    if (const char* env = std::getenv("BB_PREP_WORKERS")) {
-        return static_cast<u32>(std::clamp(std::atoi(env), 0, 16));
-    }
     // Workers are SCHED_IDLE and claim whole buffers, so more of them only use more idle
     // cores: half the hardware threads (Steam Deck 4, 16-thread desktop 8).
-    return std::clamp<u32>(BbThreads::Available() / 2, 1, 8);
+    const u32 fallback = std::clamp<u32>(BbThreads::Available() / 2, 1, 8);
+    if (const char* env = std::getenv("BB_PREP_WORKERS")) {
+        return static_cast<u32>(
+            BbThreads::ParseEnvIntBounded(env, 0, 16, static_cast<int>(fallback)));
+    }
+    return fallback;
 }
 
 /// Flattened user data of one submission: chunks never move, so the GPU thread can read a
