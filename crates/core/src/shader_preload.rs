@@ -379,8 +379,10 @@ impl PreloadManifest {
     /// If `skip_corrupt_entries` is `true`, malformed individual entries are skipped rather than
     /// failing the entire manifest load, and the count of skipped entries is returned alongside.
     pub fn from_json_str(text: &str, skip_corrupt_entries: bool) -> Result<(Self, u32)> {
-        let root: serde_json::Value = serde_json::from_str(text)
-            .map_err(|err| Error::Env(format!("corrupt shader preload manifest JSON: {err}")))?;
+        let root: serde_json::Value = serde_json::from_str(crate::language::strip_utf8_bom(text))
+            .map_err(|err| {
+            Error::Env(format!("corrupt shader preload manifest JSON: {err}"))
+        })?;
 
         let magic = root
             .get("magic")
