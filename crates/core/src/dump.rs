@@ -27,13 +27,7 @@ pub struct FoundGame {
     pub app_ver: Option<String>,
 }
 
-/// First four bytes of a PS4 SELF container (an executable that is not a plain ELF).
-const PS4_SELF_MAGIC: [u8; 4] = [0x4f, 0x15, 0x3d, 0x1d];
-
-/// SELF entry flag: the entry holds a segment (`prepare::load_image` skips entries without it).
-const SELF_ENTRY_SEGMENT: u64 = 0x800;
-/// SELF entry flags: encrypted (0x2) or compressed (0x8), which `prepare::load_image` refuses.
-const SELF_ENTRY_ENCRYPTED_OR_COMPRESSED: u64 = 0x2 | 0x8;
+use crate::prepare::{self_entry_is_plain, PS4_SELF_MAGIC};
 
 /// After the 4-byte magic, read a SELF's entry table (count at offset 24, 32-byte entries from
 /// offset 32) and say whether no segment entry is encrypted or compressed. A table cut short
@@ -45,13 +39,16 @@ fn self_is_plain(file: &mut File) -> bool {
     }
     // `head` starts at file offset 4, so the u16 entry count at offset 24 is head[20..22].
     let count = u16::from_le_bytes([head[20], head[21]]) as usize;
-    let mut table = vec![0; count * 32];
+    let Some(table_bytes) = count.checked_mul(32) else {
+        return false;
+    };
+    let mut table = vec![0; table_bytes];
     if file.read_exact(&mut table).is_err() {
         return false;
     }
     table.as_chunks::<32>().0.iter().all(|entry| {
         let flags = u64::from_le_bytes(entry[..8].try_into().expect("eight byte range"));
-        flags & SELF_ENTRY_SEGMENT == 0 || flags & SELF_ENTRY_ENCRYPTED_OR_COMPRESSED == 0
+        self_entry_is_plain(flags)
     })
 }
 

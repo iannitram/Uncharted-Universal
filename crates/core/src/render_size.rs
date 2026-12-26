@@ -113,11 +113,16 @@ pub fn apply_checked(image: &[u8], writes: &[CheckedWrite]) -> Result<Vec<u8>> {
 pub enum ParseMode {
     /// Positive extent within `1..=16384` (e.g. `BB_OUTPUT_RES`, `BB_SCENE_SIZE`).
     Extent,
+    /// Movie canvas size within `MIN_MOVIE_SIZE..=MAX_SIZE` (`64x64..=7680x4320`, `#952`, `#940`).
+    MovieBounds,
     /// Render/window size within `MIN_SIZE..=MAX_SIZE` (`640x360..=7680x4320`).
     RenderBounds,
     /// Aligned render size: within `MIN_SIZE..=MAX_SIZE`, width multiple of 8, height multiple of 4.
     AlignedRender,
 }
+
+/// Smallest movie display size (`BB_MOVIE_SIZE`, matching `bbport_render_size.h`, `#952`).
+pub const MIN_MOVIE_SIZE: (u32, u32) = (64, 64);
 
 fn trim_ascii_whitespace(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b')
@@ -147,6 +152,12 @@ pub fn parse_resolution(text: &str, mode: ParseMode) -> Option<(u32, u32)> {
     let (width, height) = parse_resolution_pair(text)?;
     let ok = match mode {
         ParseMode::Extent => width > 0 && height > 0 && width <= 16_384 && height <= 16_384,
+        ParseMode::MovieBounds => {
+            width >= MIN_MOVIE_SIZE.0
+                && height >= MIN_MOVIE_SIZE.1
+                && width <= MAX_SIZE.0
+                && height <= MAX_SIZE.1
+        }
         ParseMode::RenderBounds => {
             width >= MIN_SIZE.0
                 && height >= MIN_SIZE.1
@@ -1012,6 +1023,41 @@ pub fn patch_elf_for_aot(elf: &[u8], mode: AotRenderPatch) -> Result<AotPatchedE
                 extra_mib: patched.extra_mib,
                 writes,
             })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_resolution_movie_bounds() {
+        assert_eq!(
+            parse_resolution("64x64", ParseMode::MovieBounds),
+            Some((64, 64))
+        );
+        assert_eq!(
+            parse_resolution(" 7680 x 4320 ", ParseMode::MovieBounds),
+            Some((7680, 4320))
+        );
+        assert_eq!(
+            parse_resolution("1920\u{00d7}1080", ParseMode::MovieBounds),
+            Some((1920, 1080))
+        );
+        for invalid in [
+            "63x64",
+            "64x63",
+            "7681x4320",
+            "7680x4321",
+            "1920x1080junk",
+            "-64x64",
+        ] {
+            assert_eq!(
+                parse_resolution(invalid, ParseMode::MovieBounds),
+                None,
+                "{invalid}"
+            );
         }
     }
 }

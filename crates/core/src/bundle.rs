@@ -257,17 +257,37 @@ pub fn verify(b: &Bundle, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn regular_file_in_tree(root: &Path, rel_path: &str) -> std::io::Result<()> {
-    let mut current = root.to_path_buf();
+/// Walks `rel_path` component-by-component beneath `root` via `symlink_metadata`, refusing
+/// empty/traversal/backslash/NUL segments, symlinked parent directories, symlinked leaf files,
+/// non-directory intermediate entries, and non-regular leaf entries (`#933`).
+pub(crate) fn verify_regular_file_in_tree(root: &Path, rel_path: &str) -> std::io::Result<()> {
     let parts: Vec<&str> = rel_path.split('/').collect();
+    if rel_path.is_empty()
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || *part == "."
+                || *part == ".."
+                || part.contains('\\')
+                || part.contains(':')
+                || part.contains('\0')
+        })
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "bundle path contains a non-regular file",
+        ));
+    }
+    let mut current = root.to_path_buf();
     for (index, part) in parts.iter().enumerate() {
         current.push(part);
         let metadata = std::fs::symlink_metadata(&current)?;
-        let expected_type = if index + 1 == parts.len() {
-            metadata.file_type().is_file()
-        } else {
-            metadata.file_type().is_dir()
-        };
+        let file_type = metadata.file_type();
+        let expected_type = !file_type.is_symlink()
+            && if index + 1 == parts.len() {
+                file_type.is_file()
+            } else {
+                file_type.is_dir()
+            };
         if !expected_type {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -276,6 +296,10 @@ fn regular_file_in_tree(root: &Path, rel_path: &str) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn regular_file_in_tree(root: &Path, rel_path: &str) -> std::io::Result<()> {
+    verify_regular_file_in_tree(root, rel_path)
 }
 
 /// Installs a checked build: `verify(b, staged)` first (nothing changes if it fails); then moves
@@ -492,10 +516,7 @@ fn parse_build(line: &str) -> Option<String> {
 }
 
 fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    crate::game_download::is_sha256_hex(value)
 }
 
 /// Lowercase hex SHA-256 (also the source hash in the link reports).
@@ -832,6 +853,59 @@ mod tests {
             b"save"
         );
         assert!(!stale_old.exists());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn verify_regular_file_in_tree_rejects_traversal_and_symlinks() {
+        let root = temp_dir("verify-regular-tree");
+        write_file(&root, "nested/ok.bin", b"ok");
+        std::fs::create_dir_all(root.join("nested/subdir")).unwrap();
+
+        verify_regular_file_in_tree(&root, "nested/ok.bin").unwrap();
+        assert_eq!(
+            verify_regular_file_in_tree(&root, "nested/missing.bin")
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::NotFound
+        );
+        for bad in [
+            "",
+            "nested//ok.bin",
+            "./nested/ok.bin",
+            "nested/../ok.bin",
+            "nested/subdir",
+            "C:evil.bin",
+            "nested/file:stream",
+            "nested\\ok.bin",
+            "nested/ok\0.bin",
+        ] {
+            assert_eq!(
+                verify_regular_file_in_tree(&root, bad).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidData,
+                "expected InvalidData for {bad:?}"
+            );
+        }
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("nested/ok.bin"), root.join("nested/link.bin"))
+                .unwrap();
+            std::os::unix::fs::symlink(root.join("nested"), root.join("linkdir")).unwrap();
+            assert_eq!(
+                verify_regular_file_in_tree(&root, "nested/link.bin")
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidData
+            );
+            assert_eq!(
+                verify_regular_file_in_tree(&root, "linkdir/ok.bin")
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::InvalidData
+            );
+        }
 
         std::fs::remove_dir_all(&root).unwrap();
     }

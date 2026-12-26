@@ -399,20 +399,11 @@ fn table_error(line: usize, message: &str) -> Error {
 }
 
 fn is_sha256_hex(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    crate::game_download::is_sha256_hex(value)
 }
 
 fn decode_hex(value: &str) -> Option<Vec<u8>> {
-    if !value.len().is_multiple_of(2) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return None;
-    }
-    (0..value.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&value[at..at + 2], 16).ok())
-        .collect()
+    crate::game_download::decode_hex_bytes(value, false).ok()
 }
 
 #[cfg(test)]
