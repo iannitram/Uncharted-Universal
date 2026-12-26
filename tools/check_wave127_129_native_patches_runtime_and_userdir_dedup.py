@@ -27,8 +27,11 @@ def _check_setup_read_patch_selection_single_bom(root: Path) -> tuple[bool, str]
     text = _read(root, "crates/core/src/setup.rs")
     if "pub fn read_patch_selection(" not in text:
         return False, "setup.rs missing pub fn read_patch_selection("
-    if "strip_prefix('\\u{feff}')" not in text:
-        return False, "setup.rs read_patch_selection missing single-BOM strip_prefix('\\u{feff}')"
+    if "strip_prefix('\\u{feff}')" not in text and "strip_utf8_bom(" not in text:
+        return (
+            False,
+            "setup.rs read_patch_selection missing single-BOM strip_utf8_bom/strip_prefix('\\u{feff}')",
+        )
     if "trim_start_matches('\\u{feff}')" in text:
         return False, "setup.rs still uses multi-BOM trim_start_matches('\\u{feff}')"
     return True, "setup.rs exports single-BOM read_patch_selection"
