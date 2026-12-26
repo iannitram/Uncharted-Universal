@@ -836,7 +836,7 @@ pub fn read_patch_selection(path: &Path) -> Result<crate::patches::Selection> {
     };
     let bad = || Error::Patch(format!("{} is not a patch selection", path.display()));
     let value: serde_json::Value =
-        serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).map_err(|_| bad())?;
+        serde_json::from_str(crate::language::strip_utf8_bom(&text)).map_err(|_| bad())?;
     let list = |key: &str| -> Result<Vec<String>> {
         match value.get(key) {
             None => Ok(Vec::new()),
