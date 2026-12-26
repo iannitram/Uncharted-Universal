@@ -3,6 +3,7 @@
 #include "video_core/renderer_vulkan/vk_camera_motion.h"
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -88,13 +89,27 @@ CameraMotion::CameraMotion(const Instance& instance_, Scheduler& scheduler_,
     // unless BB_UPSCALER=none.
     for_upscaler = !(upscaler && std::strcmp(upscaler, "none") == 0);
     for (const char* list = std::getenv("BB_VELOCITY_PS"); list && *list;) {
-        char* end = nullptr;
-        const u64 hash = std::strtoull(list, &end, 16);
-        if (end == list) {
-            break;
+        const char* next_comma = std::strchr(list, ',');
+        const char* token_end = next_comma ? next_comma : list + std::strlen(list);
+        const char* p = list;
+        while (p < token_end && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) {
+            ++p;
         }
-        velocity_shaders.push_back(u64(u32(hash)));
-        list = *end == ',' ? end + 1 : end;
+        const char* trimmed_end = token_end;
+        while (trimmed_end > p &&
+               (trimmed_end[-1] == ' ' || trimmed_end[-1] == '\t' || trimmed_end[-1] == '\r' ||
+                trimmed_end[-1] == '\n')) {
+            --trimmed_end;
+        }
+        if (p < trimmed_end && *p != '-' && *p != '+') {
+            errno = 0;
+            char* end = nullptr;
+            const unsigned long long hash = std::strtoull(p, &end, 16);
+            if (end == trimmed_end && errno == 0 && hash <= 0xFFFFFFFFull) {
+                velocity_shaders.push_back(u64(u32(hash)));
+            }
+        }
+        list = next_comma ? next_comma + 1 : token_end;
     }
     velocity_mode = for_upscaler && !velocity_shaders.empty();
     const auto automatic = bbgpu_auto_render_size();

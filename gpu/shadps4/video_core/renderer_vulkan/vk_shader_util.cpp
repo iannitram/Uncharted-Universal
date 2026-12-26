@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <utility>
 #include <vector>
 #include "bbport_movie.h"
@@ -92,7 +94,32 @@ static bool PatchMovieScale(std::vector<u32>& code, u32 width, u32 height) {
 vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
     // Test knob: BB_TEST_SPV_SALT=<n> changes the SPIR-V generator word of every module, so the
     // driver's own on-disk shader cache cannot hit (a cold-driver measurement on a used PC).
-    static const char* salt_env = std::getenv("BB_TEST_SPV_SALT");
+    static const std::optional<u32> salt = []() -> std::optional<u32> {
+        const char* env = std::getenv("BB_TEST_SPV_SALT");
+        if (!env) {
+            return std::nullopt;
+        }
+        const char* p = env;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+            ++p;
+        }
+        if (*p == '\0' || *p == '-' || *p == '+') {
+            return std::nullopt;
+        }
+        errno = 0;
+        char* end = nullptr;
+        const unsigned long long parsed = std::strtoull(p, &end, 0);
+        if (end == p || errno != 0 || parsed > 0xFFFFFFFFull) {
+            return std::nullopt;
+        }
+        while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') {
+            ++end;
+        }
+        if (*end != '\0') {
+            return std::nullopt;
+        }
+        return static_cast<u32>(parsed);
+    }();
     std::vector<u32> patched;
     if (Shader::MotionVectors::positions_address != 0 && code.size() > 5) {
         // Cheap pre-check: only vertex shaders with the motion path contain the stand-ins.
@@ -127,9 +154,9 @@ vk::ShaderModule CompileSPV(std::span<const u32> code, vk::Device device) {
         }
     }
     std::vector<u32> salted;
-    if (salt_env && code.size() > 5) {
+    if (salt && code.size() > 5) {
         salted.assign(code.begin(), code.end());
-        salted[2] ^= u32(std::strtoul(salt_env, nullptr, 0)) * 2654435761u;
+        salted[2] ^= (*salt) * 2654435761u;
         code = salted;
     }
     const vk::ShaderModuleCreateInfo shader_info = {
