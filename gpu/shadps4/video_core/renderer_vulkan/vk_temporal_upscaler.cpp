@@ -74,8 +74,7 @@ int DumpFrame() {
         if (++polls % 30 != 0 || std::remove(trigger) != 0) {
             return -1;
         }
-        const char* frames = std::getenv("BB_DUMP_FRAMES");
-        remaining = frames ? std::max(1, std::atoi(frames)) : 8;
+        remaining = BbThreads::ParseEnvIntBounded(std::getenv("BB_DUMP_FRAMES"), 1, 10000, 8);
         index = 0;
     }
     --remaining;
