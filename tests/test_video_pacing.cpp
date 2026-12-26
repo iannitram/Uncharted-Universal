@@ -4,6 +4,7 @@
 // What to read next: docs/code-map.md and build.sh.
 #include <cassert>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 
@@ -30,6 +31,11 @@ int main() {
     assert(FlipVblankDivisor(30, 0) == 1);
     assert(FlipVblankDivisor(30, 1) == 1);
     assert(FlipVblankDivisor(60, -1) == 1); // defensive: never divides by zero
+    // Wave 144: INT_MAX flip_rate and large vblank_hz * divisor never trigger signed/32-bit overflow.
+    assert(FlipVblankDivisor(0, INT_MAX) == (1u << 31));
+    assert(FlipVblankDivisor(60, INT_MAX) == (1u << 31));
+    assert(FlipVblankDivisor(1'000'000u, 10'000) == 166'683'333u);
+    assert(FlipVblankDivisor(0xffff'ffffu, INT_MAX) == 0xffff'ffffu);
 
     // 2. MovieVblankPacer: 120 Hz vblank is paced down to 60 Hz during a movie, and cleanly
     // returns to full 120 Hz once movie frames clear or time out, without burst catch-up on

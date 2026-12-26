@@ -371,3 +371,4 @@ Tested in `tests/test_upstream_0316_sync.cpp` (`upstream-0316-sync-test`).
 
 ### Checked and already mitigated
 - `shadps4-emu/shadPS4` `#5820` (`9c7b7382`, GC texture-download race): our `TextureCache::GarbageCollectImages` (`texture_cache.cpp:1533`) already runs `DownloadImageMemory(image_id, true)` synchronously before `FreeImage(image_id)` untracks/unregisters the image, preventing the deferred write-back race by design.
+- Wave 144 (`#967`, `#17`, `#847`): `BufferCache::IsValidDeferredCopyRange` unifies deferred raycaster/readback staging bounds across `CanDeferGuestCopy`, `DeferGuestCopy`, and `DeferGuestCopyBatch`, while `BbThreads::ParseEnvIntBounded` replaces raw `std::atoi` across `BB_COPY_THREADS`, `EnvSpinMicros`, and `BB_ARENA_RECLAIM_AGE_S` (`Supermedo/uncharted_pc` `80e71363` / `18b8e17b` port layer).

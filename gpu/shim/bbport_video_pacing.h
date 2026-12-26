@@ -28,11 +28,12 @@ inline std::uint32_t FlipVblankDivisor(std::uint32_t vblank_hz, int flip_rate) {
     if (flip_rate <= 0) {
         return 1u;
     }
-    const std::uint32_t ps4_divisor = static_cast<std::uint32_t>(flip_rate + 1);
+    const std::uint64_t ps4_divisor = static_cast<std::uint64_t>(flip_rate) + 1ULL;
     if (vblank_hz == 0) {
-        return ps4_divisor;
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(ps4_divisor, 0xffff'ffffULL));
     }
-    return std::max<std::uint32_t>(1u, (vblank_hz * ps4_divisor + 30u) / 60u);
+    const std::uint64_t scaled = (static_cast<std::uint64_t>(vblank_hz) * ps4_divisor + 30ULL) / 60ULL;
+    return static_cast<std::uint32_t>(std::clamp<std::uint64_t>(scaled, 1ULL, 0xffff'ffffULL));
 }
 
 /// Result of one `MovieVblankPacer::Step` tick.

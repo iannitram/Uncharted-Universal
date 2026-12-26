@@ -22,7 +22,26 @@ int main() {
 
     bb_test_setenv("BB_TEST_SPIN_US", "-15");
     assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == 0);
+    bb_test_setenv("BB_TEST_SPIN_US", "auto");
+    assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == expected_default);
+    bb_test_setenv("BB_TEST_SPIN_US", "   ");
+    assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == expected_default);
+    bb_test_setenv("BB_TEST_SPIN_US", "25us");
+    assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == expected_default);
+    bb_test_setenv("BB_TEST_SPIN_US", "  90  ");
+    assert(BbThreads::EnvSpinMicros("BB_TEST_SPIN_US", 200, 20) == 90);
     bb_test_setenv("BB_TEST_SPIN_US", nullptr);
+
+    // 1b. ParseEnvIntBounded: strict decimal parsing, ERANGE clamping, and fallback preservation.
+    assert(BbThreads::ParseEnvIntBounded(nullptr, 0, 16, 4) == 4);
+    assert(BbThreads::ParseEnvIntBounded("", 0, 16, 4) == 4);
+    assert(BbThreads::ParseEnvIntBounded("  \t ", 0, 16, 4) == 4);
+    assert(BbThreads::ParseEnvIntBounded("auto", 0, 16, 4) == 4);
+    assert(BbThreads::ParseEnvIntBounded("8threads", 0, 16, 4) == 4);
+    assert(BbThreads::ParseEnvIntBounded("0", 0, 16, 4) == 0);
+    assert(BbThreads::ParseEnvIntBounded("  12 ", 0, 16, 4) == 12);
+    assert(BbThreads::ParseEnvIntBounded("-999999999999999999999999", 0, 16, 4) == 0);
+    assert(BbThreads::ParseEnvIntBounded("999999999999999999999999", 0, 16, 4) == 16);
 
     // 2. WaitBackoff: progresses through pause -> yield -> sleep and resets cleanly.
     BbThreads::WaitBackoff backoff{0, 2, 2, std::chrono::microseconds{200}};

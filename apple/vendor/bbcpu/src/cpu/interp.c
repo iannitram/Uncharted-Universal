@@ -85,8 +85,7 @@ static void flags_sub(BbCpu *cpu, uint64_t a, uint64_t b, uint64_t borrow, uint6
 }
 
 static void flags_logic(BbCpu *cpu, uint64_t r, int size) {
-    cpu->flags &= ~(uint64_t)(F_CF | F_OF | F_AF);
-    set_szp(cpu, r, size);
+    cpu->flags = bb_x86_lazy_flags(BB_X86_FK_LOGIC, 0, 0, r, size, 0, cpu->flags);
 }
 
 static int condition(const BbCpu *cpu, int cc) {
@@ -187,7 +186,7 @@ uint64_t bbcpu_tsc(void) {
     uint64_t num, den, counter;
     bbcpu_tsc_scale(&num, &den);
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(counter));
-    return counter * num / den;
+    return bb_x86_tsc_scale_counter(counter, num, den);
 }
 #else
 uint64_t bbcpu_tsc(void) {
@@ -549,10 +548,10 @@ static void unary(BbCpu *cpu, const BbInsn *in) {
     else a = bbcpu_read(cpu, in, dst);
     const uint64_t r = CALC1(a) & bb_mask(size);
 #undef CALC1
-    const uint64_t cf = cpu->flags & F_CF;
+    const int saved_cf = (cpu->flags & F_CF) != 0;
     switch (m) {
-    case M(INC): flags_add(cpu, a, 1, 0, r, size); cpu->flags = (cpu->flags & ~(uint64_t)F_CF) | cf; break;
-    case M(DEC): flags_sub(cpu, a, 1, 0, r, size); cpu->flags = (cpu->flags & ~(uint64_t)F_CF) | cf; break;
+    case M(INC): cpu->flags = bb_x86_lazy_flags(BB_X86_FK_INC, a, 1, r, size, saved_cf, cpu->flags); break;
+    case M(DEC): cpu->flags = bb_x86_lazy_flags(BB_X86_FK_DEC, a, 1, r, size, saved_cf, cpu->flags); break;
     case M(NEG): flags_sub(cpu, 0, a, 0, r, size); break;
     default: break; /* not: no flags */
     }

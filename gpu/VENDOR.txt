@@ -100,3 +100,7 @@ Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
   Wave 134 (#675, #940): gpu/shim/bbport_movie.{h,cpp} and
     gpu/shadps4/core/libraries/videodec/videodec2_impl.cpp share constexpr
     BbMovie::ComputeMovieFitRect and BbMovie::AlignEvenExtent with zero-extent sws_scale guards.
+  Wave 144 (#967, #17): gpu/shim/bbport_threads.h adds strict BbThreads::ParseEnvIntBounded (reused by
+    EnvSpinMicros, gpu/shim/bbport_copy.cpp BB_COPY_THREADS, and BufferCache BB_ARENA_RECLAIM_AGE_S),
+    gpu/shim/bbport_video_pacing.h promotes FlipVblankDivisor to 64-bit arithmetic, and
+    gpu/shadps4/video_core/buffer_cache/buffer_cache.{h,cpp} consolidates IsValidDeferredCopyRange.

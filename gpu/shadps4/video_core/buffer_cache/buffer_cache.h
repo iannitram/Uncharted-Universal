@@ -310,6 +310,8 @@ private:
     /// False when it cannot be done there (the GPU command thread's path then settles it).
     bool ReadBackOnFaultThread(VAddr device_addr, u64 size);
 
+    /// bbport: shared size and GPU-mapping predicate for deferred guest copies (#967).
+    bool IsValidDeferredCopyRange(VAddr addr, u64 size) const;
     /// bbport: deferred raycaster copies (DeferGuestCopy).
     struct Landing;
     struct GatedLabel {

@@ -97,6 +97,22 @@ static void map_image(const char *path) {
 
 /* ---- functions ---- */
 
+static void *bbrecomp_xrealloc_array(void *ptr, size_t count, size_t elem_size) {
+    if (elem_size != 0 && count > SIZE_MAX / elem_size) {
+        fprintf(stderr, "bbrecomp: allocation size overflow\n");
+        free(ptr);
+        exit(1);
+    }
+    const size_t total = count * elem_size;
+    void *next = realloc(ptr, total ? total : 1u);
+    if (!next) {
+        fprintf(stderr, "bbrecomp: out of memory\n");
+        free(ptr);
+        exit(1);
+    }
+    return next;
+}
+
 typedef struct { uint64_t offset, size; } Function;
 static Function *functions;
 static size_t function_count;
@@ -111,14 +127,16 @@ static uint64_t size_of(const char *tsv, uint64_t offset) {
         size_t capacity = 0;
         while (fgets(line, sizeof(line), f)) {
             if (line[0] != '0') continue;
+            uint64_t fn_start = 0, fn_size = 0;
+            if (!bbrecomp_parse_tsv_u64_pair(line, 16, 10, &fn_start, &fn_size)) continue;
             if (count == capacity) {
-                capacity = capacity ? capacity * 2 : 1 << 18;
-                starts = realloc(starts, capacity * 8);
-                sizes = realloc(sizes, capacity * 8);
+                if (capacity > SIZE_MAX / 2) { fclose(f); fprintf(stderr, "bbrecomp: functions.tsv table overflow\n"); exit(1); }
+                capacity = capacity ? capacity * 2 : (size_t)1u << 18;
+                starts = bbrecomp_xrealloc_array(starts, capacity, sizeof(*starts));
+                sizes = bbrecomp_xrealloc_array(sizes, capacity, sizeof(*sizes));
             }
-            char *end;
-            starts[count] = strtoull(line, &end, 16);
-            sizes[count++] = strtoull(end, NULL, 10);
+            starts[count] = fn_start;
+            sizes[count++] = fn_size;
         }
         fclose(f);
     }
@@ -2202,7 +2220,8 @@ int main(int argc, char **argv) {
 #endif
     /* OFFSET... or @LIST (one offset a line). */
     size_t capacity = (size_t)argc;
-    functions = calloc(capacity, sizeof(*functions));
+    functions = bbrecomp_xrealloc_array(NULL, capacity, sizeof(*functions));
+    memset(functions, 0, capacity * sizeof(*functions));
     for (int i = 4; i < argc; ++i) {
         FILE *list = argv[i][0] == '@' ? fopen(argv[i] + 1, "r") : NULL;
         if (argv[i][0] == '@' && !list) { perror(argv[i] + 1); return 1; }
@@ -2212,7 +2231,11 @@ int main(int argc, char **argv) {
             if (offset || !list) {
                 const uint64_t size = size_of(argv[2], offset);
                 if (!size) { fprintf(stderr, "%#" PRIx64 ": not in %s\n", offset, argv[2]); return 1; }
-                if (function_count == capacity) { capacity *= 2; functions = realloc(functions, capacity * sizeof(*functions)); }
+                if (function_count == capacity) {
+                    if (capacity > SIZE_MAX / 2) { if (list) fclose(list); fprintf(stderr, "bbrecomp: function list overflow\n"); return 1; }
+                    capacity *= 2;
+                    functions = bbrecomp_xrealloc_array(functions, capacity, sizeof(*functions));
+                }
                 functions[function_count++] = (Function){offset, size};
             }
             if (!list) break;
@@ -2224,26 +2247,36 @@ int main(int argc, char **argv) {
      * From calls.tsv and imports.tsv next to FUNCTIONS_TSV (tools/recomp/scan.c, imports.py). */
     {
         char dir[1024];
-        snprintf(dir, sizeof(dir), "%s", argv[2]);
-        char *slash = strrchr(dir, '/');
-        if (slash) slash[1] = 0; else dir[0] = 0;
+        if (!bbrecomp_parent_dir_prefix(argv[2], dir, sizeof(dir))) {
+            fprintf(stderr, "%s: parent directory path exceeds %zu bytes\n", argv[2], sizeof(dir) - 1);
+            return 1;
+        }
         char path[1100], line[512];
         snprintf(path, sizeof(path), "%simports.tsv", dir);
-        uint64_t jumps[8];
-        int jump_count = 0;
+        uint64_t *jumps = NULL;
+        size_t jump_count = 0, jump_cap = 0, import_cap = 0;
         FILE *f = fopen(path, "r");
         while (f && fgets(line, sizeof(line), f)) {
             char name[256];
             unsigned long long stub;
             if (sscanf(line, "%llx\t%255s", &stub, name) == 2) {
-                imports = realloc(imports, (import_count + 1) * sizeof(*imports));
+                if (import_count == import_cap) {
+                    if (import_cap > SIZE_MAX / 2) { fclose(f); free(jumps); fprintf(stderr, "bbrecomp: imports table overflow\n"); return 1; }
+                    import_cap = import_cap ? import_cap * 2 : 64u;
+                    imports = bbrecomp_xrealloc_array(imports, import_cap, sizeof(*imports));
+                }
                 imports[import_count].stub = stub;
-                snprintf(imports[import_count].name, sizeof(imports[import_count].name), "%s", name);
+                snprintf(imports[import_count].name, sizeof(imports[import_count].name), "%.*s", (int)(sizeof(imports[import_count].name) - 1u), name);
                 ++import_count; /* imports.tsv is sorted */
+                if (bbrecomp_is_setjmp_symbol(name)) {
+                    if (jump_count == jump_cap) {
+                        if (jump_cap > SIZE_MAX / 2) { fclose(f); free(jumps); fprintf(stderr, "bbrecomp: setjmp stub table overflow\n"); return 1; }
+                        jump_cap = jump_cap ? jump_cap * 2 : 8u;
+                        jumps = bbrecomp_xrealloc_array(jumps, jump_cap, sizeof(*jumps));
+                    }
+                    jumps[jump_count++] = (uint64_t)stub;
+                }
             }
-            if (sscanf(line, "%llx\t%255s", &stub, name) == 2 &&
-                (!strcmp(name, "setjmp") || !strcmp(name, "_setjmp") || !strcmp(name, "sigsetjmp")) && jump_count < 8)
-                jumps[jump_count++] = stub;
         }
         if (f) fclose(f);
         else fprintf(stderr, "%s: none (functions that call setjmp are not known)\n", path);
@@ -2251,15 +2284,16 @@ int main(int argc, char **argv) {
         f = jump_count ? fopen(path, "r") : NULL;
         size_t skipped = 0;
         while (f && fgets(line, sizeof(line), f)) {
-            unsigned long long caller, callee;
-            if (sscanf(line, "%llx\t%llx", &caller, &callee) != 2) continue;
-            for (int j = 0; j < jump_count; ++j) {
+            uint64_t caller = 0, callee = 0;
+            if (!bbrecomp_parse_tsv_u64_pair(line, 16, 16, &caller, &callee)) continue;
+            for (size_t j = 0; j < jump_count; ++j) {
                 if (callee != jumps[j]) continue;
                 for (size_t i = 0; i < function_count; ++i)
                     if (functions[i].offset == caller) { functions[i] = functions[--function_count]; ++skipped; break; }
             }
         }
         if (f) fclose(f);
+        free(jumps);
         if (skipped) printf("%zu functions call setjmp: left to the translator\n", skipped);
         /* Import stubs (a jump through a slot the loader fills) stay too: recompiled, the jump is a
          * tail call through the runtime, which puts its own return address on the stack, and
@@ -2277,7 +2311,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < function_count; ++i)
         if (!unique || functions[i].offset != functions[unique - 1].offset) functions[unique++] = functions[i];
     function_count = unique;
-    recompiled = malloc(function_count * sizeof(*recompiled));
+    recompiled = bbrecomp_xrealloc_array(NULL, function_count, sizeof(*recompiled));
     for (size_t i = 0; i < function_count; ++i) recompiled[i] = functions[i].offset;
     /* A file per WINDOW of the image (OUT_<window>.c, compiled in parallel; the table in OUT.c):
      * adding functions changes only the files of their windows, and recomp.sh compiles only files
@@ -2285,6 +2319,10 @@ int main(int argc, char **argv) {
     enum { WINDOW = 0x20000 };
     char path[1024];
     const size_t stem = strlen(argv[3]) - (strlen(argv[3]) > 2 && !strcmp(argv[3] + strlen(argv[3]) - 2, ".c") ? 2 : 0);
+    if (stem >= sizeof(path) - 24u) {
+        fprintf(stderr, "%s: output stem exceeds %zu bytes\n", argv[3], sizeof(path) - 25u);
+        return 1;
+    }
     uint64_t stats[3] = {0, 0, 0}; /* translated, indirect jumps, instructions */
     int files = 0;
     uint64_t window = UINT64_MAX;
@@ -2293,7 +2331,11 @@ int main(int argc, char **argv) {
         if (functions[i].offset / WINDOW != window) {
             if (out) close_output();
             window = functions[i].offset / WINDOW;
-            snprintf(path, sizeof(path), "%.*s_%05" PRIx64 ".c", (int)stem, argv[3], window);
+            const int shard_len = snprintf(path, sizeof(path), "%.*s_%05" PRIx64 ".c", (int)stem, argv[3], window);
+            if (shard_len < 0 || (size_t)shard_len >= sizeof(path)) {
+                fprintf(stderr, "%s: output shard path truncated\n", argv[3]);
+                return 1;
+            }
             out = fopen(path, "w+"); /* generate reads each function back */
             if (!out) { perror(path); return 1; }
             ++files;

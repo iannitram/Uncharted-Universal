@@ -15,7 +15,8 @@ static BbVec vread(BbCpu *cpu, const BbInsn *in, const BbOp *op) {
     if (op->type == OP_REG && op->kind == RK_VEC) return cpu->v[op->reg];
     if (op->type == OP_REG && op->kind == RK_GPR) { v.q[0] = bbcpu_read(cpu, in, op); return v; }
     if (op->type == OP_MEM) {
-        memcpy(v.b, (const void *)bbcpu_addr(cpu, in, op), op->size);
+        const int n = bb_x86_vec_clamp_bytes(op->size, (int)sizeof(v.b));
+        if (n > 0) memcpy(v.b, (const void *)(uintptr_t)bbcpu_addr(cpu, in, op), (size_t)n);
         bb_fence_load();
         return v;
     }
@@ -27,13 +28,15 @@ static BbVec vread(BbCpu *cpu, const BbInsn *in, const BbOp *op) {
 static void vwrite(BbCpu *cpu, const BbInsn *in, const BbOp *op, const BbVec *v, int bytes) {
     if (op->type == OP_REG && op->kind == RK_VEC) {
         BbVec *d = &cpu->v[op->reg];
-        memcpy(d->b, v->b, bytes);
-        if (in->vex && bytes < 32) memset(d->b + bytes, 0, 32 - bytes);
+        const int n = bb_x86_vec_clamp_bytes(bytes, (int)sizeof(d->b));
+        if (n > 0) memcpy(d->b, v->b, (size_t)n);
+        if (in->vex && n < (int)sizeof(d->b)) memset(d->b + n, 0, (size_t)((int)sizeof(d->b) - n));
         return;
     }
     if (op->type == OP_MEM) {
+        const int n = bb_x86_vec_clamp_bytes(op->size, (int)sizeof(v->b));
         bb_fence_store();
-        memcpy((void *)bbcpu_addr(cpu, in, op), v->b, op->size);
+        if (n > 0) memcpy((void *)(uintptr_t)bbcpu_addr(cpu, in, op), v->b, (size_t)n);
         return;
     }
     if (op->type == OP_REG && op->kind == RK_GPR) { bbcpu_write(cpu, in, op, v->q[0] & bb_mask(op->size)); return; }
