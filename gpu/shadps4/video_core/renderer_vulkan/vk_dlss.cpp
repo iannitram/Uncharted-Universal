@@ -32,6 +32,8 @@
 #define BB_DLSS_BRIDGE 1
 #endif
 
+#include "bbport_threads.h"
+
 namespace Vulkan {
 
 const char* Dlss::MissingFilesText() {
@@ -337,8 +339,12 @@ bool Dlss::CreateFeature(vk::CommandBuffer command, const FeatureDesc& desc) {
         if (!env || !env[0]) {
             return 0u;
         }
-        const char c = char(env[0] & ~0x20);
-        const u32 value = c >= 'A' && c <= 'O' ? u32(c - 'A' + 1) : u32(std::atoi(env));
+        const unsigned char first = static_cast<unsigned char>(env[0]);
+        const char c = static_cast<char>(first & ~0x20u);
+        const u32 value = (env[1] == '\0' && c >= 'A' && c <= 'O')
+                              ? u32(c - 'A' + 1)
+                              : static_cast<u32>(BbThreads::ParseEnvU64Bounded(
+                                    env, 0ull, (std::numeric_limits<u32>::max)(), 0ull));
         std::printf("DLSS: preset %s (%u)\n", env, value);
         return value;
     }();

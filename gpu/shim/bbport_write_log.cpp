@@ -7,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -147,10 +148,8 @@ std::uint64_t SaturatingAdd(std::uint64_t a, std::uint64_t b) {
 void Record(std::uint64_t address, const void* data, std::uint64_t size, Source source);
 
 int Mode() {
-    static const int mode = [] {
-        const char* env = std::getenv("BB_WRITE_LOG");
-        return env ? std::atoi(env) : 0;
-    }();
+    static const int mode =
+        BbThreads::ParseEnvIntBounded(std::getenv("BB_WRITE_LOG"), 0, INT_MAX, 0);
     return mode;
 }
 

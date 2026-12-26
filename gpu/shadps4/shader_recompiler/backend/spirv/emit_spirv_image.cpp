@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2024 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <boost/container/static_vector.hpp>
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
@@ -21,16 +23,45 @@ struct ForcedImage {
 const ForcedImage& Forced() {
     static const ForcedImage forced = [] {
         ForcedImage f{};
-        if (const char* env = std::getenv("BB_FORCE_IMAGE")) {
-            char* end;
-            f.hash = u32(std::strtoull(env, &end, 16));
-            if (*end == ':') {
-                f.image = u32(std::strtoul(end + 1, &end, 10));
-                if (*end == ':') {
-                    f.value = std::strtof(end + 1, nullptr);
-                }
-            }
+        const char* env = std::getenv("BB_FORCE_IMAGE");
+        if (!env || !env[0] || *env == '-' || *env == '+' || *env == ' ' || *env == '\t') {
+            return f;
         }
+        errno = 0;
+        char* end = nullptr;
+        const unsigned long long hash = std::strtoull(env, &end, 16);
+        if (end == env || errno != 0 || hash == 0 || hash > 0xFFFFFFFFull || *end != ':') {
+            return f;
+        }
+        const char* img_start = end + 1;
+        if (*img_start == '\0' || *img_start == '-' || *img_start == '+' ||
+            *img_start == ' ' || *img_start == '\t') {
+            return f;
+        }
+        errno = 0;
+        const unsigned long long image = std::strtoull(img_start, &end, 10);
+        if (end == img_start || errno != 0 || image > 0xFFFFFFFFull || *end != ':') {
+            return f;
+        }
+        const char* val_start = end + 1;
+        if (*val_start == '\0') {
+            return f;
+        }
+        errno = 0;
+        char* val_end = nullptr;
+        const float value = std::strtof(val_start, &val_end);
+        if (val_end == val_start || errno != 0 || !std::isfinite(value)) {
+            return f;
+        }
+        while (*val_end == ' ' || *val_end == '\t' || *val_end == '\r' || *val_end == '\n') {
+            ++val_end;
+        }
+        if (*val_end != '\0') {
+            return f;
+        }
+        f.hash = static_cast<u32>(hash);
+        f.image = static_cast<u32>(image);
+        f.value = value;
         return f;
     }();
     return forced;
