@@ -19,6 +19,7 @@
 // clang-format off
 #include "sockets.h"
 // clang-format on
+#include "bbport_threads.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/singleton.h"
@@ -180,9 +181,8 @@ public:
 
         u16 requested_port = 0;
         if (const char* env = std::getenv("SHADPS4_P2P_PORT"); env != nullptr && *env != '\0') {
-            char* end = nullptr;
-            const long parsed = std::strtol(env, &end, 10);
-            if (end == env || *end != '\0' || parsed < 1 || parsed > 65535) {
+            const int parsed = BbThreads::ParseEnvIntBounded(env, 0, 65536, -1);
+            if (parsed < 1 || parsed > 65535) {
                 LOG_ERROR(Lib_Net, "Invalid SHADPS4_P2P_PORT='{}'", env);
                 CloseSocket(host_socket);
                 return false;
