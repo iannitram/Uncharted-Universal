@@ -256,9 +256,9 @@ __attribute__((constructor)) static void record_init(void) {
         }
     }
     const char *env = getenv("BB_RECORD_CALLS");
-    if (env) max_calls = atoi(env);
+    if (env) max_calls = bb_x86_parse_int_bounded(env, 1, INT_MAX, max_calls); /* uu-local */
     env = getenv("BB_RECORD_EVERY");
-    if (env && atoi(env) > 0) every = atoi(env);
+    if (env) every = bb_x86_parse_int_bounded(env, 1, INT_MAX, every); /* uu-local */
     env = getenv("BB_RECORD_DIR");
     if (env && *env) directory = env;
     bbcpu_record_armed = target_count > 0;

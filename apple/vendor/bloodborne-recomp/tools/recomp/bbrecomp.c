@@ -1880,7 +1880,16 @@ static void sync_scan(const char *s, size_t n, int kill, FILE *o) {
             size_t k = j;
             while (k < n && s[k] == ' ') ++k;
             if (k + 10 <= n && !memcmp(s + k, "L_dispatch", 10)) event(EV_DISPATCH, 0, 0);
-            else if (k + 2 < n && !memcmp(s + k, "L_", 2)) event(EV_GOTO, 0, strtoull(s + k + 2, NULL, 16));
+            else if (k + 2 < n && !memcmp(s + k, "L_", 2)) {
+                size_t end_lbl = k + 2;
+                while (end_lbl < n && ident_char(s[end_lbl])) ++end_lbl;
+                uint64_t target_off = 0;
+                if (!bbrecomp_parse_hex_span(s + k + 2, end_lbl - (k + 2), &target_off)) {
+                    fprintf(stderr, "bbrecomp: a goto the register sync does not know: %.40s\n", s + i);
+                    exit(1);
+                }
+                event(EV_GOTO, 0, target_off);
+            }
             else {
                 fprintf(stderr, "bbrecomp: a goto the register sync does not know: %.40s\n", s + i);
                 exit(1);
@@ -2174,12 +2183,7 @@ static int snippets(const char *encodings, const char *path) {
     while (fgets(line, sizeof(line), in)) {
         ++number;
         uint8_t bytes[16];
-        int len = 0;
-        for (const char *p = line; p[0] && p[1] && p[0] != '\n' && len < 15; p += 2) {
-            unsigned v;
-            if (sscanf(p, "%2x", &v) != 1) break;
-            bytes[len++] = (uint8_t)v;
-        }
+        const int len = (int)bbrecomp_parse_hex_bytes_line(line, bytes, 15u);
         if (!len) continue;
         memset(code, 0x90, 64);
         memcpy(code, bytes, (size_t)len);

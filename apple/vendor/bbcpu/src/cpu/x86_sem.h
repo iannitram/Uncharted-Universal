@@ -659,6 +659,39 @@ static inline int bb_x86_parse_offset_size_pair(const char *s, const char **end_
     return 1;
 }
 
+/* Subrange containment, snprintf length clamping, and bounded decimal env-int parsing (Wave 172, #928). */
+static inline int bb_x86_range_contains(uint64_t outer_base, uint64_t outer_size,
+                                        uint64_t inner_base, uint64_t inner_size) {
+    if (!bb_x86_range_valid(outer_base, outer_size) ||
+        !bb_x86_range_valid(inner_base, inner_size)) {
+        return 0;
+    }
+    return inner_base >= outer_base &&
+           inner_size <= outer_size - (inner_base - outer_base);
+}
+
+static inline size_t bb_x86_snprintf_clamped_len(int ret, size_t cap) {
+    if (ret <= 0 || cap == 0) return 0u;
+    return (size_t)ret >= cap ? cap - 1u : (size_t)ret;
+}
+
+static inline int bb_x86_parse_int_bounded(const char *s, int lo, int hi, int fallback) {
+    if (!s || lo > hi) return fallback;
+    const char *p = s;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p == '\0') return fallback;
+    errno = 0;
+    char *end = NULL;
+    const long val = strtol(p, &end, 10);
+    if (end == p) return fallback;
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+    if (*end != '\0') return fallback;
+    if (errno == ERANGE) return val == LONG_MIN ? lo : hi;
+    if (val < (long)lo) return lo;
+    if (val > (long)hi) return hi;
+    return (int)val;
+}
+
 #ifdef __cplusplus
 }
 #endif

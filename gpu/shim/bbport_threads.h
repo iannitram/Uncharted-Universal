@@ -14,6 +14,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <thread>
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -181,6 +182,64 @@ inline int ParseEnvIntBounded(const char* raw, int min_val, int max_val, int fal
         return max_val;
     }
     return static_cast<int>(parsed);
+}
+
+/// Parses a strict unsigned base-10 integer string into `[min_val, max_val]`, returning
+/// `fallback` when `raw` is null, empty/whitespace-only, signed (`+`/`-`), has trailing
+/// non-whitespace characters, or `min_val > max_val`. Avoids `std::strtoull` wrapping negative
+/// values to `ULLONG_MAX` and clamps overflow cleanly to `max_val` (#17, #967).
+inline std::uint64_t ParseEnvU64Bounded(const char* raw, std::uint64_t min_val,
+                                        std::uint64_t max_val,
+                                        std::uint64_t fallback) noexcept {
+    if (!raw || min_val > max_val) {
+        return fallback;
+    }
+    const char* p = raw;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        ++p;
+    }
+    if (*p == '\0' || *p == '-' || *p == '+') {
+        return fallback;
+    }
+    if (*p < '0' || *p > '9') {
+        return fallback;
+    }
+    std::uint64_t acc = 0;
+    bool overflow = false;
+    while (*p >= '0' && *p <= '9') {
+        const std::uint64_t digit = static_cast<std::uint64_t>(*p - '0');
+        if (!overflow) {
+            if (acc > (std::numeric_limits<std::uint64_t>::max() - digit) / 10) {
+                overflow = true;
+            } else {
+                acc = acc * 10 + digit;
+            }
+        }
+        ++p;
+    }
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') {
+        ++p;
+    }
+    if (*p != '\0') {
+        return fallback;
+    }
+    if (overflow || acc > max_val) {
+        return max_val;
+    }
+    if (acc < min_val) {
+        return min_val;
+    }
+    return acc;
+}
+
+/// Parses a strict unsigned MiB environment variable and returns the value in bytes without
+/// risking shift wrap (`<< 20`) or sign-wrap bugs (#17, #967).
+inline std::uint64_t ParseEnvMiBBytes(const char* raw, std::uint64_t fallback_mib,
+                                      std::uint64_t max_mib = (std::uint64_t{1} << 24)) noexcept {
+    constexpr std::uint64_t kHardMaxMiB = (std::numeric_limits<std::uint64_t>::max() >> 20);
+    const std::uint64_t effective_max = std::min(max_mib, kHardMaxMiB);
+    const std::uint64_t safe_fallback = std::min(fallback_mib, effective_max);
+    return ParseEnvU64Bounded(raw, 0, effective_max, safe_fallback) << 20;
 }
 
 inline int EnvSpinMicros(const char* env_name, int default_gte12_us, int default_lt12_us) {

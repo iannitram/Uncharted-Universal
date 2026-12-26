@@ -402,7 +402,8 @@ void PipelineCache::WarmUpThread() {
 
     u32 threads = std::clamp<u32>(BbThreads::Available() > 2 ? BbThreads::Available() - 2 : 1, 1, 16);
     if (const char* env = std::getenv("BB_WARM_THREADS")) { // 1 = the old serial load, for timing
-        threads = std::clamp<u32>(static_cast<u32>(std::atoi(env)), 1, 64);
+        threads =
+            static_cast<u32>(BbThreads::ParseEnvIntBounded(env, 1, 64, static_cast<int>(threads)));
     }
     const auto device = instance.GetDevice();
 
@@ -553,7 +554,7 @@ void PipelineCache::WarmUpThread() {
         owners[i]->info_template = std::make_unique<Shader::Info>(owners[i]->info);
     });
     warm_done.store(true, std::memory_order_release);
-    warm_done.notify_all();
+        warm_done.notify_all();
     const double t_ready = elapsed_ms();
 
     // 5. The pipelines themselves, on all threads, while the game already runs: each goes into

@@ -5,6 +5,8 @@
 #ifndef BBRECOMP_ELF64_H
 #define BBRECOMP_ELF64_H
 
+#include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -324,6 +326,65 @@ static inline void bbrecomp_flush_line_tail(const char *buf, FILE *f) {
     if (!buf || !f || strchr(buf, '\n') != NULL) return;
     int ch;
     while ((ch = fgetc(f)) != EOF && ch != '\n') {}
+}
+
+/* Strict ASCII hex nibble, hex byte-line, bounded hex-span, bounded decimal int,
+ * and overflow-safe snprintf buffer-append helpers (Wave 173, #929). */
+static inline int bbrecomp_hex_nibble(unsigned char c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return 10 + (int)(c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (int)(c - 'A');
+    return -1;
+}
+
+static inline size_t bbrecomp_parse_hex_bytes_line(const char *line, uint8_t *out, size_t max_bytes) {
+    if (!line || !out || max_bytes == 0) return 0u;
+    size_t len = 0u;
+    for (const char *p = line; p[0] && p[1] && len < max_bytes; p += 2) {
+        const int hi = bbrecomp_hex_nibble((unsigned char)p[0]);
+        const int lo = bbrecomp_hex_nibble((unsigned char)p[1]);
+        if (hi < 0 || lo < 0) break;
+        out[len++] = (uint8_t)((hi << 4) | lo);
+    }
+    return len;
+}
+
+static inline int bbrecomp_parse_hex_span(const char *s, size_t len, uint64_t *val_out) {
+    if (!s || !val_out || len == 0) return 0;
+    uint64_t acc = 0;
+    for (size_t i = 0; i < len; ++i) {
+        const int d = bbrecomp_hex_nibble((unsigned char)s[i]);
+        if (d < 0) return 0;
+        if (acc > (UINT64_MAX - (uint64_t)d) / 16u) return 0;
+        acc = (acc << 4) | (uint64_t)d;
+    }
+    *val_out = acc;
+    return 1;
+}
+
+static inline int bbrecomp_parse_int_bounded(const char *s, int lo, int hi, int fallback) {
+    if (!s || lo > hi) return fallback;
+    const char *p = s;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p == '\0') return fallback;
+    errno = 0;
+    char *end = NULL;
+    const long val = strtol(p, &end, 10);
+    if (end == p) return fallback;
+    while (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n') ++end;
+    if (*end != '\0') return fallback;
+    if (errno == ERANGE) return val == LONG_MIN ? lo : hi;
+    if (val < (long)lo) return lo;
+    if (val > (long)hi) return hi;
+    return (int)val;
+}
+
+static inline size_t bbrecomp_buf_append_advance(size_t pos, size_t cap, int snprintf_ret) {
+    if (cap == 0) return 0u;
+    if (pos >= cap - 1u) return cap - 1u;
+    if (snprintf_ret <= 0) return pos;
+    if ((size_t)snprintf_ret >= cap - pos) return cap - 1u;
+    return pos + (size_t)snprintf_ret;
 }
 
 #ifdef __cplusplus

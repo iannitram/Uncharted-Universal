@@ -26,6 +26,7 @@
 #include "video_core/texture_cache/button_prompts.h"
 #include "video_core/texture_cache/host_compatibility.h"
 #include "video_core/texture_cache/texture_cache.h"
+#include "bbport_threads.h"
 #include "video_core/texture_cache/tile_manager.h"
 #include <vulkan/vulkan_format_traits.hpp>
 
@@ -1365,8 +1366,7 @@ void TextureCache::GarbageCollectImages() {
         }
     }
     static const u64 forced_budget = [] {
-        const char* env = std::getenv("BB_GC_BUDGET_MB");
-        return env ? std::strtoull(env, nullptr, 10) << 20 : 0;
+        return BbThreads::ParseEnvMiBBytes(std::getenv("BB_GC_BUDGET_MB"), 0);
     }();
     if (instance.CanReportMemoryUsage()) {
         u64 budget_now = 0;
@@ -1425,8 +1425,7 @@ void TextureCache::GarbageCollectImages() {
         // working-set budget on 18 GB+ Macs lets the cache grow unboundedly; ported from
         // bloodborne-native/bloodborne-runtime@d97fc67, GPL-2.0-or-later).
         static const u64 budget_cap = [] {
-            const char* env = std::getenv("BB_GC_BUDGET_CAP_MB");
-            return env ? std::strtoull(env, nullptr, 10) << 20 : 0;
+            return BbThreads::ParseEnvMiBBytes(std::getenv("BB_GC_BUDGET_CAP_MB"), 0);
         }();
         if (instance.IsIntegrated() || forced_budget) {
             u64 budget = forced_budget ? forced_budget : instance.GetDeviceMemoryBudgetNow();
