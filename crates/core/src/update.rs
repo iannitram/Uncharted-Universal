@@ -66,7 +66,7 @@ pub const NO_UPDATE_CHECK_FILE: &str = "NO_UPDATE_CHECK";
 pub fn read_build_stamp(dir: &Path) -> Option<String> {
     fs::read_to_string(dir.join(LINUX_BUILD_FILE))
         .ok()
-        .map(|s| s.trim().to_owned())
+        .map(|s| crate::language::strip_utf8_bom(&s).trim().to_owned())
         .filter(|s| !s.is_empty())
 }
 
@@ -135,6 +135,12 @@ mod tests {
 
         fs::write(dir.0.join(LINUX_BUILD_FILE), "\t v0.3.15-linux.7 \t\n").unwrap();
         assert_eq!(read_build_stamp(&dir.0).as_deref(), Some("v0.3.15-linux.7"));
+
+        fs::write(dir.0.join(LINUX_BUILD_FILE), "\u{feff} v0.3.15-bom \n").unwrap();
+        assert_eq!(read_build_stamp(&dir.0).as_deref(), Some("v0.3.15-bom"));
+
+        fs::write(dir.0.join(LINUX_BUILD_FILE), "\u{feff} \t\n").unwrap();
+        assert_eq!(read_build_stamp(&dir.0), None);
     }
 
     #[test]

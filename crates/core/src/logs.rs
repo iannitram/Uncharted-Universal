@@ -995,14 +995,15 @@ pub fn create_report(
         let Some(text) = read_cut(&logs.join(&name), REPORT_LOG_BYTES) else {
             continue;
         };
-        fs::write(folder.join(part).join(&name), redact(&text, what))?;
+        let redacted = redact(&text, what);
+        crate::language::write_atomic_bytes(&folder.join(part).join(&name), redacted.as_bytes())?;
     }
     Ok(folder)
 }
 
 fn write_redacted(path: &Path, text: &str, what: &Redact) -> Result<()> {
-    fs::write(path, redact(text, what) + "\n")?;
-    Ok(())
+    let out = redact(text, what) + "\n";
+    crate::language::write_atomic_bytes(path, out.as_bytes())
 }
 
 /// `value` with every object's keys in sorted order, whatever map order serde_json was built
@@ -1126,7 +1127,7 @@ pub const WHERE_FILE: &str = "where.json";
 /// The text of `where.json`: its `title` and `subtitle` (a missing one, or one that is not
 /// text, is empty). `None` when the text is not a JSON object or both are empty.
 pub fn parse_where(json: &str) -> Option<Where> {
-    let value: Value = serde_json::from_str(json).ok()?;
+    let value: Value = serde_json::from_str(crate::language::strip_utf8_bom(json)).ok()?;
     let map = value.as_object()?;
     let text = |key: &str| {
         map.get(key)
@@ -1309,6 +1310,12 @@ mod after_run_tests {
         assert_eq!(parse_where(r#"{"title": 5}"#), None);
         assert_eq!(parse_where("[]"), None);
         assert_eq!(parse_where("not json"), None);
+
+        let bom = parse_where(
+            "\u{feff}{\"game\": \"u2\", \"title\": \"Chapter 13\", \"subtitle\": \"Train-wreck\"}",
+        )
+        .unwrap();
+        assert_eq!(bom.chapter().as_deref(), Some("Train-wreck"));
     }
 
     #[test]
