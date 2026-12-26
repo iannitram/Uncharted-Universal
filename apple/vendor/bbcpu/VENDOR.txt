@@ -32,5 +32,3 @@ Local modifications (all marked "uu-local" in the source):
   - Wave 132 (#928): src/cpu/x86_sem.h adds bb_x86_fminf, bb_x86_fmaxf, bb_x86_fmind, bb_x86_fmaxd,
     bb_x86_f32_to_f16, and bb_x86_f16_to_f32; interp_vec.c and src/recomp/rc.h delegate to them, and
     rc_vld/rc_vst/rc_vset use uintptr_t pointer casts with [0, 32]-byte clamping.
-  - Wave 142 (#928): src/cpu/x86_sem.h adds overflow-free bb_x86_tsc_scale_counter, BB_X86_FK_* /
-    bb_x86_lazy_flags, and bb_x86_vec_clamp_bytes; interp.c, interp_vec.c, and src/recomp/rc.h share them.

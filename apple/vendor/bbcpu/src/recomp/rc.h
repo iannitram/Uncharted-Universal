@@ -52,12 +52,26 @@ typedef const RcFunction *(*RcInit)(const RcApi *api, size_t *count);
 /* Lazy flags: the last flag-setting operation and its operands, or FK_CPU (in cpu->flags). */
 enum { FK_CPU, FK_ADD, FK_SUB, FK_LOGIC, FK_INC, FK_DEC };
 static inline uint64_t rc_mask(int size) { return bb_x86_mask(size); }
-static inline uint64_t rc_sign(int size) { return bb_x86_sign(size); }
 
-/* RFLAGS from the lazy state (delegated to shared x86_sem.h, Wave 142, #928). */
+/* RFLAGS from the lazy state (as the interpreter computes them). */
 static inline uint64_t rc_flags(int kind, uint64_t a, uint64_t b, uint64_t r, int size, int saved_cf,
                                 uint64_t cpu_flags) {
-    return bb_x86_lazy_flags(kind, a, b, r, size, saved_cf, cpu_flags);
+    if (kind == FK_CPU) return cpu_flags;
+    const uint64_t m = rc_mask(size), sign = bb_x86_sign(size);
+    a &= m; b &= m; r &= m;
+    uint64_t f = cpu_flags & ~(uint64_t)F_ARITH;
+    int cf = 0, of = 0, af = 0;
+    switch (kind) {
+    case FK_ADD: cf = r < a; of = ((a ^ r) & (b ^ r) & sign) != 0; af = ((a ^ b ^ r) & 0x10) != 0; break;
+    case FK_SUB: cf = a < b; of = ((a ^ b) & (a ^ r) & sign) != 0; af = ((a ^ b ^ r) & 0x10) != 0; break;
+    case FK_INC: cf = saved_cf; of = r == sign; af = ((a ^ 1 ^ r) & 0x10) != 0; break;
+    case FK_DEC: cf = saved_cf; of = r == sign - 1; af = ((a ^ 1 ^ r) & 0x10) != 0; break;
+    default: break; /* FK_LOGIC: CF, OF, AF clear */
+    }
+    if (cf) f |= F_CF;
+    if (of) f |= F_OF;
+    if (af) f |= F_AF;
+    return bb_x86_szp_flags(f, r, size);
 }
 
 /* Condition code cc (0 o, 1 no, 2 b, 3 nb, 4 z, ... 15 nle) of the lazy state. */
@@ -114,21 +128,21 @@ static inline BbVec rc_vld(uint64_t address, int size) {
     BbVec v;
     memset(&v, 0, sizeof(v));
     if (size <= 0) return v;
-    if (size > (int)sizeof(v.b)) size = bb_x86_vec_clamp_bytes(size, (int)sizeof(v.b));
+    if (size > (int)sizeof(v.b)) size = (int)sizeof(v.b);
     memcpy(v.b, (const void *)(uintptr_t)address, (size_t)size);
     bb_fence_load();
     return v;
 }
 static inline void rc_vst(uint64_t address, int size, BbVec v) {
     if (size <= 0) return;
-    if (size > (int)sizeof(v.b)) size = bb_x86_vec_clamp_bytes(size, (int)sizeof(v.b));
+    if (size > (int)sizeof(v.b)) size = (int)sizeof(v.b);
     bb_fence_store();
     memcpy((void *)(uintptr_t)address, v.b, (size_t)size);
 }
 static inline void rc_vset(BbVec *d, BbVec v, int bytes, int vex) {
     if (!d) return;
     if (bytes < 0) bytes = 0;
-    if (bytes > (int)sizeof(d->b)) bytes = bb_x86_vec_clamp_bytes(bytes, (int)sizeof(d->b));
+    if (bytes > (int)sizeof(d->b)) bytes = (int)sizeof(d->b);
     if (bytes > 0) memcpy(d->b, v.b, (size_t)bytes);
     if (vex && bytes < (int)sizeof(d->b)) memset(d->b + bytes, 0, (size_t)((int)sizeof(d->b) - bytes));
 }
@@ -177,7 +191,7 @@ static inline uint64_t rc_tsc(void) {
     }
     uint64_t counter;
     __asm__ volatile("mrs %0, cntvct_el0" : "=r"(counter));
-    return bb_x86_tsc_scale_counter(counter, __atomic_load_n(&num, __ATOMIC_RELAXED), d);
+    return counter * __atomic_load_n(&num, __ATOMIC_RELAXED) / d;
 }
 #else
 #include <time.h>
