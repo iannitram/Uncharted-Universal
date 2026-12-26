@@ -104,3 +104,7 @@ Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
     EnvSpinMicros, gpu/shim/bbport_copy.cpp BB_COPY_THREADS, and BufferCache BB_ARENA_RECLAIM_AGE_S),
     gpu/shim/bbport_video_pacing.h promotes FlipVblankDivisor to 64-bit arithmetic, and
     gpu/shadps4/video_core/buffer_cache/buffer_cache.{h,cpp} consolidates IsValidDeferredCopyRange.
+  Wave 154 (#978, #905, #895): gpu/shim/bbport_shader_env.h adds LogLds, ParseBoolToggle,
+    ParseEnvBoolToggle, ParseExactOneToggle, and ParseEnvExactOneToggle; bbport_shader_preload.h,
+    effect_loop_clamp_pass.cpp, shared_memory_bounds_pass.cpp, shared_memory_barrier_pass.cpp, and
+    control_flow_graph.cpp align shader feature-flag cache keys with trimmed recompiler env toggles.

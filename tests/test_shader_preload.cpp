@@ -31,6 +31,22 @@ void Write(std::string_view, spdlog::level, const char*, int, const char*, std::
 
 namespace {
 
+void SetEnvVar(const char* name, const char* val) {
+#if defined(_WIN32)
+    _putenv_s(name, val);
+#else
+    setenv(name, val, 1);
+#endif
+}
+
+void UnsetEnvVar(const char* name) {
+#if defined(_WIN32)
+    _putenv_s(name, "");
+#else
+    unsetenv(name);
+#endif
+}
+
 BbShaderPreload::CacheIdentity SampleIdentity() {
     BbShaderPreload::CacheIdentity id{};
     id.meta_version = 9;
@@ -210,6 +226,47 @@ void TestPortableIdentityAndPreloadImport() {
     std::filesystem::remove_all(tmp, ec);
 }
 
+void TestShaderEnvToggleAndPreloadFlagParity() {
+    static_assert(BbShaderEnv::ParseBoolToggle("", true));
+    static_assert(!BbShaderEnv::ParseBoolToggle("", false));
+    static_assert(BbShaderEnv::ParseBoolToggle("  \t\n ", true));
+    static_assert(!BbShaderEnv::ParseBoolToggle("0", true));
+    static_assert(!BbShaderEnv::ParseBoolToggle(" 0 \n", true));
+    static_assert(BbShaderEnv::ParseBoolToggle("00", false));
+    static_assert(BbShaderEnv::ParseBoolToggle("1", false));
+    static_assert(BbShaderEnv::ParseExactOneToggle("1"));
+    static_assert(BbShaderEnv::ParseExactOneToggle(" \t1\r\n "));
+    static_assert(!BbShaderEnv::ParseExactOneToggle(""));
+    static_assert(!BbShaderEnv::ParseExactOneToggle("0"));
+    static_assert(!BbShaderEnv::ParseExactOneToggle("10"));
+    static_assert(!BbShaderEnv::ParseExactOneToggle("1_debug"));
+
+    // CurrentFeatureFlags() agrees 1-for-1 with BbShaderEnv::ParseEnvBoolToggle / ParseEnvExactOneToggle
+    SetEnvVar(BbShaderEnv::EffectLoopClamp, " 0 ");
+    SetEnvVar(BbShaderEnv::LdsBounds, "   ");
+    SetEnvVar(BbShaderEnv::ScopeSplitBarrier, "\t0\n");
+    SetEnvVar(BbShaderEnv::WaveBufferBarriers, "10");
+    const u64 flags_a = BbShaderPreload::CurrentFeatureFlags();
+    assert((flags_a & BbShaderPreload::FeatureFlag::EffectLoopClamp) == 0);
+    assert((flags_a & BbShaderPreload::FeatureFlag::LdsBounds) != 0);
+    assert((flags_a & BbShaderPreload::FeatureFlag::ScopeSplitBarrier) == 0);
+    assert((flags_a & BbShaderPreload::FeatureFlag::WaveBufferBarriers) == 0);
+    assert(!BbShaderEnv::ParseEnvBoolToggle(BbShaderEnv::EffectLoopClamp, true));
+    assert(BbShaderEnv::ParseEnvBoolToggle(BbShaderEnv::LdsBounds, true));
+    assert(!BbShaderEnv::ParseEnvBoolToggle(BbShaderEnv::ScopeSplitBarrier, true));
+    assert(!BbShaderEnv::ParseEnvExactOneToggle(BbShaderEnv::WaveBufferBarriers));
+
+    SetEnvVar(BbShaderEnv::WaveBufferBarriers, " 1 ");
+    const u64 flags_b = BbShaderPreload::CurrentFeatureFlags();
+    assert((flags_b & BbShaderPreload::FeatureFlag::WaveBufferBarriers) != 0);
+    assert(BbShaderEnv::ParseEnvExactOneToggle(BbShaderEnv::WaveBufferBarriers));
+
+    UnsetEnvVar(BbShaderEnv::EffectLoopClamp);
+    UnsetEnvVar(BbShaderEnv::LdsBounds);
+    UnsetEnvVar(BbShaderEnv::ScopeSplitBarrier);
+    UnsetEnvVar(BbShaderEnv::WaveBufferBarriers);
+}
+
 } // namespace
 
 int main() {
@@ -217,5 +274,6 @@ int main() {
     TestCorruptBlobRejection();
     TestWarmUpProgressAndCancellation();
     TestPortableIdentityAndPreloadImport();
+    TestShaderEnvToggleAndPreloadFlagParity();
     return 0;
 }

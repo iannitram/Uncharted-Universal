@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "bbport_shader_env.h"
 #include "shader_recompiler/info.h"
 #include "shader_recompiler/ir/basic_block.h"
 #include "shader_recompiler/ir/ir_emitter.h"
@@ -31,10 +32,7 @@ constexpr u32 MaxShadowTapCount = 256;
 constexpr u64 ShadowTapShader = 0x689d1af9;
 
 bool EffectLoopClamp(u64 pgm_hash) {
-    static const bool enabled = [] {
-        const char* env = std::getenv("BB_EFFECT_LOOP_CLAMP");
-        return !(env && env[0] == '0');
-    }();
+    static const bool enabled = BbShaderEnv::ParseEnvBoolToggle(BbShaderEnv::EffectLoopClamp, true);
     return enabled &&
            (pgm_hash == 0x8f067540 || pgm_hash == 0x7d7e7206 || pgm_hash == 0x0c936dd6 ||
             pgm_hash == ShadowTapShader);

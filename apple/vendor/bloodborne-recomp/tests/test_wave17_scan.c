@@ -185,6 +185,26 @@ static void test_elf_and_eh_frame_bounds(void) {
     CHECK(scan_main(3, argv) == 0);
     CHECK(data == NULL);
 
+    /* 6b. Wave 153 (#929): overlong OUTDIR path (>= 1024 bytes) fails closed without leaking data */
+    char long_dir[1040];
+    memset(long_dir, 'a', sizeof(long_dir) - 1);
+    long_dir[sizeof(long_dir) - 1] = '\0';
+    char *argv_long[4] = {"scan", elf_path, long_dir, NULL};
+    CHECK(scan_main(3, argv_long) == 1);
+    CHECK(data == NULL);
+
+    /* 6c. Wave 153 (#929): overlong comment line in POINTERS is flushed without tail injection */
+    char ptr_path[256];
+    snprintf(ptr_path, sizeof(ptr_path), "%s/pointers.txt", dir);
+    char overlong_ptr[340];
+    memset(overlong_ptr, 'x', 280);
+    overlong_ptr[0] = '#';
+    snprintf(overlong_ptr + 280, sizeof(overlong_ptr) - 280, " 0x1000\n0x1000 # valid\n-1\n0x1000junk\n");
+    write_file(ptr_path, overlong_ptr, strlen(overlong_ptr));
+    char *argv_ptr[4] = {"scan", elf_path, dir, ptr_path};
+    CHECK(scan_main(4, argv_ptr) == 0);
+    CHECK(data == NULL);
+
     /* 7. Bad ELF magic rejected by bbrecomp_elf64_valid_phdrs without leaking data (#929) */
     unaligned[0] = 'B'; unaligned[1] = 'A'; unaligned[2] = 'D'; unaligned[3] = '!';
     write_file(elf_path, unaligned, sizeof(unaligned));
@@ -288,6 +308,46 @@ static void test_eh_frame_helpers(void) {
     memcpy(buf + 24, &five, 4);
     CHECK(bbrecomp_elf64_parse_eh_frame_hdr(buf, sizeof(buf), &ph_zero, &count, bad_enc) == -3);
 
+    /* Wave 153 (#929): bbrecomp_join_dir_file, bbrecomp_parse_pointer_line, and disjoint-PT_LOAD c_string */
+    char joined[32];
+    CHECK(bbrecomp_join_dir_file("/tmp/out", "functions.tsv", joined, sizeof(joined)) == 1);
+    CHECK(strcmp(joined, "/tmp/out/functions.tsv") == 0);
+    CHECK(bbrecomp_join_dir_file("/tmp/out/", "calls.tsv", joined, sizeof(joined)) == 1);
+    CHECK(strcmp(joined, "/tmp/out/calls.tsv") == 0);
+    CHECK(bbrecomp_join_dir_file("/tmp/out", "functions.tsv", joined, 22) == 0 && joined[0] == '\0');
+    CHECK(bbrecomp_join_dir_file(NULL, "a", joined, sizeof(joined)) == 0);
+    CHECK(bbrecomp_join_dir_file("", "a", joined, sizeof(joined)) == 0);
+    CHECK(bbrecomp_join_dir_file("/tmp", "", joined, sizeof(joined)) == 0);
+
+    uint64_t ptr_val = 0;
+    CHECK(bbrecomp_parse_pointer_line("  0x4012a0 \r\n", &ptr_val) == 1 && ptr_val == 0x4012a0ull);
+    CHECK(bbrecomp_parse_pointer_line("\t4096 # vtable slot\n", &ptr_val) == 1 && ptr_val == 4096ull);
+    CHECK(bbrecomp_parse_pointer_line("   # comment only\n", &ptr_val) == 0);
+    CHECK(bbrecomp_parse_pointer_line(" \t\r\n", &ptr_val) == 0);
+    CHECK(bbrecomp_parse_pointer_line("-1\n", &ptr_val) == -1);
+    CHECK(bbrecomp_parse_pointer_line("+0x10\n", &ptr_val) == -1);
+    CHECK(bbrecomp_parse_pointer_line("0x\n", &ptr_val) == -1);
+    CHECK(bbrecomp_parse_pointer_line("0x10000000000000000\n", &ptr_val) == -1);
+    CHECK(bbrecomp_parse_pointer_line("0x1000garbage\n", &ptr_val) == -1);
+
+    /* Disjoint PT_LOAD segments sharing contiguous virtual addresses must NOT stitch a cross-segment C string */
+    reset_scan_globals();
+    data = calloc(32, 1);
+    CHECK(data != NULL);
+    data_size = 32;
+    memcpy(data + 0, "ab\xff\xff", 4);
+    memcpy(data + 16, "cde", 4); /* includes NUL at data[19] */
+    loads[0] = (Elf64_Phdr){.p_type = PT_LOAD, .p_offset = 0, .p_vaddr = 0x5000, .p_filesz = 2, .p_memsz = 2};
+    loads[1] = (Elf64_Phdr){.p_type = PT_LOAD, .p_offset = 16, .p_vaddr = 0x5002, .p_filesz = 4, .p_memsz = 4};
+    nloads = 2;
+    CHECK(c_string(0x5000) == 0);
+    /* Single-segment valid string succeeds */
+    memcpy(data + 16, "hello", 6);
+    loads[1].p_filesz = 6;
+    loads[1].p_memsz = 6;
+    CHECK(c_string(0x5002) == 5 && at(0x5002, 5) == data + 16);
+    reset_scan_globals();
+
     ++tests_passed;
 }
 
@@ -297,5 +357,6 @@ int main(void) {
     test_elf_and_eh_frame_bounds();
     test_eh_frame_helpers();
     printf("test_wave17_scan: %d/4 passed\n", tests_passed);
+    printf("test_wave17_scan_wave153: join_dir_file/parse_pointer_line/c_string_segment ok\n");
     return 0;
 }

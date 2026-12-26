@@ -579,8 +579,34 @@ int main(void) {
     CHECK((rc_flags(FK_LOGIC, 0u, 0u, 0u, 4, 1, BB_X86_F_ARITH) & BB_X86_F_ARITH) == (BB_X86_F_ZF | BB_X86_F_PF));
     CHECK(bb_x86_vec_clamp_bytes(-5, 32) == 0 && bb_x86_vec_clamp_bytes(16, 32) == 16 &&
           bb_x86_vec_clamp_bytes(64, 32) == 32);
+    /* Wave 152 (#928): CSV substring matcher, pow2 table bit-width, FNV-1a 64-bit, and x87 arith */
+    CHECK(bb_x86_csv_contains_substr(NULL, "worker") == 0);
+    CHECK(bb_x86_csv_contains_substr("render,audio", NULL) == 0);
+    CHECK(bb_x86_csv_contains_substr(",,render,,audio,", "main_audio_2") == 1);
+    CHECK(bb_x86_csv_contains_substr("render,audio", "physics") == 0);
+    {
+        char long_csv[700];
+        memset(long_csv, 'x', 600);
+        memcpy(long_csv + 600, ",needle_tail", 13);
+        CHECK(bb_x86_csv_contains_substr(long_csv, "my_needle_tail_thread") == 1);
+    }
+    CHECK(bb_x86_pow2_table_bits(0u, 10, 30) == 10);
+    CHECK(bb_x86_pow2_table_bits(512u, 10, 30) == 10);
+    CHECK(bb_x86_pow2_table_bits(513u, 10, 30) == 11);
+    CHECK(bb_x86_pow2_table_bits((size_t)1u << 29, 10, 30) == 30);
+    CHECK(bb_x86_pow2_table_bits(((size_t)1u << 29) + 1u, 10, 30) == 0);
+    CHECK(bb_x86_pow2_table_bits(16u, 10, 63) == 0);
+    CHECK(bb_x86_fnv1a64_byte(BB_X86_FNV1A64_INIT, 0xf5u) ==
+          ((BB_X86_FNV1A64_INIT ^ UINT64_C(0xf5)) * UINT64_C(0x100000001b3)));
+    CHECK(bb_x86_x87_arith(BB_X86_X87_ADD, 6.0, 2.0) == 8.0);
+    CHECK(bb_x86_x87_arith(BB_X86_X87_MUL, 6.0, 2.0) == 12.0);
+    CHECK(bb_x86_x87_arith(BB_X86_X87_SUB, 6.0, 2.0) == 4.0);
+    CHECK(bb_x86_x87_arith(BB_X86_X87_SUBR, 6.0, 2.0) == -4.0);
+    CHECK(bb_x86_x87_arith(BB_X86_X87_DIV, 6.0, 2.0) == 3.0);
+    CHECK(bb_x86_x87_arith(BB_X86_X87_DIVR, 8.0, 2.0) == 0.25);
     printf("test_wave17_bbcpu: %d/8 passed\n", tests_passed);
     printf("test_wave17_bbcpu_wave132: f16c/minmax/rc_vset ok\n");
     printf("test_wave17_bbcpu_wave142: tsc_scale_counter/lazy_flags/vec_clamp ok\n");
+    printf("test_wave17_bbcpu_wave152: csv_substr/pow2_bits/fnv1a64/x87_arith ok\n");
     return 0;
 }

@@ -5,6 +5,7 @@
 #ifndef BB_CPU_X86_SEM_H
 #define BB_CPU_X86_SEM_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -175,7 +176,7 @@ static inline int bb_x86_fcompare(double a, double b, int predicate) {
 static inline int16_t bb_x86_sat16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v; }
 static inline uint16_t bb_x86_usat16(int32_t v) { return v > 65535 ? 65535 : v < 0 ? 0 : (uint16_t)v; }
 static inline int8_t bb_x86_sat8(int32_t v) { return v > 127 ? 127 : v < -128 ? -128 : (int8_t)v; }
-static inline uint8_t bb_x86_usat8(int32_t v) { return v > 255 ? 255 : v < 0 ? 0 : (uint8_t)v; }
+static inline uint8_t bb_x86_usat8(int32_t v) { return v > 255 ? 255 : v < 0 ? 0 : (uint16_t)v; }
 
 /* x87 status-word condition codes after FCOM/FUCOM/FTST (uu-local, Wave 112, #928). */
 static inline uint16_t bb_x86_fsw_compare(uint16_t fsw, double a, double b) {
@@ -527,6 +528,64 @@ static inline uint64_t bb_x86_lazy_flags(int kind, uint64_t a, uint64_t b, uint6
 static inline int bb_x86_vec_clamp_bytes(int bytes, int cap) {
     if (cap <= 0 || bytes <= 0) return 0;
     return bytes > cap ? cap : bytes;
+}
+
+/* FNV-1a 64-bit code hash constants shared across recomp.c and bbrecomp.c (Wave 152, #928). */
+#define BB_X86_FNV1A64_INIT UINT64_C(0xcbf29ce484222325)
+static inline uint64_t bb_x86_fnv1a64_byte(uint64_t h, uint8_t byte) {
+    return (h ^ (uint64_t)byte) * UINT64_C(0x100000001b3);
+}
+
+/* Thread-safe, allocation-free, truncation-free comma-delimited substring matcher for
+ * BB_RECOMP_THREADS / BB_RECOMP_NOT_THREADS (replaces strtok + 512-byte stack buffer, Wave 152, #928). */
+static inline int bb_x86_csv_contains_substr(const char *list, const char *name) {
+    if (!list || !name) return 0;
+    const size_t name_len = strlen(name);
+    const char *p = list;
+    while (*p != '\0') {
+        const char *comma = strchr(p, ',');
+        const size_t tok_len = comma ? (size_t)(comma - p) : strlen(p);
+        if (tok_len > 0 && tok_len <= name_len) {
+            for (size_t i = 0; i <= name_len - tok_len; ++i) {
+                if (memcmp(name + i, p, tok_len) == 0) return 1;
+            }
+        }
+        if (!comma) break;
+        p = comma + 1;
+    }
+    return 0;
+}
+
+/* Overflow-safe power-of-two open-addressing table bit-width helper ensuring load factor <= 0.5
+ * (`2 * count <= (1ULL << bits)`) within `[min_bits, max_bits]`, or 0 on invalid/overflowing count
+ * so `(UINT64_C(1) << bits)` never shifts >= 63 (Wave 152, #928). */
+static inline int bb_x86_pow2_table_bits(size_t count, int min_bits, int max_bits) {
+    if (min_bits < 1 || max_bits < min_bits || max_bits >= 63) return 0;
+    if ((uint64_t)count > (UINT64_C(1) << (max_bits - 1))) return 0;
+    int bits = min_bits;
+    while ((UINT64_C(1) << (bits - 1)) < (uint64_t)count) ++bits;
+    return bits;
+}
+
+/* x87 binary arithmetic kinds and evaluator shared with interp_x87.c (Wave 152, #928). */
+enum {
+    BB_X86_X87_ADD  = 0,
+    BB_X86_X87_MUL  = 1,
+    BB_X86_X87_SUB  = 2,
+    BB_X86_X87_SUBR = 3,
+    BB_X86_X87_DIV  = 4,
+    BB_X86_X87_DIVR = 5,
+};
+
+static inline double bb_x86_x87_arith(int kind, double a, double b) {
+    switch (kind) {
+    case BB_X86_X87_ADD:  return a + b;
+    case BB_X86_X87_MUL:  return a * b;
+    case BB_X86_X87_SUB:  return a - b;
+    case BB_X86_X87_SUBR: return b - a;
+    case BB_X86_X87_DIV:  return a / b;
+    default:              return b / a;
+    }
 }
 
 #ifdef __cplusplus

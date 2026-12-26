@@ -36,16 +36,33 @@ inline constexpr u64 LdsBounds = 1ull << 8;
 } // namespace FeatureFlag
 
 /// Reads the current shader-affecting feature flags from environment toggles.
+/// Uses inline ASCII-whitespace trimming matching `BbShaderEnv::ParseBoolToggle` and
+/// `BbShaderEnv::ParseExactOneToggle` so cache keys agree with recompiler passes even on
+/// empty/whitespace-padded env values while remaining buildable against minimal header stubs.
 inline u64 CurrentFeatureFlags() {
-    auto flag_on = [](const char* name, bool default_val) {
+    auto trim_ws = [](std::string_view sv) {
+        while (!sv.empty() &&
+               (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n')) {
+            sv.remove_prefix(1);
+        }
+        while (!sv.empty() &&
+               (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n')) {
+            sv.remove_suffix(1);
+        }
+        return sv;
+    };
+    auto flag_on = [&](const char* name, bool default_val) {
         if (const char* env = std::getenv(name)) {
-            return env[0] != '\0' && env[0] != '0';
+            const std::string_view trimmed = trim_ws(env);
+            return trimmed.empty() ? default_val : (trimmed != "0");
         }
         return default_val;
     };
-    auto flag_is_one = [](const char* name) {
-        const char* env = std::getenv(name);
-        return env && env[0] == '1';
+    auto flag_is_one = [&](const char* name) {
+        if (const char* env = std::getenv(name)) {
+            return trim_ws(env) == "1";
+        }
+        return false;
     };
     auto hash_list_on = [](const char* name) {
         constexpr std::array<u64, 1> kNonEmptyDefault{2ull};
@@ -302,8 +319,11 @@ size_t ImportPortableBlobs(const std::filesystem::path& preload_dir,
         if (!entry.is_regular_file(ec)) {
             continue;
         }
-        const auto& path = entry.path();
-        const std::string ext = path.extension().string();
+        const auto path = entry.path();
+        if (path.filename() == "identity.bin") {
+            continue;
+        }
+        const auto ext = path.extension().string();
         if (ext != ".spv" && ext != ".meta" && ext != ".key") {
             continue;
         }
@@ -312,15 +332,15 @@ size_t ImportPortableBlobs(const std::filesystem::path& preload_dir,
             continue;
         }
         const auto sz = in.tellg();
-        if (sz <= 0 || sz > 64 * 1024 * 1024) {
+        if (sz <= 0 || sz > 16 * 1024 * 1024) {
             continue;
         }
-        std::vector<u8> data(static_cast<size_t>(sz));
+        std::vector<u8> bytes(static_cast<size_t>(sz));
         in.seekg(0);
-        if (!in.read(reinterpret_cast<char*>(data.data()), sz)) {
+        if (!in.read(reinterpret_cast<char*>(bytes.data()), sz)) {
             continue;
         }
-        save_blob(std::string_view{ext}, path.stem().string(), std::move(data));
+        save_blob(std::string_view{ext}, path.stem().string(), std::move(bytes));
         ++imported;
     }
     return imported;

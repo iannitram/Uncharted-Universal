@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <string_view>
 
+#include "bbport_shader_env.h"
 #include "common/alignment.h"
 #include "shader_recompiler/ir/ir_emitter.h"
 #include "shader_recompiler/ir/passes/ir_passes.h"
@@ -73,7 +74,7 @@ void SharedMemoryBoundsPass(IR::Program& program, const RuntimeInfo& runtime_inf
     if (program.info.hw_stage != HwStage::Compute) {
         return;
     }
-    if (const char* env = std::getenv("BB_LDS_BOUNDS"); env && std::string_view(env) == "0") {
+    if (!BbShaderEnv::ParseEnvBoolToggle(BbShaderEnv::LdsBounds, true)) {
         return;
     }
 
