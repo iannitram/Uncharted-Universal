@@ -149,8 +149,9 @@ pub fn parse(table: &str) -> Result<Vec<Entry>> {
         let cheat = Cheat::from_key(cheat)
             .ok_or_else(|| table_error(number, &format!("unknown cheat {cheat:?}")))?;
         let offset = offset
-            .strip_prefix("0x")
-            .and_then(|hex| u64::from_str_radix(hex, 16).ok())
+            .starts_with("0x")
+            .then(|| crate::game_download::parse_prefixed_hex_u64(offset))
+            .flatten()
             .ok_or_else(|| table_error(number, "the offset is not 0x-prefixed hex"))?;
         let original = decode_hex(original)
             .ok_or_else(|| table_error(number, "the original bytes are not hex"))?;
@@ -672,6 +673,8 @@ mod tests {
             format!("u1 {} health 0x10 7535 eb35", "A".repeat(64)),
             format!("u1 {sha} speed 0x10 7535 eb35"),
             format!("u1 {sha} health 10 7535 eb35"),
+            format!("u1 {sha} health 0x+10 7535 eb35"),
+            format!("u1 {sha} health 0X10 7535 eb35"),
             format!("u1 {sha} health 0x10 753 eb3"),
             format!("u1 {sha} health 0x10 7535 eb"),
             format!("u1 {sha} health 0x10 7535 7535"),

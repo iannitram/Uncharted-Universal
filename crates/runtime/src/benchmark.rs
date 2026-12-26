@@ -182,15 +182,12 @@ fn normalize_unsigned(value: &str, minimum: u64, maximum: u64) -> Option<String>
 }
 
 fn normalize_mask(value: &str) -> Option<String> {
-    let number = if let Some(hex) = value
-        .strip_prefix("0x")
-        .or_else(|| value.strip_prefix("0X"))
-    {
-        if hex.is_empty() || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    let number = if value.starts_with("0x") || value.starts_with("0X") {
+        uncharted_core::game_download::parse_prefixed_hex_u64(value)?
+    } else {
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
             return None;
         }
-        u64::from_str_radix(hex, 16).ok()?
-    } else {
         value.parse::<u64>().ok()?
     };
     Some(number.to_string())
@@ -551,7 +548,9 @@ mod tests {
             ("BB_TINY_READBACK", "1/secret"),
             ("BB_READBACK_SMALL_BUFFERS", "/home/user"),
             ("BB_TOGGLE", "/home/user/0"),
+            ("BB_TOGGLE", "+32"),
             ("BB_TOGGLE2", "0x../../secret"),
+            ("BB_TOGGLE2", "0x+20"),
             ("BB_SCALAR_COPY64_SYNC", "/private"),
             ("BB_GPU_MERGE", "2"),
             ("BB_MAX_FRAMES_AHEAD", "999999999999999999999999999"),

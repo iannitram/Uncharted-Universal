@@ -713,6 +713,17 @@ pub fn beside_exe(exe: &Path, name: &str) -> PathBuf {
     }
 }
 
+/// A program in the same folder as `exe`, using `os`'s executable suffix (`.exe` on
+/// [`Os::Windows`], empty elsewhere) so cross-OS callers and tests resolve deterministically (#911).
+pub fn beside_exe_for_os(exe: &Path, name: &str, os: Os) -> PathBuf {
+    let suffix = if os == Os::Windows { ".exe" } else { "" };
+    let file = format!("{name}{suffix}");
+    match exe.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(file),
+        _ => PathBuf::from(file),
+    }
+}
+
 /// Resolves the pure-Rust `uncharted-run` loader (#911, #803, #639).
 ///
 /// Packaged desktop layouts stage the GPU-linked `uncharted-run` binary inside `bin/` next to its
@@ -833,6 +844,31 @@ mod exe_resolution_tests {
         assert_eq!(
             resolve_runtime_program(&exe, Os::Mac),
             beside_exe(&exe, "uncharted-run")
+        );
+    }
+
+    #[test]
+    fn beside_exe_for_os_appends_exe_only_for_windows_and_handles_bare_exe() {
+        let dir_exe = Path::new("/opt/uu/uncharted-universal");
+        assert_eq!(
+            beside_exe_for_os(dir_exe, "uncharted-app", Os::Linux),
+            PathBuf::from("/opt/uu/uncharted-app")
+        );
+        assert_eq!(
+            beside_exe_for_os(dir_exe, "uncharted-app", Os::Mac),
+            PathBuf::from("/opt/uu/uncharted-app")
+        );
+        assert_eq!(
+            beside_exe_for_os(dir_exe, "uncharted-app", Os::Windows),
+            PathBuf::from("/opt/uu/uncharted-app.exe")
+        );
+        assert_eq!(
+            beside_exe_for_os(
+                Path::new("uncharted-universal"),
+                "uncharted-app",
+                Os::Windows
+            ),
+            PathBuf::from("uncharted-app.exe")
         );
     }
 }

@@ -157,7 +157,7 @@ pub fn imports_tsv(functions_tsv: &str, slots_tsv: &str, inputs: &RecompInputs) 
 }
 
 fn hex(text: &str) -> Option<u64> {
-    u64::from_str_radix(text.trim().trim_start_matches("0x"), 16).ok()
+    uncharted_core::game_download::parse_hex_u64(text.trim())
 }
 
 /// The unsigned integers in a line, in order ("12 functions (3 from ...)" gives 12, 3).
@@ -466,6 +466,17 @@ mod tests {
         let (text, count) = imports_tsv(functions, slots, &inputs);
         assert_eq!(count, 2);
         assert_eq!(text, "stub\tname\n0x1000\tsetjmp\n0x1010\tUNKNOWNNID1\n");
+    }
+
+    #[test]
+    fn hex_accepts_single_prefix_or_bare_and_rejects_signs_or_double_prefix() {
+        assert_eq!(hex("0x1000"), Some(0x1000));
+        assert_eq!(hex(" 0X1010 "), Some(0x1010));
+        assert_eq!(hex("3008"), Some(0x3008));
+        assert_eq!(hex("0x+1000"), None);
+        assert_eq!(hex("+1000"), None);
+        assert_eq!(hex("0x0x1000"), None);
+        assert_eq!(hex(""), None);
     }
 
     #[test]
