@@ -1002,7 +1002,7 @@ pub fn parse_unlocks(text: &str) -> BTreeMap<u32, u64> {
             .entry(id)
             .and_modify(|earliest: &mut u64| *earliest = (*earliest).min(when))
             .or_insert(when);
-        }
+    }
     unlocked
 }
 
