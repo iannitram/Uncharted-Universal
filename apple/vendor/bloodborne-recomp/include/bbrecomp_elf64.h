@@ -161,6 +161,87 @@ static inline int bbrecomp_valid_rip_window(uint64_t target, size_t access_bytes
     return 1;
 }
 
+/* True when an imported symbol name is a setjmp family function that must stay in the translator
+ * so longjmp never returns into an exited C frame (Wave 143, #929). */
+static inline int bbrecomp_is_setjmp_symbol(const char *name) {
+    if (!name) return 0;
+    return strcmp(name, "setjmp") == 0 ||
+           strcmp(name, "_setjmp") == 0 ||
+           strcmp(name, "__setjmp") == 0 ||
+           strcmp(name, "sigsetjmp") == 0 ||
+           strcmp(name, "__sigsetjmp") == 0;
+}
+
+/* Writes the trailing-'/' parent directory prefix of `path` (or "" when `path` contains no '/')
+ * into `out[0..out_cap)`. Returns 0 on NULL arguments, zero capacity, or truncation so callers
+ * never open sibling TSV files from a silently truncated parent path (Wave 143, #929). */
+static inline int bbrecomp_parent_dir_prefix(const char *path, char *out, size_t out_cap) {
+    if (!path || !out || out_cap == 0) return 0;
+    const char *slash = strrchr(path, '/');
+    const size_t prefix_len = slash ? (size_t)(slash - path + 1) : 0u;
+    if (prefix_len >= out_cap) {
+        out[0] = '\0';
+        return 0;
+    }
+    if (prefix_len > 0) memcpy(out, path, prefix_len);
+    out[prefix_len] = '\0';
+    return 1;
+}
+
+static inline int bbrecomp_parse_u64_token(const char *s, int base, uint64_t *val_out,
+                                           const char **end_out) {
+    if (!s || !val_out || (base != 10 && base != 16)) return 0;
+    if (base == 16 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    uint64_t acc = 0;
+    size_t digits = 0;
+    for (;; ++s) {
+        unsigned d = 0;
+        const unsigned char c = (unsigned char)*s;
+        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+        else if (base == 16 && c >= 'a' && c <= 'f') d = 10u + (unsigned)(c - 'a');
+        else if (base == 16 && c >= 'A' && c <= 'F') d = 10u + (unsigned)(c - 'A');
+        else break;
+        if (acc > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) return 0;
+        acc = acc * (uint64_t)base + (uint64_t)d;
+        ++digits;
+    }
+    if (digits == 0) return 0;
+    *val_out = acc;
+    if (end_out) *end_out = s;
+    return 1;
+}
+
+/* Strictly parses the leading two unsigned integer columns of a TSV row
+ * (`first<TAB/SPACE>second[<TAB>extra...]`), rejecting leading '+'/'-' signs, uint64_t
+ * overflow, missing column separators, and trailing non-whitespace garbage attached to
+ * column 2 while allowing optional subsequent TAB-delimited columns such as scan.c's
+ * 4-column `functions.tsv` rows (Wave 143, #929). */
+static inline int bbrecomp_parse_tsv_u64_pair(const char *line, int base_a, int base_b,
+                                              uint64_t *a_out, uint64_t *b_out) {
+    if (!line || !a_out || !b_out) return 0;
+    const char *p = line;
+    while (*p == ' ' || *p == '\t') ++p;
+    uint64_t a = 0, b = 0;
+    const char *after_a = NULL;
+    if (!bbrecomp_parse_u64_token(p, base_a, &a, &after_a)) return 0;
+    if (*after_a != '\t' && *after_a != ' ') return 0;
+    p = after_a;
+    while (*p == ' ' || *p == '\t') ++p;
+    const char *after_b = NULL;
+    if (!bbrecomp_parse_u64_token(p, base_b, &b, &after_b)) return 0;
+    p = after_b;
+    while (*p == ' ') ++p;
+    if (*p == '\t') {
+        ++p;
+        while (*p != '\0' && *p != '\r' && *p != '\n') ++p;
+    }
+    while (*p == '\r' || *p == '\n') ++p;
+    if (*p != '\0') return 0;
+    *a_out = a;
+    *b_out = b;
+    return 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

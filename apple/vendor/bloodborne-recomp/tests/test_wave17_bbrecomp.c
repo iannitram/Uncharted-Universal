@@ -290,7 +290,33 @@ int main(void) {
     test_jump_table_bounds_and_atomicity();
     test_elf64_load_vaddr_and_gpr64_helpers();
     test_rip_window_helpers();
+    /* Wave 143 (#929): setjmp symbol classifier, truncation-safe parent dir, and strict TSV pair parser */
+    CHECK(bbrecomp_is_setjmp_symbol("setjmp") == 1 &&
+          bbrecomp_is_setjmp_symbol("_setjmp") == 1 &&
+          bbrecomp_is_setjmp_symbol("__setjmp") == 1 &&
+          bbrecomp_is_setjmp_symbol("sigsetjmp") == 1 &&
+          bbrecomp_is_setjmp_symbol("__sigsetjmp") == 1 &&
+          bbrecomp_is_setjmp_symbol("longjmp") == 0 &&
+          bbrecomp_is_setjmp_symbol(NULL) == 0);
+    char dir_buf[16];
+    CHECK(bbrecomp_parent_dir_prefix("out/functions.tsv", dir_buf, sizeof(dir_buf)) == 1 &&
+          strcmp(dir_buf, "out/") == 0);
+    CHECK(bbrecomp_parent_dir_prefix("functions.tsv", dir_buf, sizeof(dir_buf)) == 1 &&
+          strcmp(dir_buf, "") == 0);
+    CHECK(bbrecomp_parent_dir_prefix("/very/long/directory/path/functions.tsv", dir_buf, sizeof(dir_buf)) == 0);
+    uint64_t col_a = 0, col_b = 0;
+    CHECK(bbrecomp_parse_tsv_u64_pair("0x1040\t256\n", 16, 10, &col_a, &col_b) == 1 &&
+          col_a == 0x1040u && col_b == 256u);
+    CHECK(bbrecomp_parse_tsv_u64_pair("1040\t2080\r\n", 16, 16, &col_a, &col_b) == 1 &&
+          col_a == 0x1040u && col_b == 0x2080u);
+    CHECK(bbrecomp_parse_tsv_u64_pair("-1\t64\n", 16, 10, &col_a, &col_b) == 0);
+    CHECK(bbrecomp_parse_tsv_u64_pair("0x100\t18446744073709551616\n", 16, 10, &col_a, &col_b) == 0);
+    CHECK(bbrecomp_parse_tsv_u64_pair("0x100\t64junk\n", 16, 10, &col_a, &col_b) == 0);
+    CHECK(bbrecomp_parse_tsv_u64_pair("0x1040\t256\t12\t3\n", 16, 10, &col_a, &col_b) == 1 &&
+          col_a == 0x1040ULL && col_b == 256ULL);
+    CHECK(bbrecomp_parse_tsv_u64_pair("0x100\t64 junk\n", 16, 10, &col_a, &col_b) == 0);
     printf("test_wave17_bbrecomp: %d/3 passed\n", tests_passed);
     printf("test_wave17_bbrecomp_wave133: rip_window ok\n");
+    printf("test_wave17_bbrecomp_wave143: tsv_and_parent_dir ok\n");
     return 0;
 }
