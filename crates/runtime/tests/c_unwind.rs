@@ -33,6 +33,8 @@ fn c_unwind_function_pointer_coercions_compile() {
 }
 
 #[test]
+// `extern "C-unwind" fn()` does not implement `FnOnce()`, so the zero-arg closure wrapper is required.
+#[allow(clippy::redundant_closure)]
 fn panic_unwinds_across_c_unwind_boundaries() {
     extern "C-unwind" fn runtime_start_probe(flags: u64) {
         if flags == 0xbad {
@@ -72,6 +74,8 @@ fn panic_unwinds_across_c_unwind_boundaries() {
 
 #[cfg(target_arch = "x86_64")]
 #[test]
+// `extern "sysv64-unwind" fn()` does not implement `FnOnce()`, so the zero-arg closure wrapper is required.
+#[allow(clippy::redundant_closure)]
 fn sysv64_unwind_guest_callback_coercion_and_unwind() {
     type GuestCb = extern "sysv64-unwind" fn();
     type GuestCbArg = extern "sysv64-unwind" fn(*mut c_void);
