@@ -18,7 +18,8 @@
 //! storage, and a second view of it lets the host write past guest and GPU page protection.
 //! It also exports the C symbols `runtime_memory.c` exported. Windows has its own host
 //! (`windows`, 3.17 phase 1a: views of a pagefile-backed section in one placeholder) and the
-//! C file is deleted (3.17e); macOS and iOS build the table only, as a CI build check.
+//! C file is deleted (3.17e); macOS and iOS use [`apple`] with `runtime_low_map` and the
+//! `runtime_disabled_optimizations*` exports (#878, #880).
 //!
 //! Guest addresses are placed below 1 TiB (the PS4 user range): GPU descriptors encode 40-bit
 //! addresses, so host-default `0x7f...` addresses would not fit. The port changes no behaviour:
@@ -233,7 +234,8 @@ const PROT_MASK: i32 = 0x37;
         target_os = "linux",
         target_os = "android",
         target_os = "windows",
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "ios"
     ),
     export_name = "runtime_disabled_optimizations"
 )]
@@ -244,7 +246,8 @@ pub static DISABLED_OPTIMIZATIONS: AtomicU64 = AtomicU64::new(0);
         target_os = "linux",
         target_os = "android",
         target_os = "windows",
-        target_os = "macos"
+        target_os = "macos",
+        target_os = "ios"
     ),
     export_name = "runtime_disabled_optimizations2"
 )]
