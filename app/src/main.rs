@@ -318,7 +318,7 @@ fn load_fleet(config: Option<&Path>) -> FleetVm {
 }
 
 /// Copy the Fleet page's rows and texts into the window.
-fn show_fleet(window: &AppWindow, fleet: &FleetVm) {
+fn show_fleet(window: &AppWindow, fleet: &FleetVm, texts: &Texts) {
     let rows: Vec<FleetRow> = fleet
         .rows()
         .iter()
@@ -330,8 +330,8 @@ fn show_fleet(window: &AppWindow, fleet: &FleetVm) {
         })
         .collect();
     window.set_fleet_rows(ModelRc::new(VecModel::from(rows)));
-    window.set_fleet_warning(fleet.warning().unwrap_or_default().into());
-    window.set_fleet_empty(fleet.empty_text().unwrap_or_default().into());
+    window.set_fleet_warning(fleet.warning_in(texts).unwrap_or_default().into());
+    window.set_fleet_empty(fleet.empty_text_in(texts).unwrap_or_default().into());
     window.set_fleet_back_index(fleet.back_index() as i32);
     window.set_fleet_serve_hub_index(fleet.serve_hub_index() as i32);
     window.set_fleet_focus(fleet.focused() as i32);
@@ -452,17 +452,20 @@ fn apply(window: &AppWindow, view: &View, pictures: &mut Pictures, style: prompt
 }
 
 /// Draw the first-run page into the window.
-fn apply_first(window: &AppWindow, view: &FirstRunView) {
+fn apply_first(window: &AppWindow, view: &FirstRunView, texts: &Texts) {
     let prev_field = window.get_fr_field().to_string();
     let prev_secret = window.get_fr_field_secret();
     window.set_fr_step(view.step.as_str().into());
-    window.set_fr_title(view.title.as_str().into());
-    window.set_fr_lines(strings(&view.lines));
-    window.set_fr_options(strings(&view.options));
+    window.set_fr_title(texts.tr(&view.title).into());
+    let lines: Vec<String> = view.lines.iter().map(|line| texts.tr(line)).collect();
+    window.set_fr_lines(strings(&lines));
+    let options: Vec<String> = view.options.iter().map(|opt| texts.tr(opt)).collect();
+    window.set_fr_options(strings(&options));
     window.set_fr_focus(view.focus as i32);
-    window.set_fr_field(view.field.as_str().into());
+    let field = texts.tr(&view.field);
+    window.set_fr_field(field.as_str().into());
     window.set_fr_field_secret(view.field_secret);
-    if prev_field != view.field
+    if prev_field != field
         || prev_secret != view.field_secret
         || (!view.field_secret && window.get_fr_field_text().as_str() != view.field_text)
     {
@@ -473,7 +476,7 @@ fn apply_first(window: &AppWindow, view: &FirstRunView) {
     window.set_fr_has_progress(view.progress.is_some());
     window.set_fr_busy(view.busy);
     window.set_fr_progress(view.progress.unwrap_or(0.0));
-    window.set_fr_error(view.error.as_str().into());
+    window.set_fr_error(texts.tr(&view.error).into());
     let rows = view.editor.as_ref().map_or_else(Vec::new, |editor| {
         editor
             .rows
@@ -661,17 +664,20 @@ fn local_offset(unix: u64) -> i64 {
 }
 
 /// Draw the Saves page.
-fn apply_saves(window: &AppWindow, view: &SavesView) {
+fn apply_saves(window: &AppWindow, view: &SavesView, texts: &Texts) {
     window.set_page_games(model(view.games.iter().map(|g| (*g).into()).collect()));
     window.set_page_game(view.current as i32);
     let rows = |rows: &[vm::saves::SavesRow]| {
         model(
             rows.iter()
-                .map(|row| SlotRowData {
-                    title: row.title.as_str().into(),
-                    detail: row.detail.as_str().into(),
-                    mark: row.mark.as_str().into(),
-                    buttons: strings(&row.buttons),
+                .map(|row| {
+                    let buttons: Vec<String> = row.buttons.iter().map(|b| texts.tr(b)).collect();
+                    SlotRowData {
+                        title: texts.tr(&row.title).into(),
+                        detail: texts.tr(&row.detail).into(),
+                        mark: texts.tr(&row.mark).into(),
+                        buttons: strings(&buttons),
+                    }
                 })
                 .collect(),
         )
@@ -679,63 +685,102 @@ fn apply_saves(window: &AppWindow, view: &SavesView) {
     window.set_save_slots(rows(&view.slots));
     window.set_save_backups(rows(&view.backups));
     let save_sync = match &view.save_sync {
-        Some(row) => SlotRowData {
-            title: row.title.as_str().into(),
-            detail: row.detail.as_str().into(),
-            mark: row.mark.as_str().into(),
-            buttons: strings(&row.buttons),
-        },
+        Some(row) => {
+            let buttons: Vec<String> = row.buttons.iter().map(|b| texts.tr(b)).collect();
+            SlotRowData {
+                title: texts.tr(&row.title).into(),
+                detail: texts.tr(&row.detail).into(),
+                mark: texts.tr(&row.mark).into(),
+                buttons: strings(&buttons),
+            }
+        }
         None => SlotRowData::default(),
     };
     window.set_save_sync(save_sync);
-    window.set_saves_relay(view.relay.as_str().into());
-    window.set_saves_confirm(view.confirm.as_deref().unwrap_or("").into());
+    window.set_saves_relay(texts.tr(&view.relay).into());
+    window.set_saves_confirm(
+        view.confirm
+            .as_deref()
+            .map(|c| texts.tr(c))
+            .unwrap_or_default()
+            .into(),
+    );
     window.set_page_row(view.focus.row as i32);
     window.set_page_col(view.focus.col as i32);
-    window.set_page_status(view.status.as_str().into());
+    window.set_page_status(texts.tr(&view.status).into());
 }
 
 /// Draw the Settings page.
-fn apply_settings(window: &AppWindow, view: &SettingsView, lang: &Lang) {
-    let texts = &lang.texts;
+fn apply_settings(window: &AppWindow, view: &SettingsView, lang: &Lang, texts: &Texts) {
     window.set_tune_cards(model(
         view.cards
             .iter()
-            .map(|card| TuneCardData {
-                title: card.title.as_str().into(),
-                lines: strings(&card.lines),
-                in_use: card.in_use,
+            .map(|card| {
+                let lines: Vec<String> = card.lines.iter().map(|l| texts.tr(l)).collect();
+                TuneCardData {
+                    title: texts.tr(&card.title).into(),
+                    lines: strings(&lines),
+                    in_use: card.in_use,
+                }
             })
             .collect(),
     ));
     window.set_choices(model(
         view.choices
             .iter()
-            .map(|choice| ChoiceData {
-                label: texts.tr(&choice.label).into(),
-                value: match choice.choice {
-                    vm::settings::Choice::ButtonPrompts => texts.tr(&choice.value).into(),
+            .map(|choice| {
+                let label = match choice.choice {
+                    vm::settings::Choice::Profile
+                    | vm::settings::Choice::FrameRate
+                    | vm::settings::Choice::Resolution
+                    | vm::settings::Choice::Upscaler
+                    | vm::settings::Choice::Quality
+                    | vm::settings::Choice::FrameGeneration
+                    | vm::settings::Choice::FrameGenMultiplier
+                    | vm::settings::Choice::StereoMode
+                    | vm::settings::Choice::RawMouse
+                    | vm::settings::Choice::AimSensitivity
+                    | vm::settings::Choice::ButtonPrompts
+                    | vm::settings::Choice::Language => texts.tr(&choice.label),
+                };
+                let value = match choice.choice {
+                    vm::settings::Choice::Profile
+                    | vm::settings::Choice::FrameRate
+                    | vm::settings::Choice::Resolution
+                    | vm::settings::Choice::Upscaler
+                    | vm::settings::Choice::Quality
+                    | vm::settings::Choice::FrameGeneration
+                    | vm::settings::Choice::FrameGenMultiplier
+                    | vm::settings::Choice::StereoMode
+                    | vm::settings::Choice::RawMouse
+                    | vm::settings::Choice::AimSensitivity
+                    | vm::settings::Choice::ButtonPrompts => texts.tr(&choice.value),
                     vm::settings::Choice::Language if choice.value.is_empty() => {
-                        lang.language_name().into()
+                        lang.language_name().to_owned()
                     }
-                    _ => choice.value.as_str().into(),
-                },
-                can_prev: choice.can_prev,
-                can_next: choice.can_next,
-                checkbox: choice.choice == vm::settings::Choice::RawMouse,
-                checked: choice.value == "1",
+                    vm::settings::Choice::Language => choice.value.clone(),
+                };
+                ChoiceData {
+                    label: label.into(),
+                    value: value.into(),
+                    can_prev: choice.can_prev,
+                    can_next: choice.can_next,
+                    checkbox: choice.choice == vm::settings::Choice::RawMouse,
+                    checked: choice.value == "1",
+                }
             })
             .collect(),
     ));
-    window.set_setting_notes(strings(&view.notes));
+    let notes: Vec<String> = view.notes.iter().map(|n| texts.tr(n)).collect();
+    window.set_setting_notes(strings(&notes));
     window.set_tuning(view.tuning);
     window.set_page_row(view.focus.row as i32);
     window.set_page_col(view.focus.col as i32);
-    window.set_page_status(view.status.as_str().into());
+    window.set_page_status(texts.tr(&view.status).into());
 }
 
-fn apply_trophies(window: &AppWindow, vm: &TrophiesVm, pictures: &mut Pictures) {
-    let page = vm.page();
+fn apply_trophies(window: &AppWindow, vm: &TrophiesVm, pictures: &mut Pictures, texts: &Texts) {
+    let page = vm.page_in(texts);
     let games: Vec<SharedString> = vm.games().into_iter().map(SharedString::from).collect();
     window.set_trophy_games(ModelRc::new(VecModel::from(games)));
     window.set_trophy_current(vm.current() as i32);
@@ -751,11 +796,11 @@ fn apply_trophies(window: &AppWindow, vm: &TrophiesVm, pictures: &mut Pictures) 
                     None => (Image::default(), false),
                 };
                 TrophyRowData {
-                    name: r.name.as_str().into(),
-                    detail: r.detail.as_str().into(),
-                    grade: r.grade.as_str().into(),
+                    name: texts.tr(&r.name).into(),
+                    detail: texts.tr(&r.detail).into(),
+                    grade: texts.tr(&r.grade).into(),
                     unlocked: r.unlocked,
-                    when: r.when.as_str().into(),
+                    when: texts.tr(&r.when).into(),
                     icon,
                     has_icon,
                 }
@@ -845,11 +890,15 @@ impl Ui {
         let style = self.prompt_choice.get().resolve(self.last_pad.get());
         apply(&window, &view, &mut self.pictures.borrow_mut(), style);
         let shown = self.shown.borrow();
+        let lang = self.lang.borrow();
+        let texts = &lang.texts;
         match &*shown {
             Shown::Continue => {}
-            Shown::Saves(vm) => apply_saves(&window, &vm.view(&clock)),
-            Shown::Settings(vm) => apply_settings(&window, &vm.view(), &self.lang.borrow()),
-            Shown::Trophies(vm) => apply_trophies(&window, vm, &mut self.pictures.borrow_mut()),
+            Shown::Saves(vm) => apply_saves(&window, &vm.view_in(&clock, texts), texts),
+            Shown::Settings(vm) => apply_settings(&window, &vm.view(), &lang, texts),
+            Shown::Trophies(vm) => {
+                apply_trophies(&window, vm, &mut self.pictures.borrow_mut(), texts)
+            }
         }
         let about = self.about.borrow();
         let fleet = self.fleet.borrow();
@@ -878,7 +927,7 @@ impl Ui {
         }
         match self.first.borrow().as_ref() {
             Some(first) => {
-                apply_first(&window, &first.view());
+                apply_first(&window, &first.view_in(texts), texts);
                 window.set_mode(1);
             }
             None => window.set_mode(0),
@@ -1353,7 +1402,7 @@ fn wire(window: &AppWindow, ui: &Rc<Ui>, run: Rc<dyn Fn(Cmd)>, jobs: Rc<dyn Fn(J
         move |text| jobs(ui.first_do(|first| first.field(&text)))
     });
     ui.lang.borrow().show(window);
-    show_fleet(window, ui.fleet.borrow().fleet());
+    show_fleet(window, ui.fleet.borrow().fleet(), &ui.lang.borrow().texts);
     ui.redraw();
 }
 
@@ -2142,7 +2191,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     FleetFocus::new(load_fleet(cx.as_ref().map(|c| c.dirs.config.as_path())));
                 if let Some(w) = ui.window.upgrade() {
                     ui.lang.borrow().show(&w);
-                    show_fleet(&w, ui.fleet.borrow().fleet());
+                    show_fleet(&w, ui.fleet.borrow().fleet(), &ui.lang.borrow().texts);
                 }
                 refresh_relay();
                 ui.redraw();
