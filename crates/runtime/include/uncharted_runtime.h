@@ -19,14 +19,17 @@
 // `src/runtime_content.c` and `src/runtime_display.c` moved here (3.04); 5: `src/runtime_audio.c`
 // moved to [`crate::audio`] (3.07); 6: `src/runtime_file.c` moved to [`crate::file`] (3.09); 7:
 // `src/runtime_mutex.c`, `runtime_sema.c` and `runtime_rwlock.c` moved to [`crate::sync`] (3.03);
-// 8: `src/runtime_kernel.c` and `src/runtime_services.c` moved to [`crate::kernel`] and
-// [`crate::services`] (3.11); 9: `src/runtime_thread.c` and `src/runtime_fiber.c` moved to
+// 8: the former kernel and services C modules moved to [`crate::kernel`] and
+// [`crate::services`] (3.11); 9: the former thread and fiber C modules moved to
 // [`crate::thread`] and [`crate::fiber`] on Linux (3.13).
 #define UNCHARTED_RUNTIME_ABI_VERSION 9
 
 // Default debounce window (milliseconds) before a live resize or fold/unfold settles into a
 // restart-needed state (M21e, #436).
 #define RESIZE_DEBOUNCE_MS 250
+
+// Maximum tolerated FPS delta budget (in frames per second) before clamping pacing adjustments.
+#define MAX_FPS_DELTA_BUDGET 5
 
 // One entry of a C module's export table: a symbol name and the host function behind it.
 // `RUNTIME_LOOKUP` in `src/runtime.h` searches such a table through [`ffi::runtime_lookup`].
@@ -88,11 +91,17 @@ void runtime_set_libc_tls(const void *data, uint64_t filesz, uint64_t memsz);
 #if defined(__x86_64__)
 // Enables the runtime with capability bits `flags` (bit 1: the libc contracts and import
 // resolution) and draws the guest's stack canary, low byte zero. Without bit 1 nothing resolves.
+//
+// Uses `extern "C-unwind"` so panics unwind instead of aborting (Rust 1.81+;
+// `iannitram/universal-libs` `810923dd`).
 void runtime_start(uint64_t flags);
 #endif
 
 #if defined(__x86_64__)
 // The runtime's counters and every C module's report, on stdout (at exit and on demand).
+//
+// Uses `extern "C-unwind"` so panics unwind instead of aborting (Rust 1.81+;
+// `iannitram/universal-libs` `810923dd`).
 void runtime_report(void);
 #endif
 
@@ -100,6 +109,9 @@ void runtime_report(void);
 // Runs the registered exit handlers of `dso` (all of them for null), newest first, each once.
 // A handler is marked done before it runs, so repeated or recursive finalization cannot run it
 // twice; the search restarts after each one to include handlers a destructor registered.
+//
+// Uses `extern "C-unwind"` so panics unwind instead of aborting (Rust 1.81+;
+// `iannitram/universal-libs` `810923dd`).
 void runtime_finalize(void *dso);
 #endif
 
@@ -109,6 +121,10 @@ uint32_t uncharted_runtime_version(void);
 
 // The address a guest import resolves to, or 0 (`uintptr_t runtime_resolve(const char *name,
 // int is_data)`).
+//
+// Uses `extern "C-unwind"` (since Rust 1.81, unwinding across plain `extern "C"` aborts;
+// imported from `iannitram/universal-libs` `810923dd`). Non-unwinding leaf exports such as
+// `uncharted_runtime_version` and `runtime_symbol` remain `extern "C"`.
 //
 // # Safety
 // `name` is null or a NUL-terminated string.

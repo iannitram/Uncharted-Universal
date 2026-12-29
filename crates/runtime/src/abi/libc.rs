@@ -180,9 +180,12 @@ extern "sysv64" fn guest_tls_get_addr(index: *const u64) -> *mut c_void {
 
 /// Enables the runtime with capability bits `flags` (bit 1: the libc contracts and import
 /// resolution) and draws the guest's stack canary, low byte zero. Without bit 1 nothing resolves.
+///
+/// Uses `extern "C-unwind"` so panics unwind instead of aborting (Rust 1.81+;
+/// `iannitram/universal-libs` `810923dd`).
 #[no_mangle]
-pub extern "C" fn runtime_start(flags: u64) {
-    // The guest's process time counts from here (the C `runtime_kernel.c` read the start at load).
+pub extern "C-unwind" fn runtime_start(flags: u64) {
+    // The guest's process time counts from here (the former C kernel module read the start at load).
     #[cfg(target_arch = "x86_64")]
     crate::kernel::mark_process_start();
     CAPABILITIES.store(flags, Ordering::Release);
@@ -204,8 +207,11 @@ fn random_u64() -> Option<u64> {
 }
 
 /// The runtime's counters and every C module's report, on stdout (at exit and on demand).
+///
+/// Uses `extern "C-unwind"` so panics unwind instead of aborting (Rust 1.81+;
+/// `iannitram/universal-libs` `810923dd`).
 #[no_mangle]
-pub extern "C" fn runtime_report() {
+pub extern "C-unwind" fn runtime_report() {
     host::out_line(&format!(
         "Runtime: _init_env={}, atexit={}, __cxa_atexit={}, registered handlers={}",
         CALLS_INIT.load(Ordering::Relaxed),
@@ -263,8 +269,11 @@ extern "sysv64" fn guest_cxa_atexit(
 /// Runs the registered exit handlers of `dso` (all of them for null), newest first, each once.
 /// A handler is marked done before it runs, so repeated or recursive finalization cannot run it
 /// twice; the search restarts after each one to include handlers a destructor registered.
+///
+/// Uses `extern "C-unwind"` so panics unwind instead of aborting (Rust 1.81+;
+/// `iannitram/universal-libs` `810923dd`).
 #[no_mangle]
-pub extern "C" fn runtime_finalize(dso: *mut c_void) {
+pub extern "C-unwind" fn runtime_finalize(dso: *mut c_void) {
     let dso = dso as usize;
     loop {
         let handler = {
@@ -286,7 +295,12 @@ pub extern "C" fn runtime_finalize(dso: *mut c_void) {
     }
 }
 
-extern "sysv64" fn guest_finalize(dso: *mut c_void) {
+#[cfg(target_arch = "x86_64")]
+extern "sysv64-unwind" fn guest_finalize(dso: *mut c_void) {
+    runtime_finalize(dso);
+}
+#[cfg(not(target_arch = "x86_64"))]
+extern "C-unwind" fn guest_finalize(dso: *mut c_void) {
     runtime_finalize(dso);
 }
 
@@ -372,7 +386,15 @@ extern "sysv64" fn guest_strlen(text: *const c_char) -> usize {
 }
 
 /// libc `exit`: the exit handlers, the report, then the loader's exit with the guest's status.
-extern "sysv64" fn guest_libc_exit(status: c_int) -> ! {
+#[cfg(target_arch = "x86_64")]
+extern "sysv64-unwind" fn guest_libc_exit(status: c_int) -> ! {
+    host::out_line(&format!("Runtime: guest requested exit({status})"));
+    runtime_finalize(std::ptr::null_mut());
+    runtime_report();
+    host::quit(status)
+}
+#[cfg(not(target_arch = "x86_64"))]
+extern "C-unwind" fn guest_libc_exit(status: c_int) -> ! {
     host::out_line(&format!("Runtime: guest requested exit({status})"));
     runtime_finalize(std::ptr::null_mut());
     runtime_report();
@@ -513,16 +535,39 @@ mod tests {
     fn push(value: usize) {
         ORDER.lock().unwrap().push(value);
     }
+    #[cfg(target_arch = "x86_64")]
     extern "sysv64" fn first() {
         push(1);
     }
+    #[cfg(not(target_arch = "x86_64"))]
+    extern "C" fn first() {
+        push(1);
+    }
+    #[cfg(target_arch = "x86_64")]
     extern "sysv64" fn second() {
         push(2);
     }
+    #[cfg(not(target_arch = "x86_64"))]
+    extern "C" fn second() {
+        push(2);
+    }
+    #[cfg(target_arch = "x86_64")]
     extern "sysv64" fn with_arg(value: *mut c_void) {
         push(value as usize);
     }
+    #[cfg(not(target_arch = "x86_64"))]
+    extern "C" fn with_arg(value: *mut c_void) {
+        push(value as usize);
+    }
+    #[cfg(target_arch = "x86_64")]
     extern "sysv64" fn add_handler() {
+        push(4);
+        // SAFETY: the stored `atexit` contract.
+        let register: Register = unsafe { transmute(REGISTER_PLAIN.load(Ordering::Relaxed)) };
+        assert_eq!(register(Some(first)), 0);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    extern "C" fn add_handler() {
         push(4);
         // SAFETY: the stored `atexit` contract.
         let register: Register = unsafe { transmute(REGISTER_PLAIN.load(Ordering::Relaxed)) };
@@ -540,7 +585,11 @@ mod tests {
             )
         };
         // SAFETY: the `__cxa_finalize` contract.
-        let finalize: extern "sysv64" fn(*mut c_void) =
+        #[cfg(target_arch = "x86_64")]
+        let finalize: extern "sysv64-unwind" fn(*mut c_void) =
+            unsafe { transmute(get(c"H2e8t5ScQGc#q#q")) };
+        #[cfg(not(target_arch = "x86_64"))]
+        let finalize: extern "C-unwind" fn(*mut c_void) =
             unsafe { transmute(get(c"H2e8t5ScQGc#q#q")) };
         REGISTER_PLAIN.store(register as usize, Ordering::Relaxed);
         let order = || ORDER.lock().unwrap().clone();

@@ -15,7 +15,7 @@
 //! [`memory`] is the guest address space (piece 3.12): direct and flexible memory, the region
 //! table and the GPU library's page hooks. On Linux, Android and Windows it exports the C symbols
 //! of the deleted `src/runtime_memory.c` (3.17e).
-//! [`os`] is the host OS shims (piece 3.15 and 3.17e, from the deleted `src/compat_win.c`): the
+//! [`os`] is the host OS shims (piece 3.15 and 3.17e, replacing the deleted Windows compat C shim): the
 //! open file description whose positioned reads and writes never touch the shared position (#39),
 //! the Win32 errno map, the sleep, the UTC offset, OS random bytes, `remove_tree`, CPU times and
 //! Windows `bb_setjmp`/`bb_longjmp`; [`file`] keeps one `os::Description` per open guest file.
@@ -40,9 +40,9 @@
 //! [`ajm`] is libSceAjm (piece 3.08, from the deleted `src/runtime_ajm.c`): decoder batches, ATRAC9
 //! through LibAtrac9 and MP3 through a pure-Rust decoder in place of FFmpeg.
 //! [`kernel`] and [`services`] (piece 3.11) are libkernel/libScePosix process services and the
-//! offline system services, from the deleted `src/runtime_kernel.c` and
-//! `src/runtime_services.c`; they export their resolvers and the process clock the GPU library
-//! shares, and keep their places in `abi`'s resolver chain.
+//! offline system services, from the deleted kernel and services C modules; they export their
+//! resolvers and the process clock the GPU library shares, and keep their places in `abi`'s
+//! resolver chain.
 //!
 //! [`pad`] is libScePad (piece 3.10, from the deleted `src/runtime_pad.c`): SDL3 gamepads with gyro
 //! and rumble, keyboard and mouse binds, the mouse camera hooks and the guest callback table, and
@@ -60,9 +60,6 @@
 //! implemented in this crate. Shared internal guest errno definitions and the unified errno slot
 //! live in `errno` (#953).
 //! `build.rs` builds `gpu/` with CMake when `build.sh` asks for it (`UNCHARTED_GPU_BUILD`).
-
-// Skeleton only: stubs ignore their inputs. Remove this line when the last stub is built.
-#![allow(unused_variables)]
 
 pub mod abi;
 // `cbindgen:ignore`: only the Rust loader side calls its resolver and report; its constants and
@@ -94,6 +91,8 @@ pub(crate) mod errno;
 ))]
 pub mod fiber;
 pub mod file;
+/// cbindgen:ignore
+pub mod hooks;
 pub mod kernel;
 /// cbindgen:ignore
 pub mod loader;

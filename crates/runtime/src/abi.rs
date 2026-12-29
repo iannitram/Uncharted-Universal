@@ -50,6 +50,15 @@ pub(crate) mod host {
 }
 #[cfg(target_arch = "x86_64")]
 pub mod libc;
+#[cfg(not(target_arch = "x86_64"))]
+pub mod libc {
+    use std::ffi::CStr;
+
+    /// Non-x86_64 fallback resolver: libc contracts stay x86-64-only until ARM64 HLE lands (#880).
+    pub(super) fn resolve(_name: &CStr, _is_data: bool) -> Option<usize> {
+        None
+    }
+}
 
 /// The runtime's C ABI version. The loader compares [`uncharted_runtime_version`] with the value
 /// its copy of the header has and refuses to start on a mismatch (a stale static library).
@@ -60,8 +69,8 @@ pub mod libc;
 /// `src/runtime_content.c` and `src/runtime_display.c` moved here (3.04); 5: `src/runtime_audio.c`
 /// moved to [`crate::audio`] (3.07); 6: `src/runtime_file.c` moved to [`crate::file`] (3.09); 7:
 /// `src/runtime_mutex.c`, `runtime_sema.c` and `runtime_rwlock.c` moved to [`crate::sync`] (3.03);
-/// 8: `src/runtime_kernel.c` and `src/runtime_services.c` moved to [`crate::kernel`] and
-/// [`crate::services`] (3.11); 9: `src/runtime_thread.c` and `src/runtime_fiber.c` moved to
+/// 8: the former kernel and services C modules moved to [`crate::kernel`] and
+/// [`crate::services`] (3.11); 9: the former thread and fiber C modules moved to
 /// [`crate::thread`] and [`crate::fiber`] on Linux (3.13).
 pub const UNCHARTED_RUNTIME_ABI_VERSION: u32 = 9;
 
@@ -87,15 +96,7 @@ pub(crate) fn nid_entry(nid: &[u8]) -> Option<&'static CStr> {
 // walking our deterministic resolver chain in strangler order lets ported Rust HLE modules
 // intercept NIDs ahead of the C++ GPU shim while keeping missing imports observable.
 pub fn runtime_resolve(name: &CStr, is_data: bool) -> Option<usize> {
-    #[cfg(target_arch = "x86_64")]
-    {
-        libc::resolve(name, is_data)
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        let _ = (name, is_data);
-        None
-    }
+    libc::resolve(name, is_data)
 }
 
 /// One entry of a C module's export table: a symbol name and the host function behind it.
@@ -130,10 +131,14 @@ pub mod ffi {
     /// The address a guest import resolves to, or 0 (`uintptr_t runtime_resolve(const char *name,
     /// int is_data)`).
     ///
+    /// Uses `extern "C-unwind"` (since Rust 1.81, unwinding across plain `extern "C"` aborts;
+    /// imported from `iannitram/universal-libs` `810923dd`). Non-unwinding leaf exports such as
+    /// `uncharted_runtime_version` and `runtime_symbol` remain `extern "C"`.
+    ///
     /// # Safety
     /// `name` is null or a NUL-terminated string.
     #[no_mangle]
-    pub unsafe extern "C" fn runtime_resolve(name: *const c_char, is_data: c_int) -> usize {
+    pub unsafe extern "C-unwind" fn runtime_resolve(name: *const c_char, is_data: c_int) -> usize {
         // SAFETY: forwarded from the caller.
         let Some(name) = (unsafe { c_str(name) }) else {
             return 0;
