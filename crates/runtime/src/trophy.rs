@@ -7,8 +7,8 @@
 //! [`runtime_trophy_resolve`]; the nine `sceNpTrophy*` guest entries resolve through the NIDs in
 //! [`crate::abi::NID_TABLE`].
 //!
-//! run.py has `scripts/trophies.py` leave the texts and icons of the running game's set in
-//! `<out>/trophy/` (`trophies.txt`, `TROPxxx.PNG`); `probe.c` gives that folder to
+//! The launcher extracts the texts and icons of the running game's set into
+//! `<out>/trophy/` (`trophies.txt`, `TROPxxx.PNG`); the loader gives that folder to
 //! [`runtime_trophy_configure`]. Unlocks are kept in `<user>/trophy/<NP communication id>.log`,
 //! one `id unix-time` per line, which the launcher's Trophies page reads too. An unlock shows the
 //! game's trophy notice (the overlay in bbgpu) and earns the platinum when it was the last of the
@@ -614,12 +614,11 @@ fn lossy(text: &[u8]) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(text)
 }
 
-/// A path from the bytes the C side passed (UTF-8 on Windows, see `src/compat_win.h`).
+/// A path from the bytes the C side passed (UTF-8 on Windows).
 fn path(bytes: &[u8]) -> PathBuf {
     #[cfg(unix)]
     {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(bytes))
+        PathBuf::from(crate::os::os_str_from_bytes(bytes))
     }
     #[cfg(not(unix))]
     {
@@ -715,8 +714,7 @@ fn env_bytes(name: &str) -> Option<Vec<u8>> {
     let value = std::env::var_os(name)?;
     #[cfg(unix)]
     {
-        use std::os::unix::ffi::OsStringExt;
-        Some(value.into_vec())
+        Some(crate::os::os_string_into_bytes(value))
     }
     #[cfg(not(unix))]
     {
@@ -749,7 +747,7 @@ pub extern "C" fn runtime_trophy_bind(user_dir: Option<UserDirFn>, notify: Optio
     state().host = Bound { user_dir, notify };
 }
 
-/// The folder run.py prepared for the running game (`--trophies`, `scripts/trophies.py`).
+/// The folder prepared for the running game (`--trophies`).
 ///
 /// # Safety
 /// `dir` is null (ignored) or a NUL-terminated string valid for the call.
@@ -1009,8 +1007,8 @@ mod tests {
         }
     }
 
-    /// A made-up set in the layout scripts/trophies.py writes (tests/test_trophies.py's
-    /// fake pack: a platinum, a bronze and a hidden gold), plus a silver.
+    /// A made-up set in the layout the trophy extractor writes (a platinum, a bronze and a
+    /// hidden gold), plus a silver.
     const SET: &str = "npcommid\tNPWR00000_00\n\
         title\tUncharted\\u2122 Test\n\
         detail\tA made-up\\tset\n\
