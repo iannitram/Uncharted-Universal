@@ -15,7 +15,7 @@
 //! +0x18/+0x1c, +0x24/+0x28, +0x38/+0x3c, the aspect `0x3fe38e39` at +0x20/+0x2c, and the two
 //! values derived from the size (1920/8 and 1080/4) at +0x40/+0x44.
 //!
-//! Larger targets need a larger GPU memory budget ([`grow_budget`]): run.py computes the amounts
+//! Larger targets need a larger GPU memory budget ([`grow_budget`]): the launcher computes the amounts
 //! (`BB_GAME_RT_MB`, `BB_GAME_RT2_MB`, `BB_GAME_FREE_MB`, `BB_GAME_TEX_MB`) and the system direct
 //! memory. `BB_GAME_MOVIE_MB` sizes the movie player's frame buffers ([`patch_movie_slots`]) and
 //! `BB_GAME_SKIP=0x38,0x18` leaves block fields (displacements) at 1920x1080 (diagnostics).

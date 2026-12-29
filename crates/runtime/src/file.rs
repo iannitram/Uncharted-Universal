@@ -102,8 +102,8 @@ impl Errno {
     pub const EAGAIN: Self = Self(35);
     pub const ETIMEDOUT: Self = Self(60);
     pub const ENAMETOOLONG: Self = Self(63);
-    pub const ENOTEMPTY: Self = Self(66);
-    pub const ENOSYS: Self = Self(78);
+    pub const ENOTEMPTY: Self = Self(crate::errno::ENOTEMPTY as i32);
+    pub const ENOSYS: Self = Self(crate::errno::ENOSYS as i32);
 
     /// The guest's value for a host error: `runtime_guest_errno` (`runtime_kernel.c`) for a
     /// host errno, the error's kind otherwise. An error with no guest value is `EIO`.
@@ -154,16 +154,16 @@ fn from_host_code(code: i32) -> Option<Errno> {
         // EPERM .. ENOEXEC, EBADF, ECHILD, ENOMEM .. EFAULT, EBUSY .. EMLINK except ENOTBLK
         // (15) and ETXTBSY (26), EPIPE and ERANGE have FreeBSD's numbers.
         1..=10 | 12..=14 | 16..=25 | 27..=32 | 34 => code,
-        11 => 35,  // EAGAIN
-        35 => 11,  // EDEADLK
-        36 => 63,  // ENAMETOOLONG
-        38 => 78,  // ENOSYS
-        39 => 66,  // ENOTEMPTY
-        40 => 62,  // ELOOP
-        75 => 84,  // EOVERFLOW
-        110 => 60, // ETIMEDOUT
-        125 => 85, // ECANCELED
-        _ => 5,    // EIO: unmapped host error
+        11 => crate::errno::EAGAIN as i32,
+        35 => crate::errno::EDEADLK as i32,
+        36 => crate::errno::ENAMETOOLONG as i32,
+        38 => crate::errno::ENOSYS as i32,
+        39 => crate::errno::ENOTEMPTY as i32,
+        40 => 62, // ELOOP
+        75 => 84, // EOVERFLOW
+        110 => crate::errno::ETIMEDOUT as i32,
+        125 => crate::errno::ECANCELED as i32,
+        _ => crate::errno::EIO as i32, // unmapped host error
     }))
 }
 
@@ -204,8 +204,7 @@ type Result<T> = std::result::Result<T, Errno>;
 
 #[cfg(unix)]
 fn host_path(bytes: &[u8]) -> PathBuf {
-    use std::os::unix::ffi::OsStrExt;
-    std::ffi::OsStr::from_bytes(bytes).into()
+    crate::os::os_str_from_bytes(bytes).into()
 }
 
 #[cfg(not(unix))]
@@ -215,8 +214,7 @@ fn host_path(bytes: &[u8]) -> PathBuf {
 
 #[cfg(unix)]
 fn name_bytes(name: std::ffi::OsString) -> Vec<u8> {
-    use std::os::unix::ffi::OsStringExt;
-    name.into_vec()
+    crate::os::os_string_into_bytes(name)
 }
 
 #[cfg(not(unix))]
@@ -548,7 +546,7 @@ fn dir_builder(mode: u32) -> fs::DirBuilder {
     #[cfg(unix)]
     {
         let mut builder = fs::DirBuilder::new();
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, mode);
+        crate::os::DirBuilderExt::mode(&mut builder, mode);
         builder
     }
     #[cfg(not(unix))]
@@ -747,14 +745,14 @@ fn target(fd: c_int) -> Result<Target> {
 /// The host's stdin, stdout or stderr (`fd` 0-2), never closed.
 #[cfg(unix)]
 fn stdio(fd: c_int) -> Result<ManuallyDrop<File>> {
-    use std::os::fd::FromRawFd;
+    use crate::os::FromRawFd;
     // SAFETY: 0-2 are the process's standard descriptors; ManuallyDrop never closes them.
     Ok(ManuallyDrop::new(unsafe { File::from_raw_fd(fd) }))
 }
 
 #[cfg(windows)]
 fn stdio(fd: c_int) -> Result<ManuallyDrop<File>> {
-    use std::os::windows::io::{FromRawHandle, RawHandle};
+    use crate::os::{FromRawHandle, RawHandle};
     extern "C" {
         fn _get_osfhandle(fd: c_int) -> isize;
     }
@@ -803,10 +801,7 @@ fn open_host(path: &Path, flags: c_int, mode: c_int) -> io::Result<File> {
             options.create(true);
         }
         #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(
-            options,
-            if mode != 0 { mode as u32 } else { 0o644 },
-        );
+        crate::os::OpenOptionsExt::mode(options, if mode != 0 { mode as u32 } else { 0o644 });
         #[cfg(not(unix))]
         let _ = mode;
     };
@@ -1135,12 +1130,12 @@ pub unsafe fn read_into(fd: c_int, dst: *mut u8, size: u64, offset: i64) -> Resu
 
 #[cfg(unix)]
 fn positioned_read(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
-    std::os::unix::fs::FileExt::read_at(file, buffer, offset)
+    crate::os::file_read_at_raw(file, buffer, offset)
 }
 
 #[cfg(windows)]
 fn positioned_read(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
-    std::os::windows::fs::FileExt::seek_read(file, buffer, offset)
+    crate::os::file_read_at_raw(file, buffer, offset)
 }
 
 #[cfg(windows)]
@@ -1185,7 +1180,7 @@ fn pread_side_enabled() -> bool {
 
 #[cfg(windows)]
 fn reopen_read_handle(file: &File) -> Option<File> {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use crate::os::{AsRawHandle, FromRawHandle};
     use windows_sys::Win32::Foundation::GENERIC_READ;
     use windows_sys::Win32::Storage::FileSystem::{
         ReOpenFile, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -1232,12 +1227,12 @@ fn positioned_read(_: &File, _: &mut [u8], _: u64) -> io::Result<usize> {
 
 #[cfg(unix)]
 fn positioned_write(file: &File, buffer: &[u8], offset: u64) -> io::Result<usize> {
-    std::os::unix::fs::FileExt::write_at(file, buffer, offset)
+    crate::os::file_write_at_raw(file, buffer, offset)
 }
 
 #[cfg(windows)]
 fn positioned_write(file: &File, buffer: &[u8], offset: u64) -> io::Result<usize> {
-    std::os::windows::fs::FileExt::seek_write(file, buffer, offset)
+    crate::os::file_write_at_raw(file, buffer, offset)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -1404,7 +1399,7 @@ impl GuestStat {
 
     #[cfg(unix)]
     fn from_metadata(metadata: &Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
+        use crate::os::MetadataExt;
         let time = |seconds: i64, nanoseconds: i64| GuestTimespec {
             seconds,
             nanoseconds,
@@ -1633,11 +1628,11 @@ pub fn access(guest: &[u8], mode: c_int) -> Result<()> {
 
 #[cfg(unix)]
 fn host_access(path: &Path, mode: c_int) -> Result<()> {
-    use std::os::unix::ffi::OsStrExt;
     extern "C" {
         fn access(path: *const c_char, mode: c_int) -> c_int;
     }
-    let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| Errno::ENOENT)?;
+    let path =
+        CString::new(crate::os::os_str_as_bytes(path.as_os_str())).map_err(|_| Errno::ENOENT)?;
     // SAFETY: a NUL-terminated path.
     if unsafe { access(path.as_ptr(), mode & 7) } == 0 {
         Ok(())
