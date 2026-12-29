@@ -1105,6 +1105,45 @@ pub fn key_from_env_or_config(
     None
 }
 
+impl From<Grade> for crate::achievements::AchievementGrade {
+    fn from(grade: Grade) -> Self {
+        match grade {
+            Grade::Platinum => crate::achievements::AchievementGrade::Platinum,
+            Grade::Gold => crate::achievements::AchievementGrade::Gold,
+            Grade::Silver => crate::achievements::AchievementGrade::Silver,
+            Grade::Bronze => crate::achievements::AchievementGrade::Bronze,
+        }
+    }
+}
+
+/// Converts a single unlocked [`Trophy`] into a Hangar v1 [`crate::achievements::AchievementEvent`].
+pub fn to_hangar_event(
+    game: Game,
+    trophy: &Trophy,
+    unlocked_at: u64,
+) -> crate::achievements::AchievementEvent {
+    let app_id = format!("uncharted-{}", game.key());
+    let achievement_id = format!("{:03}", trophy.id);
+    crate::achievements::AchievementEvent::new(
+        app_id,
+        achievement_id,
+        trophy.name.clone(),
+        trophy.grade.into(),
+        unlocked_at,
+    )
+}
+
+/// Converts an unlocked [`Trophy`] to a Hangar v1 event and writes it into `inbox_dir`.
+pub fn emit_hangar_unlock(
+    inbox_dir: &Path,
+    game: Game,
+    trophy: &Trophy,
+    unlocked_at: u64,
+) -> Result<PathBuf> {
+    let event = to_hangar_event(game, trophy, unlocked_at);
+    Ok(crate::achievements::emit_unlock(inbox_dir, &event)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

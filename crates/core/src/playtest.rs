@@ -707,7 +707,8 @@ impl BuildReport {
             Ended::Crash
         } else {
             Ended::Ok
-        };
+        }
+        ;
         let last_section = self
             .broken_sections()
             .first()
@@ -1396,6 +1397,35 @@ fn is_notable_log(line: &str) -> bool {
     is_crash_or_assert(line)
         || line.contains("Crash:")
         || line.to_ascii_lowercase().contains("fault")
+}
+
+/// Windows ViGEmBus driver pre-check state (`#624`): verifies `sc query ViGEmBus` before
+/// installing and warns if an interactive installer (`MsiInstaller` event `1040`/`1042`,
+/// `consent.exe`, or `msiexec.exe`) is already active.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VigembusPrecheck {
+    pub service_running: bool,
+    pub installer_busy: bool,
+    pub uac_prompt_active: bool,
+}
+
+/// Command used to probe the Windows ViGEmBus service status (`#624`).
+pub const VIGEMBUS_QUERY_CMD: &str = "sc query ViGEmBus";
+
+/// Evaluates [`VigembusPrecheck`] and returns an actionable plain-language message when
+/// installation should pause (e.g. `MsiInstaller` event `1040`/`1042`, `consent.exe`, or
+/// `msiexec.exe` active).
+pub fn vigembus_precheck_hint(state: &VigembusPrecheck) -> Option<&'static str> {
+    if state.service_running {
+        return None;
+    }
+    if state.uac_prompt_active {
+        return Some("A Windows UAC prompt (consent.exe) is waiting; approve or dismiss it before installing ViGEmBus.");
+    }
+    if state.installer_busy {
+        return Some("Another Windows installer (msiexec.exe / MsiInstaller 1040-1042) is running; wait for it to finish before installing ViGEmBus.");
+    }
+    Some("ViGEmBus is not running (checked via `sc query ViGEmBus`). Install it to enable virtual controller playtests.")
 }
 
 #[cfg(test)]
