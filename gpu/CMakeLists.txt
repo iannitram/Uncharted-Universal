@@ -162,6 +162,11 @@ endif()
 if (BB_ENABLE_X11)
     pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 endif()
+# Android arm64-v8a (#620): libbbgpu links without X11 when ANDROID is set; windowing uses
+# ANativeWindow / VK_KHR_android_surface supplied by the SDL3 Android host activity.
+if (ANDROID)
+    target_compile_definitions(Vulkan::Headers INTERFACE VK_USE_PLATFORM_ANDROID_KHR)
+endif()
 find_package(miniz QUIET)
 if (NOT miniz_FOUND)
     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

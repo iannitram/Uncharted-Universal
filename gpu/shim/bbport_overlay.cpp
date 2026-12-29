@@ -362,7 +362,7 @@ void Menu() {
         std::snprintf(profile_preview, sizeof(profile_preview), "%s",
                       BbSettings::ProfileLabel(selected_profile));
     }
-    if (ImGui::BeginCombo(T("Profile", "Профиль"), profile_preview)) {
+    if (ImGui::BeginCombo(T("Profile###profile", "Профиль###profile"), profile_preview)) {
         for (int i = 0; i < BbSettings::ProfileCount; ++i) {
             char item_label[96];
             if (i == BbSettings::ProfileAuto) {
@@ -399,7 +399,7 @@ void Menu() {
     } else {
         std::snprintf(vblank_preview, sizeof(vblank_preview), "%d FPS", cur_vblank);
     }
-    if (ImGui::BeginCombo(T("Target frame rate", "Целевая частота"), vblank_preview)) {
+    if (ImGui::BeginCombo(T("Target frame rate###target_fps", "Целевая частота###target_fps"), vblank_preview)) {
         for (const int hz : vblank_choices) {
             const bool allowed = BbSettings::ProfileAllowsFrameRate(effective_profile, hz);
             char label[48];
@@ -431,7 +431,7 @@ void Menu() {
     };
     char cap_preview[48];
     cap_label(cur_cap, cap_preview, sizeof(cap_preview));
-    if (ImGui::BeginCombo(T("Frame rate cap", "Ограничение FPS"), cap_preview)) {
+    if (ImGui::BeginCombo(T("Frame rate cap###fps_cap", "Ограничение FPS###fps_cap"), cap_preview)) {
         for (const int cap : fps_cap_choices) {
             char label[48];
             cap_label(cap, label, sizeof(label));
@@ -453,7 +453,7 @@ void Menu() {
                                "XeSS (Intel)"};
     const char* unsupported = T("— not supported by this GPU", "— не поддерживается видеокартой");
     int upscaler = s.upscaler;
-    if (ImGui::BeginCombo(T("Method", "Метод"), upscalers[upscaler])) {
+    if (ImGui::BeginCombo(T("Method###method", "Метод###method"), upscalers[upscaler])) {
         for (int i = 0; i < BbSettings::UpscalerCount; ++i) {
             const bool gpu_supported = i == BbSettings::UpscalerFsr4 ? s.fsr4_supported.load()
                 : i == BbSettings::UpscalerFsr411 ? s.fsr411_supported.load()
@@ -534,7 +534,7 @@ void Menu() {
     char preset_label[64];
     std::snprintf(preset_label, sizeof(preset_label), "%s (x%.1f)", BbSettings::PresetName(preset),
                   BbSettings::PresetScale(preset));
-    if (ImGui::BeginCombo(T("Preset", "Пресет"), preset_label)) {
+    if (ImGui::BeginCombo(T("Preset###preset", "Пресет###preset"), preset_label)) {
         for (int i = 0; i < BbSettings::PresetCount; ++i) {
             char label[64];
             const float scale = BbSettings::PresetScale(i);
@@ -611,7 +611,7 @@ void Menu() {
     Slider(T("Threshold", "Порог"), s.reactive_threshold, 0.0f, 1.0f);
     Slider(T("Maximum", "Максимум"), s.reactive_max, 0.0f, 1.0f);
     bool show_mask = s.debug_view == BbSettings::DebugReactive;
-    if (ImGui::Checkbox(T("Show the mask (debug)", "Показать маску (отладка)"), &show_mask)) {
+    if (ImGui::Checkbox(T("Show the mask (debug)###show_mask", "Показать маску (отладка)###show_mask"), &show_mask)) {
         s.debug_view = show_mask ? BbSettings::DebugReactive : BbSettings::DebugNone;
     }
     ImGui::EndDisabled();
@@ -622,7 +622,7 @@ void Menu() {
            "Точные векторы для анимированных объектов: одежда и оружие меньше рассыпаются "
            "при движении. Применяется при следующем запуске игры."));
     bool show_motion = s.debug_view == BbSettings::DebugMotion;
-    if (ImGui::Checkbox(T("Show motion vectors (debug)", "Показать векторы движения (отладка)"),
+    if (ImGui::Checkbox(T("Show motion vectors (debug)###show_mv", "Показать векторы движения (отладка)###show_mv"),
                         &show_motion)) {
         s.debug_view = show_motion ? BbSettings::DebugMotion : BbSettings::DebugNone;
     }
@@ -636,7 +636,7 @@ void Menu() {
     const char* frame_gens[] = {T("Off", "Выкл"), T("FSR 3 (any GPU)", "FSR 3 (любая видеокарта)"),
                                 "DLSS (NVIDIA RTX 40/50)"};
     const int frame_gen = s.frame_gen;
-    if (ImGui::BeginCombo(T("Generation", "Генерация"), frame_gens[frame_gen])) {
+    if (ImGui::BeginCombo(T("Generation###generation", "Генерация###generation"), frame_gens[frame_gen])) {
         for (int i = 0; i < BbSettings::FrameGenCount; ++i) {
             const bool gpu_supported = i != BbSettings::FrameGenDlss || s.dlssg_max_multiplier > 1;
             const bool profile_allowed = BbSettings::ProfileAllowsFrameGen(effective_profile, i);
@@ -678,7 +678,7 @@ void Menu() {
         "2560 x 1080", "2560 x 1600", "2880 x 1620", "3200 x 1800", "3440 x 1440", "5120 x 2160"};
     static_assert(int(sizeof(outputs) / sizeof(outputs[0])) == BbSettings::OutputCount);
     const int output = std::clamp(int(s.output_res), 0, BbSettings::OutputCount - 1);
-    if (ImGui::BeginCombo(T("Output resolution", "Выходное разрешение"), outputs[output])) {
+    if (ImGui::BeginCombo(T("Output resolution###output_res", "Выходное разрешение###output_res"), outputs[output])) {
         for (int i = 0; i < BbSettings::OutputCount; ++i) {
             if (ImGui::Selectable(outputs[i], i == output)) {
                 Store(s.output_res, i, true);
@@ -702,7 +702,7 @@ void Menu() {
     const char* live_modes[] = {T("Auto (by GPU)", "Авто (по ГПУ)"),
                                 T("Off (faster)", "Выкл (быстрее)"), T("On", "Вкл")};
     int live = s.live_resolution + 1;
-    if (ImGui::BeginCombo(T("Live resolution changes", "Смена разрешения на лету"), live_modes[live])) {
+    if (ImGui::BeginCombo(T("Live resolution changes###live_res", "Смена разрешения на лету###live_res"), live_modes[live])) {
         for (int i = 0; i < 3; ++i) {
             if (ImGui::Selectable(live_modes[i], i == live)) {
                 Store(s.live_resolution, i - 1, true);
@@ -720,7 +720,7 @@ void Menu() {
            "Применяется после перезапуска игры."));
     ImGui::SeparatorText(T("Stereo 3D (Uncharted 3)", "Стерео 3D (Uncharted 3)"));
     const int stereo_mode = s.stereo_mode;
-    if (ImGui::BeginCombo(T("Stereo mode", "Режим стерео"),
+    if (ImGui::BeginCombo(T("Stereo mode###stereo_mode", "Режим стерео###stereo_mode"),
                           BbSettings::StereoModeLabel(stereo_mode))) {
         for (int i = 0; i < BbSettings::StereoModeCount; ++i) {
             const bool allowed = BbSettings::ProfileAllowsStereo(effective_profile, i);
