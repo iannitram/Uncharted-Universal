@@ -56,16 +56,14 @@ On Arch Linux (tested) the system packages are: `rust clang cmake ninja pkgconf 
 ```bash
 git clone https://github.com/iannitram/Uncharted-Universal.git && cd Uncharted-Universal
 git submodule update --init --recursive
-bash ./build.sh          # writes out/bb-probe and out/gpu/libbbgpu.so
+cargo build --release -p uncharted_cli -p uncharted-app
 ```
 
-`build.sh` may have lost its executable bit after a copy or a sync: run it through `bash` as above. Set `BB_JOBS=<n>` to limit the GPU library's parallel compile.
-
-Run with your own decrypted dump of the collection (CUSA02320; the folder holding `eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`, `sce_sys` and `u1data` / `u2data` / `u3data`). No game files are included or needed for the build.
+Run with your own decrypted `v1.00` (`01.00`) base dump of the collection (the folder holding `eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`, `sce_sys`, and `u1data` / `u2data` / `u3data`). No game files are included or needed for the build.
 
 ```bash
-cargo run -p uncharted_cli -- prepare u3 --dump <your dump folder>
-BB_RUNTIME="$PWD/out/bb-probe" cargo run -p uncharted_cli -- play u3
+uncharted-universal prepare u3
+uncharted-universal play u3
 ```
 
 `BB_EXE` is `u1`, `u2` or `u3`. `BB_FRAME_STATS=1` prints frame statistics every 5 seconds.

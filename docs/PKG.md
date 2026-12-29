@@ -72,7 +72,7 @@ Primary reference: [psdevwiki.com/ps4/PKG_files](https://www.psdevwiki.com/ps4/P
 ## Verified against a real package
 
 The parser was checked against an actual retail package
-(`EP9000-CUSA02344_00-UNCHARTEDTRILOGY`, base and 1.02 update), which is what caught two bugs
+(`<regional-collection-pkg-id>`, base and 1.02 update), which is what caught two bugs
 that the synthetic fixtures could not:
 
 - the header endianness, which had been written little-endian by assumption, and

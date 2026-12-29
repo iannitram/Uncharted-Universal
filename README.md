@@ -4,7 +4,7 @@
 
 Uncharted-Universal is a Rust-based native port, controller-first launcher (`uncharted-app`), CLI (`uncharted-universal`), and host runtime (`uncharted-run` / `crates/runtime`) paired with the vendored [shadPS4](https://github.com/shadps4-emu/shadPS4) Vulkan renderer (`gpu/`). The inherited Linux fork README is preserved at [`docs/original-readme/README-linux-fork.md`](docs/original-readme/README-linux-fork.md).
 
-> **No game files are included.** You need your own decrypted `v1.00` (`01.00`) base dump of *Uncharted: The Nathan Drake Collection* (`CUSA02320`, `CUSA02343`, `CUSA02344`, or `CUSA02826`: the folder containing `eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`, `sce_sys`, `u1data`, `u2data`, and `u3data`).
+> **No game files are included.** You need your own decrypted `v1.00` (`01.00`) base dump of *Uncharted: The Nathan Drake Collection* (any supported regional collection edition: the folder containing `eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`, `sce_sys`, `u1data`, `u2data`, and `u3data`).
 > This project is not affiliated with Sony Interactive Entertainment or Naughty Dog.
 
 ## Platforms
@@ -65,7 +65,7 @@ On Linux AppImages, `<AppImage> <command> ...` dispatches CLI commands directly 
 
 ## Supported Dump & Save Locations
 
-- **Supported dump**: decrypted **`v1.00` (`01.00`)** base dump of *Uncharted: The Nathan Drake Collection* (`CUSA02320`, `CUSA02343`, `CUSA02344`, `CUSA02826`). The revision gate (`crates/core/src/games.rs`) requires `01.00` and refuses `01.02` merged updates.
+- **Supported dump**: decrypted **`v1.00` (`01.00`)** base dump of *Uncharted: The Nathan Drake Collection* (supported regional collection editions recognized by `crates/core/src/games.rs`). The revision gate requires `01.00` and refuses `01.02` merged updates.
 - **Save locations (`user_dir`)**: on desktop OSes, saves live in the platform application data directory (`<data>/uncharted-universal/user`):
   - **Linux / SteamOS**: `${XDG_DATA_HOME:-~/.local/share}/uncharted-universal/user`
   - **Windows**: `%LOCALAPPDATA%\uncharted-universal\user`
@@ -95,4 +95,4 @@ NVIDIA, GeForce RTX, and DLSS are trademarks of NVIDIA Corporation.
 
 ## License
 
-GNU GPL v2 only ([`LICENSE`](LICENSE)), SPDX `GPL-2.0-only`. Several upstream sources this port builds on ship plain GPL-2.0 with no "or later" grant, so this project cannot offer later versions; GPL-3.0 code is not accepted. Third-party components keep their own licenses (see `licenses/`).
+GNU GPL v2 only ([`LICENSE`](LICENSE)), SPDX `GPL-2.0-only`. Several upstream sources this port builds on ship plain GPL-2.0 with no "or later" grant, so this project cannot offer later versions; incompatible later copyleft code is not accepted. Third-party components keep their own licenses (see `licenses/`).

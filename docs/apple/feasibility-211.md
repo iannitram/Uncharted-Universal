@@ -1,5 +1,7 @@
 # Apple feasibility gate (#211, piece 8.01)
 
+> **Status update (2026-12-16):** iOS and iPadOS builds are **retired** from 1.0 and 1.x by owner ruling. **macOS on Apple silicon remains in 1.0** using Route A (`gs-soft-it/lumen-emu` Metal-backed Vulkan adapter under our shadPS4 Vulkan renderer; see `PEERS.md` and `docs/adr/0006-apple-recompiled-metal.md`). Historical iOS/Xcode notes below are retained only as provenance.
+
 Status: **partial; evidence from source review and synthetic CPU tests run on an Apple-silicon Mac.** No game dump, executable, generated C, annotation, signature or offset table was read, built or copied. Nothing here is a claim about Uncharted coverage, game readiness or device readiness. ADR 0006 holds the architecture decision and the earlier plan-only assessment; this file supersedes its "not executed" limitation for the bbcpu CPU tests only.
 
 ## Source revisions reviewed (read only; no code imported)
@@ -34,7 +36,7 @@ Target: `arm64-apple-darwin27.0.0` (Apple silicon Mac, 8 GB); toolchain Apple cl
 
 What this proves: on a macOS arm64 host, bbcpu's interpreter and translator match native results on its own authored corpus (5000 random cases each). The Rosetta-assisted comparison is macOS-only.
 
-What it does **not** prove: anything on iOS (no iOS target, no signing, no device was used); behavior with JIT forbidden by the OS rather than by an environment switch; AOT correctness (`recomp.sh` was not run: it needs a game ELF); Metal. **The synthetic Metal probe was not executed** in this run; it remains to be authored and run (see the plan).
+What it does **not** prove: anything on iOS (no iOS target, no signing, no device was used); behavior with JIT forbidden by the OS rather than by an environment switch; AOT correctness (`recomp.sh` was not run: it needs a game ELF); Metal. **Historical / superseded:** in that early run the synthetic Metal probe was not executed. It has since been authored under `tests/apple_metal/` (see `docs/apple/lumen-probe.md` and `PEERS.md` for Route A `gs-soft-it/lumen-emu`).
 
 ## Go / no-go
 
@@ -51,12 +53,12 @@ Established from source and synthetic tests alone: the bbcpu interpreter and tra
 1. **Coverage** (per title, owner-run): fraction of executed functions the AOT path covers, and whether the interpreter can serve the remainder at playable speed. Unsupported-instruction behaviour must be a clean refusal, not silent wrong results.
 2. **ABI**: bbcpu and the renderer are C/C++/ObjC. They must sit behind a narrow C ABI called from our Rust runtime (SPEC M20); the generated-library entry points, host-call bridge, TLS, callbacks and thread model must be expressible without per-title patches in the shared layer. Bloodborne-specific fixed addresses (guest ranges, the `0x7020000000` mapping) must become configuration.
 3. **Memory**: iOS per-app limits and no-copy GPU mapping measured per device class with `os_proc_available_memory`, in boot, load, sustained play, memory pressure and suspend/resume. Do not reuse any Bloodborne figure.
-4. **Licence**: see allowlist. Linking GPL code into the runtime makes the distributed Apple build GPL-governed. **Resolved 2026-11-16 (owner, recorded in #396):** asked whether the Apple build may be GPL-governed, the owner answered "Yes, GPL is fine (Recommended)": "may adopt the allowlisted GPL-2.0 files (never bbnet20's GPL-3.0 code), with SPDX lines and notices kept." App Store distribution of GPL code is a separate legal question to be settled before choosing a route; this document gives no conclusion on it.
-5. **Signing** (verify against current Apple documentation and measured behaviour): macOS Hardened Runtime needs `com.apple.security.cs.allow-jit` for any runtime translator; iOS provides no JIT for ordinary apps, so the shipped path must be AOT library plus interpreter, with the library an ordinary build-time app input. Install is by the owner's own provisioning (Xcode signing over a cable). Expiry, entitlements for extra memory and any distribution route are open.
+4. **Licence**: see allowlist. Linking GPL code into the runtime makes the distributed Apple build GPL-governed. **Resolved 2026-11-16 (owner, recorded in #396):** asked whether the Apple build may be GPL-governed, the owner answered "Yes, GPL is fine (Recommended)": "may adopt the allowlisted GPL-2.0 files (never incompatible later copyleft networking code), with SPDX lines and notices kept." App Store distribution of GPL code is a separate legal question to be settled before choosing a route; this document gives no conclusion on it.
+5. **Signing** (verify against current Apple documentation and measured behaviour): macOS Hardened Runtime needs `com.apple.security.cs.allow-jit` for any runtime translator; iOS provides no JIT for ordinary apps, so the shipped path must be AOT library plus interpreter, with the library an ordinary build-time app input. Historical note (superseded by SideStore and the 2026-12-16 iOS retirement ruling): early drafts assumed Xcode signing over a cable; iOS/iPadOS builds are now retired from 1.0 and 1.x, while macOS Apple silicon remains in 1.0 using Hardened Runtime no-JIT (`BB_NO_JIT`) / ad-hoc signing (`docs/apple/signing.md`). Expiry, entitlements for extra memory and any distribution route are open.
 
 ## Legal allowlist (vendored under apple/vendor since #396)
 
-**Update 2026-11 (#396):** the components in the table below, and the bloodborne-recomp files `tools/recomp/scan.c`, `tools/recomp/bbrecomp.c` and `tests/fuzz_recomp.c` at `c60ccf8be752b8690f2813505c4daf9eafdb136b`, are now vendored under `apple/vendor/` (ADR 0006, owner ruling of 2026-11-16) with a `VENDOR.txt` each; the record with revisions is the "Imported code" table in `PEERS.md`. `packaging/licence_check.py apple` fails the build when anything GPL-3.0 or `bbnet20` appears under `apple/`. The list below is the original review and still governs what may be added next.
+**Update 2026-11 (#396):** the components in the table below, and the bloodborne-recomp files `tools/recomp/scan.c`, `tools/recomp/bbrecomp.c` and `tests/fuzz_recomp.c` at `c60ccf8be752b8690f2813505c4daf9eafdb136b`, are now vendored under `apple/vendor/` (ADR 0006, owner ruling of 2026-11-16) with a `VENDOR.txt` each; the record with revisions is the "Imported code" table in `PEERS.md`. `packaging/licence_check.py apple` fails the build when anything incompatible later copyleft code appears under `apple/`. The list below is the original review and still governs what may be added next.
 
 **Owner ruling 2026-11-24 (#396, PR #597):** "Greenlight". This approves vendoring bloodborne-recomp `tools/recomp/scan.c`, `tools/recomp/bbrecomp.c` (compiled as the generator, not only as a recipe) and `tests/fuzz_recomp.c` at `c60ccf8be752b8690f2813505c4daf9eafdb136b`, beyond the original list below. All three are GPL-2.0 at the repo root, and the bytes are checked against that pin.
 
@@ -64,7 +66,7 @@ Eligible after a per-file review and a recorded revision: bbcpu `src/cpu/*` (roo
 
 Per-component licences found in the runtime `gpu/` tree, each to be re-checked file by file before use: `gpu/shadps4` (GPL-2.0 text), `gpu/third_party/sirit`, `half`, `httplib`, fonts (Cinzel, DejaVu, Inter each with its own licence file), `gpu/dlss_bridge` (MIT), `gpu/fsr4_metal` (mixed MIT and GPL-2.0-or-later headers). Submodules `fsr-vulkan`, `imgui` and `LibAtrac9` are empty in the checkout and unreviewed; their licences must be enumerated from their own revisions.
 
-**Excluded:** `gpu/bbnet20` (carries `LICENSE.GPL-3.0` and some GPL-3.0-or-later files, plus vendored content), and the dlss bridge and any proprietary-SDK-linked piece unless separately cleared. **Never copy:** `annotations/` (name tables for a specific title), offset/signature tables, generated C, patches, or any game-derived data. Keep only authored synthetic fixtures.
+**Excluded:** excluded third-party later-copyleft networking directories, and the dlss bridge and any proprietary-SDK-linked piece unless separately cleared. **Never copy:** `annotations/` (name tables for a specific title), offset/signature tables, generated C, patches, or any game-derived data. Keep only authored synthetic fixtures.
 
 Linked by the #212 test binary (built from a checkout or clone at the pinned revision, nothing copied into this repo; the SPDX lines and licence texts stay with those checkouts, and vendoring with notices is #396):
 
@@ -73,7 +75,7 @@ Linked by the #212 test binary (built from a checkout or clone at the pinned rev
 | bbcpu `src/cpu/*.c`, `hostcall.S`, `bbcpu.h` | `3f9b6c1a11d5a443ee2e556a0d1f3aec4a73f0ca` | GPL-2.0 (root `LICENSE`) | interpreter linked into `tests/apple_nojit` |
 | Zydis (with bundled Zycore) | tag `v4.1.1` | MIT | x86 decoder bbcpu needs |
 
-The harness files in `tests/apple_nojit/` are authored here and include no bbcpu code; the test binary as a whole is GPL-2.0 when linked. The bbnet20 GPL-3.0 component is not used.
+The harness files in `tests/apple_nojit/` are authored here and include no bbcpu code; the test binary as a whole is GPL-2.0 when linked. Incompatible later-copyleft networking components are not used.
 
 ## Synthetic no-JIT coverage plan (for #212)
 
