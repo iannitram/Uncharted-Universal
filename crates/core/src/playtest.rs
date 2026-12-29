@@ -707,8 +707,7 @@ impl BuildReport {
             Ended::Crash
         } else {
             Ended::Ok
-        }
-        ;
+        };
         let last_section = self
             .broken_sections()
             .first()
