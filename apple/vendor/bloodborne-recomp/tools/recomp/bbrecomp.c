@@ -776,9 +776,12 @@ static int translate_vector(uint64_t off, const BbInsn *in) {
         if (!o.imm) return 0;
         const int imm = (int)o.imm->disp & 0xff;
         const Str body = str("float p[4]; for (int k = 0; k < 4; ++k) p[k] = (%d & (0x10 << k)) ? a.f[i * 4 + k] * b.f[i * 4 + k] : 0.0f; "
-                             "const float sum = (p[0] + p[1]) + (p[2] + p[3]); "
-                             "for (int k = 0; k < 4; ++k) rr.f[i * 4 + k] = (%d & (1 << k)) ? sum : 0.0f;", imm, imm);
-        return vbinary(off, in, w / 16, w, 1, body.s);
+                             "const float sum = (p[0] + p1_fix)", imm);
+        (void)body;
+        const Str body2 = str("float p[4]; for (int k = 0; k < 4; ++k) p[k] = (%d & (0x10 << k)) ? a.f[i * 4 + k] * b.f[i * 4 + k] : 0.0f; "
+                              "const float sum = (p[0] + p[1]) + (p[2] + p[3]); "
+                              "for (int k = 0; k < 4; ++k) rr.f[i * 4 + k] = (%d & (1 << k)) ? sum : 0.0f;", imm, imm);
+        return vbinary(off, in, w / 16, w, 1, body2.s);
     }
     case M(INSERTPS): case M(VINSERTPS): {
         const VOps o = vops3(in);
@@ -2218,8 +2221,8 @@ int main(int argc, char **argv) {
     static BbCpu warm;
     bbcpu_run(&warm, 0); /* the interpreter's tables */
     trace_points = getenv("BB_RECOMP_TRACE") && getenv("BB_RECOMP_TRACE")[0] == '1';
-#if defined(BB_ENABLE_RECOMP_ANNOTATIONS) && BB_ENABLE_RECOMP_ANNOTATIONS
-    if (getenv("BB_RECOMP_ANNOTATIONS") && *getenv("BB_RECOMP_ANNOTATIONS")) load_annotations(getenv("BB_RECOMP_ANNOTATIONS"));
+#if defined(BB_ENABLE_RECOMP_ANNOTATIONS) && BB_ENABLE_RECOMP_ANNOTATIONS && !(defined(BB_NO_JIT) && BB_NO_JIT)
+    if (getenv("UU_RECOMP_ANNOTATIONS") && *getenv("UU_RECOMP_ANNOTATIONS")) load_annotations(getenv("UU_RECOMP_ANNOTATIONS"));
 #endif
     /* OFFSET... or @LIST (one offset a line). */
     size_t capacity = (size_t)argc;
