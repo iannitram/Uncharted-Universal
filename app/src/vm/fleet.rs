@@ -12,6 +12,7 @@
 //! device first, then the paired devices (`app/fixtures/fleet.tsv`).
 
 use crate::focus::{FocusRing, Nav};
+use crate::lang::Texts;
 use uncharted_core::fleet::{self, DeviceRecord};
 use uncharted_core::platform::Os;
 use uncharted_core::Result;
@@ -105,9 +106,19 @@ impl FleetVm {
         self.warning.as_deref()
     }
 
+    /// The localized drift warning using `texts`.
+    pub fn warning_in(&self, texts: &Texts) -> Option<String> {
+        self.warning().map(|w| texts.tr(w))
+    }
+
     /// [`EMPTY`] when no device is paired, else `None`.
     pub fn empty_text(&self) -> Option<&str> {
         (self.paired == 0).then_some(EMPTY)
+    }
+
+    /// The localized empty-state text using `texts`.
+    pub fn empty_text_in(&self, texts: &Texts) -> Option<String> {
+        self.empty_text().map(|e| texts.tr(e))
     }
 
     /// The focused item: a row index, or [`FleetVm::back_index`].

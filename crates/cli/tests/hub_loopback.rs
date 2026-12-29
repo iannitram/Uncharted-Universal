@@ -13,50 +13,12 @@
 
 #![cfg(feature = "hub")]
 
+mod common;
+
+use common::{code, command, uu, TempDir};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-
-const BIN: &str = env!("CARGO_BIN_EXE_uncharted-universal");
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("uu-hub-loopback-{}-{label}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-/// The binary with a clean environment whose user folders are under `root`.
-fn command(root: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(BIN);
-    command.args(args).env_clear();
-    for (name, sub) in [
-        ("HOME", "home"),
-        ("XDG_DATA_HOME", "data"),
-        ("XDG_CONFIG_HOME", "config"),
-        ("USERPROFILE", "home"),
-        ("LOCALAPPDATA", "data"),
-        ("APPDATA", "config"),
-    ] {
-        command.env(name, root.join(sub));
-    }
-    // Windows needs its system folder to start any process.
-    if let Some(system_root) = std::env::var_os("SystemRoot") {
-        command.env("SystemRoot", system_root);
-    }
-    command
-}
+use std::process::Output;
 
 /// The per-user data folder `command` gives the binary under `root`: `XDG_DATA_HOME` on Linux,
 /// `LOCALAPPDATA` on Windows (both `<root>/data`), `<HOME>/Library/Application Support` on the
@@ -77,14 +39,6 @@ impl Drop for Running {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
-}
-
-fn uu(root: &Path, args: &[&str]) -> Output {
-    command(root, args).output().unwrap()
-}
-
-fn code(output: &Output) -> i32 {
-    output.status.code().unwrap()
 }
 
 fn stderr(output: &Output) -> String {

@@ -185,7 +185,7 @@ fn hub(args: &[&str], cx: &Cx, progress: &mut dyn FnMut(&str)) -> Outcome {
     };
     let Some(folder) = folder.or_else(|| find_dump(cx, only)) else {
         return fail(
-            "no dump found: give its folder, as setup hub /home/deck/Games/CUSA02320".into(),
+            "no dump found: give its folder, as setup hub /home/deck/Games/<TITLE_ID>".into(),
         );
     };
     progress(&format!("checking {}", folder.display()));

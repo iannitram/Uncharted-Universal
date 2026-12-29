@@ -17,6 +17,7 @@
 //! comes back as an [`Event`].
 
 use crate::focus::{self, Digits, Grid};
+use crate::lang::Texts;
 use crate::screen::Input;
 use std::path::PathBuf;
 use uncharted_core::dump::DumpReport;
@@ -1364,7 +1365,7 @@ impl FirstRun {
             }
         );
         let field = match &self.step {
-            Step::PickDump { .. } => "The dump folder, as /home/deck/Games/CUSA02320",
+            Step::PickDump { .. } => "The dump folder, as /home/deck/Games/<TITLE_ID>",
             Step::FindHub { .. } => "The hub's address and port, as 192.168.1.20:47210",
             Step::Nextcloud { active, .. } => match active {
                 NextcloudField::Url => "Nextcloud address, as https://cloud.example.com",
@@ -1426,6 +1427,21 @@ impl FirstRun {
                 .as_ref()
                 .map(|editor| editor.view_masked(field_secret)),
         }
+    }
+
+    /// Localized view using `texts`.
+    pub fn view_in(&self, texts: &Texts) -> FirstRunView {
+        let mut view = self.view();
+        view.title = texts.tr(&view.title);
+        for line in &mut view.lines {
+            *line = texts.tr(line);
+        }
+        for option in &mut view.options {
+            *option = texts.tr(option);
+        }
+        view.field = texts.tr(&view.field);
+        view.error = texts.tr(&view.error);
+        view
     }
 }
 

@@ -6,6 +6,8 @@
 //! the device line and the play time line. A field that is `None` gives no line, never an error
 //! or a placeholder word. English only until the seven languages (2.09).
 
+use crate::lang::Texts;
+
 /// What the card needs to know about time: now, and this device's offset from UTC (seconds,
 /// east positive) at a given moment, so a save made before a daylight-saving change still shows
 /// its own local time.
@@ -73,6 +75,21 @@ pub fn play_time_line(secs: u64) -> String {
     } else {
         format!("Play time {} h {} min", minutes / 60, minutes % 60)
     }
+}
+
+/// Localized card time line using `texts`.
+pub fn saved_line_in(saved_unix: u64, clock: &Clock, texts: &Texts) -> String {
+    texts.tr(&saved_line(saved_unix, clock))
+}
+
+/// Localized card device line using `texts`.
+pub fn device_line_in(device: &str, texts: &Texts) -> String {
+    texts.tr(&device_line(device))
+}
+
+/// Localized card play-time line using `texts`.
+pub fn play_time_line_in(secs: u64, texts: &Texts) -> String {
+    texts.tr(&play_time_line(secs))
 }
 
 #[cfg(test)]

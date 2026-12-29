@@ -8,6 +8,7 @@
 
 use crate::card::{self, Clock};
 use crate::focus::{FocusRing, Nav};
+use crate::lang::Texts;
 use crate::load::GameTrophies;
 use crate::screen::Input;
 use std::fs;
@@ -73,6 +74,29 @@ impl TrophiesVm {
 
     pub fn page(&self) -> &GameTrophiesPage {
         &self.pages[self.current]
+    }
+
+    /// Localized copy of the current game's trophy page using `texts`.
+    pub fn page_in(&self, texts: &Texts) -> GameTrophiesPage {
+        let p = self.page();
+        GameTrophiesPage {
+            game: p.game,
+            title: texts.tr(&p.title),
+            summary: texts.tr(&p.summary),
+            empty_text: texts.tr(&p.empty_text),
+            rows: p
+                .rows
+                .iter()
+                .map(|r| TrophyRow {
+                    name: texts.tr(&r.name),
+                    detail: texts.tr(&r.detail),
+                    grade: texts.tr(&r.grade),
+                    unlocked: r.unlocked,
+                    when: texts.tr(&r.when),
+                    icon: r.icon.clone(),
+                })
+                .collect(),
+        }
     }
 
     /// Focused item: `0..rows.len()` for a row, `rows.len()` for Back.
