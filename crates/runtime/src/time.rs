@@ -244,6 +244,42 @@ pub mod ffi {
     }
 }
 
+/// Swapchain presentation pacing modes for frame-rate delta clamping (#111).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentPacingMode {
+    Mailbox,
+    Fifo,
+}
+
+/// Maximum tolerated FPS delta budget (in frames per second) before clamping pacing adjustments.
+pub const MAX_FPS_DELTA_BUDGET: u32 = 5;
+
+/// Clamps the observed shortfall between `target_fps` (e.g. 30 or 60 Hz) and `measured_fps`
+/// to `0..=MAX_FPS_DELTA_BUDGET` (`<= 5`) for `Mailbox` and `FIFO` pacing (#111).
+pub const fn clamp_fps_delta_budget(
+    _mode: PresentPacingMode,
+    target_fps: u32,
+    measured_fps: u32,
+) -> u32 {
+    if measured_fps >= target_fps {
+        0
+    } else {
+        let delta = target_fps - measured_fps;
+        if delta > MAX_FPS_DELTA_BUDGET {
+            MAX_FPS_DELTA_BUDGET
+        } else {
+            delta
+        }
+    }
+}
+
+/// Smooths Steam Deck 30 Hz jump/climb timestep spikes when `BB_U1_DT_SMOOTH` is active (#117).
+pub fn smooth_30hz_dt(prev_dt: f32, raw_dt: f32) -> f32 {
+    let clamped = raw_dt.clamp(1.0 / 60.0, 1.0 / 20.0);
+    let blended = prev_dt * 0.5 + clamped * 0.5;
+    blended.clamp(1.0 / 60.0, 1.0 / 20.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,40 +415,4 @@ mod tests {
             prev = next;
         }
     }
-}
-
-/// Swapchain presentation pacing modes for frame-rate delta clamping (#111).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresentPacingMode {
-    Mailbox,
-    Fifo,
-}
-
-/// Maximum tolerated FPS delta budget (in frames per second) before clamping pacing adjustments.
-pub const MAX_FPS_DELTA_BUDGET: u32 = 5;
-
-/// Clamps the observed shortfall between `target_fps` (e.g. 30 or 60 Hz) and `measured_fps`
-/// to `0..=MAX_FPS_DELTA_BUDGET` (`<= 5`) for `Mailbox` and `FIFO` pacing (#111).
-pub const fn clamp_fps_delta_budget(
-    _mode: PresentPacingMode,
-    target_fps: u32,
-    measured_fps: u32,
-) -> u32 {
-    if measured_fps >= target_fps {
-        0
-    } else {
-        let delta = target_fps - measured_fps;
-        if delta > MAX_FPS_DELTA_BUDGET {
-            MAX_FPS_DELTA_BUDGET
-        } else {
-            delta
-        }
-    }
-}
-
-/// Smooths Steam Deck 30 Hz jump/climb timestep spikes when `BB_U1_DT_SMOOTH` is active (#117).
-pub fn smooth_30hz_dt(prev_dt: f32, raw_dt: f32) -> f32 {
-    let clamped = raw_dt.clamp(1.0 / 60.0, 1.0 / 20.0);
-    let blended = prev_dt * 0.5 + clamped * 0.5;
-    blended.clamp(1.0 / 60.0, 1.0 / 20.0)
 }
