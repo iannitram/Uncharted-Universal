@@ -24,6 +24,8 @@
         android:name="org.uncharted.universal.permission.READ_SHARED_TOKEN"
         android:protectionLevel="signature" />
     <uses-permission android:name="org.uncharted.universal.permission.READ_SHARED_TOKEN" />
+    <!-- Hangar v1 achievements integration (Universal-Lib). -->
+    <uses-permission android:name="net.potn.craft_launcher.permission.ACHIEVEMENTS_WRITE" />
 
     <!-- Vulkan 1.1+ required; explicit Turnip or validated system driver is checked at startup. -->
     <uses-feature
@@ -38,6 +40,7 @@
         <package android:name="org.uncharted.universal.u1" />
         <package android:name="org.uncharted.universal.u2" />
         <package android:name="org.uncharted.universal.u3" />
+        <package android:name="net.potn.craft_launcher" />
         <package android:name="com.android.chrome" />
     </queries>
 
@@ -87,11 +90,6 @@
             android:name="org.uncharted.universal.GameDownload"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name="org.uncharted.universal.GameDownloadJob"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <provider
             android:name="org.uncharted.universal.SharedTokenProvider"

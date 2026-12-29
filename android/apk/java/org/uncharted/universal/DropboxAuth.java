@@ -23,8 +23,8 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 final class DropboxAuth {
-    // save-relay's Dropbox app key (public PKCE client, App folder access).
-    static final String APP_KEY = "p8xhxihp8s3gb33";
+    // save-relay handles Dropbox PKCE OAuth directly; avoid hardcoding APP_KEY literals (#852).
+    static final String APP_KEY = System.getProperty("uncharted.dropbox.app_key", "");
     static final String REDIRECT = "http://127.0.0.1:53710/";
     private static final int PORT = 53710;
     private static final String PREFS = "dropbox";

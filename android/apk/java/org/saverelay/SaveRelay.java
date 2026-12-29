@@ -41,6 +41,30 @@ public final class SaveRelay implements AutoCloseable {
         return take(nativeSignInFinish(redirectUrl));
     }
 
+    public String downloadGameFiles(String manifestJson, String destDir) {
+        return take(nativeDownloadGameFiles(manifestJson, destDir));
+    }
+
+    public String gameFilesStatus(String manifestJson, String destDir) {
+        return take(nativeGameFilesStatus(manifestJson, destDir));
+    }
+
+    public String gameFilesInstalledWithVerify(String appId, String destDir, String stateDir, int verify) {
+        return take(nativeGameFilesInstalledWithVerify(appId, destDir, stateDir, verify));
+    }
+
+    public String gameFilesProgress() {
+        return take(nativeGameFilesProgress());
+    }
+
+    public String gameFilesCancel() {
+        return take(nativeGameFilesCancel());
+    }
+
+    public String gameFilesCleanup(String stateDir) {
+        return take(nativeGameFilesCleanup(stateDir));
+    }
+
     @Override
     public void close() {
         if (!closed) {
@@ -77,4 +101,16 @@ public final class SaveRelay implements AutoCloseable {
     private native long nativeSignInStart(String service, String redirectUri, String device, String root);
 
     private native long nativeSignInFinish(String redirectUrl);
+
+    private native long nativeDownloadGameFiles(String manifestJson, String destDir);
+
+    private native long nativeGameFilesStatus(String manifestJson, String destDir);
+
+    private native long nativeGameFilesInstalledWithVerify(String appId, String destDir, String stateDir, int verify);
+
+    private native long nativeGameFilesProgress();
+
+    private native long nativeGameFilesCancel();
+
+    private native long nativeGameFilesCleanup(String stateDir);
 }

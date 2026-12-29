@@ -226,7 +226,7 @@ if [[ ${1:-} == --test ]]; then
         tail -40 out/gpu-tests-build.log >&2
         echo 'GPU test build failed (full log: out/gpu-tests-build.log)' >&2; exit 1
     fi
-    for test in "${tests[@]:0:32}"; do "out/gpu/$test"; done
+    for test in "${tests[@]}"; do "out/gpu/$test"; done
     out/uncharted-run --help > /dev/null
     rc=0; out/uncharted-run --no-such-option > /dev/null 2>&1 || rc=$?
     if [[ $rc -ne 2 ]]; then

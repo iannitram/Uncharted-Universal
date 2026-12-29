@@ -375,10 +375,18 @@ PY
     LINKERNSBYPASS_LIB="$ADRENO_BLD/lib/linkernsbypass/liblinkernsbypass.a"
 fi
 
-# Debug keystore for local/CI thin APK signing unless overridden.
-KEYSTORE="${APK_KEYSTORE:-$HOME/.android/uncharted-universal-debug.keystore}"
-KEYSTORE_PASS="${APK_KEYSTORE_PASS:-android}"
-KEY_ALIAS="${APK_KEY_ALIAS:-androiddebugkey}"
+# Shared Hangar release keystore lookup (Universal-Lib 3c544c43):
+# UNCHARTED_ANDROID_KEYSTORE -> $XDG_CONFIG_HOME/craft-launcher/keys/android-release.keystore -> APK_KEYSTORE -> persistent config keystore.
+HANGAR_KEYSTORE="${XDG_CONFIG_HOME:-$HOME/.config}/craft-launcher/keys/android-release.keystore"
+if [[ -n "${UNCHARTED_ANDROID_KEYSTORE:-}" ]]; then
+    KEYSTORE="$UNCHARTED_ANDROID_KEYSTORE"
+elif [[ -f "$HANGAR_KEYSTORE" ]]; then
+    KEYSTORE="$HANGAR_KEYSTORE"
+else
+    KEYSTORE="${APK_KEYSTORE:-$HOME/.android/uncharted-universal-debug.keystore}"
+fi
+KEYSTORE_PASS="${UNCHARTED_ANDROID_KEYSTORE_PASS:-${APK_KEYSTORE_PASS:-android}}"
+KEY_ALIAS="${UNCHARTED_ANDROID_KEY_ALIAS:-${APK_KEY_ALIAS:-androiddebugkey}}"
 
 if [[ ! -f "$KEYSTORE" ]]; then
     mkdir -p "$(dirname "$KEYSTORE")"

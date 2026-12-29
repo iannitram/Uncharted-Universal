@@ -19,4 +19,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
     }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        guard let url = URLContexts.first?.url else { return }
+        url.absoluteString.withCString { ptr in
+            if let result = save_relay_sign_in_finish(ptr) {
+                save_relay_free(result)
+            }
+        }
+    }
 }

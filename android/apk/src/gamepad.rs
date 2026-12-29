@@ -88,12 +88,25 @@ pub struct AndroidGamepadAdapter {
     devices: HashMap<i32, DeviceState>,
 }
 
+/// Detects the button-prompt style for an Android gamepad, including `xinput`,
+/// `sixaxis`, and `ps3 controller` names before delegating to core heuristics (#915).
+pub fn detect_controller_family(vendor_id: Option<u16>, name: &str) -> PromptStyle {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("sixaxis") || lower.contains("ps3 controller") {
+        return PromptStyle::PlayStation;
+    }
+    if lower.contains("xinput") {
+        return PromptStyle::Xbox;
+    }
+    PromptStyle::from_android_device(vendor_id, name)
+}
+
 impl AndroidGamepadAdapter {
     pub fn connect_device(&mut self, device_id: i32, vendor_id: Option<u16>, name: &str) {
         self.devices.insert(
             device_id,
             DeviceState {
-                style: PromptStyle::from_android_device(vendor_id, name),
+                style: detect_controller_family(vendor_id, name),
                 stick_x_held: false,
                 stick_y_held: false,
                 hat_x_held: false,
