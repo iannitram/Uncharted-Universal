@@ -16,7 +16,7 @@ The APK UI is built with native Android Java views and JNI bridges rather than S
   (`useLegacyPackaging=true`) as required by `android/driver_loader.cpp`.
 - `java/org/uncharted/universal/`: Java launcher, download, and relay UI layer:
   `Home.java`, `Screen.java`, `GameActivity.java`, `GameInfo.java`, `GameDownload.java`,
-  `GameDownloadJob.java`, `DropboxAuth.java`, `Relay.java`, and `SharedTokenProvider.java`.
+  `DropboxAuth.java`, `Relay.java`, `InputClassifier.java`, and `SharedTokenProvider.java`.
 - `java/org/saverelay/`: Java Save Relay bridge classes:
   `SaveRelay.java`, `SaveRelayHost.java`, and `SaveRelayResponse.java`.
 - `native/`: C/C++ JNI and `NativeActivity` bridges:

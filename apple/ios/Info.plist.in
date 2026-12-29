@@ -86,5 +86,16 @@
     <integer>@NUMBER@</integer>
     <key>UURelayManifest</key>
     <string>@RELAY_MANIFEST@</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>@BUNDLE_ID@</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>uncharted-@GAME@</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>

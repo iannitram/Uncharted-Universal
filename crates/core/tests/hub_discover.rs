@@ -233,8 +233,25 @@ fn fake_hub(net: &dyn Mdns, code: &'static str) -> std::thread::JoinHandle<Strin
         },
     )
     .unwrap();
+    listener.set_nonblocking(true).unwrap();
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    break stream;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "fake_hub timed out waiting for loopback connection"
+                    );
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => panic!("fake_hub accept failed: {e}"),
+            }
+        };
         let mut device = TcpTransport::from_stream(stream).unwrap();
         let peer = pair_limited(
             &mut device,
@@ -290,7 +307,17 @@ fn real_mdns_finds_a_fake_hub_on_loopback() {
 
     let net = MdnsDaemon::loopback_only().unwrap();
     let hub = fake_hub(&net, "604117");
-    let hubs = discover(5000).unwrap();
+    let browser = MdnsDaemon::loopback_only().unwrap();
+    let mut hubs = Vec::new();
+    for _ in 0..3 {
+        hubs = discover_on(&browser, 2500).unwrap();
+        if hubs
+            .iter()
+            .any(|f| f.hub == "strix-halo" && f.addr.is_loopback())
+        {
+            break;
+        }
+    }
     assert!(hubs.iter().all(|f| is_home_network(f.addr)));
     let device = find_and_pair(&hubs, "604117");
     assert!(device.contains("strix-halo"));

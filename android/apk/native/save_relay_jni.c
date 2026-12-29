@@ -738,3 +738,64 @@ JNIEXPORT jlong JNICALL Java_org_saverelay_SaveRelay_nativeSignInFinish(
   LEAVE_STRING(redirect, redirect_text);
   return (jlong)(intptr_t)line;
 }
+
+JNIEXPORT jlong JNICALL Java_org_saverelay_SaveRelay_nativeDownloadGameFiles(
+    JNIEnv *env, jobject thiz, jstring manifest, jstring dest) {
+  (void)thiz;
+  char *manifest_text = ENTER_STRING(manifest);
+  char *dest_text = ENTER_STRING(dest);
+  char *line = save_relay_download_game_files(manifest_text, dest_text);
+  LEAVE_STRING(manifest, manifest_text);
+  LEAVE_STRING(dest, dest_text);
+  return (jlong)(intptr_t)line;
+}
+
+JNIEXPORT jlong JNICALL Java_org_saverelay_SaveRelay_nativeGameFilesStatus(
+    JNIEnv *env, jobject thiz, jstring manifest, jstring dest) {
+  (void)thiz;
+  char *manifest_text = ENTER_STRING(manifest);
+  char *dest_text = ENTER_STRING(dest);
+  char *line = save_relay_game_files_status(manifest_text, dest_text);
+  LEAVE_STRING(manifest, manifest_text);
+  LEAVE_STRING(dest, dest_text);
+  return (jlong)(intptr_t)line;
+}
+
+JNIEXPORT jlong JNICALL
+Java_org_saverelay_SaveRelay_nativeGameFilesInstalledWithVerify(
+    JNIEnv *env, jobject thiz, jstring app_id, jstring dest, jstring state,
+    jint verify) {
+  (void)thiz;
+  char *app_id_text = ENTER_STRING(app_id);
+  char *dest_text = ENTER_STRING(dest);
+  char *state_text = ENTER_STRING(state);
+  char *line = save_relay_game_files_installed_with_verify(
+      app_id_text, dest_text, state_text, (int)verify);
+  LEAVE_STRING(app_id, app_id_text);
+  LEAVE_STRING(dest, dest_text);
+  LEAVE_STRING(state, state_text);
+  return (jlong)(intptr_t)line;
+}
+
+JNIEXPORT jlong JNICALL Java_org_saverelay_SaveRelay_nativeGameFilesProgress(
+    JNIEnv *env, jobject thiz) {
+  (void)env;
+  (void)thiz;
+  return (jlong)(intptr_t)save_relay_game_files_progress();
+}
+
+JNIEXPORT jlong JNICALL Java_org_saverelay_SaveRelay_nativeGameFilesCancel(
+    JNIEnv *env, jobject thiz) {
+  (void)env;
+  (void)thiz;
+  return (jlong)(intptr_t)save_relay_game_files_cancel();
+}
+
+JNIEXPORT jlong JNICALL Java_org_saverelay_SaveRelay_nativeGameFilesCleanup(
+    JNIEnv *env, jobject thiz, jstring state) {
+  (void)thiz;
+  char *state_text = ENTER_STRING(state);
+  char *line = save_relay_game_files_cleanup(state_text);
+  LEAVE_STRING(state, state_text);
+  return (jlong)(intptr_t)line;
+}

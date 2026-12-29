@@ -13,7 +13,8 @@ signature and is not notarized.
 - A Developer ID certificate and notarization need the paid Apple Developer Program account and the
   signing secrets that are still the owner's to provide (save-relay#287). The 1.0 line does not wait
   for them.
-- The same holds for the iOS apps: they are sideloaded ad hoc and re-signed by the sideloading tool.
+- **iOS/iPadOS retired (2026-12-16):** earlier sideloading notes (SideStore) are historical only; iOS and iPadOS builds are retired from 1.0 and 1.x. **macOS on Apple silicon remains in 1.0.**
+- **Hardened Runtime / no-JIT (`BB_NO_JIT`):** macOS Hardened Runtime supports `BB_NO_JIT` for AOT + interpreter execution without runtime JIT entitlements.
 
 ## What the player sees
 

@@ -227,7 +227,8 @@ pub mod linux {
         context: *mut c_void,
     ) {
         if !context.is_null() {
-            // SAFETY: `context` is a kernel-provided `ucontext_t *`.\n            unsafe { dump_frames(&*(context as *const libc::ucontext_t)) };
+            // SAFETY: `context` is a kernel-provided `ucontext_t *`.
+            unsafe { dump_frames(&*(context as *const libc::ucontext_t)) };
         }
     }
 
@@ -605,9 +606,17 @@ mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     use std::sync::atomic::AtomicBool;
+    use std::sync::Mutex;
+
+    // Serialize tests that mutate process-wide FAULT_RECOVER_FN / BENCHMARK_CRASH_FN / fault_context
+    // so forked SIGSEGV children never inherit dummy_recover (which returns 1 without mprotect).
+    static FAULT_HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn configure_context_and_hooks_roundtrip() {
+        let _guard = FAULT_HOOK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         configure_fault_context(0x4000_0000, 0x5555_0000, true);
         assert_eq!(fault_context(), (0x4000_0000, 0x5555_0000, true));
 
@@ -643,6 +652,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn forked_sigsegv_recovery_and_fatal_crash_line() {
+        let _guard = FAULT_HOOK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Run signal-handler tests in forked child processes so parallel tests (e.g. red_zone)
         // never race on the process-wide SIGSEGV handler.
 
@@ -663,6 +675,7 @@ mod tests {
         let pid2 = unsafe { libc::fork() };
         assert!(pid2 >= 0);
         if pid2 == 0 {
+            unsafe { libc::alarm(5) };
             let page = unsafe {
                 libc::mmap(
                     std::ptr::null_mut(),
@@ -702,11 +715,15 @@ mod tests {
             }
         }
         let mut pipefd = [0 as libc::c_int; 2];
-        assert_eq!(unsafe { libc::pipe(pipefd.as_mut_ptr()) }, 0);
+        assert_eq!(
+            unsafe { libc::pipe2(pipefd.as_mut_ptr(), libc::O_CLOEXEC) },
+            0
+        );
         let pid3 = unsafe { libc::fork() };
         assert!(pid3 >= 0);
         if pid3 == 0 {
             unsafe {
+                libc::alarm(5);
                 libc::close(pipefd[0]);
                 libc::dup2(pipefd[1], 2);
                 libc::close(pipefd[1]);

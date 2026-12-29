@@ -8,7 +8,7 @@
 //! uu-recomp --title u1|u2|u3 [--game-dir <folder>] [--out <folder>] [--jobs <n>] [--allow-no-dynamic]
 //! ```
 //!
-//! `--game-dir` is the dump's game folder (default `~/Games/shadps4 games/CUSA02320`); the
+//! `--game-dir` is the dump's game folder (default `~/Games/shadps4 games/<title>`); the
 //! executable is the title's (`eboot.bin`, `big2-ps4_Shipping.elf`, `big3-ps4_Shipping.elf`).
 //! `--out` defaults to `~/Games/Uncharted-Universal/recomp-out/<title>/` and is refused when
 //! it is inside a git checkout or the dump: the library holds the game's code and is never
@@ -25,18 +25,19 @@ mod apple {
     use std::path::{Path, PathBuf};
     use std::process::ExitCode;
     use uncharted_core::games::Game;
-    use uncharted_core::link::recomp_inputs;
+    use uncharted_core::link::recomp_inputs_from_image;
+    use uncharted_core::platform::{AppDirs, Os, Vars};
     use uncharted_core::prepare::prepare_recomp_input;
+    use uncharted_core::setup::dump_folder;
     use uncharted_recomp::guard::{check_output_dir, expand_home, resolve};
     use uncharted_recomp::pipeline::{run, Request};
 
-    const DEFAULT_GAME_DIR: &str = "~/Games/shadps4 games/CUSA02320";
     const USAGE: &str = "usage: uu-recomp --title u1|u2|u3 [--game-dir <folder>] [--out <folder>] [--jobs <n>] [--allow-no-dynamic]";
 
     #[derive(Debug, PartialEq, Eq)]
     struct Args {
         game: Game,
-        game_dir: PathBuf,
+        game_dir: Option<PathBuf>,
         out: Option<PathBuf>,
         jobs: usize,
         allow_no_dynamic: bool,
@@ -50,7 +51,7 @@ mod apple {
 
     fn parse(args: &[OsString]) -> Result<Action, String> {
         let mut game = None;
-        let mut game_dir = PathBuf::from(DEFAULT_GAME_DIR);
+        let mut game_dir: Option<PathBuf> = None;
         let mut out = None;
         let mut jobs = std::thread::available_parallelism()
             .map_or(2, |n| n.get())
@@ -58,12 +59,31 @@ mod apple {
         let mut allow_no_dynamic = false;
         let mut it = args.iter();
         while let Some(arg) = it.next() {
-            let mut value = |name: &str| {
-                it.next()
-                    .cloned()
-                    .ok_or_else(|| format!("{name} needs a value"))
+            let text = arg.to_str();
+            let (flag, inline_val) = match text {
+                Some(s) if s.starts_with("--") => match s.split_once('=') {
+                    Some((k, v)) => (Some(k), Some(OsString::from(v))),
+                    None => (Some(s), None),
+                },
+                _ => (text, None),
             };
-            match arg.to_str() {
+            let mut value = |name: &str| -> Result<OsString, String> {
+                if let Some(v) = inline_val.clone() {
+                    if v.is_empty() {
+                        return Err(format!("{name} needs a value"));
+                    }
+                    return Ok(v);
+                }
+                let next = it
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| format!("{name} needs a value"))?;
+                if next.to_str().is_some_and(|s| s.starts_with("--")) {
+                    return Err(format!("{name} needs a value"));
+                }
+                Ok(next)
+            };
+            match flag {
                 Some("--help" | "-h") => return Ok(Action::Help),
                 Some("--title") => {
                     let key = value("--title")?;
@@ -71,7 +91,7 @@ mod apple {
                         format!("--title {}: expected u1, u2 or u3", key.to_string_lossy())
                     })?);
                 }
-                Some("--game-dir") => game_dir = PathBuf::from(value("--game-dir")?),
+                Some("--game-dir") => game_dir = Some(PathBuf::from(value("--game-dir")?)),
                 Some("--out") => out = Some(PathBuf::from(value("--out")?)),
                 Some("--jobs") => {
                     jobs = value("--jobs")?
@@ -121,7 +141,15 @@ mod apple {
             Some(text) => expand_home(text, home.as_deref()),
             None => path.to_path_buf(),
         };
-        let game_dir = expand(&args.game_dir);
+        let env = |k: &str| std::env::var(k).ok();
+        let dirs = Vars::from_lookup(Os::current(), env)
+            .ok()
+            .map(|vars| AppDirs::new(&vars));
+        let game_dir = match &args.game_dir {
+            Some(path) => expand(path),
+            None => dump_folder(args.game, env, dirs.as_ref())
+                .ok_or("--game-dir is required (or set BB_GAME_DIR)")?,
+        };
         let key = args.game.key();
         let out_default = PathBuf::from(format!("~/Games/Uncharted-Universal/recomp-out/{key}"));
         let out = expand(args.out.as_deref().unwrap_or(&out_default));
@@ -133,8 +161,8 @@ mod apple {
         let prepared = prepare_recomp_input(&game_dir, args.game)
             .map_err(|e| format!("{}: {e}", game_dir.display()))?;
         let image = prepared.image;
-        let inputs =
-            recomp_inputs(&prepared.bytes).map_err(|e| format!("{}: {e}", prepared.executable))?;
+        let inputs = recomp_inputs_from_image(&image)
+            .map_err(|e| format!("{}: {e}", prepared.executable))?;
         if !inputs.has_dynamic {
             if !args.allow_no_dynamic {
                 return Err(format!(
@@ -194,11 +222,12 @@ mod apple {
                 Action::Help => panic!("--out -h should not trigger help"),
             }
 
-            let game_help =
-                parse(&[os("--title"), os("u2"), os("--game-dir"), os("--help")]).unwrap();
+            assert!(parse(&[os("--title"), os("u2"), os("--game-dir"), os("--help")]).is_err());
+
+            let game_help = parse(&[os("--title"), os("u2"), os("--game-dir=--help")]).unwrap();
             match game_help {
-                Action::Run(a) => assert_eq!(a.game_dir, PathBuf::from("--help")),
-                Action::Help => panic!("--game-dir --help should not trigger help"),
+                Action::Run(a) => assert_eq!(a.game_dir, Some(PathBuf::from("--help"))),
+                Action::Help => panic!("--game-dir=--help should not trigger help"),
             }
         }
 
