@@ -84,8 +84,12 @@ pub fn dump(root: &Path) -> PathBuf {
     dump
 }
 
-/// Runs the binary with a clean environment whose user folders are under `root`.
-pub fn uu(root: &Path, args: &[&str]) -> Output {
+pub fn make_dump(root: &Path) -> PathBuf {
+    dump(root)
+}
+
+/// Builds a command for the binary with a clean environment whose user folders are under `root`.
+pub fn command(root: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(BIN);
     command.args(args).env_clear();
     for (name, sub) in [
@@ -102,7 +106,12 @@ pub fn uu(root: &Path, args: &[&str]) -> Output {
     if let Some(system_root) = std::env::var_os("SystemRoot") {
         command.env("SystemRoot", system_root);
     }
-    command.output().unwrap()
+    command
+}
+
+/// Runs the binary with a clean environment whose user folders are under `root`.
+pub fn uu(root: &Path, args: &[&str]) -> Output {
+    command(root, args).output().unwrap()
 }
 
 pub fn code(output: &Output) -> i32 {

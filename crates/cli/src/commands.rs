@@ -1262,7 +1262,9 @@ fn playtest(args: &[String]) -> Done {
         other => {
             return Err(Outcome::usage(
                 "playtest",
-                &format!("unknown subcommand '{other}' (use validate or report)"),
+                &format!(
+                    "unknown subcommand '{other}' (use validate or report; automated driving uses uncharted_core::playtest::run_route)"
+                ),
             ));
         }
     }
