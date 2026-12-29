@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod achievements;
 pub mod artwork;
 pub mod aspect;
 pub mod backup;
@@ -20,8 +21,10 @@ pub mod bundle;
 pub mod cheats;
 pub mod content_profile;
 pub mod dump;
+pub mod envflag;
 pub mod error;
 pub mod fleet;
+pub mod fsutil;
 pub mod game_download;
 pub mod games;
 pub mod host_env;
@@ -35,6 +38,7 @@ pub mod launcher_input;
 pub mod link;
 pub mod logs;
 pub mod mods;
+pub mod pad_prompts;
 pub mod patches;
 pub mod pkg;
 pub mod platform;

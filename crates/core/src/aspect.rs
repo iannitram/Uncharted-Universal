@@ -193,3 +193,24 @@ pub fn evaluate_resize(
         needs_restart: resize_needs_restart(startup_render, current_screen),
     })
 }
+
+#[cfg(test)]
+mod aspect_preset_tests {
+    use super::*;
+
+    #[test]
+    fn supports_pixel_fold_6_5_three_two_and_sixteen_ten() {
+        // 6:5 Pixel Fold inner screen (2208x1840) is taller than 16:9 -> VertPlus.
+        let fold = fov((2208, 1840)).unwrap();
+        assert_eq!(fold.mode, FovMode::VertPlus);
+        assert_eq!(safe_area((2208, 1840)).unwrap().width, 2208);
+
+        // 3:2 laptop/handheld (2256x1504) is taller than 16:9 -> VertPlus.
+        let three_two = fov((2256, 1504)).unwrap();
+        assert_eq!(three_two.mode, FovMode::VertPlus);
+
+        // 16:10 handheld (1280x800) is taller than 16:9 -> VertPlus.
+        let sixteen_ten = fov((1280, 800)).unwrap();
+        assert_eq!(sixteen_ten.mode, FovMode::VertPlus);
+    }
+}

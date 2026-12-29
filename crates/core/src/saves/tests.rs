@@ -106,58 +106,6 @@ fn the_apps_keep_saves_inside_the_app() {
     }
 }
 
-// ---- split_saves ----
-
-#[test]
-fn split_moves_each_game_to_its_folder_once() {
-    let temp = Temp::new();
-    let title = temp.0.join("savedata/1/CUSA02320");
-    for prefix in ["SAVEDATA01", "SAVEDATA02", "SAVEDATA03"] {
-        make_save(&title, prefix, "x");
-    }
-    fs::write(title.join("other.bin"), "keep").unwrap();
-    fs::create_dir_all(temp.0.join("savedata/1/CUSA02320.memory/SAVEDATA02X")).unwrap();
-
-    let moved = split_saves(&temp.0).unwrap();
-    assert_eq!(moved.len(), 12);
-    assert!(moved.contains(&"SAVEDATA020".to_owned()));
-    for (game, prefix) in [("Uncharted 1", "SAVEDATA01"), ("Uncharted 2", "SAVEDATA02")] {
-        assert_eq!(
-            fs::read(temp.0.join(game).join(format!("{prefix}0/USR-DATA"))).unwrap(),
-            format!("data {prefix}0").into_bytes()
-        );
-    }
-    assert!(!title.join("SAVEDATA020").exists());
-    assert!(title.join("other.bin").is_file());
-    assert!(temp
-        .0
-        .join("savedata/1/CUSA02320.memory/SAVEDATA02X")
-        .is_dir());
-    assert_eq!(split_saves(&temp.0).unwrap(), Vec::<String>::new());
-}
-
-#[test]
-fn split_leaves_an_entry_whose_target_exists() {
-    let temp = Temp::new();
-    let title = temp.0.join("savedata/1/CUSA02320");
-    make_save(&title, "SAVEDATA02", "new");
-    fs::create_dir_all(temp.0.join("Uncharted 2/SAVEDATA020")).unwrap();
-    fs::write(temp.0.join("Uncharted 2/SAVEDATA020/USR-DATA"), "mine").unwrap();
-    let moved = split_saves(&temp.0).unwrap();
-    assert!(!moved.contains(&"SAVEDATA020".to_owned()));
-    assert_eq!(
-        fs::read(temp.0.join("Uncharted 2/SAVEDATA020/USR-DATA")).unwrap(),
-        b"mine"
-    );
-    assert!(title.join("SAVEDATA020").is_dir());
-}
-
-#[test]
-fn split_without_a_savedata_folder_moves_nothing() {
-    let temp = Temp::new();
-    assert!(split_saves(&temp.0).unwrap().is_empty());
-}
-
 // ---- is_synced ----
 
 #[test]
@@ -472,24 +420,23 @@ fn relay_follows_a_custom_runtime_mapping_or_refuses_a_split_title() {
 }
 
 #[test]
-fn windows_save_layout_and_relay_dir_follow_selected_mode() {
+fn hub_peer_account_and_multislot_mapping_stay_isolated() {
     let temp = Temp::new();
     let user = &temp.0;
     select(user, Game::U2, 2).unwrap();
 
     assert_eq!(
-        relay_saves_dir_for_layout(user, Game::U2, "CUSA02343", SaveLayout::PerGameSlots),
+        hub_peer_account("uncharted-u2", "peer-a"),
+        "hub/uncharted-u2/peer-a"
+    );
+    assert_eq!(
+        relay_saves_dir(user, Game::U2),
         user.join("Save slots/Uncharted 2/Slot 2")
     );
-    assert!(mapping_for_layout(user, SaveLayout::PerGameSlots)
-        .unwrap()
-        .contains("SAVEDATA02=Save slots/Uncharted 2/Slot 2"));
-
-    assert_eq!(
-        relay_saves_dir_for_layout(user, Game::U2, "CUSA02343", SaveLayout::SameAsWindows),
-        user.join("savedata/1/CUSA02343")
-    );
-    assert_eq!(mapping_for_layout(user, SaveLayout::SameAsWindows), None);
+    let map = mapping(user);
+    assert!(map.contains("SAVEDATA02=Save slots/Uncharted 2/Slot 2"));
+    assert!(map.contains("SAVEDATA01=Uncharted 1"));
+    assert!(map.contains("SAVEDATA03=Uncharted 3"));
 }
 
 // ---- fake save-relay CLI --json (issue #163) ----

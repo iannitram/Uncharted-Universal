@@ -178,7 +178,7 @@ pub fn userdata_roots_for(os: Os, vars: &Vars) -> Vec<PathBuf> {
 
 /// The Steam user folders under `userdata`: `<id>` folders whose name is all digits, except
 /// `0` (not a real account), sorted by name. As `user_configs` in `bbport_steam.py`.
-fn user_dirs(userdata: &Path) -> Result<Vec<PathBuf>> {
+pub fn user_dirs(userdata: &Path) -> Result<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     for entry in fs::read_dir(userdata)? {
         let entry = entry?;
@@ -272,6 +272,11 @@ pub fn write_artwork(
         written.push(path.clone());
     }
     Ok(written)
+}
+
+/// Shared check for whether Steam is currently running (`#942`).
+pub fn steam_running() -> bool {
+    crate::setup::steam_running()
 }
 
 #[cfg(test)]

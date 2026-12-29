@@ -131,7 +131,8 @@ pub fn build_env(
         }
     }
 
-    // Values `run.py` derives again on every start, so a stale one never survives.
+    // Values derived fresh on every launch (including BB_FRAME_STATS and the #117 timestep guard),
+    // so stale inherited values never survive.
     for name in [
         "BB_SCENE_SIZE",
         "BB_MOVIE_SIZE",

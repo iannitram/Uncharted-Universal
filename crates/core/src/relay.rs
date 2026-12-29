@@ -87,6 +87,23 @@ fn oauth_args(service: CloudService) -> [&'static str; 3] {
 }
 
 impl DesktopRelay {
+    /// Locate a bundled `save-relay` binary and `save-relay` manifests directory beside `exe` (`#925`).
+    pub fn beside(exe: &Path) -> Option<Self> {
+        let dir = exe.parent()?;
+        let bin_name = if cfg!(windows) {
+            "save-relay.exe"
+        } else {
+            "save-relay"
+        };
+        let program = dir.join(bin_name);
+        let manifests = dir.join("save-relay");
+        if program.is_file() && manifests.is_dir() {
+            Some(Self { program, manifests })
+        } else {
+            None
+        }
+    }
+
     fn invoke(
         &self,
         phase: &str,
