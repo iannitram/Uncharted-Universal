@@ -51,8 +51,30 @@ pub use service::{
     SERVICE_IO_TIMEOUT,
 };
 
+pub use crate::hub_android::{AndroidHubManifest, ApkArtifact};
+
 /// The mDNS service a hub announces.
 pub const SERVICE: &str = "_uncharted._tcp.local.";
+
+/// Sanitizes a human-readable device name for hub pairing and mDNS TXT records (`#942`).
+pub fn device_name(raw: Option<&str>) -> String {
+    let fallback = "Uncharted Device";
+    let candidate = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback);
+    let cleaned: String = candidate
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        fallback.to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
 const MAX_CONTROL_FRAME: usize = 1024 * 1024;
 const DATA_CHUNK: usize = 64 * 1024;
 const MAX_GAME_FILES: usize = 10_000;
