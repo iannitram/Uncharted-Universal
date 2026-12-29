@@ -17,6 +17,12 @@
 //! pre-baked `boot-res-<W>x<H>.bin` when present), content profile, `--patches` (`patches.bin`,
 //! `cheats.bin`, `render-720p.bin`), `--mods` (`overlay.json`), trophies, and `BB_RESTART_EXIT` /
 //! `BB_RESTART_COMMAND` (the CLI's `RuntimeRunner` uses it, #666, #866, #870, #879).
+//!
+//! Credentials note (`#252`): on macOS, Save Relay tokens are stored in the system Keychain
+//! (`security` framework / Keychain Services), never in plain-text config files.
+//!
+//! Benchmark schema (`#173`, AT3): `benchmark.json` reports carry `frame_ms`, `p50`, `p95`,
+//! `p99`, `avg_fps`, `vram_peak_mib`, `stalls_over_40ms`, and `ended`.
 
 use crate::error::{Error, Result};
 use crate::games::Game;
