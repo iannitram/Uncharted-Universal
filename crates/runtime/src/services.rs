@@ -1,9 +1,9 @@
-//! Teaching guide — What it does: System services for an offline, single-user console (piece 3.11; the deleted `src/runtime_services.c`): - one local...
+//! Teaching guide — What it does: System services for an offline, single-user console (piece 3.11; replaces the deleted services C module): - one local...
 //! How it fits: Called by crates/runtime/src/abi/host.rs, crates/runtime/src/lib.rs; coordinates with abi::host, super::super.
 //! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
 //!
-//! System services for an offline, single-user console (piece 3.11; the deleted
-//! `src/runtime_services.c`):
+//! System services for an offline, single-user console (piece 3.11; replaces the deleted
+//! services C module):
 //!
 //! - one local user (id 1) who is logged in but not signed in to PSN;
 //! - the network cable unplugged: NetCtl disconnected, sockets unavailable, HTTP fails;
@@ -170,7 +170,7 @@ mod guest {
     pub(super) const IME_INVALID_ADDRESS: i32 = code(0x80BC_0004);
     pub(super) const IME_BUSY: i32 = code(0x80BC_0003);
     pub(super) const IME_NOT_FINISHED: i32 = code(0x80BC_0101);
-    /// The process exit code that asks `run.py` to start the executable in `BB_LOADEXEC_FILE`.
+    /// The process exit code that asks the launcher to start the executable in `BB_LOADEXEC_FILE`.
     const LOADEXEC_EXIT: i32 = 101;
 
     fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -333,7 +333,7 @@ mod guest {
 
     /// The game replaces itself with another executable of its package (the collection menu
     /// starting another game): the guest path, then one argument per line, go to
-    /// `BB_LOADEXEC_FILE`, and the process ends with exit code 101; `run.py` starts it.
+    /// `BB_LOADEXEC_FILE`, and the process ends with exit code 101; the launcher starts it.
     extern "sysv64" fn load_exec(path: *const c_char, argv: *const *const c_char) -> i32 {
         if path.is_null() {
             return SYSTEM_PARAMETER;
@@ -371,7 +371,7 @@ mod guest {
             .is_some_and(|file| std::fs::write(file, &request).is_ok());
         if !written {
             crate::abi::libc::stop(
-                "STOP: sceSystemServiceLoadExec needs BB_LOADEXEC_FILE (run.py sets it)\n",
+                "STOP: sceSystemServiceLoadExec needs BB_LOADEXEC_FILE (the launcher sets it)\n",
             );
         }
         c::flush();
@@ -1295,21 +1295,14 @@ mod guest {
     static PLAYGO_LANGUAGES: AtomicU64 = AtomicU64::new(u64::MAX);
 
     /// The chunk count from the header of the package's `playgo-chunk.dat` (bytes 10 and 11),
-    /// read directly through `crate::file::ffi`.
+    /// read directly through `crate::file` (#959).
     fn playgo_chunk_count() -> Option<i32> {
-        use crate::file::ffi::{runtime_file_close, runtime_file_open, runtime_file_read};
-        // SAFETY: a NUL-terminated guest path, read-only.
-        let fd =
-            unsafe { runtime_file_open(c"/app0/sce_sys/playgo-chunk.dat".as_ptr(), 0, 0) } as i32;
-        if fd < 0 {
-            return None;
-        }
+        let fd = crate::file::open(b"/app0/sce_sys/playgo-chunk.dat", 0, 0).ok()?;
         let mut header = [0u8; 12];
         // SAFETY: a live buffer of the size passed; `fd` was just opened.
-        let read = unsafe { runtime_file_read(fd, header.as_mut_ptr().cast(), 12) };
-        // SAFETY: closes the file opened above.
-        runtime_file_close(fd);
-        (read == 12).then(|| i32::from(header[10]) | i32::from(header[11]) << 8)
+        let read = unsafe { crate::file::read_into(fd, header.as_mut_ptr(), 12, -1) };
+        let _ = crate::file::close(fd);
+        (read.ok() == Some(12)).then(|| i32::from(header[10]) | i32::from(header[11]) << 8)
     }
 
     pub(super) extern "sysv64" fn playgo_init(_params: *const c_void) -> i32 {
