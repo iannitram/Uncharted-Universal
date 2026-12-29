@@ -340,7 +340,7 @@ pub struct BenchSummary {
 
 /// Parse one benchmark report. Every key the runtime writes is required and checked for its
 /// type; extra keys are ignored for future runtime versions. A damaged report gives a fixed
-/// error without echoing its contents.
+/// error without echoing their contents.
 pub fn parse_bench(json: &str) -> Result<BenchReport> {
     let damaged = || Error::Launch("The benchmark report is damaged".into());
     let report: Value =
@@ -620,6 +620,16 @@ pub fn pick_for(report: &HardwareReport, bench: &Bench) -> Cards {
         }
     }
     cards
+}
+
+/// Returns `true` when two finite positive benchmark FPS runs agree within 5% (`#173`).
+pub fn is_repeatable_fps(run_a: f64, run_b: f64) -> bool {
+    if !run_a.is_finite() || !run_b.is_finite() || run_a <= 0.0 || run_b <= 0.0 {
+        return false;
+    }
+    let hi = run_a.max(run_b);
+    let diff = (run_a - run_b).abs();
+    diff / hi <= 0.05
 }
 
 #[cfg(test)]

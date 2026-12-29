@@ -601,6 +601,12 @@ pub fn encode_bbpatch2(base: u64, writes: &[ByteWrite]) -> Vec<u8> {
     output
 }
 
+/// Encodes `BBPATCH2` writes against an explicit base address (`#933`).
+/// Shared by [`to_patches_bin`] and `cheats::to_cheats_bin`.
+pub fn to_bin_with_base(base: u64, writes: &[ByteWrite]) -> Vec<u8> {
+    encode_bbpatch2(base, writes)
+}
+
 /// `patches.bin` for the loader: `PATCHES_MAGIC`, `EBOOT_BASE` and the count (little-endian
 /// u64), then per write its offset, length and bytes. Pass only writes accepted by [`compile`];
 /// this serializer does not truncate or filter them. An empty `writes` list is valid.

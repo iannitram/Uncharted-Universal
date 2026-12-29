@@ -69,35 +69,6 @@ fn game_of_entry(name: &str) -> Option<Game> {
     Game::ALL.into_iter().find(|g| save_prefix(*g) == prefix)
 }
 
-/// Move entries of the shared `savedata/<user>/<title>/` into per-game folders
-/// (`<user_dir>/Uncharted 1/` ..), once; entries already there, and `*.memory` folders, stay.
-/// Returns the moved entry names. No `savedata` folder moves nothing.
-pub fn split_saves(user_dir: &Path) -> Result<Vec<String>> {
-    let mut moved = Vec::new();
-    for title in title_folders(&user_dir.join("savedata"))? {
-        for path in sorted_all(&title)? {
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-            let Some(game) = game_of_entry(&name) else {
-                continue;
-            };
-            let target = user_dir.join(game.name()).join(&name);
-            if target.exists() {
-                continue;
-            }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            move_entry(&path, &target)?;
-            moved.push(name);
-        }
-    }
-    Ok(moved)
-}
-
 /// Starting with the Windows relay package, the runtime and the relay use the
 /// selected slot together. Existing saves from the old unmapped layout become
 /// slot 1. Refuse ambiguous data before moving anything. The source and destination
@@ -163,20 +134,6 @@ fn sorted_all(folder: &Path) -> Result<Vec<PathBuf>> {
     }
     paths.sort();
     Ok(paths)
-}
-
-/// `shutil.move`: a rename, or a copy and delete when the rename cannot cross devices.
-fn move_entry(from: &Path, to: &Path) -> Result<()> {
-    if fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    copy_tree(from, to)?;
-    if from.is_dir() {
-        fs::remove_dir_all(from)?;
-    } else {
-        fs::remove_file(from)?;
-    }
-    Ok(())
 }
 
 /// Recursively copy a file or directory tree from `from` to `to`.
@@ -323,18 +280,6 @@ pub fn relay_manifest(game: Game) -> String {
     .to_owned()
 }
 
-/// How the user's saves are laid out under `user_dir` (M4, #431).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SaveLayout {
-    /// Per-game folders (`<user>/Uncharted N`, `<user>/Save slots/Uncharted N/Slot n`) via
-    /// `BB_SAVEDATA_DIRS`.
-    #[default]
-    PerGameSlots,
-    /// Windows/runtime default layout (`<user>/savedata/1/<title ID>`) with no `BB_SAVEDATA_DIRS`
-    /// mapping so synced folders match the Windows build (`spacepepperoni #84`).
-    SameAsWindows,
-}
-
 /// The Windows-style save folder for `title_id` (`<user_dir>/savedata/1/<title_id>`).
 pub fn windows_save_dir(user_dir: &Path, title_id: &str) -> PathBuf {
     user_dir.join("savedata/1").join(title_id)
@@ -346,22 +291,9 @@ pub fn relay_saves_dir(user_dir: &Path, game: Game) -> PathBuf {
     slot_dir(user_dir, game, selected(user_dir, game))
 }
 
-/// The `--saves-dir` passed to save-relay under `layout`:
-/// - `PerGameSlots`: [`relay_saves_dir`] (`<user>/Uncharted N` or `<user>/Save slots/...`).
-/// - `SameAsWindows`: [`windows_save_dir`] (`<user>/savedata/1/<title_id>`).
-///
-/// In both modes, the save-relay manifest (`saves_from: "launcher"`) uses `SAVEDATA0N*/**`
-/// include patterns relative to that folder.
-pub fn relay_saves_dir_for_layout(
-    user_dir: &Path,
-    game: Game,
-    title_id: &str,
-    layout: SaveLayout,
-) -> PathBuf {
-    match layout {
-        SaveLayout::PerGameSlots => relay_saves_dir(user_dir, game),
-        SaveLayout::SameAsWindows => windows_save_dir(user_dir, title_id),
-    }
+/// Keyring / credential namespace for a 3-app build hub peer (`hub/<app>/<peer>`, `#1148`).
+pub fn hub_peer_account(app_id: &str, peer_id: &str) -> String {
+    format!("hub/{app_id}/{peer_id}")
 }
 
 /// Use the exact user folder and first matching prefix that the runtime receives.
@@ -673,15 +605,10 @@ pub fn mapping(user_dir: &Path) -> String {
         .join(";")
 }
 
-/// Returns `Some(BB_SAVEDATA_DIRS)` for [`SaveLayout::PerGameSlots`], or `None` for
-/// [`SaveLayout::SameAsWindows`] so the runtime uses `<user>/savedata/1/<title ID>`.
-pub fn mapping_for_layout(user_dir: &Path, layout: SaveLayout) -> Option<String> {
-    match layout {
-        SaveLayout::PerGameSlots => Some(mapping(user_dir)),
-        SaveLayout::SameAsWindows => None,
-    }
-}
-
+/// Legacy `uncharted_pc` `#83` (`590d9cdd` / `3e8d574b`) parity note (`#1022`):
+/// each game's `SAVEDATA0N` prefix resolves to its own isolated per-game folder
+/// (`Uncharted 1`, `Uncharted 2`, `Uncharted 3`, or `Save slots/Uncharted N/Slot k`),
+// Why: multi-slot `BB_SAVEDATA_DIRS` entries never collapse across games.
 #[cfg(test)]
 mod tests;
 

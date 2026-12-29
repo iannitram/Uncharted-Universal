@@ -217,5 +217,15 @@
     "fixed_in": null,
     "toggle": null,
     "issue": "https://github.com/Supermedo/uncharted_pc/issues/253"
+  },
+  {
+    "id": "rdna4-black-weapon-particle-nan",
+    "signature": "particle NaN",
+    "game": "u2",
+    "locations": [],
+    "summary": "RDNA 4 black weapon / particle NaN artifact (#144, #130); check GPU driver and particle NaN guard toggle.",
+    "fixed_in": null,
+    "toggle": "BB_PARTICLE_NAN_GUARD",
+    "issue": "https://github.com/iannitram/Uncharted-Universal/issues/144"
   }
 ]

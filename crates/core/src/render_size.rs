@@ -347,8 +347,8 @@ fn resolution_patch(
         (0x30, 2560, 2560 * w / 1920),
         (0x34, 1216, 1216 * h / 1080),
     ];
-    // movl $imm32, disp8(%reg): CUSA02320 uses %rdi (1.00) and %rax (1.02); other dumps other
-    // registers.
+    // movl $imm32, disp8(%reg): the US collection dump uses %rdi (1.00) and %rax (1.02); other
+    // dumps use other registers.
     for base in BASES {
         for (disp, old, new) in stores {
             let new =
@@ -537,7 +537,7 @@ pub fn patch_image_with_writes(
 const NEW_SIZE: (u32, u32) = (1280, 720);
 /// The size fields of one setup follow within this many bytes.
 const WINDOW: usize = 0x90;
-/// CUSA02320 has two default setups and the 1080p mode; CUSA02344 has been reported with one.
+/// The US collection dump has two default setups and the 1080p mode; an EU collection dump has been reported with one.
 const MAX_SITES: usize = 3;
 
 fn is_modrm(byte: u8) -> bool {

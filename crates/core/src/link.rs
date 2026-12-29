@@ -120,13 +120,18 @@ pub struct RecompInputs {
     pub code_pointers: Vec<u64>,
 }
 
-/// Read `RecompInputs` from a SELF or plain ELF.
-pub fn recomp_inputs(source: &[u8]) -> Result<RecompInputs> {
-    let image = load_image(source)?;
+/// Read `RecompInputs` from an already-loaded `Image` without re-parsing the executable.
+pub fn recomp_inputs_from_image(image: &crate::prepare::Image) -> Result<RecompInputs> {
     if !image.program_headers.iter().any(|ph| ph.kind == PT_DYNAMIC) {
         return Ok(RecompInputs::default());
     }
-    Ok(recomp_inputs_of(&Module::read(source)?))
+    Ok(recomp_inputs_of(&Module::from_image(image, String::new())?))
+}
+
+/// Read `RecompInputs` from a SELF or plain ELF.
+pub fn recomp_inputs(source: &[u8]) -> Result<RecompInputs> {
+    let image = load_image(source)?;
+    recomp_inputs_from_image(&image)
 }
 
 fn recomp_inputs_of(module: &Module) -> RecompInputs {
@@ -413,8 +418,13 @@ impl Module {
     /// Read a SELF or plain ELF (through `prepare::load_image`) for linking.
     fn read(source: &[u8]) -> Result<Module> {
         let image = load_image(source)?;
-        let elf = image.elf;
-        let program_headers = image.program_headers;
+        Self::from_image(&image, crate::bundle::sha256_hex(source))
+    }
+
+    /// Build a `Module` from an already-loaded `Image`.
+    fn from_image(image: &crate::prepare::Image, sha256: String) -> Result<Module> {
+        let elf = image.elf.clone();
+        let program_headers = image.program_headers.clone();
 
         let dynamic_segment = program_headers
             .iter()
@@ -499,7 +509,7 @@ impl Module {
             relocations: Vec::new(),
             libraries,
             modules,
-            sha256: crate::bundle::sha256_hex(source),
+            sha256,
         };
         let table = span(
             blob,

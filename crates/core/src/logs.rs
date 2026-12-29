@@ -258,11 +258,11 @@ mod redact_tests {
         let r = what(
             "/home/kam",
             "kam",
-            &["/home/kam/games/u4", "/mnt/dumps/CUSA00341/"],
+            &["/home/kam/games/u4", "/mnt/dumps/TITLE_DEMO01/"],
         );
         assert_eq!(
             redact(
-                "/home/kam/games/u4/eboot.bin /mnt/dumps/CUSA00341 /home/kam/x",
+                "/home/kam/games/u4/eboot.bin /mnt/dumps/TITLE_DEMO01 /home/kam/x",
                 &r
             ),
             "<dump>/eboot.bin <dump> ~/x"
