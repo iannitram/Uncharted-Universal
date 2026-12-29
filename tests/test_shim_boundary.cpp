@@ -21,6 +21,8 @@ int main() {
     bool has_bbgpu = false;
     bool has_toggles = false;
     bool has_dlss_bridge = false;
+    bool has_dlss_policy = false;
+    bool has_stereo = false;
     for (const char* header : BbCoreBoundary::AllowedShimHeaders) {
         std::string_view sv(header);
         assert(!sv.empty());
@@ -30,11 +32,17 @@ int main() {
             has_toggles = true;
         } else if (sv == "dlss_bridge/bbport_dlss_bridge.h") {
             has_dlss_bridge = true;
+        } else if (sv == "bbport_dlss_policy.h") {
+            has_dlss_policy = true;
+        } else if (sv == "bbport_stereo.h") {
+            has_stereo = true;
         }
     }
     assert(has_bbgpu);
     assert(has_toggles);
     assert(has_dlss_bridge);
+    assert(has_dlss_policy);
+    assert(has_stereo);
 
     // 2. Verify C ABI struct zero-init / field layout invariants.
     BbGpuConfig cfg{};

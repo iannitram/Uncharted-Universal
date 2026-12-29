@@ -126,3 +126,11 @@ Local build, shim, and hardening updates (#963, #1000, #967, #675, #844):
     raw std::strtol/strtoul/strtoull/strtoll calls with strict bounded
     BbThreads::ParseEnv*Bounded helpers (BB_READBACK_RANGE hex parser in liverpool.cpp
     remains unchanged).
+  Wave 2 Neon (#536, #842):
+    gpu/shadps4/common/logging/log.h is shadowed by gpu/shim/common/logging/log.h when
+    gpu/shim precedes BB_SHADPS4_CORE_DIR on the include path (#842).
+    gpu/shadps4/shader_recompiler/backend/spirv/emit_spirv_image.cpp:
+      PA1 explicit Lod 0 default on non-MSAA OpImageFetch for Arm Mali compatibility (#536).
+    gpu/shadps4/shader_recompiler/backend/spirv/emit_spirv_quad_rect.cpp:
+      PA2 minimal gl_PerVertex (Position only) without unused PointSize/ClipDistance/CullDistance
+      members for Arm Mali validation compatibility (#536).

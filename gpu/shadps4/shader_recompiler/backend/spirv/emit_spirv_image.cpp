@@ -331,6 +331,11 @@ Id EmitImageRead(EmitContext& ctx, IR::Inst* inst, u32 handle, Id coords, Id lod
             if (Sirit::ValidId(ms)) {
                 LOG_ERROR(Render_Recompiler, "image is not MS but ms operand is provided");
             }
+            if (!Sirit::ValidId(lod) &&
+                texture.view_type != AmdGpu::ImageType::Color2DMsaaArray) {
+                // bbport: PA1 explicit Lod 0 on non-MSAA OpImageFetch for Arm Mali compatibility (#536)
+                lod = ctx.u32_zero_value;
+            }
             operands.Add(spv::ImageOperandsMask::Lod, lod);
             operands.Add(spv::ImageOperandsMask::Sample, ms);
         }
