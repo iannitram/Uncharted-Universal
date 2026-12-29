@@ -13,7 +13,7 @@ arrows change sensitivity in steps of 0.01. Both controls also accept mouse clic
 save immediately to `<data>/input.ini` as `mouse_raw=0|1` and
 `mouse_aim_sensitivity=<x.xx>`, creating the file if needed and preserving all other keys,
 lines and comments already in the file (including bindings written by the Rust/Slint launcher
-or an earlier Python launcher config). Opening Settings reads the file again.
+or a prior settings config). Opening Settings reads the file again.
 The runtime reads these values when the game starts; raw aiming and cover require U1/U2
 US 1.02. These two labels follow the selected interface language in English, Spanish,
 Portuguese, French, German, Italian and Japanese.

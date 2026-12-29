@@ -100,3 +100,10 @@ stretching across 6:5, 3:2, 16:9, 16:10, and 17.4:9.
   README's known problems, not confirmed as resolution related).
 - Fixed-size effects of the games (bloom radii, shadow maps) do not grow with the picture.
 - Movies were played at 2560x1440, 3440x1440 and (Uncharted 1, opening movie and cutscenes) 3200x1800.
+
+## 5K2K Ultrawide, M21e Live Resize, and Pixel Fold Transitions (#158, #436)
+
+- **5K2K Ultrawide (`5120x2160`, 21:9 / 64:27):** tracked post-1.0 under `#158`. Internal render resolution remains capped below the 32-bit 4 GiB GPU arena ceiling (output scales/fits to `5120x2160` with Hor+ 3D projection, centered 16:9 HUD safe area via `bbgpu_safe_area`, and pillarboxed pre-rendered movies).
+- **M21e Live Presenter Resize & Debounced Restart Prompt:** window and fold/unfold resize events are tracked by `ResizeMonitor::observe_extent` in `crates/runtime/src/display.rs` and `aspect::resize_needs_restart` in `crates/core/src/aspect.rs`. Minor size changes refit the presenter live; aspect-ratio or render-budget crossings show a debounced restart prompt so the player can apply new `BB_GAME_RES` memory allocations cleanly.
+- **Pixel Fold Inside/Outside Transitions (`#436`, `#536`, `#537`):** Android thin APKs detect live transitions between the inside unfolded display (`2208x1840`, 6:5) and outside cover display (`2092x1080` / `1080x2092`, ~17.4:9), updating safe-area anchoring and aspect math without stretching.
+

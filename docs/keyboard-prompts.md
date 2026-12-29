@@ -84,7 +84,7 @@ needs neither Python nor the pack). Adding one is a name in that script and an e
 ## Keyboard layouts
 
 The Rust pad runtime (`crates/runtime/src/pad/`) handles layout-aware keyboard bindings read from
-`input.ini`, replacing the deleted C `runtime_pad.c`. Instead of treating every binding as a US
+`input.ini` (with geographical/WASD layout-aware keyboard prompts). Instead of treating every binding as a US
 scancode position:
 
 - A one-character binding (letter, digit, punctuation) that differs from the action's default is
