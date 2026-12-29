@@ -54,7 +54,7 @@ fn bytes(path: &Path) -> &[u8] {
 /// (`bb_test_link` in `tests/portable.h`).
 fn link(target: &Path, at: &Path) {
     #[cfg(unix)]
-    std::os::unix::fs::symlink(target, at).unwrap();
+    crate::os::symlink_unix(target, at).unwrap();
     #[cfg(not(unix))]
     fs::hard_link(target, at).unwrap();
 }

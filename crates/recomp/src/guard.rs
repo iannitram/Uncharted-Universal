@@ -211,11 +211,13 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlink_into_a_checkout_does_not_get_around_it() {
         let dir = temp("symlink");
         fs::create_dir_all(dir.join("repo/.git")).unwrap();
         fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        // std::os portability exception: Apple/Unix symlink guard
         std::os::unix::fs::symlink(dir.join("repo"), dir.join("elsewhere/link")).unwrap();
         let game = temp("symlink-game");
         assert!(matches!(
@@ -224,25 +226,27 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlink_with_parent_dir_cannot_bypass_game_dir_or_git_checkout() {
         let dir = temp("symlink-dotdot");
         let holder = dir.join("holder");
         let nested = holder.join("nested");
-        let game = holder.join("CUSA02320");
+        let game = holder.join("TEST00001");
         let repo = holder.join("repo");
         fs::create_dir_all(&nested).unwrap();
         fs::create_dir_all(&game).unwrap();
         fs::create_dir_all(repo.join(".git")).unwrap();
         fs::create_dir_all(dir.join("elsewhere")).unwrap();
+        // std::os portability exception: Apple/Unix symlink guard
         std::os::unix::fs::symlink(&nested, dir.join("elsewhere/link")).unwrap();
 
         assert_eq!(
-            check_output_dir(&dir.join("elsewhere/link/../CUSA02320"), &game),
+            check_output_dir(&dir.join("elsewhere/link/../TEST00001"), &game),
             Err(Refused::InGameDir)
         );
         assert_eq!(
-            check_output_dir(&dir.join("elsewhere/link/../CUSA02320/out"), &game),
+            check_output_dir(&dir.join("elsewhere/link/../TEST00001/out"), &game),
             Err(Refused::InGameDir)
         );
         assert_eq!(

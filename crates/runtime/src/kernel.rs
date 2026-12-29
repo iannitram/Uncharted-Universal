@@ -430,7 +430,7 @@ mod host {
 
     #[cfg(windows)]
     mod sys {
-        //! What `compat_win.c` and the C runtime's `clock_gettime` (winpthreads) did.
+        //! Mirrors the deleted Windows compat C shim and winpthreads `clock_gettime`.
 
         use super::{HostClock, Time};
         use std::cell::Cell;

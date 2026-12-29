@@ -1,13 +1,13 @@
-//! Teaching guide — What it does: Host OS shims (roadmap 3.15; replaces `src/compat_win.c` piece by piece, #39).
+//! Teaching guide — What it does: Host OS shims (roadmap 3.15; replaces the deleted Windows compat C shim, #39).
 //! How it fits: Called by crates/runtime/src/file.rs, crates/runtime/src/lib.rs; coordinates with standard library / OS primitives.
 //! What to read next: crates/runtime/src/abi.rs and crates/runtime/src/lib.rs.
 //!
-//! Host OS shims (roadmap 3.15; replaces `src/compat_win.c` piece by piece, #39).
+//! Host OS shims (roadmap 3.15; replaces the deleted Windows compat C shim, #39).
 //!
 //! [`Description`] is one open file description: a host file plus the position that
 //! sequential reads and writes share. Every host call is positioned, so the host's own file
 //! pointer never carries state; positioned calls leave the position alone, as POSIX
-//! `pread` and `pwrite` do, without the save-and-restore that raced in `compat_win.c`.
+//! `pread` and `pwrite` do, without the save-and-restore race of the deleted C shim.
 //! Duplicated descriptors share one `Description` (an `Arc`), and so share its position.
 //!
 //! The guest file layer ([`crate::file`], roadmap 3.09) keeps one per open guest file.
@@ -123,8 +123,8 @@ impl Description {
     }
 }
 
-// A caller's offset as a host offset: it must fit an `off_t`, as `pread` and `pwrite` (and
-// `compat_win.c`) require. Windows takes the bits as a signed offset, so one past `i64::MAX`
+// A caller's offset as a host offset: it must fit an `off_t`, as `pread` and `pwrite` (and the
+// deleted Windows compat C shim) require. Windows takes the bits as a signed offset, so one past `i64::MAX`
 // would arrive negative, where -1 writes at the end of the file and -2 reads or writes at the
 // handle's own file pointer. The shared position needs no check: `seek` keeps it within
 // `i64::MAX`, and no file holds a byte past it.
@@ -464,7 +464,7 @@ fn cpu_times_100ns(_: bool) -> io::Result<(u64, u64)> {
     ))
 }
 
-// `bb_setjmp` / `bb_longjmp` (roadmap 3.17e, the former `src/compat_win.c`; declared for C in
+// `bb_setjmp` / `bb_longjmp` (roadmap 3.17e, replacing the deleted Windows compat C shim; declared for C in
 // `src/compat_win.h` and `gpu/shim/bbport_toggles.h`): setjmp/longjmp without SEH unwinding
 // (guest frames have no unwind data) that save every Win64 callee-saved register, xmm6-15
 // included; clang's `__builtin_longjmp` restores a wrong frame pointer on Win64. `bb_longjmp`
@@ -532,6 +532,66 @@ core::arch::global_asm!(
     "mov rsp, [rcx + 64]",
     "jmp qword ptr [rcx + 72]",
 );
+
+/// Converts raw bytes to an `&OsStr` on Unix (lossless) or UTF-8 lossy owned `OsString` elsewhere (#827).
+#[cfg(unix)]
+pub(crate) fn os_str_from_bytes(bytes: &[u8]) -> &std::ffi::OsStr {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::OsStr::from_bytes(bytes)
+}
+
+/// Converts an `OsString` to raw bytes on Unix (lossless) or UTF-8 bytes elsewhere (#827).
+#[cfg(unix)]
+pub(crate) fn os_string_into_bytes(value: std::ffi::OsString) -> Vec<u8> {
+    use std::os::unix::ffi::OsStringExt;
+    value.into_vec()
+}
+
+/// Converts an `&OsStr` to raw bytes on Unix (#827).
+#[cfg(unix)]
+pub(crate) fn os_str_as_bytes(value: &std::ffi::OsStr) -> &[u8] {
+    use std::os::unix::ffi::OsStrExt;
+    value.as_bytes()
+}
+
+/// Creates a Unix symbolic link from `at` to `target` (#827).
+#[cfg(all(unix, test))]
+pub(crate) fn symlink_unix(target: &Path, at: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
+}
+
+/// Re-exports of host-specific `std::os::*` traits and constructors so sibling modules avoid
+/// direct `std::os::*` imports (#827).
+#[cfg(unix)]
+pub(crate) use std::os::fd::FromRawFd;
+#[cfg(unix)]
+pub(crate) use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+#[cfg(windows)]
+pub(crate) use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
+
+/// Positional read directly on a `File` handle via host `std::os::*` traits (#827).
+#[cfg(unix)]
+pub(crate) fn file_read_at_raw(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buffer, offset)
+}
+
+/// Positional read directly on a `File` handle on Windows (#827).
+#[cfg(windows)]
+pub(crate) fn file_read_at_raw(file: &File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buffer, offset)
+}
+
+/// Positional write directly on a `File` handle via host `std::os::*` traits (#827).
+#[cfg(unix)]
+pub(crate) fn file_write_at_raw(file: &File, buffer: &[u8], offset: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::write_at(file, buffer, offset)
+}
+
+/// Positional write directly on a `File` handle on Windows (#827).
+#[cfg(windows)]
+pub(crate) fn file_write_at_raw(file: &File, buffer: &[u8], offset: u64) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_write(file, buffer, offset)
+}
 
 #[cfg(test)]
 mod shim_tests {

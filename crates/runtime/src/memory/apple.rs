@@ -320,6 +320,27 @@ impl Host for AppleHost {
     }
 }
 
+/// Maps `size` bytes of anonymous memory for host-visible guest allocations on Apple targets
+/// (`macos`/`ios`, never `MAP_JIT`; #878, #880). Returns null on failure or zero size.
+#[no_mangle]
+pub extern "C" fn runtime_low_map(size: usize, prot: c_int) -> *mut c_void {
+    if size == 0 {
+        return ptr::null_mut();
+    }
+    let page = host_page() as usize;
+    let aligned = (size + page - 1) & !(page - 1);
+    let Ok(base) = reserve(None, aligned) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `base..base + aligned` was just reserved exclusively by this call.
+    if unsafe { commit(base, aligned, prot) }.is_err() {
+        // SAFETY: releasing the mapping we just created.
+        let _ = unsafe { release(base, aligned) };
+        return ptr::null_mut();
+    }
+    base as *mut c_void
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

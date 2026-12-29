@@ -2008,7 +2008,7 @@ mod guest {
         id: u32,
         buffer: *mut u8,
         size: u32,
-        priority: i32,
+        _priority: i32,
         error: *mut BatchError,
         out: *mut u32,
     ) -> i32 {
@@ -2055,8 +2055,8 @@ mod guest {
     pub(super) extern "sysv64" fn ajm_batch_wait(
         id: u32,
         batch: u32,
-        timeout: u32,
-        error: *mut BatchError,
+        _timeout: u32,
+        _error: *mut BatchError,
     ) -> i32 {
         code(state().batch_wait(id, batch))
     }
@@ -2069,7 +2069,11 @@ mod guest {
         0
     }
 
-    pub(super) extern "sysv64" fn ajm_memory_register(id: u32, memory: *mut u8, pages: u64) -> i32 {
+    pub(super) extern "sysv64" fn ajm_memory_register(
+        id: u32,
+        _memory: *mut u8,
+        _pages: u64,
+    ) -> i32 {
         code(state().memory_register(id))
     }
 

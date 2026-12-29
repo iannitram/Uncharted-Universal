@@ -32,4 +32,20 @@ fn header_matches_the_exported_symbols() {
         "{} is out of date: run UNCHARTED_WRITE_HEADER=1 cargo test -p uncharted_runtime --test header",
         path.display()
     );
+    let toml_text = std::fs::read_to_string(crate_dir.join("cbindgen.toml")).unwrap();
+    assert!(
+        toml_text.contains(r#""target_os = windows" = "_WIN32""#),
+        "cbindgen.toml must map target_os = windows to _WIN32 (#877)"
+    );
+    for symbol in [
+        "void runtime_start(uint64_t flags);",
+        "void runtime_report(void);",
+        "void runtime_finalize(void *dso);",
+        "uintptr_t runtime_resolve(const char *name, int is_data);",
+    ] {
+        assert!(
+            checked_in.contains(symbol),
+            "missing C-unwind-backed declaration in header: {symbol}"
+        );
+    }
 }

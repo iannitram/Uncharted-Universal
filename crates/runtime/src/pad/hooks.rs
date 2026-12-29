@@ -727,9 +727,10 @@ unsafe extern "win64" fn u1_frame_time(_: u64, _: u64, _: u64, _: u64, regs: *co
         return;
     }
     static STATE: Mutex<U1DtSmoother> = Mutex::new(U1DtSmoother::new());
-    // SAFETY: The thunk's copy of `xmm0` (`probe.c` / `loader/hooks.rs`: `and rsp, -16;
+    // SAFETY: The thunk's copy of `xmm0` (`loader/hooks.rs`: `and rsp, -16;
     // sub rsp, 0xb0; xmm0 at rsp+0x30`), which the thunk reloads after this callback.
     let dt_ptr = (((regs as usize) & !15usize) - 0xb0 + 0x30) as *mut f32;
+    // SAFETY: `dt_ptr` points to the thunk's saved `xmm0` slot, readable until this callback returns.
     let raw = unsafe { dt_ptr.read_unaligned() };
     let smoothed = STATE
         .lock()
