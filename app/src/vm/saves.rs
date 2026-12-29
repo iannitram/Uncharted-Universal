@@ -15,6 +15,7 @@
 
 use crate::card::{self, Clock};
 use crate::focus::Grid;
+use crate::lang::Texts;
 use crate::screen::Input;
 use uncharted_core::games::Game;
 
@@ -501,6 +502,28 @@ impl SavesVm {
                 )
             }),
         }
+    }
+
+    /// Localized view using `texts`.
+    pub fn view_in(&self, clock: &Clock, texts: &Texts) -> SavesView {
+        let mut view = self.view(clock);
+        for row in view
+            .slots
+            .iter_mut()
+            .chain(view.backups.iter_mut())
+            .chain(view.save_sync.iter_mut())
+        {
+            row.title = texts.tr(&row.title);
+            row.detail = texts.tr(&row.detail);
+            row.mark = texts.tr(&row.mark);
+            for button in &mut row.buttons {
+                *button = texts.tr(button);
+            }
+        }
+        view.relay = texts.tr(&view.relay);
+        view.status = texts.tr(&view.status);
+        view.confirm = view.confirm.map(|c| texts.tr(&c));
+        view
     }
 }
 

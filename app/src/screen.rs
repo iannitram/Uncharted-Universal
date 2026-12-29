@@ -685,9 +685,16 @@ impl Screen {
             lines.push(texts.tr("Two saves: pick one to play"));
         }
         lines.extend(save.detail.clone());
-        lines.push(card::saved_line(save.saved_unix, clock));
-        lines.extend(save.device.as_deref().map(card::device_line));
-        lines.extend(save.play_time_secs.map(card::play_time_line));
+        lines.push(card::saved_line_in(save.saved_unix, clock, texts));
+        lines.extend(
+            save.device
+                .as_deref()
+                .map(|d| card::device_line_in(d, texts)),
+        );
+        lines.extend(
+            save.play_time_secs
+                .map(|s| card::play_time_line_in(s, texts)),
+        );
         lines.extend(data.trophy_summary.clone());
         let (picture, picture_label) = match &save.picture {
             Some(bytes) => (Some(bytes.clone()), String::new()),
@@ -741,12 +748,15 @@ fn side_view(
 ) -> SideView {
     let mut lines = Vec::new();
     lines.extend(save.detail.clone());
-    let mut when = card::saved_line(save.saved_unix, clock);
+    let mut when = card::saved_line_in(save.saved_unix, clock, texts);
     if let Some(device) = &save.device {
-        when = format!("{when}, {}", card::device_line(device));
+        when = format!("{when}, {}", card::device_line_in(device, texts));
     }
     lines.push(when);
-    lines.extend(save.play_time_secs.map(card::play_time_line));
+    lines.extend(
+        save.play_time_secs
+            .map(|s| card::play_time_line_in(s, texts)),
+    );
     let slot_label = texts.tr1("Slot {}", &slot.to_string());
     let build_label = save.build_id.as_deref().map_or_else(
         || texts.tr("Build not recorded"),
