@@ -4,6 +4,7 @@
 #define BB_CPU_INTERNAL_H
 #include "bbcpu.h"
 #include <Zydis/Zydis.h>
+#include "x86_sem.h" /* uu-local (#928): expose bb_x86_cc_of and shared x86 helpers */
 #include <setjmp.h>
 #include <stdint.h>
 #include <string.h>

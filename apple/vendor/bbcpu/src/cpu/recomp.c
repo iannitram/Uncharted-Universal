@@ -16,6 +16,9 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 /* The recompiled functions by address: open addressing with linear probing, at most half full
  * (every indirect call looks one up; chained buckets of 241,000 functions cost a cache miss per
@@ -88,15 +91,15 @@ uint64_t bbcpu_recomp_hash(uint64_t start, uint64_t size) { return hash_more(BB_
  * wrapper of its own runs the trap handlers, as the int3 would, then the recompiled function (or
  * returns at once when a handler sent the guest back to the caller). Without it a hooked function
  * ran in the translator, as did everything it called that a translated caller reaches. */
-#if BBCPU_HOOKED_MAX > 0
+#if BBCPU_HOOKED_MAX > 0 && !(defined(BB_NO_JIT) && BB_NO_JIT)
 _Static_assert(BBCPU_HOOKED_MAX == 64, "recomp.c hooked macro table expects BBCPU_HOOKED_MAX == 64");
-#define HOOKED_MAX BBCPU_HOOKED_MAX
-typedef struct { uint64_t entry, trap; RcFn fn; } Hooked;
-static Hooked hooked[HOOKED_MAX];
-static int hooked_count;
+#define ENTRY_HOOK_MAX BBCPU_HOOKED_MAX
+typedef struct { uint64_t entry, trap; RcFn fn; } EntryHook;
+static EntryHook entry_hooks[ENTRY_HOOK_MAX];
+static int entry_hook_count;
 
-static void run_hooked(BbCpu *cpu, int i) {
-    const Hooked *h = &hooked[i];
+static void entry_hook_run(BbCpu *cpu, int i) {
+    const EntryHook *h = &entry_hooks[i];
     BbGuestRegs regs;
     memcpy(regs.r, cpu->r, sizeof(regs.r));
     regs.rip = h->trap + 1;
@@ -112,18 +115,18 @@ static void run_hooked(BbCpu *cpu, int i) {
     cpu->rip = h->entry;
     h->fn(cpu);
 }
-#define HOOKED(a, b) static void hooked_##a##b(BbCpu *c) { run_hooked(c, (a) * 8 + (b)); }
-#define HOOKED8(a) HOOKED(a, 0) HOOKED(a, 1) HOOKED(a, 2) HOOKED(a, 3) HOOKED(a, 4) HOOKED(a, 5) HOOKED(a, 6) HOOKED(a, 7)
-HOOKED8(0) HOOKED8(1) HOOKED8(2) HOOKED8(3) HOOKED8(4) HOOKED8(5) HOOKED8(6) HOOKED8(7)
-#define HOOKED_NAMES(a) hooked_##a##0, hooked_##a##1, hooked_##a##2, hooked_##a##3, hooked_##a##4, hooked_##a##5, hooked_##a##6, hooked_##a##7
-static const RcFn hooked_fns[HOOKED_MAX] = {HOOKED_NAMES(0), HOOKED_NAMES(1), HOOKED_NAMES(2), HOOKED_NAMES(3),
-                                            HOOKED_NAMES(4), HOOKED_NAMES(5), HOOKED_NAMES(6), HOOKED_NAMES(7)};
+#define ENTRY_HOOK(a, b) static void entry_hook_w##a##b(BbCpu *c) { entry_hook_run(c, (a) * 8 + (b)); }
+#define ENTRY_HOOK8(a) ENTRY_HOOK(a, 0) ENTRY_HOOK(a, 1) ENTRY_HOOK(a, 2) ENTRY_HOOK(a, 3) ENTRY_HOOK(a, 4) ENTRY_HOOK(a, 5) ENTRY_HOOK(a, 6) ENTRY_HOOK(a, 7)
+ENTRY_HOOK8(0) ENTRY_HOOK8(1) ENTRY_HOOK8(2) ENTRY_HOOK8(3) ENTRY_HOOK8(4) ENTRY_HOOK8(5) ENTRY_HOOK8(6) ENTRY_HOOK8(7)
+#define ENTRY_HOOK_NAMES(a) entry_hook_w##a##0, entry_hook_w##a##1, entry_hook_w##a##2, entry_hook_w##a##3, entry_hook_w##a##4, entry_hook_w##a##5, entry_hook_w##a##6, entry_hook_w##a##7
+static const RcFn entry_hook_fns[ENTRY_HOOK_MAX] = {ENTRY_HOOK_NAMES(0), ENTRY_HOOK_NAMES(1), ENTRY_HOOK_NAMES(2), ENTRY_HOOK_NAMES(3),
+                                                    ENTRY_HOOK_NAMES(4), ENTRY_HOOK_NAMES(5), ENTRY_HOOK_NAMES(6), ENTRY_HOOK_NAMES(7)};
 
 /* The wrapper for a function at `entry` whose code differs from the generated one only by such a
  * hook, or NULL. Every byte of the shape is checked. */
-static RcFn hooked_entry(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) {
+static RcFn entry_hook_wrap(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) {
     const uint8_t *site = (const uint8_t *)(uintptr_t)entry;
-    if (hooked_count == HOOKED_MAX || size < 5 || site[0] != 0xe9) return NULL;
+    if (entry_hook_count == ENTRY_HOOK_MAX || size < 5 || site[0] != 0xe9) return NULL;
     int32_t rel;
     memcpy(&rel, site + 1, 4);
     const uint64_t trap = entry + 5 + (uint64_t)(int64_t)rel;
@@ -140,14 +143,14 @@ static RcFn hooked_entry(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) 
             if (site[k] != 0x90) return NULL;
         const uint64_t h = hash_more(hash_more(BB_X86_FNV1A64_INIT, trap + 1, n), entry + n, size - n);
         if (h != hash) return NULL;
-        hooked[hooked_count] = (Hooked){entry, trap, fn};
-        return hooked_fns[hooked_count++];
+        entry_hooks[entry_hook_count] = (EntryHook){entry, trap, fn};
+        return entry_hook_fns[entry_hook_count++];
     }
     return NULL;
 }
 #else
-enum { hooked_count = 0 };
-static RcFn hooked_entry(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) {
+enum { entry_hook_count = 0 };
+static RcFn entry_hook_wrap(uint64_t entry, uint64_t size, uint64_t hash, RcFn fn) {
     (void)entry; (void)size; (void)hash; (void)fn;
     return NULL;
 }
@@ -531,15 +534,30 @@ size_t bbcpu_recomp_functions(void) {
     return recomp_used;
 }
 
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+extern const RcFunction *bb_recomp_init(const RcApi *api, size_t *count) __attribute__((weak));
+#endif
+
 void bbcpu_recomp_load(uint64_t image_base) {
     recomp_image_base = image_base;
     const char *path = getenv("BB_RECOMP_LIB");
-    if (!path || !*path) return;
-    void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    const RcInit init = library ? (RcInit)dlsym(library, BB_RECOMP_INIT) : NULL;
+    RcInit init = NULL;
+    const char *source = path;
+#if defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+    /* Static archive builds on iOS link bb_recomp_init directly instead of dlopen (#874). */
+    if (!path || !*path) {
+        init = bb_recomp_init;
+        source = "<static:bb_recomp_init>";
+    }
+#endif
     if (!init) {
-        fprintf(stderr, "Recompiled: %s: %s\n", path, dlerror());
-        return;
+        if (!path || !*path) return;
+        void *library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        init = library ? (RcInit)dlsym(library, BB_RECOMP_INIT) : NULL;
+        if (!init) {
+            fprintf(stderr, "Recompiled: %s: %s\n", path, dlerror());
+            return;
+        }
     }
     bbcpu_return_hook = return_hook;
     bbcpu_recomp_threads_filtered = getenv("BB_RECOMP_THREADS") || getenv("BB_RECOMP_NOT_THREADS");
@@ -564,7 +582,7 @@ void bbcpu_recomp_load(uint64_t image_base) {
         }
         RcFn fn = functions[i].fn;
         if (bbcpu_recomp_hash(image_base + functions[i].offset, functions[i].size) != functions[i].hash) {
-            fn = hooked_entry(image_base + functions[i].offset, functions[i].size, functions[i].hash, fn);
+            fn = entry_hook_wrap(image_base + functions[i].offset, functions[i].size, functions[i].hash, fn);
             if (!fn) {
                 ++changed; /* patched since (game patches, hooks elsewhere): the translator runs it */
                 continue;
@@ -576,7 +594,7 @@ void bbcpu_recomp_load(uint64_t image_base) {
     }
     recomp_used = used;
     printf("Recompiled: %zu of %zu game functions replaced (%d with a hook at the entry), %zu changed by "
-           "patches, %zu rewritten live (%s)\n", used, count, hooked_count, changed, kept, path);
+           "patches, %zu rewritten live (%s)\n", used, count, entry_hook_count, changed, kept, source);
     pthread_t thread;
     if (used && pthread_create(&thread, NULL, report, NULL) == 0) pthread_detach(thread);
 }
