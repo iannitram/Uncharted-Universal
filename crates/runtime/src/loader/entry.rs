@@ -918,7 +918,7 @@ mod runtime_boot {
         if !opts.cpu_only {
             let title = sfo_text(uncharted_core::sfo::TITLE)
                 .filter(|t| !t.is_empty())
-                .unwrap_or("Bloodborne");
+                .unwrap_or("Uncharted");
             let serial = sfo_text(uncharted_core::sfo::TITLE_ID)
                 .filter(|t| !t.is_empty())
                 .unwrap_or("UNKNOWN");
@@ -937,7 +937,7 @@ mod runtime_boot {
                 0
             };
             std::env::set_var("BB_GUEST_IMAGE_BASE", format!("{image_base:#x}"));
-            let title_c = CString::new(title).unwrap_or_else(|_| CString::from(c"Bloodborne"));
+            let title_c = CString::new(title).unwrap_or_else(|_| CString::from(c"Uncharted"));
             let serial_c = CString::new(serial).unwrap_or_else(|_| CString::from(c"UNKNOWN"));
             let mut auto_ctx = AutoRenderContext {
                 image: image_base as usize as *mut u8,
@@ -1256,6 +1256,25 @@ pub fn run_boot(opts: &BootOptions) -> i32 {
     }
 }
 
+/// Host-call bridge layout matching `BbHostArgs` in `apple/vendor/bbcpu/src/cpu/cpu_internal.h` (`#878`).
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+#[repr(C)]
+pub struct BbHostArgs {
+    pub gpr: [u64; 8],
+    pub stack: [u64; 16],
+    pub xmm: [[u8; 32]; 8],
+    pub rax: u64,
+    pub rdx: u64,
+    pub xmm0: [u8; 32],
+    pub xmm1: [u8; 32],
+}
+
+#[cfg(all(target_vendor = "apple", target_arch = "aarch64"))]
+extern "C" {
+    /// Invokes a resolved host function via `bbcpu`'s `hostcall.S` ABI bridge (`#878`).
+    pub fn bbcpu_hostcall(func: *const c_void, args: *mut BbHostArgs);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1328,7 +1347,7 @@ mod tests {
         configure_gpu_hooks(GpuHooks::default());
         let cfg = BbGpuConfig {
             title: c"Test".as_ptr(),
-            serial: c"CUSA00900".as_ptr(),
+            serial: c"CUSA00000".as_ptr(),
             user_dir: c"user".as_ptr(),
             sdk_version: 0x0450_0001,
             psf_attributes: 0,
@@ -1515,7 +1534,7 @@ mod tests {
             });
             let cfg = BbGpuConfig {
                 title: c"Test".as_ptr(),
-                serial: c"CUSA00900".as_ptr(),
+                serial: c"CUSA00000".as_ptr(),
                 user_dir: c"user".as_ptr(),
                 sdk_version: 0,
                 psf_attributes: 0,

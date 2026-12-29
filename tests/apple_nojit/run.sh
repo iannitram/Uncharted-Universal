@@ -20,8 +20,8 @@ repo=$(cd "$d/../.." && pwd)
 mkdir -p "$(dirname "$out")"
 out=$(cd "$(dirname "$out")" && pwd)/$(basename "$out")
 
-bb=${BBCPU_DIR:-$repo/apple/vendor/bbcpu}
-zy=${ZYDIS_DIR:-$repo/apple/vendor/zydis}
+bb=${UU_BBCPU_DIR:-${BBCPU_DIR:-$repo/apple/vendor/bbcpu}}
+zy=${UU_ZYDIS_DIR:-${ZYDIS_DIR:-$repo/apple/vendor/zydis}}
 [ -f "$bb/src/cpu/bbcpu.h" ] || { echo "run.sh: missing vendored bbcpu at $bb" >&2; exit 1; }
 [ -f "$zy/include/Zydis/Zydis.h" ] || { echo "run.sh: missing vendored zydis at $zy" >&2; exit 1; }
 

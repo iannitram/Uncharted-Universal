@@ -501,7 +501,7 @@ static void fault(int sig, siginfo_t *info, void *context) {
     }
     /* GPU page tracking (write-protected guest pages) is resolved first. */
     if (gpu_enabled && sig == SIGSEGV && bbgpu_handle_fault(context, info->si_addr)) return;
-    /* A speculative guest memory read (runtime_fault_recover, runtime_fault.c) failed: resume its recovery point. */
+    /* A speculative guest memory read (runtime_fault_recover) failed: resume its recovery point. */
     if ((sig == SIGSEGV || sig == SIGBUS) && runtime_fault_recover) {
         sigjmp_buf *recover = runtime_fault_recover;
         runtime_fault_recover = NULL;
@@ -902,19 +902,31 @@ static unsigned char *near_image_memory(size_t size) {
  * goes through a thunk that takes U1's front end the first time, so the collection's title never
  * shows; later calls open the collection as before. CUSA02320 1.00 matches EU 1.02's layout:
  * callback image+0x65d540, collection 0x14b0b0, U1 0x14ae00. */
+/* Shared hex-wildcard pattern parser ("??" = any byte) used by find_masked, find_pattern, and
+ * find_unique_pattern. Returns byte count on success, or 0 on empty/malformed/overflow input. */
+static size_t probe_parse_hex_pattern(const char *pattern, unsigned char *bytes, unsigned char *mask, size_t cap) {
+    size_t n = 0;
+    for (const char *p = pattern; *p;) {
+        if (*p == ' ') { ++p; continue; }
+        if (n == cap || !p[1]) return 0;
+        if (p[0] == '?' && p[1] == '?') { bytes[n] = 0; mask[n++] = 0; p += 2; continue; }
+        char pair[3] = {p[0], p[1], 0}, *end = NULL;
+        bytes[n] = (unsigned char)strtoul(pair, &end, 16);
+        if (*end) return 0;
+        mask[n++] = 1;
+        p += 2;
+    }
+    return n;
+}
 /* The only match of a hex pattern ("??" any byte) in the image: its offset, -1 none, -2 several. */
 static int64_t find_masked(const char *hex, uint64_t size) {
     unsigned char bytes[64], mask[64];
-    int n=0;
-    for (const char *p=hex; *p && n<64;) {
-        if (*p==' ') { ++p; continue; }
-        if (p[0]=='?') { bytes[n]=0; mask[n++]=0; p+=2; continue; }
-        unsigned v; sscanf(p,"%2x",&v); bytes[n]=(unsigned char)v; mask[n++]=1; p+=2;
-    }
+    const size_t n = probe_parse_hex_pattern(hex, bytes, mask, sizeof(bytes));
+    if (!n) return -1;
     int64_t found=-1;
     for (uint64_t i=0; i+n<=size; ++i) {
         if (image[i]!=bytes[0]) continue;
-        int k=1;
+        size_t k=1;
         while (k<n && (!mask[k] || image[i+k]==bytes[k])) ++k;
         if (k<n) continue;
         if (found>=0) return -2; /* not unique */
@@ -972,16 +984,9 @@ static void patch_collection_skip(uint64_t image_size) {
  * matches and the first one (an image offset) in *found; the pattern length goes to *length. */
 static size_t find_pattern(Segment *segments, uint64_t ns, const char *pattern, uint64_t *found, size_t *length) {
     unsigned char bytes[256], mask[256];
-    size_t n=0, matches=0, first=0;
-    for (const char *p=pattern;*p;) {
-        if (*p==' ') { ++p; continue; }
-        if (n==sizeof(bytes) || !p[1]) return 0;
-        if (p[0]=='?' && p[1]=='?') { bytes[n]=0; mask[n++]=0; p+=2; continue; }
-        char pair[3]={p[0],p[1],0}, *end;
-        bytes[n]=(unsigned char)strtol(pair,&end,16);
-        if (*end) return 0;
-        mask[n++]=1; p+=2;
-    }
+    const size_t n = probe_parse_hex_pattern(pattern, bytes, mask, sizeof(bytes));
+    size_t matches=0, first=0;
+    if (!n) return 0;
     *length=n;
     while (first<n && !mask[first]) ++first;
     if (first==n) return 0;
@@ -1158,14 +1163,8 @@ static void patch_eop_tick_wait(uint64_t image_size) {
  * else -1 (none or several). */
 static int64_t find_unique_pattern(uint64_t image_size, const char *pattern) {
     unsigned char bytes[64], mask[64];
-    size_t n=0;
-    for (const char *p=pattern;*p && n<sizeof(bytes);) {
-        if (*p==' ') { ++p; continue; }
-        mask[n]=p[0]!='?';
-        bytes[n]=mask[n] ? (unsigned char)strtoul((char[]){p[0],p[1],0},NULL,16) : 0;
-        ++n;
-        p+=2;
-    }
+    const size_t n = probe_parse_hex_pattern(pattern, bytes, mask, sizeof(bytes));
+    if (!n) return -1;
     int64_t found=-1;
     for (uint64_t at=0;at+n<=image_size;++at) {
         if (image[at]!=bytes[0]) continue;
@@ -1833,7 +1832,7 @@ int main(int argc, char **argv) {
     alarm(timeout_seconds); /* 0 disables the watchdog */
 #endif
     FILE *f = fopen(argv[1], "rb");
-    if (!f) fail("cannot open boot file; run prepare.py first");
+    if (!f) fail("cannot open boot file; run 'uncharted-universal prepare' first");
     char magic[8];
     if (fread(magic, 1, 8, f) != 8 || (memcmp(magic, "BBPROBE1", 8) && memcmp(magic, "BBPROBE2", 8) && memcmp(magic,"BBPROBE3",8) && memcmp(magic,"BBPROBE4",8) && memcmp(magic,"BBPROBE5",8))) fail("bad boot file signature");
     uint64_t size = read64(f), entry = read64(f), ns = read64(f), nr = read64(f);
@@ -1955,7 +1954,7 @@ int main(int argc, char **argv) {
     if (fread(image, 1, size, f) != size || fgetc(f) != EOF) fail("incorrect memory image size");
     fclose(f);
     if (!cpu_only) {
-        char title[128]="Bloodborne", serial[16]="UNKNOWN", sfo[4096];
+        char title[128]="Uncharted", serial[16]="UNKNOWN", sfo[4096];
         uint32_t attributes=0;
         snprintf(sfo,sizeof(sfo),"%s/sce_sys/param.sfo",app0 ? app0 : ".");
         char sfo_title[128]="", sfo_serial[16]="";

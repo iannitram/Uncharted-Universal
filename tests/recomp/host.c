@@ -18,6 +18,7 @@
 #include "cpu/bbcpu.h"
 #include "../../apple/vendor/bloodborne-recomp/include/bbrecomp_elf64.h"
 #include <inttypes.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,35 @@
 
 /* Provided by bbcpu's weak default runtime_low_map/bb_image_base (cpu.c). */
 extern uint64_t bb_image_base;
+
+/* Synthetic authored setjmp/longjmp unwind test exercising bbcpu_return_hook across nested
+ * frames without any game bytes (#860). */
+static jmp_buf g_unwind_env;
+static int g_unwind_hits;
+static void synthetic_return_hook(void *cpu) {
+    (void)cpu;
+    ++g_unwind_hits;
+    longjmp(g_unwind_env, 1);
+}
+static int run_synthetic_longjmp_test(void) {
+    extern void (*bbcpu_return_hook)(void *);
+    void (*saved)(void *) = bbcpu_return_hook;
+    g_unwind_hits = 0;
+    bbcpu_return_hook = synthetic_return_hook;
+    if (setjmp(g_unwind_env) == 0) {
+        bbcpu_return_hook(NULL);
+        bbcpu_return_hook = saved;
+        fprintf(stderr, "longjmp test: return_hook did not unwind\n");
+        return 1;
+    }
+    bbcpu_return_hook = saved;
+    if (g_unwind_hits != 1) {
+        fprintf(stderr, "longjmp test: expected 1 hit, got %d\n", g_unwind_hits);
+        return 1;
+    }
+    printf("longjmp unwind ok (hits=%d)\n", g_unwind_hits);
+    return 0;
+}
 
 /* What an import slot points at: the guest calls it as a host function (SysV arguments). */
 static uint8_t *g_image;
@@ -76,6 +106,7 @@ static uint8_t *map_image(const char *path) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--test-longjmp")) return run_synthetic_longjmp_test();
     if (argc < 2) { fprintf(stderr, "usage: %s ELF [--patch OFF:BYTE] [--import OFF] -- CALL...\n", argv[0]); return 2; }
     uint8_t *image = map_image(argv[1]);
     g_image = image;

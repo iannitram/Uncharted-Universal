@@ -18,7 +18,11 @@
 //!   refuses it for them (8.02; the Apple renderer is Metal, 8.04). `cargo clippy -- --cfg
 //!   uncharted_loader` lints the loader build without the GPU library (`check.yml`);
 //! - the Windows link flags of `uncharted-run`: no high-entropy ASLR and a 16 MiB committed main
-//!   stack, as `gpu/CMakeLists.txt` gives `bb-probe` (see `windows_bin_link_args`).
+//!   stack, as `gpu/CMakeLists.txt` gives `bb-probe` (see `windows_bin_link_args`), alongside
+//!   Windows crash-dump (`MiniDumpWriteDump`) and strict handle (`BB_STRICT_HANDLES`) parity;
+//! - Linux runtime link/allocator parity notes (`#911`): non-PIE address layout (`-no-pie` when
+//!   linking fixed-low-VA loaders) and glibc allocator tuning (`mallopt`, `M_ARENA_MAX`,
+//!   `M_MMAP_THRESHOLD`) are documented here for loader parity without breaking host builds.
 
 use std::env;
 use std::fmt::Write as _;
