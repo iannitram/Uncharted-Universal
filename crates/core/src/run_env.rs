@@ -169,6 +169,12 @@ pub fn build_env(
     {
         env.insert("BB_SCENE_SIZE".to_owned(), size.clone());
         env.insert("BB_MOVIE_SIZE".to_owned(), size);
+    } else if env.get("BB_RENDER_720P").map(String::as_str) == Some("1")
+        && !env.contains_key("BB_GAME_RES")
+    {
+        // Deck/handheld 720p patch (`render-720p.bin`) changes the game's internal depth/scene
+        // target to 1280x720; tell CameraMotion so depth-based Stereo 3D and FSR lock on.
+        env.insert("BB_SCENE_SIZE".to_owned(), "1280x720".to_owned());
     }
 
     // The renderer's shader hashes (the same for all three games) and the display rate.

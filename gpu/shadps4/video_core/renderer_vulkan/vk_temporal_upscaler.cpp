@@ -483,12 +483,22 @@ bool TemporalUpscaler::OnFrameStart() {
         // Native AA (the only mode of this game) runs at the game's size on the HDR scene color:
         // make the FSR 3 context for it now, behind the menus, instead of at the first 3D scene.
         if (!precreate_started && enabled && !std::getenv("BB_NO_PRECREATE")) {
-            StartContextPrecreate(render_width, render_height, render_width, render_height, true,
+            const auto [scene_w, scene_h] = camera_motion.SceneSize();
+            const u32 pre_w = camera_motion.VelocityMode() ? scene_w : render_width;
+            const u32 pre_h = camera_motion.VelocityMode() ? scene_h : render_height;
+            StartContextPrecreate(pre_w, pre_h, pre_w, pre_h, true,
                                   upscaler == BbSettings::UpscalerFsr3);
         }
     }
-    BbSettings::Get().active_render_width = Scaled() ? render_width : scene_targets.Size().width;
-    BbSettings::Get().active_render_height = Scaled() ? render_height : scene_targets.Size().height;
+    if (camera_motion.VelocityMode() && !Scaled()) {
+        const auto [scene_w, scene_h] = camera_motion.SceneSize();
+        BbSettings::Get().active_render_width = int(scene_w);
+        BbSettings::Get().active_render_height = int(scene_h);
+    } else {
+        BbSettings::Get().active_render_width = Scaled() ? render_width : scene_targets.Size().width;
+        BbSettings::Get().active_render_height =
+            Scaled() ? render_height : scene_targets.Size().height;
+    }
     if (changed || !dispatched_last_frame) reset = true;
     if (changed) jitter_index = 0;
     applied_preset = preset;
