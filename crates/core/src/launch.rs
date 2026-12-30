@@ -554,7 +554,11 @@ impl ChildRunner {
         }
         if lookup("BB_RENDER_720P") == Some("1") {
             let deck_bin = out.join(crate::render_size::DECK_720P_FILE);
-            if !deck_bin.is_file() {
+            let existing_ok = fs::read(&deck_bin)
+                .map(|b| crate::render_size::deck_720p_bin_valid(&b))
+                .unwrap_or(false);
+            if !existing_ok {
+                let _ = fs::remove_file(&deck_bin);
                 if let Ok(elf) = fs::read(&exe_path) {
                     if let Ok(bytes) = crate::render_size::to_deck_720p_bin(&elf) {
                         let _ = fs::write(&deck_bin, bytes);

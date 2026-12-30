@@ -674,9 +674,8 @@ impl Pad {
         }
         let k = keys.as_deref();
         if let Some(g) = g {
-            for a in 0..16 {
-                let b = self.input.pad[a];
-                let ps = ACTION_TABLE[a].ps;
+            for (b, action) in self.input.pad.iter().copied().zip(ACTION_TABLE.iter()) {
+                let ps = action.ps;
                 if b >= 0 && self.host.button(g, b) {
                     d.buttons |= ps;
                 } else if b == PAD_TRIGGER_LEFT || b == PAD_TRIGGER_RIGHT {

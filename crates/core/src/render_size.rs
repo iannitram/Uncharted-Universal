@@ -605,10 +605,14 @@ fn find_decoders(elf: &[u8]) -> Vec<usize> {
 /// File offset minus image offset of the first program header (the image maps vaddr 0 at 0).
 fn image_base(elf: &[u8]) -> Result<i64> {
     let bad = || refuse("expected a 64-bit ELF with a program header".to_owned());
+    if elf.starts_with(b"\x4f\x15\x3d\x1d") {
+        return Err(bad());
+    }
     let phoff = elf
         .get(0x20..0x28)
         .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
         .and_then(|v| usize::try_from(v).ok())
+        .filter(|&v| v >= 0x40)
         .ok_or_else(bad)?;
     let header = phoff
         .checked_add(24)
@@ -624,7 +628,15 @@ fn image_base(elf: &[u8]) -> Result<i64> {
 
 /// The checked writes that make the executable start in its own 720p mode (Deck mode), with
 /// the bytes each expects, offsets into the memory image. Same sites as [`deck_720p_writes`].
+/// Accepts either a plain 64-bit ELF or a decrypted PS4 SELF (`4f 15 3d 1d`).
 pub fn deck_720p_patches(elf: &[u8]) -> Result<Vec<CheckedWrite>> {
+    let normalized;
+    let elf = if elf.starts_with(b"\x4f\x15\x3d\x1d") {
+        normalized = crate::prepare::load_image(elf)?.elf;
+        normalized.as_slice()
+    } else {
+        elf
+    };
     let base = image_base(elf)?;
     let sites = find_sites(elf);
     if !(1..=MAX_SITES).contains(&sites.len()) {
@@ -939,6 +951,39 @@ pub fn select_boot_image(
     prepared_dir.join(crate::link::LINKED_FILE)
 }
 
+/// True when `bytes` is a `BBPATCH2` blob whose patch offsets all lie within the bounded
+/// guest image address space (used to auto-heal stale `render-720p.bin` files generated from
+/// an unwrapped PS4 SELF before SELF normalization).
+pub fn deck_720p_bin_valid(bytes: &[u8]) -> bool {
+    if bytes.len() < 24 || &bytes[..8] != b"BBPATCH2" {
+        return false;
+    }
+    let count = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
+    let mut pos = 24usize;
+    for _ in 0..count {
+        let Some(hdr) = bytes.get(pos..pos + 16) else {
+            return false;
+        };
+        let offset = u64::from_le_bytes(hdr[..8].try_into().unwrap());
+        let len = u64::from_le_bytes(hdr[8..16].try_into().unwrap());
+        let Some(end_off) = offset.checked_add(len) else {
+            return false;
+        };
+        if len == 0 || len > 4096 || end_off > crate::prepare::MAX_IMAGE_BYTES {
+            return false;
+        }
+        pos += 16;
+        let Some(next) = usize::try_from(len).ok().and_then(|l| pos.checked_add(l)) else {
+            return false;
+        };
+        if next > bytes.len() {
+            return false;
+        }
+        pos = next;
+    }
+    pos == bytes.len()
+}
+
 /// Compile [`deck_720p_writes`] for `elf` into a loader-ready `BBPATCH2` patch blob (`base = 0`).
 pub fn to_deck_720p_bin(elf: &[u8]) -> Result<Vec<u8>> {
     let writes = deck_720p_writes(elf)?;
@@ -1059,5 +1104,29 @@ mod tests {
                 "{invalid}"
             );
         }
+    }
+
+    #[test]
+    fn image_base_rejects_non_elf_and_validates_deck_bin() {
+        let fake_self = [0x4f, 0x15, 0x3d, 0x1d, 0, 0, 0, 0];
+        assert!(image_base(&fake_self).is_err());
+
+        let valid_blob = crate::patches::encode_bbpatch2(
+            0,
+            &[crate::patches::ByteWrite {
+                offset: 0x1000,
+                bytes: vec![0x00, 0x05, 0x00, 0x00],
+            }],
+        );
+        assert!(deck_720p_bin_valid(&valid_blob));
+
+        let corrupt_blob = crate::patches::encode_bbpatch2(
+            0,
+            &[crate::patches::ByteWrite {
+                offset: 0x163a_dcc7_9a29_adea,
+                bytes: vec![0x00, 0x05, 0x00, 0x00],
+            }],
+        );
+        assert!(!deck_720p_bin_valid(&corrupt_blob));
     }
 }

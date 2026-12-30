@@ -93,6 +93,7 @@ static void test_stereo_env_and_ini_roundtrip() {
     std::remove(ini_path.c_str());
 
     bb_test_setenv("BB_CONFIG", ini_path.c_str());
+    bb_test_setenv("BB_DEVICE_PROFILE", "desktop");
     bb_test_setenv("BB_STEREO_MODE", "side-by-side");
     BbSettings::Load();
     assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoSideBySide);
@@ -108,6 +109,7 @@ static void test_stereo_env_and_ini_roundtrip() {
     assert(BbSettings::Get().stereo_mode.load() == BbSettings::StereoTopBottom);
 
     bb_test_setenv("BB_STEREO_MODE", nullptr);
+    bb_test_setenv("BB_DEVICE_PROFILE", nullptr);
     bb_test_setenv("BB_CONFIG", nullptr);
     std::remove(ini_path.c_str());
 }

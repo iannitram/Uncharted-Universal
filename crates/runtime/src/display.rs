@@ -604,6 +604,37 @@ pub extern "C" fn uncharted_runtime_safe_area(screen_w: u32, screen_h: u32) -> R
     }
 }
 
+/// In Full Side-by-Side stereo (two full-aspect eyes packed horizontally), size automatic
+/// startup resolution against the per-eye viewport rather than the double-width swapchain so
+/// HiDPI / 32:9 surfaces (e.g. 2560x1600 or 3840x1080) do not supersample past the eye size.
+#[cfg(any(target_arch = "x86_64", test))]
+fn stereo_per_eye_screen(screen: (u32, u32), var: &dyn Fn(&str) -> Option<String>) -> (u32, u32) {
+    let mode = var("BB_STEREO_MODE")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let full_sbs = matches!(
+        mode.as_str(),
+        "5" | "full-sbs" | "full_sbs" | "fullsbs" | "full-side-by-side"
+    ) || (matches!(mode.as_str(), "6" | "xreal-auto" | "xreal_auto" | "xreal")
+        && (var("BB_XREAL_SIMULATE").is_some_and(|v| {
+            let s = v.trim();
+            s.eq_ignore_ascii_case("3d")
+                || s.eq_ignore_ascii_case("3d-full-sbs")
+                || s.eq_ignore_ascii_case("full-sbs")
+        }) || (screen.1 > 0 && u64::from(screen.0) * 10 >= u64::from(screen.1) * 28)));
+    if !full_sbs || screen.0 < 2 {
+        return screen;
+    }
+    let eye_w = screen.0 / 2;
+    let eye_h = ((u64::from(eye_w) * 9) / 16).min(u64::from(screen.1)) as u32;
+    if eye_w <= render_size::OUTPUT_SIZE.0 && eye_h <= render_size::OUTPUT_SIZE.1 {
+        render_size::OUTPUT_SIZE
+    } else {
+        (eye_w, eye_h.max(1))
+    }
+}
+
 #[cfg(any(target_arch = "x86_64", test))]
 fn automatic_patch(
     image: &mut [u8],
@@ -620,7 +651,7 @@ fn automatic_patch(
     // this path; a preference uses the same memory checks as a size from the window.
     let requested = var("BB_RESOLUTION")
         .and_then(|size| render_size::parse_resolution(&size, render_size::ParseMode::Extent))
-        .unwrap_or(screen);
+        .unwrap_or_else(|| stereo_per_eye_screen(screen, var));
     if requested == render_size::OUTPUT_SIZE || !image.windows(14).any(is_display_block) {
         return None;
     }
@@ -1690,5 +1721,32 @@ mod tests {
         );
         assert_eq!(offset(0), "0");
         assert_eq!(offset(0x1040), "0x1040");
+    }
+
+    #[test]
+    fn full_sbs_auto_sizing_uses_per_eye_viewport() {
+        let off = |_: &str| None;
+        assert_eq!(stereo_per_eye_screen((2560, 1600), &off), (2560, 1600));
+
+        let full_sbs = |k: &str| (k == "BB_STEREO_MODE").then(|| "full-sbs".to_owned());
+        assert_eq!(
+            stereo_per_eye_screen((2560, 1600), &full_sbs),
+            render_size::OUTPUT_SIZE
+        );
+        assert_eq!(
+            stereo_per_eye_screen((3840, 1080), &full_sbs),
+            render_size::OUTPUT_SIZE
+        );
+        assert_eq!(stereo_per_eye_screen((5120, 1440), &full_sbs), (2560, 1440));
+
+        let xreal_3d = |k: &str| match k {
+            "BB_STEREO_MODE" => Some("xreal-auto".to_owned()),
+            "BB_XREAL_SIMULATE" => Some("3d".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            stereo_per_eye_screen((2560, 1600), &xreal_3d),
+            render_size::OUTPUT_SIZE
+        );
     }
 }

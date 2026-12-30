@@ -417,6 +417,7 @@ void Load() {
         {"BB_DEVICE_PROFILE", "device_profile"},    {"BB_VBLANK_HZ", "vblank_hz"},
         {"BB_FPS_LIMIT", "fps_limit"},              {"BB_STEREO_MODE", "stereo_mode"},
         {"BB_STEREO_DEPTH", "stereo_depth"},        {"BB_STEREO_CONVERGENCE", "stereo_convergence"},
+        {"BB_SHOW_FPS", "show_fps"},
     };
     for (const auto& [env, key] : env_keys) {
         if (const char* value = std::getenv(env)) {

@@ -92,6 +92,22 @@ class LookupTest(unittest.TestCase):
                 found = licence_check._windows_files('mingw-w64-clang-x86_64-sdl3')
                 self.assertEqual(found, [(Path(tmp) / 'SDL3' / 'LICENSE.txt', Path('LICENSE.txt'))])
 
+    def test_linux_pacman_fallback_collects_usr_share_licenses(self):
+        import subprocess, tempfile
+        from pathlib import Path
+        from unittest import mock
+        listing = 'sdl3 /usr/lib/libSDL3.so.0\nsdl3 /usr/share/licenses/SDL3/LICENSE.txt\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / 'SDL3').mkdir()
+            (Path(tmp) / 'SDL3' / 'LICENSE.txt').write_text('zlib')
+            done = subprocess.CompletedProcess([], 0, stdout=listing)
+            with mock.patch.object(licence_check, 'DEBIAN_DOCS', Path(tmp) / 'no-doc'), \
+                 mock.patch.object(licence_check, 'LINUX_LICENSES', Path(tmp)), \
+                 mock.patch.object(licence_check.shutil, 'which', side_effect=lambda cmd: '/usr/bin/pacman' if cmd == 'pacman' else None), \
+                 mock.patch.object(licence_check.subprocess, 'run', return_value=done):
+                found = licence_check._linux_files('sdl3')
+                self.assertEqual(found, [(Path(tmp) / 'SDL3' / 'LICENSE.txt', Path('sdl3/LICENSE.txt'))])
+
 
 class FfmpegBuildTest(unittest.TestCase):
     """check_ffmpeg_build: the configure line and licence string inside an FFmpeg DLL (#625)."""
