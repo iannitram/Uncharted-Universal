@@ -232,6 +232,18 @@ fn game_res_sets_scene_and_movie_size_and_stale_derived_values_are_dropped() {
     for name in ["BB_SCENE_SIZE", "BB_RENDER_RES", "BB_OUTPUT_RES"] {
         assert!(!built.contains_key(name), "{name}");
     }
+
+    // Handheld 720p mode (`BB_RENDER_720P=1`) without explicit `BB_GAME_RES` sets BB_SCENE_SIZE
+    // so CameraMotion, Stereo 3D depth reprojection, and FSR match the patched 1280x720 scene.
+    let deck_720p = env_for(Game::U2, &[("BB_RENDER_720P", "1")]);
+    assert_eq!(deck_720p["BB_SCENE_SIZE"], "1280x720");
+    assert!(!deck_720p.contains_key("BB_MOVIE_SIZE"));
+
+    let deck_override = env_for(
+        Game::U2,
+        &[("BB_RENDER_720P", "1"), ("BB_GAME_RES", "1920x1080")],
+    );
+    assert!(!deck_override.contains_key("BB_SCENE_SIZE"));
 }
 
 #[test]

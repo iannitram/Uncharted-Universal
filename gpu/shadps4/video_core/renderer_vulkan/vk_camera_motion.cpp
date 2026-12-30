@@ -122,6 +122,10 @@ CameraMotion::CameraMotion(const Instance& instance_, Scheduler& scheduler_,
             scene_width = w;
             scene_height = h;
         }
+    } else if (const char* deck720 = std::getenv("BB_RENDER_720P");
+               deck720 && std::strcmp(deck720, "1") == 0) {
+        scene_width = 1280;
+        scene_height = 720;
     }
     if (velocity_mode) {
         std::printf("Camera motion: from the game's velocity pass (%zu shaders), scene %ux%u\n",
