@@ -9,6 +9,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 
@@ -23,13 +24,15 @@ inline bool IsFsr4(int upscaler) {
 enum Preset : int { NativeAA = 0, Quality, Balanced, Performance, UltraPerformance, PresetCount };
 /// Frame generation (vk_frame_generation.h): frames generated between two of the game's.
 enum FrameGen : int { FrameGenOff = 0, FrameGenFsr3 = 1, FrameGenDlss = 2, FrameGenCount };
-/// Stereoscopic 3D presentation mode (Uncharted 3 stereo, Issues #10, #19).
+/// Stereoscopic 3D presentation mode (Uncharted 1/2/3 stereo, Full SBS, XREAL Auto).
 enum StereoMode : int {
     StereoOff = 0,
     StereoPassthrough = 1,
     StereoSideBySide = 2,
     StereoTopBottom = 3,
     StereoAnaglyph = 4,
+    StereoFullSideBySide = 5,
+    StereoXrealAuto = 6,
     StereoModeCount
 };
 enum DebugView : int { DebugNone = 0, DebugReactive = 1, DebugMotion = 2, DebugViewCount };
@@ -99,12 +102,19 @@ struct Values {
     std::atomic<int> frame_gen_multiplier{2};
     std::atomic<int> dlssg_max_multiplier{1};
     std::atomic<const char*> frame_gen_problem{nullptr};
-    /// Per-device profile, frame rate, and Uncharted 3 stereo mode (Issues #10, #19).
+    /// Per-device profile, frame rate, and stereoscopic 3D mode (Issues #10, #19).
     std::atomic<int> device_profile{ProfileAuto};
     std::atomic<int> detected_profile{ProfileDesktop};
     std::atomic<int> vblank_hz{60};   ///< 30, 45, 60, 120, or 0 (uncapped)
     std::atomic<int> fps_limit{-1};   ///< -1 auto, 0 no limit, or 30/45/60/90/120
     std::atomic<int> stereo_mode{StereoOff};
+    /// Always holds the resolved active stereo mode (never StereoXrealAuto).
+    std::atomic<int> effective_stereo_mode{StereoOff};
+    /// Incremented whenever effective_stereo_mode changes (lock-free live mode-change signal).
+    std::atomic<std::uint64_t> stereo_mode_generation{0};
+    /// Last detected XREAL AR glasses connection & 3D SBS display state.
+    std::atomic<bool> xreal_connected{false};
+    std::atomic<bool> xreal_3d_mode{false};
 
     /// The player's ini or BB_UPSCALER named the upscaler (else the default may change with the
     /// driver: ConfigureDriverDefault).
@@ -187,6 +197,13 @@ const char* ProfileLabel(int profile);
 int ParseStereoMode(const char* value);
 const char* StereoModeName(int stereo_mode);
 const char* StereoModeLabel(int mode);
+/// Resolves `requested_mode` against live XREAL display state; never returns StereoXrealAuto.
+int ResolveEffectiveStereoMode(int requested_mode, bool xreal_connected, bool xreal_3d_mode);
+/// Updates XREAL connected / 3D SBS state, recomputing effective_stereo_mode and bumping
+/// stereo_mode_generation whenever the resolved mode changes.
+void UpdateXrealStereoState(bool connected, bool mode_3d);
+/// Recomputes effective_stereo_mode from current stereo_mode and XREAL state.
+void SyncEffectiveStereoMode();
 
 /// Whether FSR 3.1 has been seen rendering correctly on this driver (a VkDriverId value).
 /// By driver id: nothing is on this list (RADV is one id for every AMD GPU); see

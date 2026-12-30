@@ -55,12 +55,15 @@ pub const PRESETS: [(&str, &str); 5] = [
     ("ultra", "Ultra performance (3x)"),
 ];
 
-/// Stereoscopic 3D presentation modes for Uncharted 3 (`BB_STEREO_MODE`).
-pub const STEREO_MODES: [(&str, &str); 4] = [
+/// Stereoscopic 3D presentation modes for Uncharted 1–3 (`BB_STEREO_MODE`).
+pub const STEREO_MODES: [(&str, &str); 7] = [
     ("off", "Off"),
     ("passthrough", "Frame-sequential (Passthrough)"),
     ("side-by-side", "Side-by-side (Left / Right)"),
     ("top-bottom", "Top-bottom"),
+    ("anaglyph", "Anaglyph (Red / Cyan)"),
+    ("full-sbs", "Full Side-by-Side (3840x1080)"),
+    ("xreal-auto", "XREAL Auto (2D / 3D SBS)"),
 ];
 
 /// The settings the page keeps (display values in `<config>/settings.json`, `settings_store.rs`;
@@ -289,7 +292,7 @@ impl Choice {
             Choice::Quality => "Quality",
             Choice::FrameGeneration => "Frame generation",
             Choice::FrameGenMultiplier => "Frame generation multiplier",
-            Choice::StereoMode => "3D stereo (Uncharted 3)",
+            Choice::StereoMode => "3D stereo (Uncharted 1–3)",
             Choice::RawMouse => "Raw mouse aiming and cover camera (Uncharted 1 and 2)",
             Choice::AimSensitivity => "Aim sensitivity (raw mouse)",
             Choice::ButtonPrompts => "Button prompts",
@@ -347,10 +350,14 @@ fn preset_label(value: &str) -> String {
 }
 
 fn stereo_mode_label(value: &str) -> String {
-    STEREO_MODES
-        .iter()
-        .find(|(v, _)| *v == value)
-        .map_or_else(|| value.to_owned(), |(_, label)| (*label).to_owned())
+    match value {
+        "sbs" => "Side-by-side (Left / Right)".to_owned(),
+        "tb" => "Top-bottom".to_owned(),
+        _ => STEREO_MODES
+            .iter()
+            .find(|(v, _)| *v == value)
+            .map_or_else(|| value.to_owned(), |(_, label)| (*label).to_owned()),
+    }
 }
 
 /// The cards' names, in their order on the page.
@@ -601,10 +608,23 @@ impl SettingsVm {
                         .collect()
                 }
             }
-            Choice::StereoMode => pairs(
-                STEREO_MODES.iter().map(|(v, _)| *v).collect(),
-                stereo_mode_label,
-            ),
+            Choice::StereoMode => {
+                let mut offered: Vec<&str> = STEREO_MODES.iter().map(|(v, _)| *v).collect();
+                match self.stored.stereo_mode.as_str() {
+                    "sbs" => {
+                        if let Some(slot) = offered.iter_mut().find(|v| **v == "side-by-side") {
+                            *slot = "sbs";
+                        }
+                    }
+                    "tb" => {
+                        if let Some(slot) = offered.iter_mut().find(|v| **v == "top-bottom") {
+                            *slot = "tb";
+                        }
+                    }
+                    _ => {}
+                }
+                pairs(offered, stereo_mode_label)
+            }
             Choice::ButtonPrompts => prompts::Choice::ALL
                 .into_iter()
                 .map(|style| (style.id().to_owned(), style.label().to_owned()))

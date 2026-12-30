@@ -353,26 +353,80 @@ fn ultrawide_5k2k_settings_and_game_res_env() {
 }
 
 #[test]
-fn stereo_mode_setting_is_restricted_to_u3() {
-    let settings = Settings {
-        extra: map(&[("BB_STEREO_MODE", "side-by-side")]),
+fn stereo_mode_propagates_for_all_three_games_and_omits_off_or_empty() {
+    for mode in [
+        "sbs",
+        "full-sbs",
+        "xreal-auto",
+        "tb",
+        "anaglyph",
+        "passthrough",
+        "side-by-side",
+        "top-bottom",
+    ] {
+        let settings = Settings {
+            extra: map(&[("BB_STEREO_MODE", mode)]),
+            ..Settings::default()
+        };
+        for game in [Game::U1, Game::U2, Game::U3] {
+            let built: BTreeMap<_, _> = build_env(game, &settings, &PROFILE, &BTreeMap::new())
+                .unwrap()
+                .into_iter()
+                .collect();
+            assert_eq!(
+                built.get("BB_STEREO_MODE").map(String::as_str),
+                Some(mode),
+                "{game:?} settings.extra mode={mode:?}"
+            );
+
+            let from_player = env_for(game, &[("BB_STEREO_MODE", mode)]);
+            assert_eq!(
+                from_player.get("BB_STEREO_MODE").map(String::as_str),
+                Some(mode),
+                "{game:?} player_env mode={mode:?}"
+            );
+        }
+    }
+
+    for disabled in ["off", "OFF", "", "   "] {
+        let settings = Settings {
+            extra: map(&[("BB_STEREO_MODE", disabled)]),
+            ..Settings::default()
+        };
+        for game in [Game::U1, Game::U2, Game::U3] {
+            let built: BTreeMap<_, _> = build_env(game, &settings, &PROFILE, &BTreeMap::new())
+                .unwrap()
+                .into_iter()
+                .collect();
+            assert!(
+                !built.contains_key("BB_STEREO_MODE"),
+                "{game:?} should omit settings.extra BB_STEREO_MODE={disabled:?}"
+            );
+
+            let from_player = env_for(game, &[("BB_STEREO_MODE", disabled)]);
+            assert!(
+                !from_player.contains_key("BB_STEREO_MODE"),
+                "{game:?} should omit player_env BB_STEREO_MODE={disabled:?}"
+            );
+        }
+    }
+
+    // Explicit player_env="off" overrides an active launcher setting and omits BB_STEREO_MODE.
+    let active_settings = Settings {
+        extra: map(&[("BB_STEREO_MODE", "full-sbs")]),
         ..Settings::default()
     };
-    let u3: BTreeMap<_, _> = build_env(Game::U3, &settings, &PROFILE, &BTreeMap::new())
+    for game in [Game::U1, Game::U2, Game::U3] {
+        let overridden: BTreeMap<_, _> = build_env(
+            game,
+            &active_settings,
+            &PROFILE,
+            &map(&[("BB_STEREO_MODE", "off")]),
+        )
         .unwrap()
         .into_iter()
         .collect();
-    assert_eq!(
-        u3.get("BB_STEREO_MODE").map(String::as_str),
-        Some("side-by-side")
-    );
-
-    for other in [Game::U1, Game::U2] {
-        let built: BTreeMap<_, _> = build_env(other, &settings, &PROFILE, &BTreeMap::new())
-            .unwrap()
-            .into_iter()
-            .collect();
-        assert!(!built.contains_key("BB_STEREO_MODE"));
+        assert!(!overridden.contains_key("BB_STEREO_MODE"), "{game:?}");
     }
 }
 

@@ -2606,6 +2606,67 @@ std::optional<Rasterizer::StageBCopy> Rasterizer::GuestCopyOnStageB(const Shader
     if (!enabled || BbToggle::Disabled2(BbToggle::PipelinedRaycasterCopies)) {
         return std::nullopt;
     }
+    // bbport: also pipeline SCALAR_COPY (0x2d215c3b) dispatches that never touch guest memory
+    // (e.g. >= 1 MiB depth copies and GPU-written sources) and SCALAR_COPY64 dispatches that do
+    // not need DeferGuestCopy (>= 1 MiB or sync_64 == 0 / !both), avoiding Stage A DrainDrawPipe()
+    // stalls at DispatchDirect. Only thread-safe LockedRangeSet queries (IsRangeGpuWritten) and
+    // 40-bit bounds checks (IsValidGpuMapping) are used here on Stage A while Stage B mutates
+    // MemoryTracker. BB_SCALAR_COPY_PIPE=0: off (A/B).
+    static const bool scalar_pipe = [] {
+        const char* env = std::getenv("BB_SCALAR_COPY_PIPE");
+        return !(env && env[0] == '0');
+    }();
+    static constexpr u64 ScalarCopyHash = 0x2d215c3b;
+    static constexpr u64 OneMiB = 1ull << 20;
+
+    if (cs.pgm_hash == ScalarCopyHash) {
+        if (!scalar_pipe || cs.buffers.size() != 2 ||
+            BbToggle::Disabled(BbToggle::MultiCopyShader)) {
+            return std::nullopt;
+        }
+        const auto ud = cs.UserData();
+        if (ud.size() <= 6) {
+            return std::nullopt;
+        }
+        const auto src = cs.buffers[0].GetSharp(cs);
+        const auto dst = cs.buffers[1].GetSharp(cs);
+        if (src.GetStride() != 4 || dst.GetStride() != 4 || !src.base_address ||
+            !dst.base_address) {
+            return std::nullopt;
+        }
+        const u64 count =
+            std::min<u64>({u64(CsRegs().dim_x), ud[6], src.num_records, dst.num_records});
+        const u64 size = count * 4;
+        if (size == 0) {
+            return StageBCopy{}; // the HLE takes it and writes nothing
+        }
+        if (!memory->IsValidGpuMapping(src.base_address, size) ||
+            !memory->IsValidGpuMapping(dst.base_address, size)) {
+            return std::nullopt;
+        }
+        if (size >= OneMiB) {
+            // ExecuteScalarCopyHLE never writes guest memory for >= 1 MiB when either side holds
+            // GPU-written data (depth/RT copies after SyncImageToBuffer / ObtainBuffer): it syncs
+            // the source image and runs on the GPU. IsRangeGpuWritten uses LockedRangeSet
+            // (std::shared_mutex) and implies IsRegionGpuModified without racing Stage B's
+            // MemoryTracker or bleeding across 4K/16K page boundaries.
+            if (buffer_cache.IsRangeGpuWritten(src.base_address, size) ||
+                buffer_cache.IsRangeGpuWritten(dst.base_address, size)) {
+                return StageBCopy{dst.base_address, size};
+            }
+            return std::nullopt;
+        }
+        const auto& cfg = ScalarCopySwitches();
+        // For group_size == 1 and size < 1 MiB, ExecuteScalarCopyHLE leaves guest memory untouched
+        // iff src has GPU-written bytes (never CPU-only U3 cloth/blood constants) and neither
+        // small_sync nor sync_all is set.
+        if (!cfg.small_sync && !cfg.sync_all &&
+            buffer_cache.IsRangeGpuWritten(src.base_address, size)) {
+            return StageBCopy{dst.base_address, size};
+        }
+        return std::nullopt;
+    }
+
     const auto copy = RaycasterCopyRange(cs, CsRegs());
     if (!copy) {
         return std::nullopt;
@@ -2613,11 +2674,25 @@ std::optional<Rasterizer::StageBCopy> Rasterizer::GuestCopyOnStageB(const Shader
     if (copy->size == 0) {
         return StageBCopy{}; // the HLE takes it and writes nothing
     }
+    if (!memory->IsValidGpuMapping(copy->src, copy->size) ||
+        !memory->IsValidGpuMapping(copy->dst, copy->size)) {
+        return std::nullopt;
+    }
+    if (scalar_pipe && copy->size >= OneMiB) {
+        if (buffer_cache.IsRangeGpuWritten(copy->src, copy->size) ||
+            buffer_cache.IsRangeGpuWritten(copy->dst, copy->size)) {
+            return StageBCopy{copy->dst, copy->size};
+        }
+        return std::nullopt;
+    }
+    const auto& cfg = ScalarCopySwitches();
+    const bool needs_defer =
+        !scalar_pipe || (copy->size < OneMiB && cfg.both && cfg.sync_64 == 2);
     // A source with GPU-written bytes stays so when the copy runs (writes queued meanwhile
     // only add to them); one that only a queued write overlaps is copied in guest memory.
     if (!buffer_cache.IsRangeGpuWritten(copy->src, copy->size) ||
         !RaycasterCopyLeavesGuestMemory(copy->size) ||
-        !buffer_cache.CanDeferGuestCopy(copy->src, copy->dst, copy->size)) {
+        (needs_defer && !buffer_cache.CanDeferGuestCopy(copy->src, copy->dst, copy->size))) {
         return std::nullopt;
     }
     return StageBCopy{copy->dst, copy->size};

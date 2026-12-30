@@ -81,6 +81,11 @@ inline Extent ExpectedGameExtent(std::int32_t width, std::int32_t height, float 
     return {static_cast<std::uint32_t>(out_w), static_cast<std::uint32_t>(out_h)};
 }
 
+/// True when Full Side-by-Side (3840x1080 double-width eye-per-half) is active.
+inline constexpr bool IsFullSbs(int stereo_mode) {
+    return stereo_mode == BbSettings::StereoFullSideBySide;
+}
+
 /// True when red/cyan anaglyph stereoscopic composition is active (#1031).
 inline constexpr bool IsAnaglyph(int stereo_mode) {
     return stereo_mode == BbSettings::StereoAnaglyph;
@@ -89,7 +94,98 @@ inline constexpr bool IsAnaglyph(int stereo_mode) {
 /// True for modes that composite left and right eyes into a single output frame.
 inline constexpr bool IsComposed(int stereo_mode) {
     return stereo_mode == BbSettings::StereoSideBySide ||
+           stereo_mode == BbSettings::StereoFullSideBySide ||
            stereo_mode == BbSettings::StereoTopBottom || IsAnaglyph(stereo_mode);
+}
+
+/// Returns the target presentation aspect ratio for `stereo_mode`.
+/// Full Side-by-Side packs two full-width eyes side by side (e.g. 16:9 -> 32:9 / 3840x1080)
+/// so each eye renders at full 16:9 without horizontal squishing.
+inline constexpr float TargetAspectRatio(int stereo_mode, float base_ratio) {
+    if (!(base_ratio > 0.0f)) {
+        return base_ratio;
+    }
+    return IsFullSbs(stereo_mode) ? base_ratio * 2.0f : base_ratio;
+}
+
+/// Computes the per-eye render frame extent inside a `width x height` swapchain for
+/// `stereo_mode`. In Full Side-by-Side mode, fits the doubled `TargetAspectRatio` (32:9)
+/// into the surface and allocates half of that fitted width per eye (e.g. 3840x1080 -> 1920x1080).
+inline Extent ExpectedEyeExtent(int stereo_mode, std::int32_t width, std::int32_t height,
+                                float base_ratio, std::uint32_t current_w,
+                                std::uint32_t current_h) {
+    const float target_ratio = TargetAspectRatio(stereo_mode, base_ratio);
+    const Extent fitted = ExpectedGameExtent(width, height, target_ratio, current_w, current_h);
+    if (IsFullSbs(stereo_mode) && width > 0 && height > 0 && base_ratio > 0.0f) {
+        return {std::max<std::uint32_t>(1u, fitted.width / 2u), fitted.height};
+    }
+    return fitted;
+}
+
+/// Computes the centered destination rectangle inside `surface_w x surface_h` for a
+/// `frame_w x frame_h` source under `stereo_mode`, using `TargetAspectRatio`.
+inline Rect FitStereoRect(int stereo_mode, std::int32_t frame_w, std::int32_t frame_h,
+                          std::int32_t surface_w, std::int32_t surface_h) {
+    if (frame_w <= 0 || frame_h <= 0 || surface_w <= 0 || surface_h <= 0) {
+        return {0, 0, std::max<std::int32_t>(0, surface_w),
+                std::max<std::int32_t>(0, surface_h)};
+    }
+    const float base_ratio = static_cast<float>(frame_w) / static_cast<float>(frame_h);
+    const float target_ratio = TargetAspectRatio(stereo_mode, base_ratio);
+    const Extent extent = ExpectedGameExtent(surface_w, surface_h, target_ratio,
+                                             static_cast<std::uint32_t>(surface_w),
+                                             static_cast<std::uint32_t>(surface_h));
+    const std::int32_t fit_w = static_cast<std::int32_t>(extent.width);
+    const std::int32_t fit_h = static_cast<std::int32_t>(extent.height);
+    const std::int32_t x = (surface_w - fit_w) / 2;
+    const std::int32_t y = (surface_h - fit_h) / 2;
+    return {x, y, fit_w, fit_h};
+}
+
+/// Horizontal source span `[x0, x1)` for optional parallax stereo composition of single-eye titles.
+struct HorizontalCrop {
+    std::int32_t x0{0};
+    std::int32_t x1{0};
+};
+
+/// Computes the horizontal source slice for `eye` (0 = left, 1 = right) with optional horizontal
+/// parallax shift `parallax_px` (clamped to `[0, src_width / 8]`). When `parallax_px <= 0`,
+/// returns `[0, src_width]` unchanged for both eyes.
+inline constexpr HorizontalCrop EyeParallaxCrop(std::int32_t src_width, std::int32_t parallax_px,
+                                                int eye) {
+    if (src_width <= 0) {
+        return {0, 0};
+    }
+    const std::int32_t max_shift = src_width / 8;
+    const std::int32_t shift =
+        parallax_px <= 0 ? 0 : (parallax_px > max_shift ? max_shift : parallax_px);
+    if (shift == 0) {
+        return {0, src_width};
+    }
+    return (eye & 1) == 0 ? HorizontalCrop{shift, src_width}
+                          : HorizontalCrop{0, src_width - shift};
+}
+
+/// Computes the horizontal source slice `[x0, x1)` for `eye` (0 = left, 1 = right).
+/// When `precomposed_sbs` is true (e.g. a 3D SBS movie frame already holding `[Left | Right]`
+/// across `[0, src_width)`), returns `[0, half)` for eye 0 and `[half, src_width)` for eye 1
+/// so each eye receives its dedicated stereo half instead of quad-splitting `[L|R | L|R]`.
+inline constexpr HorizontalCrop EyeSourceCrop(std::int32_t src_width, std::int32_t parallax_px,
+                                              int eye, bool precomposed_sbs) {
+    if (src_width <= 0) {
+        return {0, 0};
+    }
+    if (precomposed_sbs && src_width >= 2) {
+        const std::int32_t half = src_width / 2;
+        return (eye & 1) == 0 ? HorizontalCrop{0, half} : HorizontalCrop{half, src_width};
+    }
+    return EyeParallaxCrop(src_width, parallax_px, eye);
+}
+
+/// True when composed stereo should populate both eyes from the current frame (single-eye titles
+/// such as Uncharted 1/2 or non-stereo menus), rather than pairing alternating guest eye flips.
+inline constexpr bool UseSingleEyeComposition(bool guest_stereo_active, bool force_alternate) {
+    return !guest_stereo_active && !force_alternate;
 }
 
 /// Returns the color component write mask for `eye` (0 = left/Red, 1 = right/Cyan+Alpha) (#1031).
@@ -155,7 +251,8 @@ inline Rect EyeRect(int stereo_mode, int eye, std::int32_t fit_x, std::int32_t f
     const std::int32_t h = std::max<std::int32_t>(0, fit_height);
     const int e = eye & 1;
     switch (stereo_mode) {
-    case BbSettings::StereoSideBySide: {
+    case BbSettings::StereoSideBySide:
+    case BbSettings::StereoFullSideBySide: {
         const std::int32_t half_w = w / 2;
         return e == 0 ? Rect{fit_x, fit_y, half_w, h}
                       : Rect{fit_x + half_w, fit_y, w - half_w, h};

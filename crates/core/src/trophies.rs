@@ -1116,21 +1116,55 @@ impl From<Grade> for crate::achievements::AchievementGrade {
     }
 }
 
+/// Maps an NP communication id (`NPWR09798_00`, `NPWR09799_00`, `NPWR09801_00`) to its
+/// canonical Hangar `game_id` (`uncharted-u1`, `uncharted-u2`, `uncharted-u3`), falling back
+/// to a sanitized lowercase identifier for custom or test sets.
+pub fn hangar_game_id(npcommid: &str) -> String {
+    for game in Game::ALL {
+        if trp_file(game).1 == npcommid {
+            return format!("uncharted-{}", game.key());
+        }
+    }
+    let mut clean = String::with_capacity(npcommid.len());
+    for b in npcommid.bytes() {
+        let ch = if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_') {
+            (b as char).to_ascii_lowercase()
+        } else if b == b'.' && !clean.ends_with('.') {
+            '.'
+        } else {
+            '_'
+        };
+        clean.push(ch);
+    }
+    if clean.len() > 118 {
+        clean.truncate(118);
+    }
+    if clean.is_empty() || clean == "." {
+        "uncharted".to_string()
+    } else {
+        format!("uncharted-{clean}")
+    }
+}
+
 /// Converts a single unlocked [`Trophy`] into a Hangar v1 [`crate::achievements::AchievementEvent`].
 pub fn to_hangar_event(
     game: Game,
     trophy: &Trophy,
     unlocked_at: u64,
 ) -> crate::achievements::AchievementEvent {
-    let app_id = format!("uncharted-{}", game.key());
-    let achievement_id = format!("{:03}", trophy.id);
-    crate::achievements::AchievementEvent::new(
-        app_id,
-        achievement_id,
-        trophy.name.clone(),
-        trophy.grade.into(),
-        unlocked_at,
-    )
+    let game_id = format!("uncharted-{}", game.key());
+    let achievement_id = trophy.id.to_string();
+    let mut event =
+        crate::achievements::AchievementEvent::new(game_id, achievement_id, unlocked_at)
+            .with_app_id("Uncharted-Universal")
+            .with_numeric_id(trophy.id)
+            .with_grade(trophy.grade.into())
+            .with_source_app("uncharted")
+            .with_source_version(env!("CARGO_PKG_VERSION"));
+    if !trophy.name.is_empty() {
+        event = event.with_title(trophy.name.clone());
+    }
+    event
 }
 
 /// Converts an unlocked [`Trophy`] to a Hangar v1 event and writes it into `inbox_dir`.
@@ -1141,7 +1175,15 @@ pub fn emit_hangar_unlock(
     unlocked_at: u64,
 ) -> Result<PathBuf> {
     let event = to_hangar_event(game, trophy, unlocked_at);
-    Ok(crate::achievements::emit_unlock(inbox_dir, &event)?)
+    let cfg = crate::achievements::AchievementsConfig::new(event.game_id.clone(), inbox_dir)
+        .with_app_id("Uncharted-Universal")
+        .with_source_app("uncharted");
+    match crate::achievements::emit_unlock(&cfg, &event)? {
+        crate::achievements::EmitResult::Emitted { event_path, .. } => Ok(event_path),
+        crate::achievements::EmitResult::SkippedAlreadyUnlocked => {
+            Err(Error::Trophies("achievement already unlocked".into()))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1267,6 +1309,51 @@ mod tests {
                 name.ends_with(".tmp") || name.contains(".tmp.")
             });
         assert!(!leftover_tmp, "unexpected .tmp residue in trophy cache");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hangar_event_and_game_id_follow_canonical_v1_contract() {
+        assert_eq!(hangar_game_id("NPWR09798_00"), "uncharted-u1");
+        assert_eq!(hangar_game_id("NPWR09799_00"), "uncharted-u2");
+        assert_eq!(hangar_game_id("NPWR09801_00"), "uncharted-u3");
+        assert_eq!(hangar_game_id("NPWR00000_00"), "uncharted-npwr00000_00");
+        assert_eq!(hangar_game_id("a..b/c"), "uncharted-a._b_c");
+        assert_eq!(hangar_game_id(""), "uncharted");
+
+        let dir = std::env::temp_dir().join(format!(
+            "uu-trophy-hangar-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let trophy = Trophy {
+            id: 7,
+            group: "0".into(),
+            grade: Grade::Gold,
+            hidden: false,
+            name: "First Treasure".into(),
+            detail: "Find one treasure".into(),
+        };
+        let path = emit_hangar_unlock(&dir, Game::U2, &trophy, 1_798_345_000).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let parsed = crate::achievements::AchievementEvent::from_json_str(&raw).unwrap();
+        assert_eq!(parsed.schema_version, 1);
+        assert_eq!(parsed.app_id.as_deref(), Some("Uncharted-Universal"));
+        assert_eq!(parsed.game_id, "uncharted-u2");
+        assert_eq!(parsed.achievement_id, "7");
+        assert_eq!(parsed.numeric_id, Some(7));
+        assert!(parsed.unlocked);
+        assert_eq!(parsed.unlocked_at_utc, "2026-12-27T04:16:40Z");
+        assert_eq!(parsed.unlocked_at_ms, 1_798_345_000_000);
+        assert_eq!(
+            parsed.grade,
+            Some(crate::achievements::AchievementGrade::Gold)
+        );
+        assert_eq!(parsed.title.as_deref(), Some("First Treasure"));
+        assert_eq!(parsed.source_app.as_deref(), Some("uncharted"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

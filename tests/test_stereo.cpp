@@ -5,10 +5,12 @@
 #include "gpu/shim/bbport_dlss_policy.h"
 #include "gpu/shim/bbport_settings.h"
 #include "gpu/shim/bbport_stereo.h"
+#include "gpu/shim/bbport_xreal.h"
 #include "portable.h"
 
 #include <cassert>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,8 +51,22 @@ static void test_parse_stereo_mode() {
     assert(BbSettings::ParseStereoMode("4") == BbSettings::StereoAnaglyph);
     assert(BbSettings::ParseStereoMode("Anaglyph") == BbSettings::StereoAnaglyph);
     assert(BbSettings::ParseStereoMode("RED-CYAN") == BbSettings::StereoAnaglyph);
+
+    assert(BbSettings::ParseStereoMode("full-sbs") == BbSettings::StereoFullSideBySide);
+    assert(BbSettings::ParseStereoMode("full_sbs") == BbSettings::StereoFullSideBySide);
+    assert(BbSettings::ParseStereoMode("fullsbs") == BbSettings::StereoFullSideBySide);
+    assert(BbSettings::ParseStereoMode("FULL-SBS") == BbSettings::StereoFullSideBySide);
+    assert(BbSettings::ParseStereoMode("5") == BbSettings::StereoFullSideBySide);
+
+    assert(BbSettings::ParseStereoMode("xreal-auto") == BbSettings::StereoXrealAuto);
+    assert(BbSettings::ParseStereoMode("xreal_auto") == BbSettings::StereoXrealAuto);
+    assert(BbSettings::ParseStereoMode("xreal") == BbSettings::StereoXrealAuto);
+    assert(BbSettings::ParseStereoMode("auto-xreal") == BbSettings::StereoXrealAuto);
+    assert(BbSettings::ParseStereoMode("XREAL-AUTO") == BbSettings::StereoXrealAuto);
+    assert(BbSettings::ParseStereoMode("6") == BbSettings::StereoXrealAuto);
+
     assert(BbSettings::ParseStereoMode("OFF") == BbSettings::StereoOff);
-    assert(BbSettings::ParseStereoMode("5") == BbSettings::StereoOff);
+    assert(BbSettings::ParseStereoMode("7") == BbSettings::StereoOff);
     assert(BbSettings::ParseStereoMode("-1") == BbSettings::StereoOff);
 }
 
@@ -60,8 +76,15 @@ static void test_stereo_mode_names() {
     assert(std::strcmp(BbSettings::StereoModeName(BbSettings::StereoSideBySide), "side-by-side") == 0);
     assert(std::strcmp(BbSettings::StereoModeName(BbSettings::StereoTopBottom), "top-bottom") == 0);
     assert(std::strcmp(BbSettings::StereoModeName(BbSettings::StereoAnaglyph), "anaglyph") == 0);
+    assert(std::strcmp(BbSettings::StereoModeName(BbSettings::StereoFullSideBySide), "full-sbs") == 0);
+    assert(std::strcmp(BbSettings::StereoModeName(BbSettings::StereoXrealAuto), "xreal-auto") == 0);
     assert(std::strcmp(BbSettings::StereoModeName(-1), "off") == 0);
-    assert(std::strcmp(BbSettings::StereoModeName(999), "anaglyph") == 0);
+    assert(std::strcmp(BbSettings::StereoModeName(999), "xreal-auto") == 0);
+
+    assert(std::strcmp(BbSettings::StereoModeLabel(BbSettings::StereoFullSideBySide),
+                       "Full Side-by-Side (3840x1080)") == 0);
+    assert(std::strcmp(BbSettings::StereoModeLabel(BbSettings::StereoXrealAuto),
+                       "XREAL Auto (2D/3D)") == 0);
 }
 
 static void test_stereo_env_and_ini_roundtrip() {
@@ -136,6 +159,17 @@ static void test_stereo_set_ini_and_env_parsing() {
         {"Anaglyph", BbSettings::StereoAnaglyph},
         {"red-cyan", BbSettings::StereoAnaglyph},
         {"RED-CYAN", BbSettings::StereoAnaglyph},
+        {"5", BbSettings::StereoFullSideBySide},
+        {"full-sbs", BbSettings::StereoFullSideBySide},
+        {"full_sbs", BbSettings::StereoFullSideBySide},
+        {"fullsbs", BbSettings::StereoFullSideBySide},
+        {"FULL-SBS", BbSettings::StereoFullSideBySide},
+        {"6", BbSettings::StereoXrealAuto},
+        {"xreal-auto", BbSettings::StereoXrealAuto},
+        {"xreal_auto", BbSettings::StereoXrealAuto},
+        {"xreal", BbSettings::StereoXrealAuto},
+        {"auto-xreal", BbSettings::StereoXrealAuto},
+        {"XREAL-AUTO", BbSettings::StereoXrealAuto},
     };
 
     // 1. INI parsing for all valid numeric values, canonical names, aliases, and mixed case.
@@ -161,7 +195,7 @@ static void test_stereo_set_ini_and_env_parsing() {
     }
 
     // 3. Unrecognized INI values alone leave stereo_mode at StereoOff (never -1).
-    const char* invalid_inputs[] = {"", "unknown", "bogus", "5", "-1", "3d"};
+    const char* invalid_inputs[] = {"", "unknown", "bogus", "7", "-1", "3d"};
     bb_test_setenv("BB_STEREO_MODE", nullptr);
     for (const char* bad : invalid_inputs) {
         {
@@ -206,12 +240,20 @@ static void test_stereo_eye_rects() {
     assert(BbStereo::IsComposed(BbSettings::StereoSideBySide));
     assert(BbStereo::IsComposed(BbSettings::StereoTopBottom));
     assert(BbStereo::IsComposed(BbSettings::StereoAnaglyph));
+    assert(BbStereo::IsComposed(BbSettings::StereoFullSideBySide));
+    assert(!BbStereo::IsComposed(BbSettings::StereoXrealAuto));
+
+    assert(!BbStereo::IsFullSbs(BbSettings::StereoOff));
+    assert(!BbStereo::IsFullSbs(BbSettings::StereoSideBySide));
+    assert(BbStereo::IsFullSbs(BbSettings::StereoFullSideBySide));
+    assert(!BbStereo::IsFullSbs(BbSettings::StereoXrealAuto));
 
     assert(!BbStereo::IsAnaglyph(BbSettings::StereoOff));
     assert(!BbStereo::IsAnaglyph(BbSettings::StereoPassthrough));
     assert(!BbStereo::IsAnaglyph(BbSettings::StereoSideBySide));
     assert(!BbStereo::IsAnaglyph(BbSettings::StereoTopBottom));
     assert(BbStereo::IsAnaglyph(BbSettings::StereoAnaglyph));
+    assert(!BbStereo::IsAnaglyph(BbSettings::StereoFullSideBySide));
 
     // Off, Passthrough, and Anaglyph keep full fitted rect for both eyes.
     const BbStereo::Rect full = BbStereo::EyeRect(BbSettings::StereoPassthrough, 1, 10, 20, 1920, 1080);
@@ -232,6 +274,72 @@ static void test_stereo_eye_rects() {
     const BbStereo::Rect tb_r = BbStereo::EyeRect(BbSettings::StereoTopBottom, 1, 160, 0, 1600, 1081);
     assert(tb_l.x == 160 && tb_l.y == 0 && tb_l.width == 1600 && tb_l.height == 540);
     assert(tb_r.x == 160 && tb_r.y == 540 && tb_r.width == 1600 && tb_r.height == 541);
+
+    // Full Side-by-Side (3840x1080): doubles target aspect ratio (32:9) so each eye is full 1920x1080.
+    const float ratio_16_9 = 1920.0f / 1080.0f;
+    assert(std::fabs(BbStereo::TargetAspectRatio(BbSettings::StereoOff, ratio_16_9) - ratio_16_9) <
+           1e-5f);
+    assert(std::fabs(BbStereo::TargetAspectRatio(BbSettings::StereoSideBySide, ratio_16_9) -
+                     ratio_16_9) < 1e-5f);
+    assert(std::fabs(BbStereo::TargetAspectRatio(BbSettings::StereoFullSideBySide, ratio_16_9) -
+                     (ratio_16_9 * 2.0f)) < 1e-5f);
+
+    const BbStereo::Rect fsbs_fit =
+        BbStereo::FitStereoRect(BbSettings::StereoFullSideBySide, 1920, 1080, 3840, 1080);
+    assert(fsbs_fit.x == 0 && fsbs_fit.y == 0 && fsbs_fit.width == 3840 && fsbs_fit.height == 1080);
+    const BbStereo::Rect fsbs_l = BbStereo::EyeRect(
+        BbSettings::StereoFullSideBySide, 0, fsbs_fit.x, fsbs_fit.y, fsbs_fit.width, fsbs_fit.height);
+    const BbStereo::Rect fsbs_r = BbStereo::EyeRect(
+        BbSettings::StereoFullSideBySide, 1, fsbs_fit.x, fsbs_fit.y, fsbs_fit.width, fsbs_fit.height);
+    assert(fsbs_l.x == 0 && fsbs_l.y == 0 && fsbs_l.width == 1920 && fsbs_l.height == 1080);
+    assert(fsbs_r.x == 1920 && fsbs_r.y == 0 && fsbs_r.width == 1920 && fsbs_r.height == 1080);
+
+    // Full SBS on a 4K 16:9 display letterboxes cleanly to 3840x1080 (two 1920x1080 eyes).
+    const BbStereo::Rect fsbs_4k =
+        BbStereo::FitStereoRect(BbSettings::StereoFullSideBySide, 1920, 1080, 3840, 2160);
+    assert(fsbs_4k.x == 0 && fsbs_4k.y == 540 && fsbs_4k.width == 3840 && fsbs_4k.height == 1080);
+
+    // Per-eye frame extent for Full SBS is 1920x1080 on both 3840x1080 and 3840x2160.
+    const auto eye_3840x1080 = BbStereo::ExpectedEyeExtent(
+        BbSettings::StereoFullSideBySide, 3840, 1080, ratio_16_9, 1280, 720);
+    assert(eye_3840x1080.width == 1920 && eye_3840x1080.height == 1080);
+    const auto eye_4k = BbStereo::ExpectedEyeExtent(
+        BbSettings::StereoFullSideBySide, 3840, 2160, ratio_16_9, 1280, 720);
+    assert(eye_4k.width == 1920 && eye_4k.height == 1080);
+    const auto eye_min = BbStereo::ExpectedEyeExtent(
+        BbSettings::StereoFullSideBySide, 0, 0, ratio_16_9, 1920, 1080);
+    assert(eye_min.width == 1920 && eye_min.height == 1080);
+
+    // Single-eye parallax crop (U1/U2/U3 non-stereo frames with optional BB_STEREO_PARALLAX_PX).
+    const auto crop_zero_l = BbStereo::EyeParallaxCrop(1920, 0, 0);
+    const auto crop_zero_r = BbStereo::EyeParallaxCrop(1920, 0, 1);
+    assert(crop_zero_l.x0 == 0 && crop_zero_l.x1 == 1920);
+    assert(crop_zero_r.x0 == 0 && crop_zero_r.x1 == 1920);
+    const auto crop_12_l = BbStereo::EyeParallaxCrop(1920, 12, 0);
+    const auto crop_12_r = BbStereo::EyeParallaxCrop(1920, 12, 1);
+    assert(crop_12_l.x0 == 12 && crop_12_l.x1 == 1920);
+    assert(crop_12_r.x0 == 0 && crop_12_r.x1 == 1908);
+    assert((crop_12_l.x1 - crop_12_l.x0) == (crop_12_r.x1 - crop_12_r.x0));
+    const auto crop_clamped_l = BbStereo::EyeParallaxCrop(1920, 9999, 0);
+    const auto crop_clamped_r = BbStereo::EyeParallaxCrop(1920, 9999, 1);
+    assert(crop_clamped_l.x0 == 240 && crop_clamped_l.x1 == 1920);
+    assert(crop_clamped_r.x0 == 0 && crop_clamped_r.x1 == 1680);
+
+    // Pre-composed SBS movie source crop prevents [L|R | L|R] quad-splitting in Presenter.
+    const auto sbs_movie_l = BbStereo::EyeSourceCrop(1920, 12, 0, true);
+    const auto sbs_movie_r = BbStereo::EyeSourceCrop(1920, 12, 1, true);
+    assert(sbs_movie_l.x0 == 0 && sbs_movie_l.x1 == 960);
+    assert(sbs_movie_r.x0 == 960 && sbs_movie_r.x1 == 1920);
+    const auto scene_crop_l = BbStereo::EyeSourceCrop(1920, 12, 0, false);
+    const auto scene_crop_r = BbStereo::EyeSourceCrop(1920, 12, 1, false);
+    assert(scene_crop_l.x0 == 12 && scene_crop_l.x1 == 1920);
+    assert(scene_crop_r.x0 == 0 && scene_crop_r.x1 == 1908);
+    const auto degenerate_crop = BbStereo::EyeSourceCrop(0, 12, 0, true);
+    assert(degenerate_crop.x0 == 0 && degenerate_crop.x1 == 0);
+
+    assert(BbStereo::UseSingleEyeComposition(false, false));
+    assert(!BbStereo::UseSingleEyeComposition(true, false));
+    assert(!BbStereo::UseSingleEyeComposition(false, true));
 }
 
 static void test_presenter_stereo_resize_and_extent_guards() {
@@ -363,12 +471,139 @@ static void test_packaged_bin_dlss_xess_lookup() {
     std::filesystem::remove_all(root);
 }
 
+static void test_resolve_effective_stereo_mode() {
+    using namespace BbSettings;
+
+    // Explicit modes pass through unchanged regardless of XREAL state.
+    for (int mode : {StereoOff, StereoPassthrough, StereoSideBySide, StereoTopBottom,
+                     StereoAnaglyph, StereoFullSideBySide}) {
+        assert(ResolveEffectiveStereoMode(mode, false, false) == mode);
+        assert(ResolveEffectiveStereoMode(mode, true, false) == mode);
+        assert(ResolveEffectiveStereoMode(mode, true, true) == mode);
+    }
+
+    // StereoXrealAuto resolves to StereoFullSideBySide only when XREAL is connected in 3D SBS;
+    // never resolves to StereoXrealAuto itself.
+    assert(ResolveEffectiveStereoMode(StereoXrealAuto, false, false) == StereoOff);
+    assert(ResolveEffectiveStereoMode(StereoXrealAuto, true, false) == StereoOff);
+    assert(ResolveEffectiveStereoMode(StereoXrealAuto, false, true) == StereoOff);
+    assert(ResolveEffectiveStereoMode(StereoXrealAuto, true, true) == StereoFullSideBySide);
+
+    // Out-of-range modes fail safe to StereoOff.
+    assert(ResolveEffectiveStereoMode(-1, true, true) == StereoOff);
+    assert(ResolveEffectiveStereoMode(999, true, true) == StereoOff);
+
+    // ProfileAllowsStereo permits Full SBS and XREAL Auto across profiles (including Handheld).
+    assert(ProfileAllowsStereo(ProfileDesktop, StereoFullSideBySide));
+    assert(ProfileAllowsStereo(ProfileDesktop, StereoXrealAuto));
+    assert(ProfileAllowsStereo(ProfileLaptop, StereoFullSideBySide));
+    assert(ProfileAllowsStereo(ProfileLaptop, StereoXrealAuto));
+    assert(ProfileAllowsStereo(ProfileStereo3D, StereoFullSideBySide));
+    assert(ProfileAllowsStereo(ProfileStereo3D, StereoXrealAuto));
+    assert(ProfileAllowsStereo(ProfileHandheld, StereoFullSideBySide));
+    assert(ProfileAllowsStereo(ProfileHandheld, StereoXrealAuto));
+}
+
+static void test_xreal_detection_and_live_transitions() {
+    using namespace BbXreal;
+
+    // 1. Display name / EDID prefix matching (case-insensitive).
+    assert(IsXrealDisplayName("XREAL Air"));
+    assert(IsXrealDisplayName("XREAL Air 2 Pro"));
+    assert(IsXrealDisplayName("XREAL One"));
+    assert(IsXrealDisplayName("xreal one pro"));
+    assert(IsXrealDisplayName("Nreal Air"));
+    assert(IsXrealDisplayName("Air 2 Ultra"));
+    assert(IsXrealDisplayName("XRL0001"));
+    assert(IsXrealDisplayName("nrl-edid-display"));
+    assert(!IsXrealDisplayName(""));
+    assert(!IsXrealDisplayName("iPad Air 2"));
+    assert(!IsXrealDisplayName("DELL U2723QE"));
+    assert(!IsXrealDisplayName("LG ULTRAGEAR"));
+    assert(!IsXrealDisplayName("Samsung Odyssey G9"));
+
+    // 2. Display geometry classification.
+    assert(ClassifyXrealDisplay("XREAL Air 2 Pro", 3840, 1080) == XrealMode::Mode3DFullSbs);
+    assert(ClassifyXrealDisplay("XREAL One", 3840, 1200) == XrealMode::Mode3DFullSbs);
+    assert(ClassifyXrealDisplay("XREAL Air 2 Pro", 1920, 1080) == XrealMode::Mode2D);
+    assert(ClassifyXrealDisplay("Nreal Air", 1920, 1200) == XrealMode::Mode2D);
+    assert(ClassifyXrealDisplay("XREAL Air", 640, 480) == XrealMode::Disconnected);
+    assert(ClassifyXrealDisplay("XREAL Air", 0, 0) == XrealMode::Disconnected);
+    assert(ClassifyXrealDisplay("DELL U3821DW", 3840, 1080) == XrealMode::Disconnected);
+
+    // 3. BB_XREAL_SIMULATE parsing.
+    assert(ParseXrealSimulateEnv("3d") == XrealMode::Mode3DFullSbs);
+    assert(ParseXrealSimulateEnv("sbs") == XrealMode::Mode3DFullSbs);
+    assert(ParseXrealSimulateEnv("full-sbs") == XrealMode::Mode3DFullSbs);
+    assert(ParseXrealSimulateEnv("FULL-SBS") == XrealMode::Mode3DFullSbs);
+    assert(ParseXrealSimulateEnv("2d") == XrealMode::Mode2D);
+    assert(ParseXrealSimulateEnv("2D") == XrealMode::Mode2D);
+    assert(ParseXrealSimulateEnv("off") == XrealMode::Disconnected);
+    assert(ParseXrealSimulateEnv("0") == XrealMode::Disconnected);
+    assert(ParseXrealSimulateEnv("") == XrealMode::Disconnected);
+    assert(ParseXrealSimulateEnv(nullptr) == XrealMode::Disconnected);
+
+    // 4. Live 2D <-> 3D transitions update effective_stereo_mode and stereo_mode_generation.
+    auto& s = BbSettings::Get();
+    s.stereo_mode = BbSettings::StereoXrealAuto;
+    BbSettings::UpdateXrealStereoState(false, false);
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoOff);
+    const std::uint64_t gen0 = s.stereo_mode_generation.load();
+
+    XrealMonitor monitor;
+    // Initial poll in 2D: effective stays Off, generation does not bump.
+    assert(!monitor.ApplyMode(XrealMode::Mode2D, "XREAL Air 2", 1920, 1080));
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoOff);
+    assert(s.stereo_mode_generation.load() == gen0);
+
+    // Transition 2D -> 3D Full SBS: effective becomes StereoFullSideBySide, generation increments.
+    assert(monitor.ApplyMode(XrealMode::Mode3DFullSbs, "XREAL Air 2", 3840, 1080));
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoFullSideBySide);
+    assert(s.stereo_mode_generation.load() == gen0 + 1);
+
+    // Steady-state 3D: no mode change, no generation bump.
+    assert(!monitor.ApplyMode(XrealMode::Mode3DFullSbs, "XREAL Air 2", 3840, 1080));
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoFullSideBySide);
+    assert(s.stereo_mode_generation.load() == gen0 + 1);
+
+    // Transition 3D -> 2D: effective returns to StereoOff, generation increments again.
+    assert(monitor.ApplyMode(XrealMode::Mode2D, "XREAL Air 2", 1920, 1080));
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoOff);
+    assert(s.stereo_mode_generation.load() == gen0 + 2);
+
+    // Poll() driven by BB_XREAL_SIMULATE transitions live.
+    bb_test_setenv("BB_XREAL_SIMULATE", "full-sbs");
+    assert(monitor.Poll(true));
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoFullSideBySide);
+    assert(s.stereo_mode_generation.load() == gen0 + 3);
+
+    bb_test_setenv("BB_XREAL_SIMULATE", "2d");
+    assert(monitor.Poll(true));
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoOff);
+    assert(s.stereo_mode_generation.load() == gen0 + 4);
+
+    // Explicit Full SBS ignores XREAL 2D transitions (stays StereoFullSideBySide).
+    s.stereo_mode = BbSettings::StereoFullSideBySide;
+    BbSettings::SyncEffectiveStereoMode();
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoFullSideBySide);
+    const std::uint64_t gen_fixed = s.stereo_mode_generation.load();
+    BbSettings::UpdateXrealStereoState(true, false);
+    assert(s.effective_stereo_mode.load() == BbSettings::StereoFullSideBySide);
+    assert(s.stereo_mode_generation.load() == gen_fixed);
+
+    bb_test_setenv("BB_XREAL_SIMULATE", nullptr);
+    s.stereo_mode = BbSettings::StereoOff;
+    BbSettings::UpdateXrealStereoState(false, false);
+}
+
 int main() {
     test_parse_stereo_mode();
     test_stereo_mode_names();
     test_stereo_env_and_ini_roundtrip();
     test_stereo_set_ini_and_env_parsing();
     test_stereo_eye_rects();
+    test_resolve_effective_stereo_mode();
+    test_xreal_detection_and_live_transitions();
     test_presenter_stereo_resize_and_extent_guards();
     test_stereo_anaglyph_composition();
     test_packaged_bin_dlss_xess_lookup();

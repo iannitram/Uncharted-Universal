@@ -183,6 +183,13 @@ int TryParseStereoMode(const char* value) {
     if (lower == "anaglyph" || lower == "red-cyan" || lower == "4") {
         return StereoAnaglyph;
     }
+    if (lower == "full-sbs" || lower == "full_sbs" || lower == "fullsbs" || lower == "5") {
+        return StereoFullSideBySide;
+    }
+    if (lower == "xreal-auto" || lower == "xreal_auto" || lower == "xreal" ||
+        lower == "auto-xreal" || lower == "6") {
+        return StereoXrealAuto;
+    }
     return -1;
 }
 
@@ -319,6 +326,7 @@ void Load() {
         }
     }
     EnforceProfileConstraints(EffectiveProfile());
+    SyncEffectiveStereoMode();
     v.startup_preset = v.preset;
     v.startup_upscaler = v.upscaler;
     v.startup_object_motion = v.object_motion;
@@ -601,7 +609,8 @@ bool ProfileAllowsFrameRate(int effective_profile, int vblank_hz) {
 
 bool ProfileAllowsStereo(int effective_profile, int stereo_mode) {
     if (effective_profile == ProfileHandheld) {
-        return stereo_mode == StereoOff;
+        return stereo_mode == StereoOff || stereo_mode == StereoFullSideBySide ||
+               stereo_mode == StereoXrealAuto;
     }
     return stereo_mode >= 0 && stereo_mode < StereoModeCount;
 }
@@ -670,6 +679,7 @@ void EnforceProfileConstraints(int effective_profile) {
     if (!ProfileAllowsStereo(effective_profile, v.stereo_mode.load())) {
         v.stereo_mode = StereoOff;
     }
+    SyncEffectiveStereoMode();
     SyncFrameTiming();
 }
 
@@ -799,16 +809,71 @@ int ParseStereoMode(const char* value) {
     return mode >= 0 ? mode : StereoOff;
 }
 
+int ResolveEffectiveStereoMode(int requested_mode, bool xreal_connected, bool xreal_3d_mode) {
+    if (requested_mode == StereoXrealAuto) {
+        return (xreal_connected && xreal_3d_mode) ? StereoFullSideBySide : StereoOff;
+    }
+    if (requested_mode >= StereoOff && requested_mode < StereoXrealAuto) {
+        return requested_mode;
+    }
+    return StereoOff;
+}
+
+void SyncEffectiveStereoMode() {
+    auto& v = Get();
+    int current = v.effective_stereo_mode.load(std::memory_order_acquire);
+    for (;;) {
+        const int resolved = ResolveEffectiveStereoMode(
+            v.stereo_mode.load(std::memory_order_acquire),
+            v.xreal_connected.load(std::memory_order_acquire),
+            v.xreal_3d_mode.load(std::memory_order_acquire));
+        if (current == resolved) {
+            return;
+        }
+        if (v.effective_stereo_mode.compare_exchange_weak(
+                current, resolved, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            v.stereo_mode_generation.fetch_add(1, std::memory_order_acq_rel);
+            current = resolved;
+        }
+    }
+}
+
+void UpdateXrealStereoState(bool connected, bool mode_3d) {
+    auto& v = Get();
+    const bool active_3d = connected && mode_3d;
+    if (!connected) {
+        if (v.xreal_connected.load(std::memory_order_relaxed)) {
+            v.xreal_connected.store(false, std::memory_order_release);
+        }
+        if (v.xreal_3d_mode.load(std::memory_order_relaxed)) {
+            v.xreal_3d_mode.store(false, std::memory_order_release);
+        }
+    } else {
+        if (v.xreal_3d_mode.load(std::memory_order_relaxed) != active_3d) {
+            v.xreal_3d_mode.store(active_3d, std::memory_order_release);
+        }
+        if (!v.xreal_connected.load(std::memory_order_relaxed)) {
+            v.xreal_connected.store(true, std::memory_order_release);
+        }
+    }
+    SyncEffectiveStereoMode();
+}
+
 const char* StereoModeName(int stereo_mode) {
-    static constexpr const char* names[StereoModeCount] = {"off", "passthrough", "side-by-side",
-                                                           "top-bottom", "anaglyph"};
+    static constexpr const char* names[StereoModeCount] = {
+        "off", "passthrough", "side-by-side", "top-bottom", "anaglyph", "full-sbs", "xreal-auto"};
     return names[std::clamp(stereo_mode, 0, StereoModeCount - 1)];
 }
 
 const char* StereoModeLabel(int mode) {
     static constexpr const char* labels[StereoModeCount] = {
-        "Off", "Passthrough (Sequential)", "Side-by-Side (SBS)", "Top-Bottom (TB)",
-        "Anaglyph (Red/Cyan)"};
+        "Off",
+        "Passthrough (Sequential)",
+        "Side-by-Side (SBS)",
+        "Top-Bottom (TB)",
+        "Anaglyph (Red/Cyan)",
+        "Full Side-by-Side (3840x1080)",
+        "XREAL Auto (2D/3D)"};
     return labels[std::clamp(mode, 0, StereoModeCount - 1)];
 }
 

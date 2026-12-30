@@ -28,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use uncharted_core::achievements as core_achievements;
 use uncharted_core::trophies as core_trophies;
 
 /// The library's error codes (only those the C file returned).
@@ -73,6 +74,11 @@ pub trait Host {
     fn notify(&self, grade: i32, game: &[u8], name: &[u8], png: Option<&[u8]>);
     /// Unix time in seconds, the time an unlock is logged with.
     fn now(&self) -> i64;
+    /// Optional Hangar achievements inbox override (defaults to `HANGAR_ACHIEVEMENTS_DIR` or
+    /// the OS inbox directory).
+    fn achievements_inbox(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// One trophy of the set, from a `trophy` line of `trophies.txt`.
@@ -192,8 +198,17 @@ impl Set {
             return;
         };
         trophy.when = when;
-        append_unlock(&host.user_dir(), &self.id, id, when);
-        let trophy = &self.trophies[id].as_ref().expect("present above");
+        let user_dir = host.user_dir();
+        append_unlock(&user_dir, &self.id, id, when);
+        let trophy = self.trophies[id].as_ref().expect("present above");
+        emit_hangar_achievement(
+            &user_dir,
+            &self.id,
+            id,
+            trophy,
+            when,
+            host.achievements_inbox(),
+        );
         println!(
             "Runtime: trophy {id} unlocked ({}: {})",
             lossy(&self.id),
@@ -650,6 +665,67 @@ fn append_unlock(user_dir: &[u8], set_id: &[u8], id: usize, when: i64) {
     }
 }
 
+fn achievement_grade(grade: u8) -> core_achievements::AchievementGrade {
+    match grade {
+        b'P' => core_achievements::AchievementGrade::Platinum,
+        b'G' => core_achievements::AchievementGrade::Gold,
+        b'S' => core_achievements::AchievementGrade::Silver,
+        _ => core_achievements::AchievementGrade::Bronze,
+    }
+}
+
+/// Emits a canonical Hangar v1 unlock event into `inbox_override`, `HANGAR_ACHIEVEMENTS_DIR`, or
+/// the OS default inbox, deduplicated via `<user>/trophy/<set id>.achievements.json`. Best effort:
+/// failures never block or fail the guest's trophy unlock.
+fn emit_hangar_achievement(
+    user_dir: &[u8],
+    set_id: &[u8],
+    id: usize,
+    trophy: &Trophy,
+    when: i64,
+    inbox_override: Option<PathBuf>,
+) {
+    let Some(inbox_dir) = inbox_override.or_else(|| core_achievements::default_inbox_dir().ok())
+    else {
+        return;
+    };
+    let npcommid = lossy(set_id);
+    let game_id = core_trophies::hangar_game_id(&npcommid);
+    let Ok(numeric_id) = u32::try_from(id) else {
+        return;
+    };
+    let unlocked_at_secs = u64::try_from(when).unwrap_or(0);
+    let safe_set_id: String = npcommid
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let ledger = path(user_dir)
+        .join("trophy")
+        .join(format!("{safe_set_id}.achievements.json"));
+    let cfg = core_achievements::AchievementsConfig::new(game_id.clone(), inbox_dir)
+        .with_app_id("Uncharted-Universal")
+        .with_source_app("uncharted")
+        .with_ledger(ledger);
+    let mut event =
+        core_achievements::AchievementEvent::new(game_id, numeric_id.to_string(), unlocked_at_secs)
+            .with_app_id("Uncharted-Universal")
+            .with_numeric_id(numeric_id)
+            .with_grade(achievement_grade(trophy.grade))
+            .with_source_app("uncharted")
+            .with_source_version(env!("CARGO_PKG_VERSION"));
+    let name = lossy(&trophy.name);
+    if !name.is_empty() {
+        event = event.with_title(name.into_owned());
+    }
+    let _ = core_achievements::emit_unlock(&cfg, &event);
+}
+
 // ---- the C side ----
 
 /// `const char *runtime_file_user_dir(void)`.
@@ -978,6 +1054,7 @@ mod tests {
         popup: bool,
         now: Cell<i64>,
         notices: RefCell<Vec<Notice>>,
+        inbox: PathBuf,
     }
 
     impl FakeHost {
@@ -987,6 +1064,7 @@ mod tests {
                 popup: true,
                 now: Cell::new(1_700_000_000),
                 notices: RefCell::new(Vec::new()),
+                inbox: dir.0.join("hangar-inbox"),
             }
         }
     }
@@ -1004,6 +1082,9 @@ mod tests {
         }
         fn now(&self) -> i64 {
             self.now.get()
+        }
+        fn achievements_inbox(&self) -> Option<PathBuf> {
+            Some(self.inbox.clone())
         }
     }
 
@@ -1573,5 +1654,102 @@ mod tests {
         }
         assert!(guarded.buf[8..].iter().all(|&b| b == 0xCC));
         assert!(guarded.canary.iter().all(|&b| b == 0xCC));
+    }
+
+    #[test]
+    fn unlock_emits_hangar_v1_event_and_is_idempotent() {
+        let dir = TempDir::new("hangar-emit");
+        let host = FakeHost::new(&dir);
+        let set_dir = dir.0.join("set_u2");
+        fs::create_dir_all(&set_dir).unwrap();
+        fs::write(
+            set_dir.join("trophies.txt"),
+            SET.replace("NPWR00000_00", "NPWR09799_00"),
+        )
+        .unwrap();
+
+        let mut trophies = Trophies::new();
+        trophies.configure(set_dir.to_str().unwrap().as_bytes(), &host);
+
+        assert_eq!(trophies.unlock(1, 1, 1, None, &host), 0);
+        // Duplicate unlock returns ALREADY_UNLOCKED and must not emit a second event.
+        assert_eq!(trophies.unlock(1, 1, 1, None, &host), ALREADY_UNLOCKED);
+
+        let files: Vec<PathBuf> = fs::read_dir(&host.inbox)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1);
+        let raw = fs::read_to_string(&files[0]).unwrap();
+        let event = core_achievements::AchievementEvent::from_json_str(&raw).unwrap();
+        assert_eq!(event.schema_version, 1);
+        assert_eq!(event.app_id.as_deref(), Some("Uncharted-Universal"));
+        assert_eq!(event.game_id, "uncharted-u2");
+        assert_eq!(event.achievement_id, "1");
+        assert_eq!(event.numeric_id, Some(1));
+        assert!(event.unlocked);
+        assert_eq!(event.unlocked_at_ms, 1_700_000_000_000);
+        assert_eq!(event.unlocked_at_utc, "2023-11-14T22:13:20Z");
+        assert_eq!(
+            event.grade,
+            Some(core_achievements::AchievementGrade::Bronze)
+        );
+        assert_eq!(event.title.as_deref(), Some("First"));
+        assert_eq!(event.source_app.as_deref(), Some("uncharted"));
+        assert_eq!(
+            event.source_version.as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+
+        // Even if the .log file is wiped, the persisted achievements ledger deduplicates re-emits.
+        let _ = fs::remove_file(dir.0.join("user/trophy/NPWR09799_00.log"));
+        let mut reloaded = Trophies::new();
+        reloaded.configure(set_dir.to_str().unwrap().as_bytes(), &host);
+        assert_eq!(reloaded.unlock(1, 1, 1, None, &host), 0);
+        let files_after: Vec<PathBuf> = fs::read_dir(&host.inbox)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files_after.len(), 1);
+
+        // Unlocking the remaining non-platinum trophies auto-emits platinum (id 0).
+        assert_eq!(reloaded.unlock(1, 1, 2, None, &host), 0);
+        assert_eq!(reloaded.unlock(1, 1, 3, None, &host), 0);
+        let mut events: Vec<core_achievements::AchievementEvent> = fs::read_dir(&host.inbox)
+            .unwrap()
+            .map(|e| {
+                let raw = fs::read_to_string(e.unwrap().path()).unwrap();
+                core_achievements::AchievementEvent::from_json_str(&raw).unwrap()
+            })
+            .collect();
+        events.sort_by_key(|e| e.numeric_id);
+        assert_eq!(events.len(), 4);
+        assert_eq!(events[0].numeric_id, Some(0));
+        assert_eq!(
+            events[0].grade,
+            Some(core_achievements::AchievementGrade::Platinum)
+        );
+
+        // An unwritable inbox path (e.g. a regular file blocking directory creation) must never
+        // panic or corrupt in-game unlock state, .log persistence, or popup notices.
+        let blocked_inbox = dir.0.join("blocked-inbox-file");
+        fs::write(&blocked_inbox, b"not a directory").unwrap();
+        let mut blocked_host = FakeHost::new(&dir);
+        blocked_host.inbox = blocked_inbox;
+        let set_u3 = dir.0.join("set_u3");
+        fs::create_dir_all(&set_u3).unwrap();
+        fs::write(
+            set_u3.join("trophies.txt"),
+            SET.replace("NPWR00000_00", "NPWR09801_00"),
+        )
+        .unwrap();
+        let mut unwritable_trophies = Trophies::new();
+        unwritable_trophies.configure(set_u3.to_str().unwrap().as_bytes(), &blocked_host);
+        assert_eq!(unwritable_trophies.unlock(1, 1, 1, None, &blocked_host), 0);
+        assert_eq!(
+            fs::read_to_string(dir.0.join("user/trophy/NPWR09801_00.log")).unwrap(),
+            "1 1700000000\n"
+        );
+        assert_eq!(blocked_host.notices.borrow().len(), 1);
     }
 }

@@ -271,7 +271,7 @@ if (NOT WIN32 AND NOT APPLE)
     endif()
 endif()
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
-# Includes bbport_settings.cpp and vertex_input_deny.cpp for every GPU build.
+# Includes bbport_settings.cpp, bbport_xreal.cpp, and vertex_input_deny.cpp for every GPU build.
 file(GLOB SHIM_SOURCES CONFIGURE_DEPENDS shim/*.cpp shim/*/*.cpp)
 # Windows: a DLL cannot leave the runtime_* symbols for bb-probe.exe to resolve, so the
 # library is static there and linked into the executable.
@@ -769,9 +769,11 @@ add_executable(stereo-test EXCLUDE_FROM_ALL
     ../tests/test_stereo.cpp
     ../tests/test_gpu_runtime_stubs.cpp
     shim/bbport_settings.cpp
+    shim/bbport_xreal.cpp
     shim/common/assert.cpp
     shim/common/logging/log.cpp)
 target_include_directories(stereo-test PRIVATE .. shim "${BB_SHADPS4_CORE_DIR}")
+target_compile_definitions(stereo-test PRIVATE BB_XREAL_NO_SDL=1)
 target_compile_options(stereo-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_link_libraries(stereo-test PRIVATE fmt::fmt)
 

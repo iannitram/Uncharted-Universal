@@ -172,6 +172,70 @@ impl DisplayInsets {
     }
 }
 
+/// Detected mode for an external XREAL / Nreal AR glasses display.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum XrealDisplayMode {
+    /// Not an XREAL / Nreal external display (or zero dimensions).
+    NotXreal = 0,
+    /// Connected XREAL display in standard 2D mode (e.g. `1920x1080`).
+    Mode2D = 1,
+    /// Connected XREAL display in 3D Side-by-Side mode (e.g. `3840x1080`).
+    Mode3DSbs = 2,
+}
+
+impl XrealDisplayMode {
+    pub const fn is_connected(self) -> bool {
+        !matches!(self, Self::NotXreal)
+    }
+
+    pub const fn is_3d(self) -> bool {
+        matches!(self, Self::Mode3DSbs)
+    }
+}
+
+/// Returns `true` if `name` identifies an external XREAL or legacy Nreal AR glasses display.
+pub fn is_xreal_display_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    const NEEDLES: [&[u8]; 2] = [b"xreal", b"nreal"];
+    NEEDLES.iter().any(|needle| {
+        bytes
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle))
+    })
+}
+
+/// Classifies an external Android display as non-XREAL, XREAL 2D, or XREAL 3D Side-by-Side.
+///
+/// XREAL glasses expose `1920x1080` in 2D mode and `3840x1080` (aspect ratio >= 3.2:1, covering
+/// `3840x1080` and `3840x1200` dual-eye layouts) when switched to 3D SBS mode. Zero dimensions
+/// fail closed to [`XrealDisplayMode::NotXreal`].
+pub fn classify_xreal_mode(name: &str, width: u32, height: u32) -> XrealDisplayMode {
+    if !is_xreal_display_name(name) || width == 0 || height == 0 {
+        return XrealDisplayMode::NotXreal;
+    }
+    if u64::from(width) * 10 >= u64::from(height) * 32 {
+        XrealDisplayMode::Mode3DSbs
+    } else {
+        XrealDisplayMode::Mode2D
+    }
+}
+
+/// Resolves the active Android `BB_STEREO_MODE` value from the GPU renderer string, requested
+/// stereo mode, and external display name/dimensions (automatically selecting Half-SBS `"sbs"`
+/// on high-end devices with XREAL glasses in 3D mode, and switching back to `"off"` in 2D mode).
+pub fn resolve_android_stereo_mode(
+    gpu_renderer: &str,
+    requested_mode: &str,
+    external_display_name: &str,
+    display_width: u32,
+    display_height: u32,
+) -> &'static str {
+    let tier = crate::driver::classify_gpu_tier(gpu_renderer);
+    let xreal = classify_xreal_mode(external_display_name, display_width, display_height);
+    crate::driver::android_stereo_mode(tier, requested_mode, xreal.is_connected(), xreal.is_3d())
+}
+
 /// Active display orientation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayOrientation {
@@ -1469,5 +1533,99 @@ mod tests {
         assert!(upright_k >= MIN_ASPECT_FACTOR);
         let wide_k = clamped_aspect_factor(2092, 1080).unwrap();
         assert!(wide_k > 1.0 && wide_k <= MAX_ASPECT_FACTOR);
+    }
+
+    #[test]
+    fn xreal_display_detection_and_2d_3d_mode_classification() {
+        for name in [
+            "XREAL Air",
+            "XREAL Air 2 Pro",
+            "xreal one pro",
+            "Nreal Air",
+            "NREAL Light",
+        ] {
+            assert!(is_xreal_display_name(name), "{name:?}");
+            assert_eq!(
+                classify_xreal_mode(name, 1920, 1080),
+                XrealDisplayMode::Mode2D,
+                "{name:?} 2D"
+            );
+            assert_eq!(
+                classify_xreal_mode(name, 3840, 1080),
+                XrealDisplayMode::Mode3DSbs,
+                "{name:?} 3D"
+            );
+            assert_eq!(
+                classify_xreal_mode(name, 0, 1080),
+                XrealDisplayMode::NotXreal,
+                "{name:?} zero width"
+            );
+        }
+
+        // Non-XREAL ultrawide monitors must never trigger XREAL detection.
+        for other in ["Built-in Screen", "HDMI External", "Samsung Odyssey", ""] {
+            assert!(!is_xreal_display_name(other), "{other:?}");
+            assert_eq!(
+                classify_xreal_mode(other, 3840, 1080),
+                XrealDisplayMode::NotXreal,
+                "{other:?}"
+            );
+        }
+
+        assert!(XrealDisplayMode::Mode2D.is_connected());
+        assert!(!XrealDisplayMode::Mode2D.is_3d());
+        assert!(XrealDisplayMode::Mode3DSbs.is_connected());
+        assert!(XrealDisplayMode::Mode3DSbs.is_3d());
+        assert!(!XrealDisplayMode::NotXreal.is_connected());
+        assert!(!XrealDisplayMode::NotXreal.is_3d());
+    }
+
+    #[test]
+    fn resolve_android_stereo_mode_switches_on_xreal_2d_3d_and_enforces_gpu_tier() {
+        // High-end Adreno 750 with XREAL glasses switches between 2D ("off") and 3D ("sbs").
+        assert_eq!(
+            resolve_android_stereo_mode("Adreno (TM) 750", "xreal-auto", "XREAL Air 2", 3840, 1080),
+            "sbs"
+        );
+        assert_eq!(
+            resolve_android_stereo_mode("Adreno (TM) 750", "xreal-auto", "XREAL Air 2", 1920, 1080),
+            "off"
+        );
+        assert_eq!(
+            resolve_android_stereo_mode(
+                "Immortalis-G720",
+                "full-sbs",
+                "Built-in Screen",
+                1920,
+                1080
+            ),
+            "sbs"
+        );
+
+        // Mid/Low GPUs stay off even with XREAL glasses in 3D mode.
+        assert_eq!(
+            resolve_android_stereo_mode("Mali-G710", "xreal-auto", "XREAL Air 2", 3840, 1080),
+            "off"
+        );
+        assert_eq!(
+            resolve_android_stereo_mode("Adreno (TM) 650", "sbs", "XREAL Air 2", 3840, 1080),
+            "off"
+        );
+        assert_eq!(
+            resolve_android_stereo_mode("Mali-G68", "xreal-auto", "XREAL One", 3840, 1080),
+            "off"
+        );
+
+        // Non-XREAL 3840x1080 display does not auto-enable stereo on xreal-auto.
+        assert_eq!(
+            resolve_android_stereo_mode(
+                "Adreno (TM) 830",
+                "xreal-auto",
+                "HDMI Monitor",
+                3840,
+                1080
+            ),
+            "off"
+        );
     }
 }

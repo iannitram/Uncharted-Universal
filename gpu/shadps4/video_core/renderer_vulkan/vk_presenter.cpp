@@ -12,6 +12,7 @@
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderdoc.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
+#include "bbport_movie.h"
 #include "bbport_overlay.h"
 #include "bbport_stereo.h"
 #include "bbgpu.h"
@@ -52,6 +53,43 @@
 
 namespace Vulkan {
 
+namespace {
+
+/// Tracks whether the guest registered its display buffer with native stereo option (U3 S3D).
+std::atomic<bool> g_guest_stereo_buffer{false};
+/// Tracks BbSettings::stereo_mode_generation to invalidate stereo eye history on live transitions.
+std::atomic<u64> g_presenter_stereo_gen{0};
+
+int ActiveEffectiveStereoMode() {
+    const auto& settings = BbSettings::Get();
+    const int requested = settings.stereo_mode.load(std::memory_order_relaxed);
+    const bool xreal_conn = settings.xreal_connected.load(std::memory_order_relaxed);
+    const bool xreal_3d = settings.xreal_3d_mode.load(std::memory_order_relaxed);
+    const int expected = BbSettings::ResolveEffectiveStereoMode(requested, xreal_conn, xreal_3d);
+    const int current = settings.effective_stereo_mode.load(std::memory_order_acquire);
+    if (current != expected) {
+        BbSettings::SyncEffectiveStereoMode();
+        return settings.effective_stereo_mode.load(std::memory_order_acquire);
+    }
+    return current;
+}
+
+s32 StereoParallaxPixels() {
+    static const s32 parallax_px = static_cast<s32>(
+        BbThreads::ParseEnvIntBounded(std::getenv("BB_STEREO_PARALLAX_PX"), 0, 256, 0));
+    return parallax_px;
+}
+
+bool StereoForceAlternate() {
+    static const bool force_alt = [] {
+        const char* env = std::getenv("BB_STEREO_ALTERNATE");
+        return env && env[0] == '1';
+    }();
+    return force_alt;
+}
+
+} // namespace
+
 bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format format) {
     const vk::FormatProperties props{physical_device.getFormatProperties(format)};
     return static_cast<bool>(props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eBlitDst);
@@ -66,19 +104,20 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format for
     };
 }
 
-[[nodiscard]] vk::ImageBlit MakeImageBlit(s32 frame_width, s32 frame_height, s32 dst_width,
-                                          s32 dst_height, s32 offset_x, s32 offset_y) {
+[[nodiscard]] vk::ImageBlit MakeImageBlitCropped(s32 src_x0, s32 src_x1, s32 frame_height,
+                                                 s32 dst_width, s32 dst_height, s32 offset_x,
+                                                 s32 offset_y) {
     return vk::ImageBlit{
         .srcSubresource = MakeImageSubresourceLayers(),
         .srcOffsets =
             std::array{
                 vk::Offset3D{
-                    .x = 0,
+                    .x = src_x0,
                     .y = 0,
                     .z = 0,
                 },
                 vk::Offset3D{
-                    .x = frame_width,
+                    .x = src_x1,
                     .y = frame_height,
                     .z = 1,
                 },
@@ -100,9 +139,22 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice physical_device, vk::Format for
     };
 }
 
+[[nodiscard]] vk::ImageBlit MakeImageBlit(s32 frame_width, s32 frame_height, s32 dst_width,
+                                          s32 dst_height, s32 offset_x, s32 offset_y) {
+    return MakeImageBlitCropped(0, frame_width, frame_height, dst_width, dst_height, offset_x,
+                                offset_y);
+}
+
 static vk::Rect2D FitImage(s32 frame_width, s32 frame_height, s32 swapchain_width,
-                           s32 swapchain_height) {
+                           s32 swapchain_height, int stereo_mode = BbSettings::StereoOff) {
     if (frame_width > 0 && frame_height > 0 && swapchain_width > 0 && swapchain_height > 0) {
+        if (BbStereo::IsFullSbs(stereo_mode)) {
+            const BbStereo::Rect rect = BbStereo::FitStereoRect(
+                stereo_mode, frame_width, frame_height, swapchain_width, swapchain_height);
+            return vk::Rect2D{{rect.x, rect.y},
+                              {static_cast<u32>(std::max<s32>(0, rect.width)),
+                               static_cast<u32>(std::max<s32>(0, rect.height))}};
+        }
         const BbMovieRect rect = bbgpu_movie_fit_rect(
             static_cast<u32>(swapchain_width), static_cast<u32>(swapchain_height),
             static_cast<u32>(frame_width), static_cast<u32>(frame_height));
@@ -580,6 +632,7 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
                         vk::AccessFlagBits2::eShaderRead);
         runtime.FlushBarriers();
     }
+    g_guest_stereo_buffer.store((attribute.attrib.option & 1u) != 0u, std::memory_order_relaxed);
     expected_ratio = static_cast<float>(image_size.width) / static_cast<float>(image_size.height);
 
     image_view = fsr_pass.Render(cmdbuf, image_view, image_size, {frame->width, frame->height},
@@ -969,19 +1022,37 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
         };
         cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eTransfer,
                                vk::DependencyFlagBits::eByRegion, clear_done, {}, {});
-        const int stereo_mode = BbSettings::Get().stereo_mode.load(std::memory_order_relaxed);
-        if (BbStereo::IsComposed(stereo_mode) && last) {
-            EnsureStereoPrev(frame->width, frame->height, cmdbuf);
+        const int stereo_mode = ActiveEffectiveStereoMode();
+        const u64 stereo_gen =
+            BbSettings::Get().stereo_mode_generation.load(std::memory_order_acquire);
+        if (g_presenter_stereo_gen.exchange(stereo_gen, std::memory_order_relaxed) != stereo_gen) {
+            stereo_prev.valid = false;
+            stereo_eye = 0;
+        }
+        const bool single_eye = BbStereo::UseSingleEyeComposition(
+            g_guest_stereo_buffer.load(std::memory_order_relaxed), StereoForceAlternate());
+        const bool precomposed_sbs =
+            !BbStereo::IsAnaglyph(stereo_mode) && BbMovie::IsStereoMovieFrameActive();
+        if (precomposed_sbs) {
+            stereo_prev.valid = false;
+        }
+        if (BbStereo::IsComposed(stereo_mode) && (last || !BbStereo::IsAnaglyph(stereo_mode))) {
+            if (last && (BbStereo::IsAnaglyph(stereo_mode) || (!single_eye && !precomposed_sbs))) {
+                EnsureStereoPrev(frame->width, frame->height, cmdbuf);
+            }
             if (BbStereo::IsAnaglyph(stereo_mode)) {
                 if (stereo_prev.image && stereo_prev.composite_image) {
                     const auto eyes = BbStereo::ResolveAnaglyphEyes(stereo_eye, stereo_prev.valid);
                     const vk::ImageView left_view =
-                        eyes.has_left ? (eyes.left_is_current ? frame->image_view : stereo_prev.view)
-                                      : vk::ImageView{};
+                        single_eye ? frame->image_view
+                                   : (eyes.has_left ? (eyes.left_is_current ? frame->image_view
+                                                                            : stereo_prev.view)
+                                                    : vk::ImageView{});
                     const vk::ImageView right_view =
-                        eyes.has_right
-                            ? (eyes.right_is_current ? frame->image_view : stereo_prev.view)
-                            : vk::ImageView{};
+                        single_eye ? frame->image_view
+                                   : (eyes.has_right ? (eyes.right_is_current ? frame->image_view
+                                                                              : stereo_prev.view)
+                                                     : vk::ImageView{});
                     const std::array anaglyph_pre{
                         vk::ImageMemoryBarrier{
                             .srcAccessMask = vk::AccessFlagBits::eTransferRead,
@@ -1071,28 +1142,67 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
                                      vk::Filter::eLinear);
                 }
             } else {
-                const vk::Rect2D fit =
-                    FitImage(frame->width, frame->height, extent.width, extent.height);
-                const BbStereo::Rect cur_rect =
-                    BbStereo::EyeRect(stereo_mode, stereo_eye, fit.offset.x, fit.offset.y,
-                                      s32(fit.extent.width), s32(fit.extent.height));
-                const BbStereo::Rect prev_rect =
-                    BbStereo::EyeRect(stereo_mode, stereo_eye ^ 1, fit.offset.x, fit.offset.y,
-                                      s32(fit.extent.width), s32(fit.extent.height));
-                if (stereo_prev.image && stereo_prev.valid) {
-                    cmdbuf.blitImage(stereo_prev.image, vk::ImageLayout::eTransferSrcOptimal,
-                                     swapchain_image, vk::ImageLayout::eTransferDstOptimal,
-                                     MakeImageBlit(frame->width, frame->height, prev_rect.width,
-                                                   prev_rect.height, prev_rect.x, prev_rect.y),
-                                     vk::Filter::eLinear);
+                const vk::Rect2D fit = FitImage(frame->width, frame->height, extent.width,
+                                                extent.height, stereo_mode);
+                if (!last || single_eye || precomposed_sbs) {
+                    const s32 parallax_px = StereoParallaxPixels();
+                    const BbStereo::Rect left_rect =
+                        BbStereo::EyeRect(stereo_mode, 0, fit.offset.x, fit.offset.y,
+                                          s32(fit.extent.width), s32(fit.extent.height));
+                    const BbStereo::Rect right_rect =
+                        BbStereo::EyeRect(stereo_mode, 1, fit.offset.x, fit.offset.y,
+                                          s32(fit.extent.width), s32(fit.extent.height));
+                    const BbStereo::HorizontalCrop left_crop = BbStereo::EyeSourceCrop(
+                        s32(frame->width), parallax_px, 0, precomposed_sbs);
+                    const BbStereo::HorizontalCrop right_crop = BbStereo::EyeSourceCrop(
+                        s32(frame->width), parallax_px, 1, precomposed_sbs);
+                    if (left_rect.width > 0 && left_rect.height > 0 &&
+                        left_crop.x1 > left_crop.x0) {
+                        cmdbuf.blitImage(image, vk::ImageLayout::eTransferSrcOptimal,
+                                         swapchain_image, vk::ImageLayout::eTransferDstOptimal,
+                                         MakeImageBlitCropped(left_crop.x0, left_crop.x1,
+                                                              s32(frame->height), left_rect.width,
+                                                              left_rect.height, left_rect.x,
+                                                              left_rect.y),
+                                         vk::Filter::eLinear);
+                    }
+                    if (right_rect.width > 0 && right_rect.height > 0 &&
+                        right_crop.x1 > right_crop.x0) {
+                        cmdbuf.blitImage(image, vk::ImageLayout::eTransferSrcOptimal,
+                                         swapchain_image, vk::ImageLayout::eTransferDstOptimal,
+                                         MakeImageBlitCropped(right_crop.x0, right_crop.x1,
+                                                              s32(frame->height), right_rect.width,
+                                                              right_rect.height, right_rect.x,
+                                                              right_rect.y),
+                                         vk::Filter::eLinear);
+                    }
+                } else {
+                    const BbStereo::Rect cur_rect =
+                        BbStereo::EyeRect(stereo_mode, stereo_eye, fit.offset.x, fit.offset.y,
+                                          s32(fit.extent.width), s32(fit.extent.height));
+                    const BbStereo::Rect prev_rect =
+                        BbStereo::EyeRect(stereo_mode, stereo_eye ^ 1, fit.offset.x, fit.offset.y,
+                                          s32(fit.extent.width), s32(fit.extent.height));
+                    // Never leave half the screen black on frame 1 before eye history exists.
+                    const vk::Image prev_src =
+                        (stereo_prev.image && stereo_prev.valid) ? stereo_prev.image : image;
+                    if (prev_rect.width > 0 && prev_rect.height > 0) {
+                        cmdbuf.blitImage(prev_src, vk::ImageLayout::eTransferSrcOptimal,
+                                         swapchain_image, vk::ImageLayout::eTransferDstOptimal,
+                                         MakeImageBlit(frame->width, frame->height, prev_rect.width,
+                                                       prev_rect.height, prev_rect.x, prev_rect.y),
+                                         vk::Filter::eLinear);
+                    }
+                    if (cur_rect.width > 0 && cur_rect.height > 0) {
+                        cmdbuf.blitImage(image, vk::ImageLayout::eTransferSrcOptimal,
+                                         swapchain_image, vk::ImageLayout::eTransferDstOptimal,
+                                         MakeImageBlit(frame->width, frame->height, cur_rect.width,
+                                                       cur_rect.height, cur_rect.x, cur_rect.y),
+                                         vk::Filter::eLinear);
+                    }
                 }
-                cmdbuf.blitImage(image, vk::ImageLayout::eTransferSrcOptimal, swapchain_image,
-                                 vk::ImageLayout::eTransferDstOptimal,
-                                 MakeImageBlit(frame->width, frame->height, cur_rect.width,
-                                               cur_rect.height, cur_rect.x, cur_rect.y),
-                                 vk::Filter::eLinear);
             }
-            if (stereo_prev.image) {
+            if (last && !single_eye && !precomposed_sbs && stereo_prev.image) {
                 const vk::ImageMemoryBarrier to_dst{
                     .srcAccessMask = vk::AccessFlagBits::eTransferRead,
                     .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
@@ -1130,7 +1240,9 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
                                        vk::DependencyFlagBits::eByRegion, {}, {}, to_src);
                 stereo_prev.valid = true;
             }
-            stereo_eye ^= 1;
+            if (last && !single_eye && !precomposed_sbs) {
+                stereo_eye ^= 1;
+            }
         } else {
             cmdbuf.blitImage(
                 image, vk::ImageLayout::eTransferSrcOptimal, swapchain_image,
@@ -1262,8 +1374,9 @@ Frame* Presenter::GetRenderFrame() {
 }
 
 void Presenter::SetExpectedGameSize(s32 width, s32 height) {
-    const auto next = BbStereo::ExpectedGameExtent(
-        width, height, expected_ratio, expected_frame_width, expected_frame_height);
+    const int stereo_mode = ActiveEffectiveStereoMode();
+    const auto next = BbStereo::ExpectedEyeExtent(
+        stereo_mode, width, height, expected_ratio, expected_frame_width, expected_frame_height);
     expected_frame_width = next.width;
     expected_frame_height = next.height;
 }

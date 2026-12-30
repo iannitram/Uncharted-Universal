@@ -200,8 +200,11 @@ pub fn build_env(
         env.remove("BB_READBACK_SMALL_GATE");
     }
 
-    // Stereoscopic 3D is only supported in Uncharted 3 (#19); U1 and U2 have no stereo path.
-    if game != Game::U3 && !player_env.contains_key("BB_STEREO_MODE") {
+    // Stereoscopic 3D is supported across Uncharted 1–3; omit BB_STEREO_MODE when empty or "off".
+    if env
+        .get("BB_STEREO_MODE")
+        .is_some_and(|v| v.trim().is_empty() || v.trim().eq_ignore_ascii_case("off"))
+    {
         env.remove("BB_STEREO_MODE");
     }
 

@@ -338,8 +338,8 @@ msgstr "Generazione fotogrammi"
 msgid "Frame generation multiplier"
 msgstr "Moltiplicatore generazione fotogrammi"
 
-msgid "3D stereo (Uncharted 3)"
-msgstr "Stereo 3D (Uncharted 3)"
+msgid "3D stereo (Uncharted 1–3)"
+msgstr "Stereo 3D (Uncharted 1–3)"
 
 msgid "Serve as Build Hub"
 msgstr "Fornisci come hub di build"
