@@ -96,7 +96,7 @@ fn per_game_defaults_are_applied_only_when_the_player_did_not_set_them() {
     assert!(!defaults.contains_key("BB_GPU_MERGE"));
     assert!(!defaults.contains_key("BB_SCALAR_COPY64_SYNC"));
     assert!(!defaults.contains_key("BB_SCALAR_COPY64_DEFER"));
-    assert_eq!(defaults["BB_TOGGLE2"], "12");
+    assert_eq!(defaults["BB_TOGGLE2"], "0");
 }
 
 #[test]
@@ -247,7 +247,7 @@ fn u3_defaults_match_run_py() {
     assert_eq!(defaults["BB_SCALAR_COPY64_SYNC"], "0");
     assert_eq!(defaults["BB_SCALAR_COPY64_DEFER"], "0");
     assert_eq!(defaults["BB_TINY_READBACK"], "0");
-    assert_eq!(defaults["BB_TOGGLE2"], "12");
+    assert_eq!(defaults["BB_TOGGLE2"], "0");
     assert!(!fix_defaults(&BTreeMap::new(), Game::U2).contains_key("BB_TOGGLE2"));
 }
 

@@ -357,7 +357,11 @@ void Translator::S_AND_B64(NegateMode negate, const GcnInst& inst) {
     if (negate == NegateMode::Result) {
         result = ir.BitwiseNot(result);
     }
-    ir.SetScc(ir.INotEqual(result, ir.Imm64(u64(0))));
+    // bbport: Keep InverseBallot(result) for 64-bit mask SCC so GCN waterfall loops
+    // (s_andn2_b64 + s_mov_b64 exec + s_cbranch_scc1, e.g. U2/U3 fs_0x00000000b4fa3a82)
+    // deactivate finished lanes in structured SPIR-V before the next ReadFirstLane;
+    // wave-uniform (result != 0) leaves lane 0 active and causes an infinite GPU TDR loop.
+    ir.SetScc(ir.InverseBallot(result));
     SetDst64(inst.dst[0], result);
 }
 
@@ -379,7 +383,8 @@ void Translator::S_OR_B64(NegateMode negate, bool is_xor, const GcnInst& inst) {
     if (negate == NegateMode::Result) {
         result = ir.BitwiseNot(result);
     }
-    ir.SetScc(ir.INotEqual(result, ir.Imm64(u64(0))));
+    // bbport: Keep InverseBallot(result) for 64-bit lane-mask SCC (see S_AND_B64).
+    ir.SetScc(ir.InverseBallot(result));
     SetDst64(inst.dst[0], result);
 }
 
@@ -555,7 +560,8 @@ void Translator::S_MOV_B64(const GcnInst& inst) {
 void Translator::S_NOT_B64(const GcnInst& inst) {
     const IR::U64 src0{GetSrc64(inst.src[0])};
     const IR::U64 result = ir.BitwiseNot(src0);
-    ir.SetScc(ir.INotEqual(result, ir.Imm64(u64(0))));
+    // bbport: Keep InverseBallot(result) for 64-bit lane-mask SCC (see S_AND_B64).
+    ir.SetScc(ir.InverseBallot(result));
     SetDst64(inst.dst[0], result);
 }
 

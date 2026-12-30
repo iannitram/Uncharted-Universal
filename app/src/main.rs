@@ -3529,7 +3529,7 @@ mod tests {
 
         // run_status ignores JSON conflict lines even if printed last.
         let status_out = std::process::Output {
-            status: std::process::Command::new("false").status().unwrap(),
+            status: failed_exit_status(),
             stdout: Vec::new(),
             stderr: log_bytes.into_bytes(),
         };
@@ -3732,11 +3732,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn failed_exit_status() -> std::process::ExitStatus {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1 << 8)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1)
+        }
+    }
+
     #[test]
     fn run_status_surfaces_real_failure_instead_of_after_play_relay_line() {
         let stderr = b"before play: Save Relay needs setup; using local saves.\n                       Error: Runtime: missing eboot.bin\n                       after play: Save Relay needs setup; using local saves.\n";
         let out = std::process::Output {
-            status: std::process::Command::new("false").status().unwrap(),
+            status: failed_exit_status(),
             stdout: Vec::new(),
             stderr: stderr.to_vec(),
         };

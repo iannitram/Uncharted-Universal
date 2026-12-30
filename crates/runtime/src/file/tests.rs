@@ -9,7 +9,7 @@
 use super::*;
 use std::sync::Mutex;
 
-static LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 
 /// A game tree and a user directory under a fresh temporary directory, configured as the
 /// mounts; removed again on drop.

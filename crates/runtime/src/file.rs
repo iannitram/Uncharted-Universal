@@ -1958,4 +1958,4 @@ unsafe fn getdents_raw(fd: c_int, buffer: *mut u8, size: u64, base: *mut i64) ->
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

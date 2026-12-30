@@ -519,6 +519,34 @@ void RunWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
         return;
     }
     const u32 num_bytes = (header->type3.count.Value() - 2) * sizeof(u32);
+    // bbport: chain small graphics-ring label/fence writes behind deferred host copies and
+    // landings on stage B (like RunAscWriteData / RunEventWriteEos) instead of stalling stage B
+    // on WaitHostCopies() (~8-17% of wall time across U1/U2/U3). BB_WRITEDATA_CHAIN=0: off (A/B).
+    static const bool chain_write_data = [] {
+        const char* env = std::getenv("BB_WRITEDATA_CHAIN");
+        return !(env && env[0] == '0');
+    }();
+    const VAddr dst_addr = write_data->Address<VAddr>();
+    if (chain_write_data && num_bytes <= 8 && Vulkan::DrawPipe::OnStageB() &&
+        !BbToggle::Disabled(BbToggle::RecorderFences) &&
+        !rasterizer.GetBufferCache().IsRegionGpuModified(dst_addr, num_bytes)) {
+        auto* address = write_data->Address<u8*>();
+        const u64 landing_seq = VideoCore::LandingGate::Pending();
+        rasterizer.GetBufferCache().CheckStableBindings();
+        rasterizer.CheckConstants();
+        std::array<u8, 8> value{};
+        std::memcpy(value.data(), write_data->data, num_bytes);
+        rasterizer.SignalAfterHostCopies(
+            [address, dst_addr, value, num_bytes] {
+                BbStats::NoteFenceWrite(dst_addr, BbStats::FenceWriteData);
+                BbWriteLog::Note(dst_addr, value.data(), num_bytes, BbWriteLog::WriteData);
+                if (!Core::Memory::Instance()->TryWriteBacking(address, value.data(), num_bytes)) {
+                    std::memcpy(address, value.data(), num_bytes);
+                }
+            },
+            landing_seq);
+        return;
+    }
     ExecuteWriteDataSync(&rasterizer, *write_data, num_bytes, /*check_bindings=*/true,
                          /*note_fence_stat=*/true);
 }

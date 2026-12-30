@@ -1578,6 +1578,8 @@ mod guest {
             | "sceNpLookupCreateAsyncRequest"
             | "sceNpScoreCreateNpTitleCtx"
             | "sceNpScoreCreateRequest"
+            | "sceNpTusCreateNpTitleCtx"
+            | "sceNpTusCreateRequest"
             | "sceNpWebApiInitialize"
             | "sceMouseOpen" => new_object as *const () as usize,
             "sceNetHtons" | "sceNetNtohs" => net_htons as *const () as usize,
@@ -1618,9 +1620,11 @@ mod guest {
             "sceNpGetOnlineId" => np_get_online_id as *const () as usize,
             "sceNpGetNpId" => np_get_npid as *const () as usize,
             "sceNpRegisterGamePresenceCallback" => np_register_void as *const () as usize,
-            "sceNpPollAsync" | "sceNpAuthPollAsync" | "sceNpLookupPollAsync" => {
-                np_poll as *const () as usize
-            }
+            "sceNpPollAsync"
+            | "sceNpAuthPollAsync"
+            | "sceNpLookupPollAsync"
+            | "sceNpScorePollAsync"
+            | "sceNpTusPollAsync" => np_poll as *const () as usize,
             "sceNpCmpNpId" | "sceNpCmpOnlineId" => np_compare as *const () as usize,
             "sceNpCheckNpAvailability"
             | "sceNpGetParentalControlInfo"
@@ -1656,7 +1660,9 @@ mod guest {
             | "sceNpMatching2SignalingGetConnectionStatus"
             | "sceNpMatching2SignalingGetPingInfo"
             | "sceNpSignalingActivateConnection"
+            | "sceNpSignalingGetConnectionInfo"
             | "sceNpSignalingGetConnectionStatus"
+            | "sceNpSignalingGetPeerNetInfo"
             | "sceNpScoreCensorComment"
             | "sceNpScoreSanitizeComment"
             | "sceNpScoreGetBoardInfo"
@@ -1665,6 +1671,9 @@ mod guest {
             | "sceNpScoreGetRankingByRange"
             | "sceNpScoreRecordGameData"
             | "sceNpScoreRecordScore"
+            | "sceNpTusGetDataAsync"
+            | "sceNpTusSetDataAsync"
+            | "sceNpTusGetFriendsDataStatusAsync"
             | "sceNpMatching2CreateContext"
             | "sceNpSignalingCreateContext" => np_signed_out as *const () as usize,
             "sceVoiceCreatePort" => voice_port as *const () as usize,
@@ -1764,6 +1773,8 @@ mod guest {
             | "sceNpScoreDeleteNpTitleCtx"
             | "sceNpScoreDeleteRequest"
             | "sceNpScoreAbortRequest"
+            | "sceNpTusDeleteNpTitleCtx"
+            | "sceNpTusDeleteRequest"
             | "sceNpWebApiTerminate"
             | "sceNpWebApiDeleteRequest"
             | "sceNpWebApiAbortRequest"
@@ -1779,6 +1790,7 @@ mod guest {
             | "sceNpMatching2SetDefaultRequestOptParam"
             | "sceNpSignalingDeleteContext"
             | "sceNpSignalingDeactivateConnection"
+            | "sceNpSignalingTerminateConnection"
             | "sceNpScoreSetPlayerCharacterId"
             | "sceVoiceDeletePort"
             | "sceVoiceConnectIPortToOPort"
@@ -2211,6 +2223,45 @@ mod tests {
                 assert_eq!(compare(&[1; 16], &[1; 16]), 0);
                 assert_eq!(compare(&[1; 16], &[2; 16]) as u32, 0x8055_0609);
                 assert_eq!(compare(std::ptr::null(), &[2; 16]) as u32, 0x8055_0003);
+
+                type NpPoll = extern "sysv64" fn(i32, *mut i32) -> i32;
+                let tus_ctx = function::<Object>("sceNpTusCreateNpTitleCtx")();
+                let tus_req = function::<Object>("sceNpTusCreateRequest")();
+                assert!(tus_ctx >= 1 && tus_req > tus_ctx);
+                assert_eq!(
+                    function::<Object>("sceNpTusGetDataAsync")() as u32,
+                    0x8055_0006
+                );
+                assert_eq!(
+                    function::<Object>("sceNpTusSetDataAsync")() as u32,
+                    0x8055_0006
+                );
+                assert_eq!(
+                    function::<Object>("sceNpTusGetFriendsDataStatusAsync")() as u32,
+                    0x8055_0006
+                );
+                let mut poll_result = 0;
+                assert_eq!(
+                    function::<NpPoll>("sceNpTusPollAsync")(tus_req, &mut poll_result),
+                    0
+                );
+                assert_eq!(poll_result as u32, 0x8055_0006);
+                assert_eq!(
+                    function::<NpPoll>("sceNpScorePollAsync")(1, &mut poll_result),
+                    0
+                );
+                assert_eq!(poll_result as u32, 0x8055_0006);
+                assert_eq!(function::<Object>("sceNpTusDeleteRequest")(), 0);
+                assert_eq!(function::<Object>("sceNpTusDeleteNpTitleCtx")(), 0);
+                assert_eq!(
+                    function::<Object>("sceNpSignalingGetConnectionInfo")() as u32,
+                    0x8055_0006
+                );
+                assert_eq!(
+                    function::<Object>("sceNpSignalingGetPeerNetInfo")() as u32,
+                    0x8055_0006
+                );
+                assert_eq!(function::<Object>("sceNpSignalingTerminateConnection")(), 0);
             }
         }
 
@@ -2430,6 +2481,10 @@ mod tests {
                 assert_eq!(mask, 5);
 
                 // With /app0 mounted, playgo_init reads playgo-chunk.dat without uncharted_loader.
+                // Hold the process-wide file test lock while mutating the /app0 mount.
+                let _mount_guard = crate::file::tests::LOCK
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
                 let dir =
                     std::env::temp_dir().join(format!("uncharted-playgo-{}", std::process::id()));
                 let sce_sys = dir.join("sce_sys");

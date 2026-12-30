@@ -100,7 +100,7 @@ class TestScalarAlu64Scc748(unittest.TestCase):
             encoding="utf-8"
         )
 
-    def test_64bit_bitwise_ops_set_wave_uniform_scc(self):
+    def test_64bit_bitwise_ops_preserve_per_lane_waterfall_scc(self):
         signatures = [
             "void Translator::S_AND_B64(NegateMode negate, const GcnInst& inst)",
             "void Translator::S_OR_B64(NegateMode negate, bool is_xor, const GcnInst& inst)",
@@ -109,15 +109,15 @@ class TestScalarAlu64Scc748(unittest.TestCase):
         for sig in signatures:
             with self.subTest(func=sig):
                 body = extract_function_body(self.alu_src, sig)
-                self.assertNotIn(
+                self.assertIn(
                     "ir.SetScc(ir.InverseBallot(result));",
                     body,
-                    f"{sig} must not set SCC via per-lane InverseBallot",
+                    f"{sig} must set SCC via InverseBallot(result) so waterfall loops deactivate finished lanes",
                 )
-                self.assertIn(
+                self.assertNotIn(
                     "ir.SetScc(ir.INotEqual(result, ir.Imm64(u64(0))));",
                     body,
-                    f"{sig} must set SCC to wave-uniform (result != 0)",
+                    f"{sig} must not use wave-uniform (result != 0) which hangs ReadFirstLane waterfall loops",
                 )
 
     def test_inverse_ballot_elimination_does_not_abort_on_partial_immediate_mask(self):

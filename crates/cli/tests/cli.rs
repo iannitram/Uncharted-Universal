@@ -88,8 +88,21 @@ fn every_command_runs_with_its_documented_exit_status() {
     );
     assert!(matches!(code(&steam), 0 | 1), "{steam:?}");
     assert!(!String::from_utf8_lossy(&steam.stderr).contains("panicked"));
-    // Without --userdata it looks for Steam under the (empty) home folder and reports no Steam found.
+    // Without --userdata it looks for Steam under the (empty) home folder on Unix, whereas on
+    // Windows `steam_folder()` checks the machine-wide `C:\Program Files (x86)\Steam\userdata`
+    // install path and would mutate a real Steam installation when Steam is closed. Pass a
+    // nonexistent --userdata path on Windows so the test stays strictly isolated.
+    #[cfg(not(windows))]
     let steam = uu(&root.0, &["steam-add"]);
+    #[cfg(windows)]
+    let steam = uu(
+        &root.0,
+        &[
+            "steam-add",
+            "--userdata",
+            &root.0.join("no-steam-here").display().to_string(),
+        ],
+    );
     assert_eq!(code(&steam), 1, "{steam:?}");
     assert!(!String::from_utf8_lossy(&steam.stderr).contains("panicked"));
 }
