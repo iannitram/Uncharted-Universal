@@ -144,7 +144,13 @@ rm -f dist/uncharted-windows.zip
 import pathlib, zipfile
 with zipfile.ZipFile('../../dist/uncharted-windows.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
     for p in sorted(pathlib.Path('uncharted-windows').rglob('*')): z.write(p)")
-bash tools/check_no_game_data.sh "$dest" dist/uncharted-windows.zip
+# Intel XeSS 3.0.2 (bin/libxess.dll, pinned SHA-256 in fetch_xess.sh) is ~74.2 MiB, above
+# check_no_game_data.sh's 64 MiB default single-file cap; allow 90 MiB only when XeSS is staged.
+if [[ -f $dest/bin/libxess.dll ]]; then
+    MAX_FILE_BYTES=94371840 bash tools/check_no_game_data.sh "$dest" dist/uncharted-windows.zip
+else
+    bash tools/check_no_game_data.sh "$dest" dist/uncharted-windows.zip
+fi
 
 # Refresh dist/uncharted-windows, keeping what players create there (saves, settings), and only
 # while nothing runs from it: deleting a running launcher's files breaks it.

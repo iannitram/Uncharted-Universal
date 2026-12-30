@@ -47,8 +47,8 @@ pub struct Settings {
 /// Defaults for `game` that the player has not set. `player_env` holds the variables the player
 /// already set; a name in it is never returned. U2: `BB_GPU_MERGE=0`, `BB_TINY_READBACK=1`,
 /// `BB_SCALAR_COPY64_SYNC=2` with `_DEFER=1`, `BB_READBACK_SMALL_BUFFERS=1`. U1: `BB_TINY_READBACK=0`,
-/// the same copy64 pair, `BB_READBACK_SMALL_BUFFERS=0`, `BB_TOGGLE2=12`. U3: `BB_GPU_MERGE=0`,
-/// `BB_TINY_READBACK=0`, copy64 `0`/`0`, `BB_READBACK_SMALL_BUFFERS=0`, `BB_TOGGLE2=12`. Setting
+/// the same copy64 pair, `BB_READBACK_SMALL_BUFFERS=0`, `BB_TOGGLE2=0`. U3: `BB_GPU_MERGE=0`,
+/// `BB_TINY_READBACK=0`, copy64 `0`/`0`, `BB_READBACK_SMALL_BUFFERS=0`, `BB_TOGGLE2=0`. Setting
 /// `BB_SCALAR_COPY64_SYNC` drops both copy64 defaults.
 pub fn fix_defaults(player_env: &BTreeMap<String, String>, game: Game) -> BTreeMap<String, String> {
     let mut defaults = BTreeMap::new();
@@ -82,8 +82,10 @@ pub fn fix_defaults(player_env: &BTreeMap<String, String>, game: Game) -> BTreeM
         );
     }
 
+    // ChainedEosLabels (bit 4) and VoLabelNoDrain (bit 8) were originally kept off (`12`) for U1/U3
+    // before live measurement; verified clean on RTX 3090 Ti (+58-86% FPS in U3, +3-4% in U1).
     if game != Game::U2 && !player_env.contains_key("BB_TOGGLE2") {
-        defaults.insert("BB_TOGGLE2".to_owned(), "12".to_owned());
+        defaults.insert("BB_TOGGLE2".to_owned(), "0".to_owned());
     }
 
     // An explicit scalar-copy mode disables both defaults as a pair.
