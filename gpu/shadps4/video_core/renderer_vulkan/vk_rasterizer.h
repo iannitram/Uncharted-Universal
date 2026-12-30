@@ -57,6 +57,10 @@ public:
         return *upscaler;
     }
 
+    [[nodiscard]] CameraMotion& GetCameraMotion() const noexcept {
+        return *camera_motion;
+    }
+
     [[nodiscard]] VideoCore::TextureCache& GetTextureCache() noexcept {
         return texture_cache;
     }

@@ -55,6 +55,18 @@ struct Frame {
     };
     std::array<Generated, FrameGenerator::MaxGenerated> generated{};
     u32 generated_count{};
+
+    /// bbport: depth-reprojected left/right stereo eye images (when has_stereo_pair is true).
+    struct StereoEye {
+        VmaAllocation allocation{};
+        vk::Image image{};
+        vk::ImageView view{};
+    };
+    StereoEye stereo_left{};
+    StereoEye stereo_right{};
+    bool has_stereo_pair{false};
+    bool frame_dump{false};
+    int frame_dump_index{0};
 };
 
 enum SchedulerType {
@@ -128,12 +140,16 @@ private:
     /// bbport: blits `image` (General layout) into a swapchain image with the overlay and
     /// presents it. `last`: the game frame itself, which also signals the frame's fence.
     /// False when the swapchain could not give an image.
-    bool PresentImage(Frame* frame, vk::Image image, bool last, u64 latency_id = 0);
+    bool PresentImage(Frame* frame, vk::Image image, bool last, u64 latency_id = 0,
+                      bool advance_eye = true);
 
     void SetExpectedGameSize(s32 width, s32 height);
     /// bbport: retained previous-eye image for side-by-side / top-bottom stereo composition.
     void EnsureStereoPrev(u32 width, u32 height, vk::CommandBuffer cmdbuf);
     void DestroyStereoPrev();
+    /// bbport: depth-reprojected left/right stereo eye images for `frame`.
+    void EnsureStereoEyes(Frame* frame);
+    void DestroyStereoEyes(Frame* frame);
 
 private:
     float expected_ratio{1920.0 / 1080.0f};

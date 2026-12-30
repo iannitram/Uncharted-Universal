@@ -226,6 +226,7 @@ Presenter::~Presenter() {
     const vk::Device device = instance.GetDevice();
     for (auto& frame : present_frames) {
         DestroyGenerated(&frame);
+        DestroyStereoEyes(&frame);
         vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
         device.destroyImageView(frame.image_view);
         device.destroyFence(frame.present_done);
@@ -353,6 +354,70 @@ void Presenter::DestroyGenerated(Frame* frame) {
     frame->generated_count = 0;
 }
 
+void Presenter::DestroyStereoEyes(Frame* frame) {
+    const vk::Device device = instance.GetDevice();
+    const auto destroy_eye = [&](Frame::StereoEye& eye) {
+        if (eye.view) {
+            device.destroyImageView(eye.view);
+        }
+        if (eye.image) {
+            vmaDestroyImage(instance.GetAllocator(), eye.image, eye.allocation);
+        }
+        eye = {};
+    };
+    destroy_eye(frame->stereo_left);
+    destroy_eye(frame->stereo_right);
+    frame->has_stereo_pair = false;
+}
+
+void Presenter::EnsureStereoEyes(Frame* frame) {
+    if (frame->stereo_left.image && frame->stereo_right.image) {
+        return;
+    }
+    DestroyStereoEyes(frame);
+    if (frame->width == 0 || frame->height == 0) {
+        return;
+    }
+    const vk::Device device = instance.GetDevice();
+    // Matches PostProcessingPass::Create stereo_pipeline (surface_format = FrameGenerator::ColorFormat)
+    // and stereo_hdr_pipeline (vk::Format::eR16G16B16A16Sfloat).
+    const vk::Format format =
+        frame->is_hdr ? vk::Format::eR16G16B16A16Sfloat : FrameGenerator::ColorFormat;
+    const VkImageCreateInfo image_info = static_cast<VkImageCreateInfo>(vk::ImageCreateInfo{
+        .imageType = vk::ImageType::e2D,
+        .format = format,
+        .extent = {frame->width, frame->height, 1},
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .samples = vk::SampleCountFlagBits::e1,
+        .usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc |
+                 vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+    });
+    const VmaAllocationCreateInfo alloc_info = {
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+    };
+    const auto create_eye = [&](Frame::StereoEye& eye, const char* label) -> bool {
+        VkImage image{};
+        if (vmaCreateImage(instance.GetAllocator(), &image_info, &alloc_info, &image,
+                           &eye.allocation, nullptr) != VK_SUCCESS) {
+            return false;
+        }
+        eye.image = vk::Image{image};
+        SetObjectName(device, eye.image, "Stereo {} eye #{}", label, frame->id);
+        eye.view = Check<"create stereo eye view">(device.createImageView({
+            .image = eye.image,
+            .viewType = vk::ImageViewType::e2D,
+            .format = format,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+        }));
+        return true;
+    };
+    if (!create_eye(frame->stereo_left, "left") || !create_eye(frame->stereo_right, "right")) {
+        LOG_ERROR(Render_Vulkan, "Stereo: no memory for depth-reprojected eye images");
+        DestroyStereoEyes(frame);
+    }
+}
+
 void Presenter::EnsureGenerated(Frame* frame) {
     if (frame->generated[0].image) {
         return;
@@ -404,6 +469,7 @@ void Presenter::RecreateFrame(Frame* frame, u32 width, u32 height) {
         vmaDestroyImage(instance.GetAllocator(), frame->image, frame->allocation);
     }
     DestroyGenerated(frame); // made again at the new size when needed
+    DestroyStereoEyes(frame);
 
     const vk::Format format = FrameGenerator::ColorFormat;
     const vk::ImageCreateInfo image_info = {
@@ -495,7 +561,7 @@ Frame* Presenter::PrepareLastFrame() {
                                 .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentRead,
                                 .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
                                 .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
-                                .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                                .oldLayout = vk::ImageLayout::eGeneral,
                                 .newLayout = vk::ImageLayout::eGeneral,
                                 .image = frame->image,
                                 .subresourceRange{frame_subresources}};
@@ -520,16 +586,28 @@ static vk::Format GetFrameViewFormat(const Libraries::VideoOut::PixelFormat form
 // bbport: raw copy of an image for BB_FRAME_DUMP_TRIGGER, written once the GPU is done.
 static void DumpRaw(const Instance& instance, Scheduler& scheduler, vk::CommandBuffer cmdbuf,
                     vk::Image image, vk::ImageLayout layout, u32 w, u32 h, const char* name,
-                    int index) {
+                    int index, bool swap_rb = false) {
     const char* dir = std::getenv("BB_DUMP_DIR");
     char path[512];
     std::snprintf(path, sizeof(path), "%s/%s_%03d_%ux%u.raw", dir && *dir ? dir : "out/dump", name,
                   index, w, h);
     const u64 size = u64(w) * h * 4;
     ReadbackImageToHost(instance, scheduler, cmdbuf, image, layout, w, h, size,
-                        [file = std::string{path}](const void* data, u64 read_size) {
+                        [file = std::string{path}, swap_rb](const void* data, u64 read_size) {
                             if (FILE* f = std::fopen(file.c_str(), "wb")) {
-                                std::fwrite(data, 1, read_size, f);
+                                if (swap_rb && read_size >= 4) {
+                                    const auto* src = static_cast<const u8*>(data);
+                                    std::vector<u8> rgba(read_size);
+                                    for (u64 i = 0; i + 3 < read_size; i += 4) {
+                                        rgba[i + 0] = src[i + 2];
+                                        rgba[i + 1] = src[i + 1];
+                                        rgba[i + 2] = src[i + 0];
+                                        rgba[i + 3] = src[i + 3];
+                                    }
+                                    std::fwrite(rgba.data(), 1, read_size, f);
+                                } else {
+                                    std::fwrite(data, 1, read_size, f);
+                                }
                                 std::fclose(f);
                             }
                         });
@@ -554,6 +632,9 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     }
 
     Frame* frame = GetRenderFrame();
+    frame->has_stereo_pair = false;
+    frame->frame_dump = frame_dump;
+    frame->frame_dump_index = frame_dump_index;
 
     const auto frame_subresources = vk::ImageSubresourceRange{
         .aspectMask = vk::ImageAspectFlagBits::eColor,
@@ -585,6 +666,17 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     view_info.format = GetFrameViewFormat(attribute.attrib.pixel_format);
     // Exclude alpha from output frame to avoid blending with UI.
     view_info.mapping.a = vk::ComponentSwizzle::eOne;
+
+    // Always consume stereo depth and stereo HUDless snapshots every frame (after DisplayOverride
+    // flushes any pending no-UI HUDless capture) so stale scene state never leaks into menus/movies.
+    VideoCore::ImageId stereo_depth_id{};
+    std::array<float, 2> stereo_depth_to_z{};
+    bool stereo_has_depth_to_z = false;
+    const bool has_scene_depth = rasterizer->GetCameraMotion().ConsumeStereoDepth(
+        stereo_depth_id, stereo_depth_to_z, stereo_has_depth_to_z);
+    vk::Extent2D stereo_hudless_size{};
+    const vk::ImageView stereo_hudless_src =
+        rasterizer->GetUpscaler().ConsumeStereoHudless(view_info.format, stereo_hudless_size);
 
     vk::ImageView image_view{};
     vk::Extent2D image_size{};
@@ -644,6 +736,187 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         attribute.attrib.pixel_format == Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb;
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
 
+    bool hudless_rendered = false;
+    const auto render_hudless = [&](vk::ImageView source, vk::Extent2D src_size) {
+        if (hudless_frame.width != frame->width || hudless_frame.height != frame->height ||
+            hudless_frame.is_hdr != frame->is_hdr || !hudless_frame.image) {
+            // The previous frame's pass may still read it on the GPU (the switch from
+            // 16:9 menus to ultrawide gameplay crashed in that frame's DLSS-G evaluation).
+            // From the drakolordx7 community build (miroslavdanutalexandru-alt c80c9d8b).
+            if (hudless_frame.image) {
+                draw_scheduler.WaitSubmitted();
+            }
+            RecreateFrame(&hudless_frame, frame->width, frame->height);
+        }
+        const vk::ImageMemoryBarrier2 to_target{
+            .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+            .srcAccessMask = vk::AccessFlagBits2::eShaderRead,
+            .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+            .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+            .oldLayout = vk::ImageLayout::eUndefined,
+            .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+            .image = hudless_frame.image,
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+        };
+        cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &to_target});
+        const auto scaled = fsr_pass.Render(cmdbuf, source, src_size, {frame->width, frame->height},
+                                            fsr_settings, frame->is_hdr);
+        pp_pass.Render(cmdbuf, scaled, src_size, hudless_frame, pp_settings);
+        hudless_rendered = true;
+    };
+
+    // bbport: depth-reprojected stereo 3D for single-eye gameplay frames (menus/movies have no
+    // fresh scene depth and stay 100% unwarped).
+    const int stereo_mode = ActiveEffectiveStereoMode();
+    const bool single_eye = BbStereo::UseSingleEyeComposition(
+        (attribute.attrib.option & 1u) != 0u, StereoForceAlternate());
+    const float stereo_depth = BbSettings::Get().stereo_depth.load(std::memory_order_relaxed);
+    const bool precomposed_movie = BbMovie::IsStereoMovieFrameActive();
+    if (BbStereo::IsComposed(stereo_mode) && single_eye && !precomposed_movie &&
+        stereo_depth > 0.0f && has_scene_depth && stereo_depth_id) {
+        VideoCore::Image* depth = texture_cache.TryGetImage(stereo_depth_id, 0);
+        if (depth && depth->backing && depth->backing->image &&
+            (depth->info.pixel_format == vk::Format::eD32Sfloat ||
+             depth->info.pixel_format == vk::Format::eD32SfloatS8Uint) &&
+            (depth->aspect_mask & vk::ImageAspectFlagBits::eDepth) &&
+            (depth->backing->image.image_ci.usage & vk::ImageUsageFlagBits::eSampled) &&
+            depth->backing->image.image_ci.imageType == vk::ImageType::e2D &&
+            depth->backing->image.image_ci.samples == vk::SampleCountFlagBits::e1) {
+            EnsureStereoEyes(frame);
+            if (frame->stereo_left.image && frame->stereo_right.image) {
+                runtime.Transit(depth, vk::ImageLayout::eShaderReadOnlyOptimal,
+                                vk::PipelineStageFlagBits2::eFragmentShader,
+                                vk::AccessFlagBits2::eShaderRead);
+                runtime.FlushBarriers();
+
+                VideoCore::ImageViewInfo depth_view_info{};
+                depth_view_info.format = vk::Format::eD32Sfloat;
+                const vk::ImageView depth_view =
+                    *depth->FindView(depth_view_info, false).image_view;
+
+                bool hudless_ready = false;
+                if (stereo_hudless_src && stereo_hudless_size == image_size) {
+                    render_hudless(stereo_hudless_src, stereo_hudless_size);
+                    hudless_ready = true;
+                }
+
+                std::vector<vk::ImageMemoryBarrier2> stereo_pre;
+                stereo_pre.reserve(4);
+                stereo_pre.push_back(vk::ImageMemoryBarrier2{
+                    .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput |
+                                    vk::PipelineStageFlagBits2::eFragmentShader,
+                    .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+                    .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+                    .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+                    .oldLayout = vk::ImageLayout::eGeneral,
+                    .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                    .image = frame->image,
+                    .subresourceRange = frame_subresources,
+                });
+                if (hudless_ready) {
+                    stereo_pre.push_back(vk::ImageMemoryBarrier2{
+                        .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput |
+                                        vk::PipelineStageFlagBits2::eFragmentShader,
+                        .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+                        .dstStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+                        .dstAccessMask = vk::AccessFlagBits2::eShaderRead,
+                        .oldLayout = vk::ImageLayout::eGeneral,
+                        .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                        .image = hudless_frame.image,
+                        .subresourceRange = frame_subresources,
+                    });
+                }
+                for (vk::Image eye_img : {frame->stereo_left.image, frame->stereo_right.image}) {
+                    stereo_pre.push_back(vk::ImageMemoryBarrier2{
+                        .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                        .srcAccessMask = vk::AccessFlagBits2::eNone,
+                        .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                        .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+                        .oldLayout = vk::ImageLayout::eUndefined,
+                        .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+                        .image = eye_img,
+                        .subresourceRange = frame_subresources,
+                    });
+                }
+                cmdbuf.pipelineBarrier2({
+                    .imageMemoryBarrierCount = static_cast<u32>(stereo_pre.size()),
+                    .pImageMemoryBarriers = stereo_pre.data(),
+                });
+
+                const HostPasses::PostProcessingPass::StereoReprojectParams params{
+                    .depth_strength = stereo_depth,
+                    .convergence =
+                        BbSettings::Get().stereo_convergence.load(std::memory_order_relaxed),
+                    .depth_to_z_x = stereo_depth_to_z[0],
+                    .depth_to_z_y = stereo_depth_to_z[1],
+                    .flags = (stereo_has_depth_to_z ? 1u : 0u) | (hudless_ready ? 2u : 0u),
+                    .pad0 = 0u,
+                    .pad1 = 0u,
+                    .pad2 = 0u,
+                };
+                pp_pass.RenderStereoReproject(
+                    cmdbuf, frame->image_view, depth_view,
+                    hudless_ready ? hudless_frame.image_view : vk::ImageView{},
+                    frame->stereo_left.view, frame->stereo_right.view,
+                    {frame->width, frame->height}, params, frame->is_hdr);
+
+                std::vector<vk::ImageMemoryBarrier2> stereo_post;
+                stereo_post.reserve(4);
+                for (vk::Image eye_img : {frame->stereo_left.image, frame->stereo_right.image}) {
+                    stereo_post.push_back(vk::ImageMemoryBarrier2{
+                        .srcStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                        .srcAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
+                        .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                        .dstAccessMask = vk::AccessFlagBits2::eShaderRead |
+                                         vk::AccessFlagBits2::eTransferRead,
+                        .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
+                        .newLayout = vk::ImageLayout::eGeneral,
+                        .image = eye_img,
+                        .subresourceRange = frame_subresources,
+                    });
+                }
+                stereo_post.push_back(vk::ImageMemoryBarrier2{
+                    .srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+                    .srcAccessMask = vk::AccessFlagBits2::eShaderRead,
+                    .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                    .dstAccessMask = vk::AccessFlagBits2::eShaderRead |
+                                     vk::AccessFlagBits2::eTransferRead,
+                    .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                    .newLayout = vk::ImageLayout::eGeneral,
+                    .image = frame->image,
+                    .subresourceRange = frame_subresources,
+                });
+                if (hudless_ready) {
+                    stereo_post.push_back(vk::ImageMemoryBarrier2{
+                        .srcStageMask = vk::PipelineStageFlagBits2::eFragmentShader,
+                        .srcAccessMask = vk::AccessFlagBits2::eShaderRead,
+                        .dstStageMask = vk::PipelineStageFlagBits2::eAllCommands,
+                        .dstAccessMask = vk::AccessFlagBits2::eShaderRead |
+                                         vk::AccessFlagBits2::eTransferRead,
+                        .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                        .newLayout = vk::ImageLayout::eGeneral,
+                        .image = hudless_frame.image,
+                        .subresourceRange = frame_subresources,
+                    });
+                }
+                cmdbuf.pipelineBarrier2({
+                    .imageMemoryBarrierCount = static_cast<u32>(stereo_post.size()),
+                    .pImageMemoryBarriers = stereo_post.data(),
+                });
+
+                frame->has_stereo_pair = true;
+                static bool logged_depth_stereo = false;
+                if (!logged_depth_stereo) {
+                    logged_depth_stereo = true;
+                    std::printf(
+                        "Stereo 3D: depth reprojection active (%ux%u, metric=%d, hudless=%d)\n",
+                        frame->width, frame->height, stereo_has_depth_to_z ? 1 : 0,
+                        hudless_ready ? 1 : 0);
+                }
+            }
+        }
+    }
+
     // bbport: frame generation: the frames between the previous frame and this one.
     frame->generated_count = 0;
     // Above about 165 FPS (6 ms) the game is faster than displays show generated frames:
@@ -675,8 +948,8 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // Upscaling presets (Uncharted): the host display buffer at the output size is the frame,
     // with the picture before its HUD captured at the same size (TemporalUpscaler::UpscaleToUi).
     const bool generate_upscaled = upscaled && rasterizer->GetUpscaler().CompositeFrames();
-    if (frame_generator->Wanted() && !frame->is_hdr && (!upscaled || generate_upscaled) &&
-        !fast_game.load(std::memory_order_relaxed)) {
+    if (frame_generator->Wanted() && stereo_mode == BbSettings::StereoOff && !frame->is_hdr &&
+        (!upscaled || generate_upscaled) && !fast_game.load(std::memory_order_relaxed)) {
         EnsureGenerated(frame);
         // The picture before the UI, composed like the frame (equal outside the UI).
         vk::Image hudless{};
@@ -684,31 +957,9 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
         vk::Extent2D hudless_size{};
         if (const auto source = frame_generator->Hudless(view_info.format, hudless_size);
             source && hudless_size == image_size) {
-            if (hudless_frame.width != frame->width || hudless_frame.height != frame->height ||
-                !hudless_frame.image) {
-                // The previous frame's generation may still read it on the GPU (the switch from
-                // 16:9 menus to ultrawide gameplay crashed in that frame's DLSS-G evaluation).
-                // From the drakolordx7 community build (miroslavdanutalexandru-alt c80c9d8b).
-                if (hudless_frame.image) {
-                    draw_scheduler.WaitSubmitted();
-                }
-                RecreateFrame(&hudless_frame, frame->width, frame->height);
+            if (!hudless_rendered) {
+                render_hudless(source, hudless_size);
             }
-            const vk::ImageMemoryBarrier2 to_target{
-                .srcStageMask = vk::PipelineStageFlagBits2::eAllCommands,
-                .srcAccessMask = vk::AccessFlagBits2::eShaderRead,
-                .dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-                .dstAccessMask = vk::AccessFlagBits2::eColorAttachmentWrite,
-                .oldLayout = vk::ImageLayout::eUndefined,
-                .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
-                .image = hudless_frame.image,
-                .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
-            };
-            cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &to_target});
-            const auto scaled = fsr_pass.Render(cmdbuf, source, hudless_size,
-                                                {frame->width, frame->height}, fsr_settings,
-                                                frame->is_hdr);
-            pp_pass.Render(cmdbuf, scaled, hudless_size, hudless_frame, pp_settings);
             hudless = hudless_frame.image;
             hudless_view = hudless_frame.image_view;
         }
@@ -738,6 +989,15 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
             std::snprintf(name, sizeof(name), "generated%u", i);
             DumpRaw(instance, draw_scheduler, cmdbuf, frame->generated[i].image,
                     vk::ImageLayout::eGeneral, frame->width, frame->height, name,
+                    frame_dump_index);
+        }
+        if (frame->has_stereo_pair && !frame->is_hdr && frame->stereo_left.image &&
+            frame->stereo_right.image) {
+            DumpRaw(instance, draw_scheduler, cmdbuf, frame->stereo_left.image,
+                    vk::ImageLayout::eGeneral, frame->width, frame->height, "stereo_left",
+                    frame_dump_index);
+            DumpRaw(instance, draw_scheduler, cmdbuf, frame->stereo_right.image,
+                    vk::ImageLayout::eGeneral, frame->width, frame->height, "stereo_right",
                     frame_dump_index);
         }
         DumpRaw(instance, draw_scheduler, cmdbuf, frame->image, vk::ImageLayout::eGeneral,
@@ -777,6 +1037,8 @@ Frame* Presenter::PrepareBlankFrame(bool present_thread) {
     // Request a free presentation frame.
     Frame* frame = GetRenderFrame();
     frame->generated_count = 0;
+    frame->has_stereo_pair = false;
+    frame->frame_dump = false;
 
     auto& scheduler = present_thread ? present_scheduler : draw_scheduler;
     scheduler.EndRendering();
@@ -875,7 +1137,9 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     // bbport: frame generation: the generated frames first, then the game's own, evenly
     // spaced over the interval between the game's frames (the generated ones belong to the
     // time before this frame). A frame shown again has none.
-    u32 generated = is_reusing_frame ? 0 : frame->generated_count;
+    u32 generated = (is_reusing_frame || ActiveEffectiveStereoMode() != BbSettings::StereoOff)
+                        ? 0
+                        : frame->generated_count;
     const auto start = std::chrono::steady_clock::now();
     double pace_ms = game_frame_ms.load(std::memory_order_relaxed);
     if (!is_reusing_frame && is_game_frame) {
@@ -914,7 +1178,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
             }
             wait_until(start + step * shown);
         }
-        PresentImage(frame, frame->generated[shown].image, false);
+        PresentImage(frame, frame->generated[shown].image, false, 0, false);
     }
     if (shown && !behind()) {
         wait_until(start + step * shown);
@@ -922,7 +1186,7 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     // bbport: low latency mode: the game's own frame carries its frame id (vk_low_latency.h).
     const bool game_frame = !is_reusing_frame && is_game_frame;
     const u64 latency_id = game_frame ? LowLatency::TakeGameFrame() : 0;
-    const bool presented = PresentImage(frame, frame->image, true, latency_id);
+    const bool presented = PresentImage(frame, frame->image, true, latency_id, game_frame);
     if (game_frame) {
         LowLatency::GameFramePresented();
     }
@@ -937,7 +1201,8 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     }
 }
 
-bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 latency_id) {
+bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 latency_id,
+                             bool advance_eye) {
     if (!swapchain.AcquireNextImage()) {
         const u32 win_w = window.GetWidth();
         const u32 win_h = window.GetHeight();
@@ -1037,11 +1302,99 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
             stereo_prev.valid = false;
         }
         if (BbStereo::IsComposed(stereo_mode) && (last || !BbStereo::IsAnaglyph(stereo_mode))) {
+            const bool use_stereo_pair = !precomposed_sbs && frame->has_stereo_pair && last &&
+                                         static_cast<bool>(frame->stereo_left.image) &&
+                                         static_cast<bool>(frame->stereo_right.image);
             if (last && (BbStereo::IsAnaglyph(stereo_mode) || (!single_eye && !precomposed_sbs))) {
                 EnsureStereoPrev(frame->width, frame->height, cmdbuf);
             }
             if (BbStereo::IsAnaglyph(stereo_mode)) {
-                if (stereo_prev.image && stereo_prev.composite_image) {
+                if (use_stereo_pair && stereo_prev.composite_image) {
+                    const std::array anaglyph_pre{
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite |
+                                             vk::AccessFlagBits::eShaderWrite,
+                            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+                            .oldLayout = vk::ImageLayout::eGeneral,
+                            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_left.image,
+                            .subresourceRange = color_range,
+                        },
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite |
+                                             vk::AccessFlagBits::eShaderWrite,
+                            .dstAccessMask = vk::AccessFlagBits::eShaderRead,
+                            .oldLayout = vk::ImageLayout::eGeneral,
+                            .newLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_right.image,
+                            .subresourceRange = color_range,
+                        },
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eNone,
+                            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                            .oldLayout = vk::ImageLayout::eUndefined,
+                            .newLayout = vk::ImageLayout::eColorAttachmentOptimal,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = stereo_prev.composite_image,
+                            .subresourceRange = color_range,
+                        },
+                    };
+                    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+                                           vk::PipelineStageFlagBits::eFragmentShader |
+                                               vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                                           {}, {}, {}, anaglyph_pre);
+                    pp_pass.RenderAnaglyph(cmdbuf, frame->stereo_left.view,
+                                           frame->stereo_right.view, stereo_prev.composite_view,
+                                           {frame->width, frame->height});
+                    const std::array anaglyph_post{
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+                            .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
+                            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = stereo_prev.composite_image,
+                            .subresourceRange = color_range,
+                        },
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eShaderRead,
+                            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                            .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                            .newLayout = vk::ImageLayout::eGeneral,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_left.image,
+                            .subresourceRange = color_range,
+                        },
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eShaderRead,
+                            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                            .oldLayout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                            .newLayout = vk::ImageLayout::eGeneral,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_right.image,
+                            .subresourceRange = color_range,
+                        },
+                    };
+                    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eFragmentShader |
+                                               vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                                           vk::PipelineStageFlagBits::eTransfer |
+                                               vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                                           {}, {}, {}, anaglyph_post);
+                    cmdbuf.blitImage(stereo_prev.composite_image,
+                                     vk::ImageLayout::eTransferSrcOptimal, swapchain_image,
+                                     vk::ImageLayout::eTransferDstOptimal,
+                                     MakeImageBlitFit(frame->width, frame->height, extent.width,
+                                                      extent.height),
+                                     vk::Filter::eLinear);
+                } else if (stereo_prev.image && stereo_prev.composite_image) {
                     const auto eyes = BbStereo::ResolveAnaglyphEyes(stereo_eye, stereo_prev.valid);
                     const vk::ImageView left_view =
                         single_eye ? frame->image_view
@@ -1144,7 +1497,83 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
             } else {
                 const vk::Rect2D fit = FitImage(frame->width, frame->height, extent.width,
                                                 extent.height, stereo_mode);
-                if (!last || single_eye || precomposed_sbs) {
+                if (use_stereo_pair) {
+                    const BbStereo::Rect left_rect =
+                        BbStereo::EyeRect(stereo_mode, 0, fit.offset.x, fit.offset.y,
+                                          s32(fit.extent.width), s32(fit.extent.height));
+                    const BbStereo::Rect right_rect =
+                        BbStereo::EyeRect(stereo_mode, 1, fit.offset.x, fit.offset.y,
+                                          s32(fit.extent.width), s32(fit.extent.height));
+                    const std::array eye_to_src{
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite |
+                                             vk::AccessFlagBits::eShaderWrite,
+                            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+                            .oldLayout = vk::ImageLayout::eGeneral,
+                            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_left.image,
+                            .subresourceRange = color_range,
+                        },
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite |
+                                             vk::AccessFlagBits::eShaderWrite,
+                            .dstAccessMask = vk::AccessFlagBits::eTransferRead,
+                            .oldLayout = vk::ImageLayout::eGeneral,
+                            .newLayout = vk::ImageLayout::eTransferSrcOptimal,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_right.image,
+                            .subresourceRange = color_range,
+                        },
+                    };
+                    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eAllCommands,
+                                           vk::PipelineStageFlagBits::eTransfer,
+                                           vk::DependencyFlagBits::eByRegion, {}, {}, eye_to_src);
+                    if (left_rect.width > 0 && left_rect.height > 0) {
+                        cmdbuf.blitImage(
+                            frame->stereo_left.image, vk::ImageLayout::eTransferSrcOptimal,
+                            swapchain_image, vk::ImageLayout::eTransferDstOptimal,
+                            MakeImageBlit(s32(frame->width), s32(frame->height), left_rect.width,
+                                          left_rect.height, left_rect.x, left_rect.y),
+                            vk::Filter::eLinear);
+                    }
+                    if (right_rect.width > 0 && right_rect.height > 0) {
+                        cmdbuf.blitImage(
+                            frame->stereo_right.image, vk::ImageLayout::eTransferSrcOptimal,
+                            swapchain_image, vk::ImageLayout::eTransferDstOptimal,
+                            MakeImageBlit(s32(frame->width), s32(frame->height), right_rect.width,
+                                          right_rect.height, right_rect.x, right_rect.y),
+                            vk::Filter::eLinear);
+                    }
+                    const std::array eye_to_general{
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eTransferRead,
+                            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                            .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+                            .newLayout = vk::ImageLayout::eGeneral,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_left.image,
+                            .subresourceRange = color_range,
+                        },
+                        vk::ImageMemoryBarrier{
+                            .srcAccessMask = vk::AccessFlagBits::eTransferRead,
+                            .dstAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
+                            .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+                            .newLayout = vk::ImageLayout::eGeneral,
+                            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                            .image = frame->stereo_right.image,
+                            .subresourceRange = color_range,
+                        },
+                    };
+                    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
+                                           vk::PipelineStageFlagBits::eAllCommands,
+                                           vk::DependencyFlagBits::eByRegion, {}, {},
+                                           eye_to_general);
+                } else if (!last || single_eye || precomposed_sbs) {
                     const s32 parallax_px = StereoParallaxPixels();
                     const BbStereo::Rect left_rect =
                         BbStereo::EyeRect(stereo_mode, 0, fit.offset.x, fit.offset.y,
@@ -1202,7 +1631,8 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
                     }
                 }
             }
-            if (last && !single_eye && !precomposed_sbs && stereo_prev.image) {
+            const bool advance_stereo = last && advance_eye;
+            if (advance_stereo && !single_eye && !precomposed_sbs && stereo_prev.image) {
                 const vk::ImageMemoryBarrier to_dst{
                     .srcAccessMask = vk::AccessFlagBits::eTransferRead,
                     .dstAccessMask = vk::AccessFlagBits::eTransferWrite,
@@ -1240,7 +1670,7 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
                                        vk::DependencyFlagBits::eByRegion, {}, {}, to_src);
                 stereo_prev.valid = true;
             }
-            if (last && !single_eye && !precomposed_sbs) {
+            if (advance_stereo && !single_eye && !precomposed_sbs) {
                 stereo_eye ^= 1;
             }
         } else {
@@ -1249,7 +1679,7 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
                 vk::ImageLayout::eTransferDstOptimal,
                 MakeImageBlitFit(frame->width, frame->height, extent.width, extent.height),
                 vk::Filter::eLinear);
-            if (stereo_mode == BbSettings::StereoPassthrough && last) {
+            if (stereo_mode == BbSettings::StereoPassthrough && last && advance_eye) {
                 stereo_eye ^= 1;
             } else if (stereo_mode == BbSettings::StereoOff && last) {
                 stereo_prev.valid = false;
@@ -1259,15 +1689,25 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
         // bbport: the settings menu / FPS counter over the frame, at display resolution.
         BbOverlay::NotePresent();
         const bool overlay = BbOverlay::Visible();
+        const bool do_present_dump = frame->frame_dump && last;
+        if (do_present_dump) {
+            frame->frame_dump = false;
+        }
+        const vk::ImageLayout swapchain_next_layout =
+            overlay ? vk::ImageLayout::eColorAttachmentOptimal
+                    : (do_present_dump ? vk::ImageLayout::eTransferSrcOptimal
+                                       : vk::ImageLayout::ePresentSrcKHR);
+        const vk::AccessFlags swapchain_next_access =
+            overlay ? (vk::AccessFlagBits::eColorAttachmentRead |
+                       vk::AccessFlagBits::eColorAttachmentWrite)
+                    : (do_present_dump ? vk::AccessFlagBits::eTransferRead
+                                       : vk::AccessFlagBits::eNone);
         const std::array post_barriers{
             vk::ImageMemoryBarrier{
                 .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
-                .dstAccessMask = overlay ? vk::AccessFlagBits::eColorAttachmentRead |
-                                               vk::AccessFlagBits::eColorAttachmentWrite
-                                         : vk::AccessFlagBits::eNone,
+                .dstAccessMask = swapchain_next_access,
                 .oldLayout = vk::ImageLayout::eTransferDstOptimal,
-                .newLayout = overlay ? vk::ImageLayout::eColorAttachmentOptimal
-                                     : vk::ImageLayout::ePresentSrcKHR,
+                .newLayout = swapchain_next_layout,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = swapchain_image,
@@ -1288,18 +1728,44 @@ bool Presenter::PresentImage(Frame* frame, vk::Image image, bool last, u64 laten
                                vk::PipelineStageFlagBits::eAllCommands,
                                vk::DependencyFlagBits::eByRegion, {}, {}, post_barriers);
         if (overlay) {
-            BbOverlay::Render(cmdbuf, swapchain.ImageView(), extent);
-            const vk::ImageMemoryBarrier to_present{
+            BbOverlay::Render(cmdbuf, swapchain.ImageView(), extent, stereo_mode, frame->width,
+                              frame->height);
+            const vk::ImageMemoryBarrier after_overlay{
                 .srcAccessMask = vk::AccessFlagBits::eColorAttachmentWrite,
-                .dstAccessMask = vk::AccessFlagBits::eNone,
+                .dstAccessMask = do_present_dump ? vk::AccessFlagBits::eTransferRead
+                                                 : vk::AccessFlagBits::eNone,
                 .oldLayout = vk::ImageLayout::eColorAttachmentOptimal,
-                .newLayout = vk::ImageLayout::ePresentSrcKHR,
+                .newLayout = do_present_dump ? vk::ImageLayout::eTransferSrcOptimal
+                                             : vk::ImageLayout::ePresentSrcKHR,
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = swapchain_image,
                 .subresourceRange = color_range,
             };
             cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eColorAttachmentOutput,
+                                   do_present_dump ? vk::PipelineStageFlagBits::eTransfer
+                                                   : vk::PipelineStageFlagBits::eBottomOfPipe,
+                                   vk::DependencyFlagBits::eByRegion, {}, {}, after_overlay);
+        }
+        if (do_present_dump) {
+            const vk::Format sc_fmt = swapchain.GetSurfaceFormat().format;
+            const bool present_bgra =
+                !swapchain.GetHDR() &&
+                (sc_fmt == vk::Format::eB8G8R8A8Unorm || sc_fmt == vk::Format::eB8G8R8A8Srgb);
+            DumpRaw(instance, scheduler, cmdbuf, swapchain_image,
+                    vk::ImageLayout::eTransferSrcOptimal, extent.width, extent.height, "present",
+                    frame->frame_dump_index, present_bgra);
+            const vk::ImageMemoryBarrier to_present{
+                .srcAccessMask = vk::AccessFlagBits::eTransferRead,
+                .dstAccessMask = vk::AccessFlagBits::eNone,
+                .oldLayout = vk::ImageLayout::eTransferSrcOptimal,
+                .newLayout = vk::ImageLayout::ePresentSrcKHR,
+                .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                .image = swapchain_image,
+                .subresourceRange = color_range,
+            };
+            cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer,
                                    vk::PipelineStageFlagBits::eBottomOfPipe,
                                    vk::DependencyFlagBits::eByRegion, {}, {}, to_present);
         }

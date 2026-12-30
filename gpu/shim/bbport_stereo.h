@@ -31,6 +31,13 @@ inline constexpr std::uint32_t ChannelB = 1u << 2;
 inline constexpr std::uint32_t ChannelA = 1u << 3;
 inline constexpr std::uint32_t ChannelAll = ChannelR | ChannelG | ChannelB | ChannelA;
 
+/// Depth-buffer stereo reprojection defaults and safe clamping bounds.
+inline constexpr float kDefaultStereoDepth = 0.018f;
+inline constexpr float kMaxStereoDepth = 0.05f;
+inline constexpr float kDefaultStereoConvergence = 3.5f;
+inline constexpr float kMinStereoConvergence = 0.5f;
+inline constexpr float kMaxStereoConvergence = 12.0f;
+
 /// Action for Presenter::EnsureStereoPrev when preparing retained stereo history (#784).
 enum class PrevImageAction {
     Keep,
@@ -91,11 +98,17 @@ inline constexpr bool IsAnaglyph(int stereo_mode) {
     return stereo_mode == BbSettings::StereoAnaglyph;
 }
 
-/// True for modes that composite left and right eyes into a single output frame.
-inline constexpr bool IsComposed(int stereo_mode) {
+/// True for split-eye modes that pack left and right views into separate sub-rectangles
+/// (Side-by-Side, Full Side-by-Side, and Top-Bottom).
+inline constexpr bool IsSplitEye(int stereo_mode) {
     return stereo_mode == BbSettings::StereoSideBySide ||
            stereo_mode == BbSettings::StereoFullSideBySide ||
-           stereo_mode == BbSettings::StereoTopBottom || IsAnaglyph(stereo_mode);
+           stereo_mode == BbSettings::StereoTopBottom;
+}
+
+/// True for modes that composite left and right eyes into a single output frame.
+inline constexpr bool IsComposed(int stereo_mode) {
+    return IsSplitEye(stereo_mode) || IsAnaglyph(stereo_mode);
 }
 
 /// Returns the target presentation aspect ratio for `stereo_mode`.
@@ -265,6 +278,44 @@ inline Rect EyeRect(int stereo_mode, int eye, std::int32_t fit_x, std::int32_t f
     default:
         return Rect{fit_x, fit_y, w, h};
     }
+}
+
+/// Converts a hardware depth buffer sample into positive metric view-space Z in `[0.15, 250.0]`.
+/// Uses Uncharted's `depth_to_z` constants (`z = |c9 / (depth - c8)|`) when valid, otherwise
+/// falls back to Uncharted's standard `[0, 1]` depth curve (`0.0` = near, `1.0` = sky/far).
+inline float LinearizeUnchartedDepth(float depth, float c8, float c9,
+                                     bool has_metric_depth_to_z) {
+    if (!std::isfinite(depth)) {
+        return 250.0f;
+    }
+    if (has_metric_depth_to_z && std::isfinite(c8) && std::isfinite(c9) &&
+        std::abs(c9) > 1e-6f) {
+        const float denom = depth - c8;
+        if (std::abs(denom) < 1e-5f) {
+            return 250.0f;
+        }
+        return std::clamp(std::abs(c9 / denom), 0.15f, 250.0f);
+    }
+    return std::clamp(0.25f / std::max(1.0f - depth, 0.001f), 0.15f, 250.0f);
+}
+
+/// Computes normalized horizontal stereo disparity in UV units for a surface at `view_z`.
+/// Sign convention:
+/// - Near (`view_z < convergence`): negative (crossed; left shifts right, right shifts left).
+/// - Convergence (`view_z == convergence`): zero (screen plane).
+/// - Far (`view_z > convergence`): positive (uncrossed; left shifts left, right shifts right).
+inline float ComputeStereoDisparity(float view_z, float depth_strength, float convergence) {
+    const float strength =
+        std::isfinite(depth_strength) ? std::clamp(depth_strength, 0.0f, kMaxStereoDepth) : 0.0f;
+    if (strength <= 0.0f) {
+        return 0.0f;
+    }
+    const float conv = std::isfinite(convergence)
+                           ? std::clamp(convergence, kMinStereoConvergence, kMaxStereoConvergence)
+                           : kDefaultStereoConvergence;
+    const float z = std::isfinite(view_z) ? std::clamp(view_z, 0.15f, 250.0f) : conv;
+    const float raw = strength * (1.0f - conv / z);
+    return std::clamp(raw, -strength * 1.35f, strength);
 }
 
 } // namespace BbStereo

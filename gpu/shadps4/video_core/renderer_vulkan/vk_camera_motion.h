@@ -43,7 +43,7 @@ public:
     }
 
     [[nodiscard]] bool Enabled() const noexcept {
-        return debug_overlay || for_upscaler;
+        return debug_overlay || for_upscaler || velocity_mode;
     }
 
     /// Both cameras and the scene depth of the current frame are known; in VelocityMode the
@@ -98,6 +98,11 @@ public:
     /// The G-buffer pass (5+ color targets): its depth is the scene depth.
     void OnGBufferPass(VideoCore::ImageId depth);
 
+    /// Consumes this frame's scene depth snapshot and optional velocity-pass depth-to-view-Z
+    /// coefficients for depth-reprojected stereo; returns false on menus/movies.
+    bool ConsumeStereoDepth(VideoCore::ImageId& out_depth, std::array<float, 2>& out_depth_to_z,
+                            bool& out_has_depth_to_z) noexcept;
+
     /// The pass copying the finished frame (`frame`, the last target drawn) to the display: the
     /// frame's depth and camera are complete. Records the debug overlay, starts a new frame.
     void OnDisplayPass(VideoCore::ImageId frame);
@@ -125,10 +130,15 @@ private:
     ObjectMotion* object_motion = nullptr;
     Camera current, previous;
     bool frame_has_camera = false;
+    bool frame_has_3d_camera = false;
     std::array<float, 2> jitter{}, previous_jitter{};
     std::array<u32, 2> render_size{};
     u32 scene_width = 1920, scene_height = 1080;
     VideoCore::ImageId depth_id{};
+    VideoCore::ImageId stereo_depth_id{};
+    std::array<float, 2> stereo_depth_to_z{};
+    bool stereo_depth_to_z_valid = false;
+    bool stereo_depth_fresh = false;
     bool velocity_mode = false;
     std::vector<u64> velocity_shaders;
     /// The velocity pass's camera this frame: view position from depth and uv, and the 3x4

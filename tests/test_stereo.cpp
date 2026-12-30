@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 
 static void test_parse_stereo_mode() {
@@ -242,6 +243,16 @@ static void test_stereo_eye_rects() {
     assert(BbStereo::IsComposed(BbSettings::StereoAnaglyph));
     assert(BbStereo::IsComposed(BbSettings::StereoFullSideBySide));
     assert(!BbStereo::IsComposed(BbSettings::StereoXrealAuto));
+
+    assert(!BbStereo::IsSplitEye(BbSettings::StereoOff));
+    assert(!BbStereo::IsSplitEye(BbSettings::StereoPassthrough));
+    assert(BbStereo::IsSplitEye(BbSettings::StereoSideBySide));
+    assert(BbStereo::IsSplitEye(BbSettings::StereoTopBottom));
+    assert(!BbStereo::IsSplitEye(BbSettings::StereoAnaglyph));
+    assert(BbStereo::IsSplitEye(BbSettings::StereoFullSideBySide));
+    assert(!BbStereo::IsSplitEye(BbSettings::StereoXrealAuto));
+    assert(!BbStereo::IsSplitEye(-1));
+    assert(!BbStereo::IsSplitEye(999));
 
     assert(!BbStereo::IsFullSbs(BbSettings::StereoOff));
     assert(!BbStereo::IsFullSbs(BbSettings::StereoSideBySide));
@@ -596,6 +607,107 @@ static void test_xreal_detection_and_live_transitions() {
     BbSettings::UpdateXrealStereoState(false, false);
 }
 
+static void test_depth_linearization_and_stereo_disparity() {
+    const float kNan = std::numeric_limits<float>::quiet_NaN();
+    const float kInf = std::numeric_limits<float>::infinity();
+
+    // Constants match documented defaults and safe bounds.
+    assert(std::fabs(BbStereo::kDefaultStereoDepth - 0.018f) < 1e-6f);
+    assert(std::fabs(BbStereo::kMaxStereoDepth - 0.05f) < 1e-6f);
+    assert(std::fabs(BbStereo::kDefaultStereoConvergence - 3.5f) < 1e-6f);
+    assert(std::fabs(BbStereo::kMinStereoConvergence - 0.5f) < 1e-6f);
+    assert(std::fabs(BbStereo::kMaxStereoConvergence - 12.0f) < 1e-6f);
+
+    // 1. Metric Uncharted depth_to_z linearization: z = clamp(|c9 / (depth - c8)|, 0.15, 250.0).
+    // Typical reverse-Z projection with c8 = 0.0, c9 = 0.25 (near ~0.25m at depth=1, far at 0).
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.5f, 0.0f, 0.25f, true) - 0.5f) < 1e-5f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.05f, 0.0f, 0.25f, true) - 5.0f) < 1e-5f);
+    // Negative c9 (e.g. standard Z where c8 = 1.0, c9 = -0.25) yields positive view-space Z.
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.95f, 1.0f, -0.25f, true) - 5.0f) < 1e-4f);
+    // Tiny/zero denominator guard (sky / far plane) returns 250.0 without Inf/NaN.
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.0f, 0.0f, 0.25f, true) - 250.0f) < 1e-5f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(1e-6f, 0.0f, 0.25f, true) - 250.0f) < 1e-5f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(1.0f, 1.0f, -0.25f, true) - 250.0f) < 1e-5f);
+    // Near clamp at 0.15m and far clamp at 250.0m.
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(1.0f, 0.0f, 0.05f, true) - 0.15f) < 1e-5f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.0005f, 0.0f, 0.25f, true) - 250.0f) <
+           1e-5f);
+    // NaN/Inf depth guards return safe far plane (250.0).
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(kNan, 0.0f, 0.25f, true) - 250.0f) < 1e-5f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(kInf, 0.0f, 0.25f, true) - 250.0f) < 1e-5f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(-kInf, 0.0f, 0.25f, true) - 250.0f) <
+           1e-5f);
+
+    // Invalid metric constants (c9 ~ 0, NaN, Inf) fall back to standard-Z [0 = near, 1 = sky] curve.
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.9f, 0.0f, 0.0f, true) - 2.5f) < 1e-4f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.9f, kNan, 0.25f, true) - 2.5f) < 1e-4f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(0.9f, 0.0f, kInf, true) - 2.5f) < 1e-4f);
+
+    // 2. Standard-Z fallback (has_metric_depth_to_z == false): 0.0 = near (0.25m), 1.0 = sky/far (250m).
+    const float z_near = BbStereo::LinearizeUnchartedDepth(0.0f, 0.0f, 0.0f, false);
+    const float z_mid = BbStereo::LinearizeUnchartedDepth(0.9f, 0.0f, 0.0f, false);
+    const float z_far = BbStereo::LinearizeUnchartedDepth(1.0f, 0.0f, 0.0f, false);
+    assert(std::fabs(z_near - 0.25f) < 1e-4f);
+    assert(std::fabs(z_mid - 2.5f) < 1e-4f);
+    assert(std::fabs(z_far - 250.0f) < 1e-4f);
+    assert(z_near < z_mid && z_mid < z_far);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(-10.0f, 0.0f, 0.0f, false) - 0.15f) < 1e-4f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(2.0f, 0.0f, 0.0f, false) - 250.0f) < 1e-4f);
+    assert(std::fabs(BbStereo::LinearizeUnchartedDepth(kNan, 0.0f, 0.0f, false) - 250.0f) < 1e-4f);
+
+    // 3. Orthoscopic stereo disparity:
+    // Zero / negative strength -> 0.
+    assert(BbStereo::ComputeStereoDisparity(1.0f, 0.0f, 3.5f) == 0.0f);
+    assert(BbStereo::ComputeStereoDisparity(50.0f, -0.02f, 3.5f) == 0.0f);
+
+    const float s_def = BbStereo::kDefaultStereoDepth;
+    const float c_def = BbStereo::kDefaultStereoConvergence;
+
+    // Convergence plane -> exact 0 disparity.
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(c_def, s_def, c_def)) < 1e-7f);
+
+    // Near (< convergence) -> negative disparity (crossed pop-out).
+    const float disp_half_conv = BbStereo::ComputeStereoDisparity(c_def * 0.5f, s_def, c_def);
+    assert(disp_half_conv < 0.0f);
+    assert(std::fabs(disp_half_conv - (-s_def)) < 1e-6f);
+
+    // Far (> convergence) -> positive disparity (uncrossed depth behind screen), bounded by +s.
+    const float disp_double_conv = BbStereo::ComputeStereoDisparity(c_def * 2.0f, s_def, c_def);
+    const float disp_sky = BbStereo::ComputeStereoDisparity(250.0f, s_def, c_def);
+    assert(disp_double_conv > 0.0f);
+    assert(std::fabs(disp_double_conv - (s_def * 0.5f)) < 1e-6f);
+    assert(disp_sky > disp_double_conv && disp_sky <= s_def);
+
+    // Extreme near-plane pop-out smoothly clamped to -strength * 1.35.
+    const float disp_very_near = BbStereo::ComputeStereoDisparity(0.15f, s_def, c_def);
+    assert(std::fabs(disp_very_near - (-s_def * 1.35f)) < 1e-6f);
+    const float disp_below_min_z = BbStereo::ComputeStereoDisparity(0.001f, s_def, c_def);
+    assert(std::fabs(disp_below_min_z - (-s_def * 1.35f)) < 1e-6f);
+
+    // Strength clamped to kMaxStereoDepth (0.05).
+    const float disp_max_s = BbStereo::ComputeStereoDisparity(250.0f, 1.0f, c_def);
+    const float disp_exact_max_s =
+        BbStereo::ComputeStereoDisparity(250.0f, BbStereo::kMaxStereoDepth, c_def);
+    assert(std::fabs(disp_max_s - disp_exact_max_s) < 1e-6f);
+    assert(disp_max_s <= BbStereo::kMaxStereoDepth);
+
+    // Convergence clamped to [kMinStereoConvergence, kMaxStereoConvergence].
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(BbStereo::kMinStereoConvergence, s_def,
+                                                      0.01f)) < 1e-6f);
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(BbStereo::kMaxStereoConvergence, s_def,
+                                                      99.0f)) < 1e-6f);
+
+    // NaN / Inf guards never produce non-finite outputs.
+    assert(BbStereo::ComputeStereoDisparity(5.0f, kNan, c_def) == 0.0f);
+    assert(BbStereo::ComputeStereoDisparity(5.0f, kInf, c_def) == 0.0f);
+    assert(BbStereo::ComputeStereoDisparity(5.0f, -kInf, c_def) == 0.0f);
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(kNan, s_def, c_def)) < 1e-7f);
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(kInf, s_def, c_def)) < 1e-7f);
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(-kInf, s_def, c_def)) < 1e-7f);
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(c_def, s_def, kNan)) < 1e-7f);
+    assert(std::fabs(BbStereo::ComputeStereoDisparity(c_def, s_def, kInf)) < 1e-7f);
+}
+
 int main() {
     test_parse_stereo_mode();
     test_stereo_mode_names();
@@ -606,6 +718,7 @@ int main() {
     test_xreal_detection_and_live_transitions();
     test_presenter_stereo_resize_and_extent_guards();
     test_stereo_anaglyph_composition();
+    test_depth_linearization_and_stereo_disparity();
     test_packaged_bin_dlss_xess_lookup();
     std::printf("test_stereo: ok\n");
     return 0;
