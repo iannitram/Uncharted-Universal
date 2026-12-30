@@ -2453,6 +2453,42 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
     if (SkipShader(cs.pgm_hash)) {
         return;
     }
+    // bbport diagnosis: BB_TRACE_DISPATCH=<hash>: that compute shader's user data SGPRs and
+    // group counts, each time they change (at most 400 lines).
+    {
+        static const u64 trace = [] {
+            const char* env = std::getenv("BB_TRACE_DISPATCH");
+            return env ? std::strtoull(env, nullptr, 16) : 0ull;
+        }();
+        static std::array<u32, 20> last{};
+        static u32 lines = 0;
+        if (trace && u32(cs.pgm_hash) == u32(trace) && lines < 400) {
+            const u32 n = std::min<u32>(cs_program.settings.num_user_regs, 16);
+            std::array<u32, 20> now{};
+            for (u32 i = 0; i < n; ++i) {
+                now[i] = cs_program.user_data[i];
+            }
+            now[16] = cs_program.dim_x;
+            now[17] = cs_program.dim_y;
+            now[18] = cs_program.dim_z;
+            now[19] = n | (cs_program.settings.tgid_enable << 8);
+            if (true) {
+                last = now;
+                ++lines;
+                std::string text;
+                for (u32 i = 0; i < n; ++i) {
+                    text += fmt::format(" s{}={:08x}", i, now[i]);
+                }
+                std::printf("Dispatch %08x: tick %llu (GPU done %llu) groups %ux%ux%u tgid %u "
+                            "user%s\n",
+                            u32(cs.pgm_hash),
+                            static_cast<unsigned long long>(scheduler.CurrentTick()),
+                            static_cast<unsigned long long>(
+                                scheduler.GetWorkSemaphore()->KnownGpuTick()),
+                            now[16], now[17], now[18], now[19] >> 8, text.c_str());
+            }
+        }
+    }
     // After the resource binding: its transfers (image uploads, downloads) mark themselves.
     const auto mark = [&] {
         if (auto* profiler = GpuProfiler::Get()) {
@@ -2660,6 +2696,10 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         return env ? std::atoi(env) : 0;
     }();
     const void* checkpoint = NoteCheckpoint("dispatch", cs.pgm_hash, 0, dim_x, dim_y, dim_z, 0);
+    const void* after_checkpoint =
+        checkpoint && !g_gpu_markers_amd
+            ? NoteCheckpoint("after dispatch", cs.pgm_hash, 0, dim_x, dim_y, dim_z, 0)
+            : nullptr;
     const bool dedup = !BbToggle::Disabled2(BbToggle::BindStateCache);
     auto& bind_state = scheduler.GetBindState();
     if (!dedup) {
@@ -2689,6 +2729,9 @@ void Rasterizer::DispatchRecord(const ComputePipeline* pipeline) {
         }
         cmdbuf.dispatch(dim_x, dim_y, dim_z);
         EndCheckpoint(cmdbuf, checkpoint);
+        if (after_checkpoint) {
+            cmdbuf.setCheckpointNV(after_checkpoint);
+        }
         if (full_barrier >= 1) {
             cmdbuf.pipelineBarrier2(dependency);
         }
@@ -4232,6 +4275,26 @@ void Rasterizer::BindTextures(const Shader::Info& stage, const PreparedStage* pr
             if (upscaler->Enabled()) {
                 // bbport: the display pass reads the upscaled frame (scaled presets).
                 upscaler->RedirectSampled(image_id, image_view.info, view, layout);
+            }
+            if (trace_hash && u32(stage.pgm_hash) == u32(trace_hash)) {
+                static std::atomic<u32> bind_traced{0};
+                if (bind_traced.fetch_add(1, std::memory_order_relaxed) < 32) {
+                    std::printf("Trace %08x binding %u: storage %d image %u %s %ux%u mips %u "
+                                "layers %u usage %s view-usage-storage %d depth %d general %d "
+                                "target %d view %p%s layout %s backing %p\n",
+                                u32(stage.pgm_hash), binding_index, int(is_storage),
+                                image_id.index, vk::to_string(image.info.pixel_format).c_str(),
+                                image.info.size.width, image.info.size.height,
+                                image.info.resources.levels, image.info.resources.layers,
+                                vk::to_string(image.usage_flags).c_str(),
+                                int(image_view.info.is_storage), int(image.info.props.is_depth),
+                                int(binding.force_general), int(binding.is_target),
+                                reinterpret_cast<void*>(static_cast<VkImageView>(view)),
+                                view != *image_view.image_view ? " (redirected)" : "",
+                                vk::to_string(layout).c_str(),
+                                static_cast<const void*>(image.backing));
+                    std::fflush(stdout);
+                }
             }
             image_infos.emplace_back(VK_NULL_HANDLE, view, layout);
             if (set_ok && binding_index < resolved.size()) {

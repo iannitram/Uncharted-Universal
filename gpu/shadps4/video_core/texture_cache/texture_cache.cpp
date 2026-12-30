@@ -1680,6 +1680,14 @@ void TextureCache::DeleteImage(ImageId image_id) {
         bytes += backing.image.vram_bytes;
     }
     pending_free_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    // bbport diagnosis (with BB_TRACE_DISPATCH): deletions of 64x1 images (#155 museum).
+    if (std::getenv("BB_TRACE_DISPATCH") && image.info.size.width == 64 &&
+        image.info.size.height == 1) {
+        std::printf("Image delete: 0x%llx 64x1 id %u at tick %llu (GPU done %llu)\n",
+                    static_cast<unsigned long long>(image.info.guest_address), image_id.index,
+                    static_cast<unsigned long long>(scheduler.CurrentTick()),
+                    static_cast<unsigned long long>(scheduler.GetWorkSemaphore()->KnownGpuTick()));
+    }
     scheduler.DeferOperation([this, image_id, bytes] {
         pending_free_bytes.fetch_sub(bytes, std::memory_order_relaxed);
         Image& image = slot_images[image_id];
