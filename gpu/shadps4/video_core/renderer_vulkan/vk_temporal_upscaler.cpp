@@ -1539,7 +1539,7 @@ vk::ImageView TemporalUpscaler::ConsumeStereoHudless(vk::Format format, vk::Exte
     const bool captured = std::exchange(stereo_hudless_captured, false);
     if (!captured || !stereo_hudless_image || stereo_hudless_width == 0 ||
         stereo_hudless_height == 0) {
-        size = {};
+        size = vk::Extent2D{0, 0};
         return {};
     }
     const vk::Format view_format =
