@@ -33,6 +33,7 @@
 #endif
 #include <vk_mem_alloc.h>
 #include "bbport_settings.h"
+#include "bbport_stereo.h"
 #include <miniz.h>
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -93,6 +94,29 @@ bool dirty = false; // settings changed while open: saved once no widget is bein
 std::atomic<bool> text_entry_active{false};
 std::string text_entry_prompt, text_entry_text;
 float base_scale = 1.0f;
+
+// Per-eye overlay rects updated by Render() and read by HandleEvent() under imgui_mutex.
+struct OverlayEyeRect {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+
+    bool operator==(const OverlayEyeRect& other) const noexcept {
+        return x == other.x && y == other.y && width == other.width && height == other.height;
+    }
+};
+OverlayEyeRect g_overlay_left_rect{};
+OverlayEyeRect g_overlay_right_rect{};
+u32 g_overlay_extent_w = 0;
+u32 g_overlay_extent_h = 0;
+int g_overlay_split_mode = 0;
+bool g_has_raw_mouse = false;
+float g_last_raw_mouse_x = 0.0f;
+float g_last_raw_mouse_y = 0.0f;
+SDL_WindowID g_last_mouse_window_id = 0;
+
+ImVec2 RemapOverlayMouse(float raw_x, float raw_y, SDL_WindowID window_id);
 
 // Debounced live-resize / fold-unfold restart prompt state (M21e, #436).
 std::atomic<bool> resize_restart_needed{false};
@@ -193,7 +217,13 @@ void SetOpen(bool value) {
     if (menu_open.exchange(value) == value) {
         return;
     }
-    ImGui::GetIO().MouseDrawCursor = value;
+    ImGuiIO& io = ImGui::GetIO();
+    io.MouseDrawCursor = value;
+    if (value && g_has_raw_mouse) {
+        const ImVec2 pos =
+            RemapOverlayMouse(g_last_raw_mouse_x, g_last_raw_mouse_y, g_last_mouse_window_id);
+        io.AddMousePosEvent(pos.x, pos.y);
+    }
     if (!value && dirty) {
         dirty = false;
         BbSettings::Save();
@@ -245,10 +275,39 @@ ImGuiKey KeyFromGamepad(u8 button) {
     }
 }
 
-float PixelDensity(SDL_WindowID id) {
-    SDL_Window* window = SDL_GetWindowFromID(id);
-    const float density = window ? SDL_GetWindowPixelDensity(window) : 1.0f;
-    return density > 0.0f ? density : 1.0f;
+// Remaps window mouse coordinates into eye-local ImGui coordinates when split-eye stereo is active.
+// Caller must hold imgui_mutex.
+ImVec2 RemapOverlayMouse(float raw_x, float raw_y, SDL_WindowID window_id) {
+    float scale_x = 1.0f;
+    float scale_y = 1.0f;
+    if (SDL_Window* window = SDL_GetWindowFromID(window_id)) {
+        int win_w = 0, win_h = 0;
+        if (g_overlay_extent_w > 0 && g_overlay_extent_h > 0 &&
+            SDL_GetWindowSize(window, &win_w, &win_h) && win_w > 0 && win_h > 0) {
+            scale_x = float(g_overlay_extent_w) / float(win_w);
+            scale_y = float(g_overlay_extent_h) / float(win_h);
+        } else {
+            const float density = SDL_GetWindowPixelDensity(window);
+            if (density > 0.0f) {
+                scale_x = scale_y = density;
+            }
+        }
+    }
+    const float mx = raw_x * scale_x;
+    const float my = raw_y * scale_y;
+    if (g_overlay_split_mode == 0 || g_overlay_left_rect.width <= 0 ||
+        g_overlay_left_rect.height <= 0) {
+        return ImVec2(mx, my);
+    }
+    // Select eye along the active split axis so dragging a slider into a letterbox/pillarbox bar
+    // never flips from the right/bottom eye back to the left/top eye mid-drag.
+    const bool in_second_eye =
+        g_overlay_split_mode == BbSettings::StereoTopBottom
+            ? (my >= float(g_overlay_right_rect.y))
+            : (mx >= float(g_overlay_right_rect.x));
+    const OverlayEyeRect& eye = in_second_eye ? g_overlay_right_rect : g_overlay_left_rect;
+    return ImVec2(std::clamp(mx - float(eye.x), 0.0f, float(g_overlay_left_rect.width)),
+                  std::clamp(my - float(eye.y), 0.0f, float(g_overlay_left_rect.height)));
 }
 
 // Marks the settings dirty when a widget changed them.
@@ -756,6 +815,26 @@ void Menu() {
         ImGui::TextDisabled(T("XREAL: %s  |  Active: %s", "XREAL: %s  |  Активно: %s"),
                             xreal_state, BbSettings::StereoModeLabel(effective_stereo));
     }
+    const bool stereo_active =
+        BbStereo::IsComposed(effective_stereo) || stereo_mode == BbSettings::StereoXrealAuto;
+    ImGui::BeginDisabled(!stereo_active);
+    float depth_pct =
+        BbSettings::ClampStereoDepth(s.stereo_depth.load(std::memory_order_relaxed)) * 2000.0f;
+    if (ImGui::SliderFloat(T("3D depth###stereo_depth", "Глубина 3D###stereo_depth"), &depth_pct,
+                           0.0f, 100.0f, "%.0f%%")) {
+        Store(s.stereo_depth, BbSettings::ClampStereoDepth(depth_pct / 2000.0f), true);
+    }
+    float convergence_m =
+        BbSettings::ClampStereoConvergence(s.stereo_convergence.load(std::memory_order_relaxed));
+    if (ImGui::SliderFloat(T("Convergence###stereo_convergence", "Сведение###stereo_convergence"),
+                           &convergence_m, 0.5f, 12.0f, T("%.1f m", "%.1f м"))) {
+        Store(s.stereo_convergence, BbSettings::ClampStereoConvergence(convergence_m), true);
+    }
+    ImGui::EndDisabled();
+    Hint(T("3D depth controls stereo separation for Uncharted 1/2/3 gameplay (0% = flat). "
+           "Convergence sets the screen-plane focus distance in meters.",
+           "Глубина 3D задаёт стереоразделение для геймплея Uncharted 1/2/3 (0% = плоское). "
+           "Сведение задаёт дистанцию фокусировки плоскости экрана в метрах."));
 
     // Game patches and cheats are configured at launch by crates/core/src/patches.rs and
     // crates/core/src/cheats.rs rather than through in-overlay INI keys (#844).
@@ -1193,7 +1272,7 @@ void Init(const Vulkan::Instance& instance, vk::Format format, u32 image_count) 
     info.Queue = instance.GetGraphicsQueue();
     info.DescriptorPoolSize = 16;
     info.MinImageCount = std::max(image_count, 2u);
-    info.ImageCount = std::max(image_count, 2u);
+    info.ImageCount = std::max(image_count, 4u) * 2u;
     info.UseDynamicRendering = true;
     info.PipelineInfoMain.PipelineRenderingCreateInfo = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR,
@@ -1282,18 +1361,28 @@ bool HandleEvent(const SDL_Event& event) {
         return true;
     }
     case SDL_EVENT_MOUSE_MOTION: {
+        g_has_raw_mouse = true;
+        g_last_raw_mouse_x = event.motion.x;
+        g_last_raw_mouse_y = event.motion.y;
+        g_last_mouse_window_id = event.motion.windowID;
         if (!is_open) {
             return false;
         }
-        const float density = PixelDensity(event.motion.windowID);
-        io.AddMousePosEvent(event.motion.x * density, event.motion.y * density);
+        const ImVec2 pos = RemapOverlayMouse(event.motion.x, event.motion.y, event.motion.windowID);
+        io.AddMousePosEvent(pos.x, pos.y);
         return true;
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: {
+        g_has_raw_mouse = true;
+        g_last_raw_mouse_x = event.button.x;
+        g_last_raw_mouse_y = event.button.y;
+        g_last_mouse_window_id = event.button.windowID;
         if (!is_open) {
             return false;
         }
+        const ImVec2 pos = RemapOverlayMouse(event.button.x, event.button.y, event.button.windowID);
+        io.AddMousePosEvent(pos.x, pos.y);
         const int button = event.button.button == SDL_BUTTON_LEFT    ? 0
                            : event.button.button == SDL_BUTTON_RIGHT  ? 1
                            : event.button.button == SDL_BUTTON_MIDDLE ? 2
@@ -1303,12 +1392,20 @@ bool HandleEvent(const SDL_Event& event) {
         }
         return true;
     }
-    case SDL_EVENT_MOUSE_WHEEL:
+    case SDL_EVENT_MOUSE_WHEEL: {
+        g_has_raw_mouse = true;
+        g_last_raw_mouse_x = event.wheel.mouse_x;
+        g_last_raw_mouse_y = event.wheel.mouse_y;
+        g_last_mouse_window_id = event.wheel.windowID;
         if (!is_open) {
             return false;
         }
-        io.AddMouseWheelEvent(event.wheel.x, event.wheel.y);
+        const ImVec2 pos =
+            RemapOverlayMouse(event.wheel.mouse_x, event.wheel.mouse_y, event.wheel.windowID);
+        io.AddMousePosEvent(pos.x, pos.y);
+        io.AddMouseWheelEvent(-event.wheel.x, event.wheel.y);
         return true;
+    }
     default:
         return false;
     }
@@ -1430,17 +1527,69 @@ void NotePresent() {
     }
 }
 
-void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
+void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent,
+            int stereo_mode, u32 frame_width, u32 frame_height) {
     const float ms = last_present_ms;
     if (!Visible()) {
         return;
     }
     std::scoped_lock lock{imgui_mutex};
+    const bool want_split =
+        BbStereo::IsSplitEye(stereo_mode) && extent.width > 0 && extent.height > 0;
+    BbStereo::Rect left_rect{0, 0, int(extent.width), int(extent.height)};
+    BbStereo::Rect right_rect = left_rect;
+    bool split_active = false;
+    if (want_split) {
+        const int src_w = frame_width ? int(frame_width) : int(extent.width);
+        const int src_h = frame_height ? int(frame_height) : int(extent.height);
+        BbStereo::Rect fit{};
+        if (BbStereo::IsFullSbs(stereo_mode)) {
+            fit = BbStereo::FitStereoRect(stereo_mode, src_w, src_h, int(extent.width),
+                                          int(extent.height));
+        } else {
+            const BbMovieRect m =
+                bbgpu_movie_fit_rect(extent.width, extent.height, u32(src_w), u32(src_h));
+            fit = {int(m.x), int(m.y), int(m.width), int(m.height)};
+        }
+        const BbStereo::Rect l =
+            BbStereo::EyeRect(stereo_mode, 0, fit.x, fit.y, fit.width, fit.height);
+        const BbStereo::Rect r =
+            BbStereo::EyeRect(stereo_mode, 1, fit.x, fit.y, fit.width, fit.height);
+        if (l.width > 0 && l.height > 0 && r.width > 0 && r.height > 0) {
+            left_rect = l;
+            right_rect = r;
+            split_active = true;
+        }
+    }
+    const OverlayEyeRect new_left{left_rect.x, left_rect.y, left_rect.width, left_rect.height};
+    const OverlayEyeRect new_right =
+        split_active ? OverlayEyeRect{right_rect.x, right_rect.y, right_rect.width, right_rect.height}
+                     : new_left;
+    const int new_split_mode = split_active ? stereo_mode : 0;
+    const bool layout_changed = !(g_overlay_left_rect == new_left) ||
+                                !(g_overlay_right_rect == new_right) ||
+                                g_overlay_extent_w != extent.width ||
+                                g_overlay_extent_h != extent.height ||
+                                g_overlay_split_mode != new_split_mode;
+    g_overlay_left_rect = new_left;
+    g_overlay_right_rect = new_right;
+    g_overlay_extent_w = extent.width;
+    g_overlay_extent_h = extent.height;
+    g_overlay_split_mode = new_split_mode;
+
+    const u32 ui_width = split_active ? u32(left_rect.width) : extent.width;
+    const u32 ui_height = split_active ? u32(left_rect.height) : extent.height;
+
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(float(extent.width), float(extent.height));
+    if (layout_changed && menu_open && g_has_raw_mouse) {
+        const ImVec2 pos =
+            RemapOverlayMouse(g_last_raw_mouse_x, g_last_raw_mouse_y, g_last_mouse_window_id);
+        io.AddMousePosEvent(pos.x, pos.y);
+    }
+    io.DisplaySize = ImVec2(float(ui_width), float(ui_height));
     io.DeltaTime = ms > 0.0f && ms < 1000.0f ? ms / 1000.0f : 1.0f / 60.0f;
     // UI scale follows both width / 1920 and height / 1080 so narrow/portrait displays fit (#899).
-    const float scale = BbOverlay::ComputeOverlayBaseScale(extent.width, extent.height);
+    const float scale = BbOverlay::ComputeOverlayBaseScale(ui_width, ui_height);
     if (std::abs(scale - base_scale) > 0.01f) {
         ImGuiStyle& style = ImGui::GetStyle();
         style.ScaleAllSizes(scale / base_scale);
@@ -1480,7 +1629,35 @@ void Render(vk::CommandBuffer cmdbuf, vk::ImageView view, vk::Extent2D extent) {
     {
         // Font atlas uploads submit to the graphics queue themselves.
         std::scoped_lock submit_lock{Vulkan::Scheduler::submit_mutex};
-        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmdbuf);
+        ImDrawData* draw_data = ImGui::GetDrawData();
+        if (split_active && draw_data) {
+            // Clamp eye-local clip rects to [0, ui_width] x [0, ui_height] before widening
+            // DisplaySize to the full swapchain extent so unclipped draw commands can never
+            // bleed across the stereo eye seam or into letterbox/pillarbox bars.
+            const float max_x = float(ui_width);
+            const float max_y = float(ui_height);
+            for (ImDrawList* cmd_list : draw_data->CmdLists) {
+                for (ImDrawCmd& cmd : cmd_list->CmdBuffer) {
+                    cmd.ClipRect.x = std::clamp(cmd.ClipRect.x, 0.0f, max_x);
+                    cmd.ClipRect.y = std::clamp(cmd.ClipRect.y, 0.0f, max_y);
+                    cmd.ClipRect.z = std::clamp(cmd.ClipRect.z, 0.0f, max_x);
+                    cmd.ClipRect.w = std::clamp(cmd.ClipRect.w, 0.0f, max_y);
+                }
+            }
+            const ImVec2 orig_pos = draw_data->DisplayPos;
+            const ImVec2 orig_size = draw_data->DisplaySize;
+            draw_data->DisplaySize = ImVec2(float(extent.width), float(extent.height));
+            // Eye 0 (left / top)
+            draw_data->DisplayPos = ImVec2(-float(left_rect.x), -float(left_rect.y));
+            ImGui_ImplVulkan_RenderDrawData(draw_data, cmdbuf);
+            // Eye 1 (right / bottom)
+            draw_data->DisplayPos = ImVec2(-float(right_rect.x), -float(right_rect.y));
+            ImGui_ImplVulkan_RenderDrawData(draw_data, cmdbuf);
+            draw_data->DisplayPos = orig_pos;
+            draw_data->DisplaySize = orig_size;
+        } else if (draw_data) {
+            ImGui_ImplVulkan_RenderDrawData(draw_data, cmdbuf);
+        }
     }
     cmdbuf.endRendering();
 }

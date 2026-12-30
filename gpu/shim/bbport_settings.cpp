@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <clocale>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -193,6 +195,89 @@ int TryParseStereoMode(const char* value) {
     return -1;
 }
 
+bool TryParseStrictFloat(std::string_view sv, float& out) {
+    const auto is_ascii_space = [](char c) {
+        return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+    };
+    while (!sv.empty() && is_ascii_space(sv.front())) {
+        sv.remove_prefix(1);
+    }
+    while (!sv.empty() && is_ascii_space(sv.back())) {
+        sv.remove_suffix(1);
+    }
+    if (sv.empty()) {
+        return false;
+    }
+    std::size_t pos = 0;
+    if (sv[pos] == '+' || sv[pos] == '-') {
+        ++pos;
+    }
+    bool has_digits = false;
+    while (pos < sv.size() && sv[pos] >= '0' && sv[pos] <= '9') {
+        has_digits = true;
+        ++pos;
+    }
+    if (pos < sv.size() && sv[pos] == '.') {
+        ++pos;
+        while (pos < sv.size() && sv[pos] >= '0' && sv[pos] <= '9') {
+            has_digits = true;
+            ++pos;
+        }
+    }
+    if (!has_digits) {
+        return false;
+    }
+    if (pos < sv.size() && (sv[pos] == 'e' || sv[pos] == 'E')) {
+        ++pos;
+        if (pos < sv.size() && (sv[pos] == '+' || sv[pos] == '-')) {
+            ++pos;
+        }
+        bool has_exp_digits = false;
+        while (pos < sv.size() && sv[pos] >= '0' && sv[pos] <= '9') {
+            has_exp_digits = true;
+            ++pos;
+        }
+        if (!has_exp_digits) {
+            return false;
+        }
+    }
+    if (pos != sv.size()) {
+        return false;
+    }
+    std::string normalized{sv};
+    if (const std::lconv* lc = std::localeconv();
+        lc && lc->decimal_point && lc->decimal_point[0] != '\0' && lc->decimal_point[0] != '.') {
+        if (const std::size_t dot = normalized.find('.'); dot != std::string::npos) {
+            normalized.replace(dot, 1, lc->decimal_point);
+        }
+    }
+    char* end = nullptr;
+    const float parsed = std::strtof(normalized.c_str(), &end);
+    if (end != normalized.c_str() + normalized.size() || !std::isfinite(parsed)) {
+        return false;
+    }
+    out = parsed;
+    return true;
+}
+
+std::string FormatIniFloat(float value, int precision) {
+    const float clean = (!std::isfinite(value) || value == 0.0f) ? 0.0f : value;
+    char buf[64];
+    const int n = std::snprintf(buf, sizeof(buf), "%.*f", precision, static_cast<double>(clean));
+    if (n <= 0) {
+        return "0";
+    }
+    std::string out(buf, static_cast<std::size_t>(std::min<int>(n, sizeof(buf) - 1)));
+    if (const std::lconv* lc = std::localeconv();
+        lc && lc->decimal_point && lc->decimal_point[0] != '\0' && lc->decimal_point[0] != '.') {
+        const std::string_view sep{lc->decimal_point};
+        if (const std::size_t pos = out.find(sep); pos != std::string::npos) {
+            out.replace(pos, sep.size(), ".");
+        }
+    }
+    return out;
+}
+
 void Set(Values& v, const std::string& key, const std::string& value) {
     const float f = float(std::atof(value.c_str()));
     const int i = std::atoi(value.c_str());
@@ -253,6 +338,16 @@ void Set(Values& v, const std::string& key, const std::string& value) {
         if (const int m = TryParseStereoMode(value.c_str()); m >= 0) {
             v.stereo_mode = m;
         }
+    } else if (key == "stereo_depth") {
+        float parsed = 0.0f;
+        if (TryParseStrictFloat(value, parsed)) {
+            v.stereo_depth = ClampStereoDepth(parsed);
+        }
+    } else if (key == "stereo_convergence") {
+        float parsed = 0.0f;
+        if (TryParseStrictFloat(value, parsed)) {
+            v.stereo_convergence = ClampStereoConvergence(parsed);
+        }
     } else if (key == "output_res") {
         for (int r = 0; r < OutputCount; ++r) {
             if (value == std::to_string(OutputWidths[r]) + "x" + std::to_string(OutputHeights[r])) {
@@ -279,6 +374,8 @@ void Load() {
     v.vblank_hz = 60;
     v.fps_limit = -1;
     v.stereo_mode = StereoOff;
+    v.stereo_depth = 0.018f;
+    v.stereo_convergence = 3.5f;
     v.upscaler_chosen = false;
     UpdateHostDetectedProfile(v, g_detected_gpu_name.empty() ? nullptr : g_detected_gpu_name.c_str());
     if (FILE* file = OpenFile(Path(), "r")) {
@@ -319,6 +416,7 @@ void Load() {
         {"BB_FRAME_GEN", "frame_gen"},              {"BB_FRAME_GEN_MULTIPLIER", "frame_gen_multiplier"},
         {"BB_DEVICE_PROFILE", "device_profile"},    {"BB_VBLANK_HZ", "vblank_hz"},
         {"BB_FPS_LIMIT", "fps_limit"},              {"BB_STEREO_MODE", "stereo_mode"},
+        {"BB_STEREO_DEPTH", "stereo_depth"},        {"BB_STEREO_CONVERGENCE", "stereo_convergence"},
     };
     for (const auto& [env, key] : env_keys) {
         if (const char* value = std::getenv(env)) {
@@ -724,15 +822,21 @@ bool Save() {
         std::printf("Settings: cannot write %s\n", Display(temp).c_str());
         return false;
     }
+    const std::string stereo_depth_str =
+        FormatIniFloat(ClampStereoDepth(v.stereo_depth.load()), 6);
+    const std::string stereo_conv_str =
+        FormatIniFloat(ClampStereoConvergence(v.stereo_convergence.load()), 4);
     std::fprintf(file,
                  "# bbport settings (in-game menu: Insert / L3+R3)\n"
                  "settings_version=3\n"
                  "device_profile=%s\nvblank_hz=%d\nfps_limit=%d\nstereo_mode=%s\n"
+                 "stereo_depth=%s\nstereo_convergence=%s\n"
                  "upscaler=%s\npreset=%d\nsharpen=%d\nsharpness=%.2f\njitter=%d\n"
                  "reactive=%d\nobject_motion=%d\nreactive_scale=%.2f\nreactive_threshold=%.2f\nreactive_max=%.2f\n"
                  "debug_view=%d\nshow_fps=%d\nfsr4_auto_exposure=%d\nfsr4_invert_jitter=%d\n",
                  ProfileName(v.device_profile), v.vblank_hz.load(), v.fps_limit.load(),
-                 StereoModeName(v.stereo_mode), UpscalerName(v.upscaler), v.preset.load(),
+                 StereoModeName(v.stereo_mode), stereo_depth_str.c_str(), stereo_conv_str.c_str(),
+                 UpscalerName(v.upscaler), v.preset.load(),
                  int(v.sharpen.load()), v.sharpness.load(), int(v.jitter.load()),
                  int(v.reactive.load()), int(v.object_motion.load()), v.reactive_scale.load(),
                  v.reactive_threshold.load(), v.reactive_max.load(), v.debug_view.load(),
@@ -807,6 +911,18 @@ const char* ProfileLabel(int profile) {
 int ParseStereoMode(const char* value) {
     const int mode = TryParseStereoMode(value);
     return mode >= 0 ? mode : StereoOff;
+}
+
+float ClampStereoDepth(float v) {
+    if (!std::isfinite(v)) {
+        return 0.018f;
+    }
+    const float clamped = std::clamp(v, 0.0f, 0.05f);
+    return clamped == 0.0f ? 0.0f : clamped;
+}
+
+float ClampStereoConvergence(float v) {
+    return std::isfinite(v) ? std::clamp(v, 0.5f, 12.0f) : 3.5f;
 }
 
 int ResolveEffectiveStereoMode(int requested_mode, bool xreal_connected, bool xreal_3d_mode) {

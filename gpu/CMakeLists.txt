@@ -228,6 +228,7 @@ add_host_shader(fs_tri.vert fs_tri_vert)
 add_host_shader(fsr.comp fsr_easu_comp SAMPLE_EASU=1)
 add_host_shader(fsr.comp fsr_rcas_comp SAMPLE_RCAS=1)
 add_host_shader(post_process.frag post_process_frag)
+add_host_shader(stereo_reproject.frag stereo_reproject_frag)
 add_host_shader(camera_motion.comp camera_motion_comp)
 add_host_shader(upscale_merge.comp upscale_merge_comp)
 add_host_shader(upscale_reactive.comp upscale_reactive_comp)
@@ -772,10 +773,11 @@ add_executable(stereo-test EXCLUDE_FROM_ALL
     shim/bbport_xreal.cpp
     shim/common/assert.cpp
     shim/common/logging/log.cpp)
-target_include_directories(stereo-test PRIVATE .. shim "${BB_SHADPS4_CORE_DIR}")
+target_include_directories(stereo-test PRIVATE .. shim "${BB_SHADPS4_CORE_DIR}" ${SHADER_INCLUDE})
 target_compile_definitions(stereo-test PRIVATE BB_XREAL_NO_SDL=1)
 target_compile_options(stereo-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)
 target_link_libraries(stereo-test PRIVATE fmt::fmt)
+add_dependencies(stereo-test host_shaders)
 
 add_executable(r133-gpu-fixes-test EXCLUDE_FROM_ALL
     ../tests/test_r133_gpu_fixes.cpp

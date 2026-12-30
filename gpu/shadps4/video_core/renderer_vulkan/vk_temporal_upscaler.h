@@ -19,6 +19,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "common/types.h"
@@ -196,6 +197,10 @@ public:
     };
     bool DisplayOverride(VAddr address, Display& display);
 
+    /// Consumes this frame's HUDless scene snapshot for depth-reprojected stereo, returning a
+    /// cached view in `format` (with alpha swizzled to 1) or null if not captured this frame.
+    vk::ImageView ConsumeStereoHudless(vk::Format format, vk::Extent2D& size);
+
 private:
     /// bbport: views of guest images the upscaler reads, kept across frames: FSR 4 registers
     /// images by view in a registry of eight (a new view per frame filled it at Native AA).
@@ -281,9 +286,18 @@ private:
     /// 749bbec9 into the display buffer) runs after BB_HUDLESS_PS: a copy taken at that pass
     /// differed from the shown frame at every contrasted edge, which DLSS-G took for UI.
     void CaptureHudlessNow(VideoCore::ImageId color, const char* where);
+    [[nodiscard]] bool StereoHudlessWanted() const noexcept;
+    void CaptureStereoHudless(vk::CommandBuffer cmdbuf, vk::Image source, vk::Format format,
+                              u32 w, u32 h);
     bool hudless_pending = false;
     VideoCore::ImageId hudless_color{};
     VAddr hudless_address = 0;
+    VideoCore::UniqueImage stereo_hudless_image{};
+    std::vector<std::pair<vk::Format, vk::UniqueImageView>> stereo_hudless_views{};
+    vk::Format stereo_hudless_format{};
+    u32 stereo_hudless_width{0};
+    u32 stereo_hudless_height{0};
+    bool stereo_hudless_captured{false};
     int applied_preset = -1;
     int applied_upscaler = -1;
     /// bbport: the upscaler in use (a BbSettings::Upscaler): the setting's value latched at frame

@@ -108,6 +108,8 @@ struct Values {
     std::atomic<int> vblank_hz{60};   ///< 30, 45, 60, 120, or 0 (uncapped)
     std::atomic<int> fps_limit{-1};   ///< -1 auto, 0 no limit, or 30/45/60/90/120
     std::atomic<int> stereo_mode{StereoOff};
+    std::atomic<float> stereo_depth{0.018f};     ///< 0.0..0.05 (default 0.018 = 36%)
+    std::atomic<float> stereo_convergence{3.5f}; ///< 0.5..12.0 m (default 3.5 m)
     /// Always holds the resolved active stereo mode (never StereoXrealAuto).
     std::atomic<int> effective_stereo_mode{StereoOff};
     /// Incremented whenever effective_stereo_mode changes (lock-free live mode-change signal).
@@ -195,6 +197,8 @@ const char* FrameGenName(int frame_gen);
 const char* ProfileName(int profile);
 const char* ProfileLabel(int profile);
 int ParseStereoMode(const char* value);
+float ClampStereoDepth(float v);
+float ClampStereoConvergence(float v);
 const char* StereoModeName(int stereo_mode);
 const char* StereoModeLabel(int mode);
 /// Resolves `requested_mode` against live XREAL display state; never returns StereoXrealAuto.

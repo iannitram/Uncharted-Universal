@@ -111,7 +111,7 @@ CameraMotion::CameraMotion(const Instance& instance_, Scheduler& scheduler_,
         }
         list = next_comma ? next_comma + 1 : token_end;
     }
-    velocity_mode = for_upscaler && !velocity_shaders.empty();
+    velocity_mode = !velocity_shaders.empty();
     const auto automatic = bbgpu_auto_render_size();
     if (automatic.width) {
         scene_width = automatic.width;
@@ -257,6 +257,9 @@ vk::Image CameraMotion::ObjectMotionImage(u32 width, u32 height) const noexcept 
 
 void CameraMotion::RecordMotion(vk::CommandBuffer cmdbuf, vk::ImageView depth_view,
                                 vk::ImageView motion_view, u32 width, u32 height) {
+    if (!motion_pipeline) {
+        return;
+    }
     bool object_valid = false;
     const vk::ImageView object_view = object_motion && object_motion->Enabled()
         ? object_motion->PrepareRead(cmdbuf, width, height, object_valid) : depth_view;
@@ -343,6 +346,15 @@ void CameraMotion::OnVelocityConstants(const float* c, u32 dwords) {
     camera.valid = c[9] != 0.0f &&
                    std::all_of(camera.to_previous_clip.begin(), camera.to_previous_clip.end(),
                                [](float v) { return std::isfinite(v); });
+    if (camera.valid) {
+        frame_has_3d_camera = true;
+        stereo_depth_to_z = camera.depth_to_z;
+        stereo_depth_to_z_valid = true;
+        if (depth_id) {
+            stereo_depth_id = depth_id;
+            stereo_depth_fresh = true;
+        }
+    }
     // The shown camera's heading for the mouse controls (bbgpu_camera_yaw: which game camera is on
     // screen), and with BB_CAMERA_LOG=1 its direction every frame, for measuring how the game turns
     // the camera from the right stick.
@@ -370,6 +382,9 @@ void CameraMotion::OnVelocityConstants(const float* c, u32 dwords) {
 
 void CameraMotion::RecordVelocity(vk::CommandBuffer cmdbuf, vk::ImageView depth_view,
                                   vk::ImageView motion_view, u32 width, u32 height) {
+    if (!motion_pipeline) {
+        return;
+    }
     const auto& camera = velocity_camera;
     const PushConstants push{
         .reproject = camera.to_previous_clip,
@@ -430,18 +445,58 @@ void CameraMotion::OnConstants(const float* data) {
         render_size = size;
     }
     frame_has_camera = true;
+    if (current.valid) {
+        frame_has_3d_camera = true;
+        if (!velocity_mode && current.proj[3] != 0.0f) {
+            stereo_depth_to_z = {current.proj[2], current.proj[3]};
+            stereo_depth_to_z_valid = true;
+        }
+        if (depth_id) {
+            stereo_depth_id = depth_id;
+            stereo_depth_fresh = true;
+        }
+    }
 }
 
 void CameraMotion::OnGBufferPass(VideoCore::ImageId depth) {
     depth_id = depth;
+    if (depth && frame_has_3d_camera) {
+        stereo_depth_id = depth;
+        stereo_depth_fresh = true;
+    }
+}
+
+bool CameraMotion::ConsumeStereoDepth(VideoCore::ImageId& out_depth,
+                                      std::array<float, 2>& out_depth_to_z,
+                                      bool& out_has_depth_to_z) noexcept {
+    frame_has_3d_camera = false;
+    if (!stereo_depth_fresh || !stereo_depth_id) {
+        out_depth = {};
+        out_depth_to_z = {};
+        out_has_depth_to_z = false;
+        stereo_depth_fresh = false;
+        stereo_depth_to_z_valid = false;
+        return false;
+    }
+    out_depth = stereo_depth_id;
+    out_depth_to_z = stereo_depth_to_z;
+    out_has_depth_to_z = stereo_depth_to_z_valid;
+    stereo_depth_fresh = false;
+    stereo_depth_to_z_valid = false;
+    return true;
 }
 
 void CameraMotion::OnDisplayPass(VideoCore::ImageId frame) {
     if (debug_overlay && frame && depth_id && current.valid && previous.valid) {
         Overlay(frame);
     }
+    if (depth_id && (velocity_camera.valid || frame_has_camera || frame_has_3d_camera)) {
+        stereo_depth_id = depth_id;
+        stereo_depth_fresh = true;
+    }
     if (!frame_has_camera) InvalidateHistory();
     frame_has_camera = false;
+    frame_has_3d_camera = false;
     depth_id = {};
     velocity_camera.valid = false;
 }

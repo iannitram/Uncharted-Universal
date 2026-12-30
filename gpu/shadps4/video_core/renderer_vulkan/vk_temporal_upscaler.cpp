@@ -19,6 +19,7 @@
 #include <vk_mem_alloc.h>
 
 #include "bbport_settings.h"
+#include "bbport_stereo.h"
 #include "core/emulator_settings.h"
 #include "bbport_threads.h"
 #include "common/thread.h"
@@ -344,10 +345,12 @@ TemporalUpscaler::~TemporalUpscaler() {
         precreated.context = nullptr;
     }
     DestroyCachedViews(
-        view_cache, resources_ready || context != nullptr,
+        view_cache, resources_ready || context != nullptr || static_cast<bool>(stereo_hudless_image),
         [&] { scheduler.Finish(); },
         [&](vk::ImageView view) { instance.GetDevice().destroyImageView(view); });
     view_uses = 0;
+    stereo_hudless_views.clear();
+    stereo_hudless_image.Destroy();
     if (context) {
         ffxVkPortableUpscaleContextDestroy(context);
         context = nullptr;
@@ -529,10 +532,13 @@ void TemporalUpscaler::OnDispatch(u64 cs_hash) {
     }
     // Before the upscale: it changes the scene color only, and frame generation runs with
     // the upscaler off as well.
+    if (camera_motion.VelocityMode() && !frame_gen_captured) {
+        hudless_pending = false; // a frame not shown (its picture without UI is not this one's)
+        stereo_hudless_captured = false;
+    }
     if (frame_generator && frame_generator->Wanted() && camera_motion.VelocityMode() &&
         !frame_gen_captured) {
         frame_gen_captured = true;
-        hudless_pending = false; // a frame not shown (its picture without UI is not this one's)
         CaptureFrameGen();
     }
     if (failed || Scaled()) {
@@ -1463,12 +1469,107 @@ void TemporalUpscaler::CaptureFrameGen() {
     }
 }
 
+bool TemporalUpscaler::StereoHudlessWanted() const noexcept {
+    const auto& settings = BbSettings::Get();
+    const int effective = BbSettings::ResolveEffectiveStereoMode(
+        settings.stereo_mode.load(std::memory_order_relaxed),
+        settings.xreal_connected.load(std::memory_order_relaxed),
+        settings.xreal_3d_mode.load(std::memory_order_relaxed));
+    return BbStereo::IsComposed(effective) &&
+           settings.stereo_depth.load(std::memory_order_relaxed) > 0.0f;
+}
+
+void TemporalUpscaler::CaptureStereoHudless(vk::CommandBuffer cmdbuf, vk::Image source,
+                                            vk::Format format, u32 w, u32 h) {
+    if (!StereoHudlessWanted() || !source || !w || !h) {
+        return;
+    }
+    if (!stereo_hudless_image || stereo_hudless_format != format ||
+        stereo_hudless_width != w || stereo_hudless_height != h) {
+        // The previous frame's presenter may still read the old stereo HUDless image.
+        scheduler.WaitSubmitted();
+        stereo_hudless_views.clear();
+        stereo_hudless_image = VideoCore::UniqueImage(instance.GetDevice(), instance.GetAllocator());
+        stereo_hudless_image.Create(vk::ImageCreateInfo{
+            .flags = vk::ImageCreateFlagBits::eMutableFormat,
+            .imageType = vk::ImageType::e2D,
+            .format = format,
+            .extent = {w, h, 1},
+            .mipLevels = 1,
+            .arrayLayers = 1,
+            .samples = vk::SampleCountFlagBits::e1,
+            .tiling = vk::ImageTiling::eOptimal,
+            .usage = vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eSampled,
+            .initialLayout = vk::ImageLayout::eUndefined,
+        });
+        stereo_hudless_format = format;
+        stereo_hudless_width = w;
+        stereo_hudless_height = h;
+    }
+    const auto barrier = [&](vk::ImageLayout from, vk::ImageLayout to,
+                             vk::PipelineStageFlags2 src_stage, vk::AccessFlags2 src_access,
+                             vk::PipelineStageFlags2 dst_stage, vk::AccessFlags2 dst_access) {
+        const vk::ImageMemoryBarrier2 b{
+            .srcStageMask = src_stage,
+            .srcAccessMask = src_access,
+            .dstStageMask = dst_stage,
+            .dstAccessMask = dst_access,
+            .oldLayout = from,
+            .newLayout = to,
+            .image = vk::Image(stereo_hudless_image),
+            .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+        };
+        cmdbuf.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &b});
+    };
+    barrier(vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal,
+            vk::PipelineStageFlagBits2::eAllCommands, vk::AccessFlagBits2::eShaderRead,
+            vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferWrite);
+    cmdbuf.copyImage(source, vk::ImageLayout::eTransferSrcOptimal, vk::Image(stereo_hudless_image),
+                     vk::ImageLayout::eTransferDstOptimal,
+                     vk::ImageCopy{.srcSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                                   .dstSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+                                   .extent = {w, h, 1}});
+    barrier(vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal,
+            vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferWrite,
+            vk::PipelineStageFlagBits2::eAllCommands, vk::AccessFlagBits2::eShaderRead);
+    stereo_hudless_captured = true;
+}
+
+vk::ImageView TemporalUpscaler::ConsumeStereoHudless(vk::Format format, vk::Extent2D& size) {
+    const bool captured = std::exchange(stereo_hudless_captured, false);
+    if (!captured || !stereo_hudless_image || stereo_hudless_width == 0 ||
+        stereo_hudless_height == 0) {
+        size = vk::Extent2D{0, 0};
+        return {};
+    }
+    const vk::Format view_format =
+        format != vk::Format::eUndefined ? format : stereo_hudless_format;
+    size = vk::Extent2D{stereo_hudless_width, stereo_hudless_height};
+    for (const auto& [cached_format, view] : stereo_hudless_views) {
+        if (cached_format == view_format) {
+            return *view;
+        }
+    }
+    auto view = Check(instance.GetDevice().createImageViewUnique({
+        .image = vk::Image(stereo_hudless_image),
+        .viewType = vk::ImageViewType::e2D,
+        .format = view_format,
+        .components = {vk::ComponentSwizzle::eIdentity, vk::ComponentSwizzle::eIdentity,
+                       vk::ComponentSwizzle::eIdentity, vk::ComponentSwizzle::eOne},
+        .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
+    }));
+    const vk::ImageView handle = *view;
+    stereo_hudless_views.emplace_back(view_format, std::move(view));
+    return handle;
+}
+
 void TemporalUpscaler::OnDrawRecorded(u64 ps_hash, VideoCore::ImageId color) {
     // This draw starts the upscaler's next frame (OnFrameStart: it writes the display buffer);
     // the frame generator knows whether this frame's inputs were taken. With an upscaling
     // preset the picture before the UI is the upscaled one (UpscaleToUi).
-    if (composite_frames || !hudless_hash || u32(ps_hash) != hudless_hash || !color || !frame_generator ||
-        !frame_generator->Wanted()) {
+    const bool fg_wanted = frame_generator && frame_generator->Wanted();
+    if (composite_frames || !hudless_hash || u32(ps_hash) != hudless_hash || !color ||
+        (!fg_wanted && !StereoHudlessWanted())) {
         return;
     }
     // Not here: the game's FXAA still draws into this buffer (full-screen passes, vertex shader
@@ -1481,25 +1582,35 @@ void TemporalUpscaler::OnDrawRecorded(u64 ps_hash, VideoCore::ImageId color) {
 
 void TemporalUpscaler::CaptureHudlessNow(VideoCore::ImageId color, const char* where) {
     hudless_pending = false;
-    if (!frame_generator || !frame_generator->Wanted() || !color) {
+    const bool fg_wanted = frame_generator && frame_generator->Wanted();
+    const bool stereo_wanted = StereoHudlessWanted();
+    if ((!fg_wanted && !stereo_wanted) || !color) {
         return;
     }
     auto& image = texture_cache.GetImage(color);
     if (image.info.guest_address != hudless_address) {
         return;
     }
-    if (static bool noted = false; !noted) {
-        noted = true;
-        std::printf("Frame generation: the picture without UI taken after the game's full-screen "
-                    "passes (%s)\n", where);
+    if (fg_wanted) {
+        if (static bool noted = false; !noted) {
+            noted = true;
+            std::printf("Frame generation: the picture without UI taken after the game's full-screen "
+                        "passes (%s)\n", where);
+        }
     }
     scheduler.EndRendering();
     runtime.Transit(&image, vk::ImageLayout::eTransferSrcOptimal,
                     vk::PipelineStageFlagBits2::eTransfer, vk::AccessFlagBits2::eTransferRead);
     runtime.FlushBarriers();
-    frame_generator->CaptureHudless(scheduler.CommandBuffer(), image.GetImage(),
-                                    image.info.pixel_format, image.info.size.width,
-                                    image.info.size.height);
+    const auto cmd = scheduler.CommandBuffer();
+    if (fg_wanted) {
+        frame_generator->CaptureHudless(cmd, image.GetImage(), image.info.pixel_format,
+                                        image.info.size.width, image.info.size.height);
+    }
+    if (stereo_wanted) {
+        CaptureStereoHudless(cmd, image.GetImage(), image.info.pixel_format,
+                             image.info.size.width, image.info.size.height);
+    }
 }
 
 vk::ImageView TemporalUpscaler::CachedView(const VideoCore::Image& image, vk::Format format,
@@ -2307,9 +2418,11 @@ void TemporalUpscaler::UpscaleToUi(VideoCore::ImageId source) {
         ui_color = ldr_target;
         ui_depth = {};
     }
-    // Frame generation: the picture before the HUD at the output size, as the presenter shows
-    // the frame (the host display buffer).
-    if (ui_phase && frame_generator && frame_generator->Wanted()) {
+    // Frame generation / depth stereo: the picture before the HUD at the output size, as the
+    // presenter shows the frame (the host display buffer).
+    const bool fg_hudless = frame_generator && frame_generator->Wanted();
+    const bool stereo_hudless = StereoHudlessWanted();
+    if (ui_phase && (fg_hudless || stereo_hudless)) {
         scheduler.EndRendering();
         const auto cmd = scheduler.CommandBuffer();
         vk::ImageMemoryBarrier2 b{
@@ -2323,7 +2436,13 @@ void TemporalUpscaler::UpscaleToUi(VideoCore::ImageId source) {
             .subresourceRange = {vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1},
         };
         cmd.pipelineBarrier2({.imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &b});
-        frame_generator->CaptureHudless(cmd, vk::Image(ui_image), ui_format, ui_width, ui_height);
+        if (fg_hudless) {
+            frame_generator->CaptureHudless(cmd, vk::Image(ui_image), ui_format, ui_width,
+                                            ui_height);
+        }
+        if (stereo_hudless) {
+            CaptureStereoHudless(cmd, vk::Image(ui_image), ui_format, ui_width, ui_height);
+        }
         b.srcStageMask = vk::PipelineStageFlagBits2::eTransfer;
         b.srcAccessMask = vk::AccessFlagBits2::eTransferRead;
         b.dstStageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput |
