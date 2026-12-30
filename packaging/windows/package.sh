@@ -22,6 +22,9 @@ if command -v cygpath >/dev/null 2>&1; then
     if [[ $TEMP == /* ]]; then TEMP=$(cygpath -w "$TEMP"); fi
     export TMP TEMP
 fi
+# Isolate MSVC +crt-static launcher builds from build.sh's gnullvm target dir (#628).
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target/rust-faces-msvc}"
+echo "Rust host sysroot: $(rustc --print sysroot)"
 # shellcheck source=packaging/rust_faces.sh
 source packaging/rust_faces.sh
 rust_host=$(rustc -vV | sed -n 's/^host: //p')
