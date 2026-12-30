@@ -101,6 +101,175 @@ struct PadSample {
     r2: u8,
 }
 
+/// One open controller's sample for [`PadChoice`]: host id (non-zero), non-trigger button mask
+/// (bits 62 and 63 are reserved for triggers and ignored), and analog triggers in `0..=32767`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChoicePad {
+    pub id: u32,
+    pub buttons: u64,
+    pub left_trigger: i32,
+    pub right_trigger: i32,
+}
+
+const CHOICE_TOGETHER_MS: u64 = 50;
+const CHOICE_BUSY_MS: u64 = 2000;
+const CHOICE_TRIGGER_DOWN: i32 = 12000;
+const CHOICE_TRIGGER_UP: i32 = 6000;
+const CHOICE_LEFT_TRIGGER: u64 = 1 << 62;
+const CHOICE_RIGHT_TRIGGER: u64 = 1 << 63;
+const CHOICE_TRIGGERS: u64 = CHOICE_LEFT_TRIGGER | CHOICE_RIGHT_TRIGGER;
+
+#[derive(Clone, Copy, Default)]
+struct KnownPad {
+    id: u32,
+    down: u64,
+    pressed: u64,
+    changed: u64,
+    any: bool,
+    waits: bool,
+    since: u64,
+    together: i32,
+}
+
+/// Active-pad selector and duplicate-controller deduplicator (adapted from
+/// `universal-libs` v0.5.0 `pad::choice::PadChoice`, MIT).
+///
+/// Keeps the first controller in host order while it stays connected and responsive, switching
+/// away only when another pad reports a fresh non-trigger press while the current pad does not
+/// react. Two pads that react to the same press within 50 ms (e.g. a real controller plus a
+/// DS4Windows or Steam Input virtual copy) are deduplicated in favor of the earlier pad in host
+/// order. Buttons already held when connecting and half-pressed/stuck triggers never steal focus,
+/// and a pad actively played in the last 2 s is not interrupted.
+#[derive(Default)]
+pub struct PadChoice {
+    known: Vec<KnownPad>,
+    used: u32,
+}
+
+impl PadChoice {
+    /// Creates an empty selector with no controllers tracked yet.
+    pub const fn new() -> Self {
+        Self {
+            known: Vec::new(),
+            used: 0,
+        }
+    }
+
+    /// Evaluates one frame's open controllers in host order at `now_ms`, returning the chosen pad
+    /// id (`0` when no controller is connected).
+    pub fn choose(&mut self, pads: &[ChoicePad], now_ms: u64) -> u32 {
+        let mut known: Vec<KnownPad> = Vec::with_capacity(pads.len());
+        for p in pads {
+            if p.id == 0 {
+                continue;
+            }
+            let old = self.known.iter().find(|k| k.id == p.id).copied();
+            let mut k = old.unwrap_or_default();
+            let mut down = p.buttons & !CHOICE_TRIGGERS;
+            let left = if k.down & CHOICE_LEFT_TRIGGER != 0 {
+                CHOICE_TRIGGER_UP
+            } else {
+                CHOICE_TRIGGER_DOWN
+            };
+            let right = if k.down & CHOICE_RIGHT_TRIGGER != 0 {
+                CHOICE_TRIGGER_UP
+            } else {
+                CHOICE_TRIGGER_DOWN
+            };
+            if p.left_trigger > left {
+                down |= CHOICE_LEFT_TRIGGER;
+            }
+            if p.right_trigger > right {
+                down |= CHOICE_RIGHT_TRIGGER;
+            }
+            if old.is_none() {
+                k.id = p.id;
+            } else if down != k.down {
+                k.changed = now_ms;
+                let pressed = down & !k.down;
+                if pressed != 0 {
+                    k.pressed = now_ms;
+                    k.any = true;
+                }
+                if pressed & !CHOICE_TRIGGERS != 0 && !k.waits {
+                    k.waits = true;
+                    k.since = now_ms;
+                }
+            }
+            k.down = down;
+            known.push(k);
+        }
+        self.known = known;
+
+        let Some(used_index) = self.known.iter().position(|k| k.id == self.used) else {
+            self.used = self.known.first().map_or(0, |k| k.id);
+            for k in &mut self.known {
+                k.waits = false;
+                k.together = 0;
+            }
+            return self.used;
+        };
+        self.known[used_index].waits = false;
+        for i in 0..self.known.len() {
+            if !self.known[i].waits {
+                continue;
+            }
+            let used = self.known[used_index];
+            let since = self.known[i].since;
+            if used.any
+                && used.pressed.wrapping_add(CHOICE_TOGETHER_MS) >= since
+                && used.pressed <= since.wrapping_add(CHOICE_TOGETHER_MS)
+            {
+                self.known[i].waits = false;
+                self.known[i].together = (self.known[i].together + 1).min(5);
+                if i < used_index {
+                    return self.use_next(used_index, i);
+                }
+            } else if now_ms.wrapping_sub(since) > CHOICE_TOGETHER_MS {
+                self.known[i].waits = false;
+                let busy = (used.down & !CHOICE_TRIGGERS) != 0
+                    && now_ms.wrapping_sub(used.changed) < CHOICE_BUSY_MS;
+                if busy {
+                    continue;
+                }
+                if self.known[i].together > 0 {
+                    self.known[i].together -= 1;
+                } else {
+                    return self.use_next(used_index, i);
+                }
+            }
+        }
+        self.used
+    }
+
+    /// Returns the first non-copy pad with a pending fresh button press while the active pad is
+    /// idle (not busy), allowing immediate single-poll handoff while [`PadChoice::choose`] keeps
+    /// exact 50 ms deduplication state and snaps back if the earlier pad also reacts.
+    pub(crate) fn provisional_switch(&self, now_ms: u64) -> Option<u32> {
+        let used_index = self.known.iter().position(|k| k.id == self.used)?;
+        let used = self.known[used_index];
+        let busy = (used.down & !CHOICE_TRIGGERS) != 0
+            && now_ms.wrapping_sub(used.changed) < CHOICE_BUSY_MS;
+        if busy {
+            return None;
+        }
+        self.known
+            .iter()
+            .find(|k| k.id != self.used && k.waits && k.together == 0)
+            .map(|k| k.id)
+    }
+
+    fn use_next(&mut self, used_index: usize, next_index: usize) -> u32 {
+        self.known[used_index].together = self.known[next_index].together;
+        self.known[next_index].together = 0;
+        for k in &mut self.known {
+            k.waits = false;
+        }
+        self.used = self.known[next_index].id;
+        self.used
+    }
+}
+
 /// The state of the module under the pad lock.
 pub struct Pad {
     pub host: Box<dyn Host>,
@@ -112,6 +281,7 @@ pub struct Pad {
     ready: i8,
     pub pads: Vec<PadId>,
     pub current: Option<PadId>,
+    choice: PadChoice,
     pub listed_us: u64,
     pub connected_count: u8,
     pub reads: usize,
@@ -154,6 +324,7 @@ impl Pad {
             ready: 0,
             pads: Vec::new(),
             current: None,
+            choice: PadChoice::new(),
             listed_us: 0,
             connected_count: 0,
             reads: 0,
@@ -213,12 +384,9 @@ impl Pad {
         self.host.mouse_configure(self.input.mouse_look);
     }
 
-    /// Every connected gamepad stays open and the game reads the one in use: the last that had
-    /// a button pressed or a stick or trigger pushed past half way, else the first. Only the
-    /// first was read before, so the controller in the player's hands was ignored whenever
-    /// another one came first in SDL's list (a Steam Deck's built-in controller next to a pad,
-    /// or a handheld's hidden controller next to the virtual one of Bazzite's InputPlumber;
-    /// issues #60, #61).
+    /// Every connected gamepad stays open and [`PadChoice`] selects and deduplicates the active
+    /// one in host order, preferring the pad that actually reports fresh button input over silent
+    /// virtual receivers or duplicate DS4Windows/Steam Input copies (issues #60, #61).
     fn list_gamepads(&mut self) {
         let mut i = 0;
         while i < self.pads.len() {
@@ -231,7 +399,7 @@ impl Pad {
                 self.current = None;
             }
             self.host.close(id);
-            self.pads.swap_remove(i);
+            self.pads.remove(i);
         }
         for id in self.host.pads() {
             if self.pads.len() >= MAX_GAMEPADS {
@@ -249,12 +417,19 @@ impl Pad {
         }
     }
 
-    fn gamepad_active(&self, id: PadId) -> bool {
-        (0..BUTTON_COUNT).any(|b| self.host.button(id, b))
-            || (0..axis::COUNT).any(|a| {
-                let v = i32::from(self.host.axis(id, a));
-                !(-16384..=16384).contains(&v)
-            })
+    fn pad_choice_sample(&self, id: PadId) -> ChoicePad {
+        let mut buttons = 0u64;
+        for b in 0..BUTTON_COUNT.min(62) {
+            if self.host.button(id, b) {
+                buttons |= 1u64 << b;
+            }
+        }
+        ChoicePad {
+            id,
+            buttons,
+            left_trigger: i32::from(self.host.axis(id, axis::LEFT_TRIGGER)),
+            right_trigger: i32::from(self.host.axis(id, axis::RIGHT_TRIGGER)),
+        }
     }
 
     /// The pad the game reads (`current_gamepad`). Starts the gamepad subsystem on first use.
@@ -284,23 +459,24 @@ impl Pad {
             self.listed_us = now;
             self.list_gamepads();
         }
-        if self.current.is_none() {
-            self.current = self.pads.first().copied();
-        }
-        if let (true, Some(current)) = (self.pads.len() > 1, self.current) {
-            if !self.gamepad_active(current) {
-                if let Some(&other) = self
-                    .pads
-                    .iter()
-                    .find(|&&id| id != current && self.gamepad_active(id))
-                {
-                    self.current = Some(other);
-                    note(&format!(
-                        "Runtime: gamepad in use: {}",
-                        self.host.name(other)
-                    ));
-                }
+        let samples: Vec<ChoicePad> = self
+            .pads
+            .iter()
+            .map(|&id| self.pad_choice_sample(id))
+            .collect();
+        let now_ms = now / 1000;
+        let picked = self.choice.choose(&samples, now_ms);
+        let effective = if picked != 0 {
+            self.choice.provisional_switch(now_ms).unwrap_or(picked)
+        } else {
+            0
+        };
+        let chosen = (effective != 0).then_some(effective);
+        if chosen != self.current {
+            if let (Some(_), Some(id)) = (self.current, chosen) {
+                note(&format!("Runtime: gamepad in use: {}", self.host.name(id)));
             }
+            self.current = chosen;
         }
         self.current
     }
@@ -1218,5 +1394,291 @@ mod pad_token_parity_tests {
             .copied()
             .collect();
         assert_eq!(runtime_tokens, core_tokens);
+    }
+}
+
+#[cfg(test)]
+mod pad_choice_tests {
+    use super::{ChoicePad, PadChoice, CHOICE_TRIGGERS};
+
+    const A: u64 = 1;
+    const B: u64 = 2;
+
+    fn pad(id: u32) -> ChoicePad {
+        ChoicePad {
+            id,
+            ..ChoicePad::default()
+        }
+    }
+
+    struct Sim {
+        choice: PadChoice,
+        pads: Vec<ChoicePad>,
+        ms: u64,
+        used: u32,
+        changes: i32,
+    }
+
+    impl Sim {
+        fn new() -> Self {
+            Self {
+                choice: PadChoice::new(),
+                pads: Vec::new(),
+                ms: 1000,
+                used: 0,
+                changes: 0,
+            }
+        }
+
+        fn pad(&mut self, id: u32) -> &mut ChoicePad {
+            self.pads
+                .iter_mut()
+                .find(|p| p.id == id)
+                .expect("a pad with that id")
+        }
+
+        fn run(&mut self, time: u64) {
+            let end = self.ms + time;
+            while self.ms < end {
+                let now = self.choice.choose(&self.pads, self.ms);
+                if self.used != 0 && now != self.used {
+                    self.changes += 1;
+                }
+                self.used = now;
+                self.ms += 2;
+            }
+        }
+
+        fn tap(&mut self, id: u32) {
+            self.tap_with(id, A, 80);
+        }
+
+        fn tap_with(&mut self, id: u32, button: u64, time: u64) {
+            self.pad(id).buttons |= button;
+            self.run(time);
+            self.pad(id).buttons &= !button;
+            self.run(200);
+        }
+
+        fn tap_both(&mut self, first: u32, second: u32, late: u64) {
+            self.pad(first).buttons |= A;
+            self.run(late);
+            self.pad(second).buttons |= A;
+            self.run(80);
+            self.pad(first).buttons &= !A;
+            self.run(late);
+            self.pad(second).buttons &= !A;
+            self.run(100);
+        }
+    }
+
+    #[test]
+    fn single_pad_is_chosen_immediately() {
+        let mut h = Sim::new();
+        h.run(10);
+        assert_eq!(h.used, 0);
+        h.pads = vec![pad(1)];
+        h.run(2);
+        assert_eq!(h.used, 1);
+        h.tap(1);
+        assert_eq!(h.used, 1);
+    }
+
+    #[test]
+    fn silent_first_hands_off_after_window() {
+        let mut h = Sim::new();
+        h.pads = vec![pad(1), pad(2), pad(3)];
+        h.run(100);
+        assert_eq!(h.used, 1);
+        h.pad(2).buttons = A;
+        h.run(40);
+        assert_eq!(h.used, 1);
+        h.run(20);
+        assert_eq!(h.used, 2);
+        h.pad(2).buttons = 0;
+        h.run(100);
+        h.tap_with(2, B, 80);
+        assert!(h.used == 2 && h.changes == 1);
+        h.tap_with(3, B, 10);
+        assert_eq!(h.used, 3);
+        h.tap(1);
+        assert_eq!(h.used, 1);
+    }
+
+    #[test]
+    fn held_button_on_connect_does_not_steal_until_repressed() {
+        let mut h = Sim::new();
+        h.pads = vec![pad(1)];
+        h.tap(1);
+        h.pads.push(ChoicePad {
+            id: 2,
+            buttons: A | B,
+            ..ChoicePad::default()
+        });
+        h.run(5000);
+        h.tap(1);
+        assert!(h.used == 1 && h.changes == 0);
+        h.pad(2).buttons = B;
+        h.run(100);
+        assert_eq!(h.used, 1);
+        h.pad(2).buttons |= A;
+        h.run(60);
+        assert_eq!(h.used, 2);
+        // Stuck button on the active pad eventually yields after BUSY timeout.
+        h.pad(2).buttons = B;
+        h.run(500);
+        h.tap(1);
+        assert_eq!(h.used, 2);
+        h.run(2000);
+        h.tap(1);
+        assert_eq!(h.used, 1);
+        h.tap(1);
+        assert!(h.used == 1 && h.changes == 2);
+    }
+
+    #[test]
+    fn stuck_triggers_never_steal_but_confirm_activity() {
+        let mut h = Sim::new();
+        h.pads = vec![pad(1)];
+        h.tap(1);
+        h.pads.push(ChoicePad {
+            id: 2,
+            left_trigger: 16384,
+            ..ChoicePad::default()
+        });
+        h.run(100);
+        h.pads.push(pad(3));
+        h.run(10);
+        h.pad(3).right_trigger = 16384;
+        h.run(100);
+        for k in 0..200 {
+            h.pad(2).left_trigger = if k % 2 != 0 { 11900 } else { 12100 };
+            h.pad(3).right_trigger = if k % 2 != 0 { 12100 } else { 5000 };
+            h.run(20);
+        }
+        assert!(h.used == 1 && h.changes == 0);
+
+        let mut r = Sim::new();
+        r.pads = vec![pad(1), pad(2)];
+        r.run(100);
+        for _ in 0..10 {
+            r.pad(2).buttons = A;
+            r.run(6);
+            r.pad(1).left_trigger = 32767;
+            r.run(100);
+            r.pad(2).buttons = 0;
+            r.pad(1).left_trigger = 0;
+            r.run(100);
+        }
+        assert!(r.used == 1 && r.changes == 0);
+    }
+
+    #[test]
+    fn duplicate_copies_deduplicate_to_first_in_host_order() {
+        for late in [0u64, 2, 10, 30, 48] {
+            for first in [1u32, 2, 0] {
+                let mut h = Sim::new();
+                h.pads = vec![pad(1), pad(2)];
+                h.run(100);
+                for k in 0..20 {
+                    let a = if first != 0 {
+                        first
+                    } else {
+                        1 + (k % 2) as u32
+                    };
+                    h.tap_both(a, 3 - a, late);
+                }
+                assert!(h.used == 1 && h.changes == 0);
+                for _ in 0..20 {
+                    h.tap_with(2, B, 80);
+                    h.tap_both(2, 1, late);
+                }
+                assert!(h.used == 1 && h.changes == 0);
+                for _ in 0..6 {
+                    h.tap_with(2, B, 80);
+                }
+                assert!(h.used == 2 && h.changes == 1);
+                h.tap_both(2, 1, late);
+                assert!(h.used == 1 && h.changes == 2);
+                h.tap_with(2, B, 80);
+                assert_eq!(h.used, 1);
+            }
+        }
+    }
+
+    #[test]
+    fn removed_busy_and_reserved_trigger_bits() {
+        let mut h = Sim::new();
+        h.pads = vec![pad(1), pad(2)];
+        h.run(100);
+        h.tap(2);
+        assert_eq!(h.used, 2);
+        h.pads = vec![pad(1)];
+        h.run(2);
+        assert_eq!(h.used, 1);
+        h.pads = vec![];
+        h.run(10);
+        assert_eq!(h.used, 0);
+
+        // Busy pad holds focus against another pad's tap.
+        let mut busy = Sim::new();
+        busy.pads = vec![pad(1), pad(2)];
+        busy.run(100);
+        busy.pad(1).buttons = B;
+        busy.run(1000);
+        busy.tap(2);
+        assert_eq!(busy.used, 1);
+
+        // Reserved trigger bits in `buttons` never fake activity or presses.
+        let mut bits = Sim::new();
+        bits.pads = vec![pad(1), pad(2)];
+        bits.run(100);
+        bits.pad(2).buttons = A;
+        bits.run(6);
+        bits.pad(1).buttons = CHOICE_TRIGGERS;
+        bits.run(100);
+        assert_eq!(bits.used, 2);
+    }
+
+    #[test]
+    fn provisional_switch_handles_single_poll_and_copy_revert() {
+        let mut choice = PadChoice::new();
+        let idle = [pad(1), pad(2)];
+        assert_eq!(choice.choose(&idle, 1000), 1);
+        assert_eq!(choice.provisional_switch(1000), None);
+
+        // Fresh press on pad 2 yields an immediate provisional switch when pad 1 is idle.
+        let p2_down = [
+            pad(1),
+            ChoicePad {
+                id: 2,
+                buttons: A,
+                ..ChoicePad::default()
+            },
+        ];
+        assert_eq!(choice.choose(&p2_down, 1002), 1);
+        assert_eq!(choice.provisional_switch(1002), Some(2));
+
+        // If pad 1 reacts within 50 ms (duplicate copy), provisional clears and pad 1 stays.
+        let both_down = [
+            ChoicePad {
+                id: 1,
+                buttons: A,
+                ..ChoicePad::default()
+            },
+            ChoicePad {
+                id: 2,
+                buttons: A,
+                ..ChoicePad::default()
+            },
+        ];
+        assert_eq!(choice.choose(&both_down, 1010), 1);
+        assert_eq!(choice.provisional_switch(1010), None);
+
+        // Subsequent lone press on copy pad 2 no longer provisionally steals focus.
+        let both_up = [pad(1), pad(2)];
+        assert_eq!(choice.choose(&both_up, 1100), 1);
+        assert_eq!(choice.choose(&p2_down, 1200), 1);
+        assert_eq!(choice.provisional_switch(1200), None);
     }
 }

@@ -75,6 +75,168 @@ pub fn classify_android_gpu(vendor_id: u32, device_or_driver_name: &str) -> Andr
     AndroidGpuFamily::Unknown
 }
 
+/// Android GPU performance tier aligned with `universal-libs` (`crates/android/src/gpu.rs`)
+/// and thermal/bandwidth limits for stereoscopic Half-SBS rendering.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AndroidGpuTier {
+    /// Low-end or unknown GPUs (e.g. Adreno 5xx/600–629/702–709, Mali-G68/G310/G510, small-core G6xx).
+    Low = 0,
+    /// Mid-range GPUs (e.g. Adreno 630–699/710–739/800–819, Mali-G710, Mali-G76–G7xx, Xclipse 920).
+    Mid = 1,
+    /// High-end GPUs eligible for Half-SBS stereo (e.g. Adreno 740+/820+, Immortalis-G715/G720/G925,
+    /// Xclipse 940+, Mali-G1-Ultra).
+    High = 2,
+}
+
+impl AndroidGpuTier {
+    /// Only high-end Android GPUs are permitted to enable Half-SBS (`"sbs"`).
+    pub const fn allows_half_sbs(self) -> bool {
+        matches!(self, Self::High)
+    }
+}
+
+/// Extracts the Adreno model number from a Vulkan renderer/device name (e.g. `740` for
+/// `"Adreno (TM) 740"` or `"Turnip Adreno (TM) 740"`, `830` for `"Adreno 830"`).
+/// Compute parts read as one digit (`7` for `"Adreno 7c+ Gen 3"`, `8` for `"Adreno 8cx"`).
+/// Returns `0` when no Adreno number is present.
+pub fn adreno_model(device_name: &str) -> u32 {
+    let Some(at) = find_ascii_case_insensitive(device_name, "adreno") else {
+        return 0;
+    };
+    let rest = device_name[at + "adreno".len()..].trim_start();
+    let rest = if rest
+        .as_bytes()
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"(tm)"))
+    {
+        rest[4..].trim_start()
+    } else {
+        rest
+    };
+    leading_number(rest)
+}
+
+/// Extracts the Mali model number and optional core count from a renderer/device name
+/// (e.g. `(710, 10)` for `"Mali-G710 MC10"`, `(68, 0)` for `"Mali-G68"`).
+/// Returns `(0, 0)` when no `Mali-G` number is present.
+pub fn mali_model(device_name: &str) -> (u32, u32) {
+    let Some(at) = find_ascii_case_insensitive(device_name, "mali-g") else {
+        return (0, 0);
+    };
+    let rest = &device_name[at + "mali-g".len()..];
+    let model = leading_number(rest);
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return (0, 0);
+    }
+    let after = rest[digits..].trim_start();
+    let cores = if after
+        .as_bytes()
+        .get(..2)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"mc"))
+    {
+        leading_number(&after[2..])
+    } else {
+        0
+    };
+    (model, cores)
+}
+
+/// Extracts the Samsung Xclipse model number from a renderer/device name (e.g. `940` for
+/// `"Samsung Xclipse 940"`). Returns `0` when no Xclipse number is present.
+pub fn xclipse_model(device_name: &str) -> u32 {
+    let Some(at) = find_ascii_case_insensitive(device_name, "xclipse") else {
+        return 0;
+    };
+    let rest = device_name[at + "xclipse".len()..].trim_start();
+    leading_number(rest)
+}
+
+/// Classifies an Android GPU renderer/device string into [`AndroidGpuTier`].
+///
+/// Mirrors the parsing rules from `universal-libs` (`crates/android/src/gpu.rs`) while gating
+/// stereoscopic Half-SBS (`"sbs"`) strictly to flagship silicon (`Adreno 740+/820+`,
+/// `Immortalis`, `Xclipse 940+`, `Mali-G1-Ultra`). Unknown strings fail closed to
+/// [`AndroidGpuTier::Low`].
+pub fn classify_gpu_tier(renderer: &str) -> AndroidGpuTier {
+    if contains_ascii_case_insensitive(renderer, "immortalis") {
+        return AndroidGpuTier::High;
+    }
+    if contains_ascii_case_insensitive(renderer, "xclipse") {
+        let model = xclipse_model(renderer);
+        return if model >= 940 {
+            AndroidGpuTier::High
+        } else if model >= 900 {
+            AndroidGpuTier::Mid
+        } else {
+            AndroidGpuTier::Low
+        };
+    }
+    // Arm's 2025 Mali-G1: -Ultra is high-end, -Premium and -Pro are mid-range.
+    if contains_ascii_case_insensitive(renderer, "mali-g1-")
+        || contains_ascii_case_insensitive(renderer, "mali-g1 ")
+    {
+        return if contains_ascii_case_insensitive(renderer, "ultra") {
+            AndroidGpuTier::High
+        } else {
+            AndroidGpuTier::Mid
+        };
+    }
+    let adreno = adreno_model(renderer);
+    if adreno >= 820 || (740..800).contains(&adreno) {
+        return AndroidGpuTier::High;
+    }
+    if (710..740).contains(&adreno)
+        || (800..820).contains(&adreno)
+        || (630..700).contains(&adreno)
+        || (1..100).contains(&adreno)
+    {
+        return AndroidGpuTier::Mid;
+    }
+    if adreno > 0 {
+        return AndroidGpuTier::Low;
+    }
+    let (mali, cores) = mali_model(renderer);
+    if mali == 310 || mali == 510 || (mali >= 600 && (1..=2).contains(&cores)) {
+        AndroidGpuTier::Low
+    } else if mali >= 76 {
+        AndroidGpuTier::Mid
+    } else {
+        AndroidGpuTier::Low
+    }
+}
+
+/// Resolves the effective Android `BB_STEREO_MODE` value from GPU tier, requested mode, and
+/// XREAL glasses connection/mode state.
+///
+/// Full-SBS is disabled on Android (mobile bandwidth/thermal cap):
+/// - [`AndroidGpuTier::High`]: `"sbs"`, `"side-by-side"`, and `"full-sbs"` resolve to Half-SBS
+///   (`"sbs"`); `"xreal-auto"` resolves to `"sbs"` only when `xreal_connected && xreal_3d`,
+///   otherwise `"off"`. All other modes (`"off"`, `""`, `"tb"`, `"anaglyph"`, `"passthrough"`,
+///   unknown) resolve to `"off"`.
+/// - [`AndroidGpuTier::Mid`] / [`AndroidGpuTier::Low`]: always forced to `"off"`.
+pub fn android_stereo_mode(
+    tier: AndroidGpuTier,
+    requested: &str,
+    xreal_connected: bool,
+    xreal_3d: bool,
+) -> &'static str {
+    if !tier.allows_half_sbs() {
+        return "off";
+    }
+    let normalized = requested.trim();
+    if normalized.eq_ignore_ascii_case("sbs")
+        || normalized.eq_ignore_ascii_case("side-by-side")
+        || normalized.eq_ignore_ascii_case("full-sbs")
+        || (normalized.eq_ignore_ascii_case("xreal-auto") && xreal_connected && xreal_3d)
+    {
+        "sbs"
+    } else {
+        "off"
+    }
+}
+
 /// Required Vulkan 1.3 / shadPS4 device capabilities for system Tensor/Mali drivers (`#536`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MaliVulkanCaps {
@@ -546,14 +708,24 @@ fn split_driver_path(app_storage_dir: &str, custom_driver_so: &str) -> Option<(S
     Some((dir, name.to_owned()))
 }
 
-fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+fn leading_number(s: &str) -> u32 {
+    s.bytes().take_while(u8::is_ascii_digit).fold(0u32, |n, b| {
+        n.saturating_mul(10).saturating_add(u32::from(b - b'0'))
+    })
+}
+
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
     if haystack.is_empty() || needle.is_empty() {
-        return false;
+        return None;
     }
     let h = haystack.as_bytes();
     let n = needle.as_bytes();
     h.windows(n.len())
-        .any(|window| window.eq_ignore_ascii_case(n))
+        .position(|window| window.eq_ignore_ascii_case(n))
+}
+
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    find_ascii_case_insensitive(haystack, needle).is_some()
 }
 
 fn contains_word_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
@@ -1197,6 +1369,137 @@ mod tests {
                 }
             );
             assert_eq!(bogus_probe.close_calls, 1);
+        }
+    }
+
+    #[test]
+    fn gpu_tier_classification_covers_high_mid_and_low_silicon() {
+        for high in [
+            "Adreno (TM) 740",
+            "Turnip Adreno (TM) 740",
+            "Adreno (TM) 750",
+            "adreno 830",
+            "Adreno 840",
+            "Immortalis-G715",
+            "Immortalis-G720 MC12",
+            "IMMORTALIS-G925",
+            "Samsung Xclipse 940",
+            "Xclipse 950",
+            "Mali-G1-Ultra",
+        ] {
+            assert_eq!(classify_gpu_tier(high), AndroidGpuTier::High, "{high:?}");
+            assert!(classify_gpu_tier(high).allows_half_sbs(), "{high:?}");
+        }
+
+        for mid in [
+            "Adreno (TM) 650",
+            "Adreno (TM) 640",
+            "Adreno (TM) 630",
+            "Adreno (TM) 710",
+            "Adreno (TM) 730",
+            "Adreno (TM) 810",
+            "Adreno 7c+ Gen 3",
+            "Adreno 8cx",
+            "Mali-G710",
+            "Mali-G710 MC10",
+            "Mali-G78",
+            "Mali-G76",
+            "Mali-G1-Premium",
+            "Mali-G1-Pro",
+            "Samsung Xclipse 920",
+        ] {
+            assert_eq!(classify_gpu_tier(mid), AndroidGpuTier::Mid, "{mid:?}");
+            assert!(!classify_gpu_tier(mid).allows_half_sbs(), "{mid:?}");
+        }
+
+        for low in [
+            "Adreno (TM) 619",
+            "Adreno (TM) 610",
+            "Adreno (TM) 540",
+            "Adreno 702",
+            "Mali-G68",
+            "Mali-G610 MC2",
+            "Mali-G310",
+            "Mali-G510",
+            "Mali-G57",
+            "Samsung Xclipse 530",
+            "Unknown GPU",
+            "",
+        ] {
+            assert_eq!(classify_gpu_tier(low), AndroidGpuTier::Low, "{low:?}");
+            assert!(!classify_gpu_tier(low).allows_half_sbs(), "{low:?}");
+        }
+
+        assert_eq!(adreno_model("Adreno™ 740"), 0);
+        assert_eq!(mali_model("Mali-G710 MC10"), (710, 10));
+        assert_eq!(mali_model("Mali-G68"), (68, 0));
+        assert_eq!(xclipse_model("Samsung Xclipse 940"), 940);
+    }
+
+    #[test]
+    fn android_stereo_mode_gates_half_sbs_to_high_tier_and_caps_full_sbs() {
+        // High tier allows Half-SBS and downgrades Full-SBS to Half-SBS.
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "sbs", false, false),
+            "sbs"
+        );
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "side-by-side", false, false),
+            "sbs"
+        );
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "full-sbs", false, false),
+            "sbs"
+        );
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "FULL-SBS", true, true),
+            "sbs"
+        );
+
+        // XREAL auto follows connected + 3D state on High tier only.
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "xreal-auto", true, true),
+            "sbs"
+        );
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "xreal-auto", true, false),
+            "off"
+        );
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "xreal-auto", false, true),
+            "off"
+        );
+        assert_eq!(
+            android_stereo_mode(AndroidGpuTier::High, "xreal-auto", false, false),
+            "off"
+        );
+
+        // Non-SBS or disabled modes remain off even on High tier.
+        for req in [
+            "off",
+            "",
+            "tb",
+            "top-bottom",
+            "anaglyph",
+            "passthrough",
+            "bad",
+        ] {
+            assert_eq!(
+                android_stereo_mode(AndroidGpuTier::High, req, true, true),
+                "off",
+                "req={req:?}"
+            );
+        }
+
+        // Mid and Low tiers always force stereo off regardless of request or XREAL state.
+        for tier in [AndroidGpuTier::Mid, AndroidGpuTier::Low] {
+            for req in ["sbs", "side-by-side", "full-sbs", "xreal-auto", "tb"] {
+                assert_eq!(
+                    android_stereo_mode(tier, req, true, true),
+                    "off",
+                    "tier={tier:?} req={req:?}"
+                );
+            }
         }
     }
 }

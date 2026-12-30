@@ -380,8 +380,10 @@ void Menu() {
         ImGui::EndCombo();
     }
     if (effective_profile == BbSettings::ProfileHandheld) {
-        Hint(T("Handheld profile: 30/45/60 FPS, FSR 4 / DLSS / Stereo 3D are disabled for this device.",
-               "Профиль портативки: 30/45/60 FPS, FSR 4 / DLSS / стерео 3D отключены для этого устройства."));
+        Hint(T("Handheld profile: 30/45/60 FPS, FSR 4 / DLSS are disabled for this device. "
+               "XREAL Auto and Full SBS remain available for AR glasses.",
+               "Профиль портативки: 30/45/60 FPS, FSR 4 / DLSS отключены для этого устройства. "
+               "XREAL Auto и Full SBS доступны для AR-очков."));
     } else {
         Hint(T("Picking a profile applies its recommended frame rate, resolution, upscaler and stereo "
                "settings. Auto detects your hardware.",
@@ -718,7 +720,7 @@ void Menu() {
            "остаётся в 1080p (заметно медленнее на Steam Deck и старых ГПУ). Выкл: всё рендерится "
            "в размере пресета, смена требует перезапуска. Авто включает для мощных дискретных ГПУ. "
            "Применяется после перезапуска игры."));
-    ImGui::SeparatorText(T("Stereo 3D (Uncharted 3)", "Стерео 3D (Uncharted 3)"));
+    ImGui::SeparatorText(T("Stereo 3D", "Стерео 3D"));
     const int stereo_mode = s.stereo_mode;
     if (ImGui::BeginCombo(T("Stereo mode###stereo_mode", "Режим стерео###stereo_mode"),
                           BbSettings::StereoModeLabel(stereo_mode))) {
@@ -727,6 +729,7 @@ void Menu() {
             ImGui::BeginDisabled(!allowed);
             if (ImGui::Selectable(BbSettings::StereoModeLabel(i), i == stereo_mode)) {
                 Store(s.stereo_mode, i, true);
+                BbSettings::SyncEffectiveStereoMode();
             }
             ImGui::EndDisabled();
             if (!allowed) {
@@ -736,8 +739,23 @@ void Menu() {
         }
         ImGui::EndCombo();
     }
-    Hint(T("Stereoscopic 3D output mode for Uncharted 3. Applies after restarting the game.",
-           "Режим стереоскопического 3D для Uncharted 3. Применяется после перезапуска игры."));
+    Hint(T("Stereoscopic 3D output for Uncharted 1, 2, and 3. Full Side-by-Side (3840x1080) "
+           "outputs two full 1920x1080 eyes for AR glasses (XREAL) and 3D displays. XREAL Auto "
+           "switches live between 2D and Full SBS when your glasses change mode.",
+           "Стереоскопическое 3D для Uncharted 1, 2 и 3. Full Side-by-Side (3840x1080) выводит "
+           "два полных глаза 1920x1080 для AR-очков (XREAL) и 3D-экранов. XREAL Auto "
+           "переключается на лету между 2D и Full SBS при смене режима очков."));
+    const int effective_stereo = s.effective_stereo_mode.load(std::memory_order_acquire);
+    const bool xreal_conn = s.xreal_connected.load(std::memory_order_relaxed);
+    const bool xreal_3d = s.xreal_3d_mode.load(std::memory_order_relaxed);
+    if (stereo_mode == BbSettings::StereoXrealAuto || xreal_conn) {
+        const char* xreal_state =
+            !xreal_conn ? T("not detected", "не обнаружены")
+                        : (xreal_3d ? T("3D Full SBS (3840x1080)", "3D Full SBS (3840x1080)")
+                                    : T("2D (1920x1080)", "2D (1920x1080)"));
+        ImGui::TextDisabled(T("XREAL: %s  |  Active: %s", "XREAL: %s  |  Активно: %s"),
+                            xreal_state, BbSettings::StereoModeLabel(effective_stereo));
+    }
 
     // Game patches and cheats are configured at launch by crates/core/src/patches.rs and
     // crates/core/src/cheats.rs rather than through in-overlay INI keys (#844).

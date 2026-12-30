@@ -362,8 +362,9 @@ void Scheduler::WaitHostCopiesUpTo(u64 seq, u32 line, const char* function) {
         BbStats::WaitTimer timer{BbStats::host_copies_wait_ns};
         BbStats::host_copy_waits.fetch_add(1, std::memory_order_relaxed);
         KickRecording(true);
+        BbThreads::WaitBackoff backoff;
         while (host_copies_done.load(std::memory_order_acquire) < seq) {
-            std::this_thread::yield();
+            backoff.WaitOnce();
         }
     }
     BbStats::WaitTimer timer{BbStats::copy_threads_wait_ns};
@@ -383,12 +384,24 @@ void Scheduler::KickRecording(bool force) {
     if (full_chunks.empty() && record_chunk->Empty()) {
         return;
     }
-    // bbport: the replacement is taken before the current chunk is handed over, so record_chunk
-    // is never null (see RetireChunk). AcquireChunk() takes recorder_mutex itself.
-    std::unique_ptr<RecordChunk> next = record_chunk->Empty() ? nullptr : AcquireChunk();
-    bool wake;
+    // bbport: acquire replacement and enqueue in a single recorder_mutex lock in steady state
+    // (halving mutex contention with bb:VkRecorder), unlocking only for a cold-start allocation.
+    // The replacement is always ready before record_chunk is swapped, so record_chunk is never null.
+    const bool hand_current = !record_chunk->Empty();
+    bool wake = false;
     {
-        std::scoped_lock lk{recorder_mutex};
+        std::unique_lock lk{recorder_mutex};
+        std::unique_ptr<RecordChunk> next;
+        if (hand_current) {
+            if (!free_chunks.empty()) {
+                next = std::move(free_chunks.back());
+                free_chunks.pop_back();
+            } else {
+                lk.unlock();
+                next = std::make_unique<RecordChunk>();
+                lk.lock();
+            }
+        }
         for (auto& chunk : full_chunks) {
             recorder_queue.push_back(std::move(chunk));
         }
@@ -403,9 +416,6 @@ void Scheduler::KickRecording(bool force) {
     if (wake) {
         recorder_cv.notify_one();
     }
-    if (!record_chunk) {
-        record_chunk = AcquireChunk();
-    }
 }
 
 void Scheduler::SyncRecording() {
@@ -415,25 +425,32 @@ void Scheduler::SyncRecording() {
     KickRecording(true);
     BbStats::WaitTimer timer{BbStats::sync_recording_ns};
     std::unique_lock lk{recorder_mutex};
+    if (recorder_queue.empty() && !recorder_busy) {
+        return;
+    }
+    ++recorder_waiters;
     recorder_idle_cv.wait(lk, [this] { return recorder_queue.empty() && !recorder_busy; });
+    --recorder_waiters;
 }
 
 void Scheduler::RecorderThread(std::stop_token stoken) {
     Common::SetCurrentThreadName("bb:VkRecorder");
     on_recorder_thread = true;
+    static const auto spin_time = std::chrono::microseconds(
+        BbThreads::EnvSpinMicros("BB_RECORDER_SPIN_US", 200, 20));
     while (true) {
         // Spin briefly before sleeping: the next chunk usually follows within microseconds,
         // and a sleeping recorder costs the GPU thread a wake-up syscall per kick. With few
         // hardware threads (Steam Deck: 8) the spin would take time from guest threads.
-        static const auto spin_time = std::chrono::microseconds(
-            BbThreads::EnvSpinMicros("BB_RECORDER_SPIN_US", 200, 20));
-        const auto spin_until = std::chrono::steady_clock::now() + spin_time;
-        for (u32 spins = 1; queued_chunks.load(std::memory_order_acquire) == 0; ++spins) {
-            BbThreads::SpinPause();
-            // The clock is read every 256 pauses, not per iteration.
-            if (!(spins & 255) &&
-                (stoken.stop_requested() || std::chrono::steady_clock::now() >= spin_until)) {
-                break;
+        if (queued_chunks.load(std::memory_order_acquire) == 0) {
+            const auto spin_until = std::chrono::steady_clock::now() + spin_time;
+            for (u32 spins = 1; queued_chunks.load(std::memory_order_acquire) == 0; ++spins) {
+                BbThreads::SpinPause();
+                // The clock is read every 256 pauses, not per iteration.
+                if (!(spins & 255) &&
+                    (stoken.stop_requested() || std::chrono::steady_clock::now() >= spin_until)) {
+                    break;
+                }
             }
         }
         std::unique_ptr<RecordChunk> chunk;
@@ -450,14 +467,22 @@ void Scheduler::RecorderThread(std::stop_token stoken) {
             queued_chunks.store(recorder_queue.size(), std::memory_order_release);
             recorder_busy = true;
         }
-        // current_cmdbuf only changes after SyncRecording(), which waits for this thread.
-        chunk->Execute(current_cmdbuf);
-        {
+        // Drain consecutive queued chunks while recycling each finished chunk under a single
+        // lock acquisition per transition (avoids redundant lock/unlock + clock reads per burst).
+        while (chunk) {
+            // current_cmdbuf only changes after SyncRecording(), which waits for this thread.
+            chunk->Execute(current_cmdbuf);
             std::scoped_lock lk{recorder_mutex};
             free_chunks.push_back(std::move(chunk));
-            recorder_busy = false;
-            if (recorder_queue.empty()) {
-                recorder_idle_cv.notify_all();
+            if (!recorder_queue.empty()) {
+                chunk = std::move(recorder_queue.front());
+                recorder_queue.pop_front();
+                queued_chunks.store(recorder_queue.size(), std::memory_order_release);
+            } else {
+                recorder_busy = false;
+                if (recorder_waiters != 0) {
+                    recorder_idle_cv.notify_all();
+                }
             }
         }
     }

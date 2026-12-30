@@ -275,6 +275,10 @@ void Liverpool::Process(std::stop_token stoken) {
             rasterizer->DrainDrawPipe(Vulkan::DrawPipe::ReasonSubmissionEnd);
             rasterizer->WaitDeferredSignals();
         }
+        // bbport: deferred EOP flips hand their frame preparation back to the GPU command thread
+        // (SendCommand, #592). Run them now while Stage B is drained, before GpuIdle/work_retired,
+        // so the frame is presented promptly without waiting for the next loop iteration.
+        ProcessCommands();
         {
             std::scoped_lock lk{submit_mutex};
             if (num_submits == 0) {
@@ -459,7 +463,18 @@ void SignalFlip(Vulkan::Rasterizer& rasterizer, const u8*) {
     // Raycaster copies deferred before the flip land before the guest hears of it (the labels
     // before it wait for them as well, landing_gate.h).
     const u64 landing_seq = VideoCore::LandingGate::Pending();
-    if (ShouldDeferFlipSignal(VideoCore::LandingGate::Active(), Vulkan::DrawPipe::OnStageB(),
+    // bbport: #592 moved deferred EOP flip frame preparation back onto the GPU command thread
+    // (PrepareEopFlipInline -> Liverpool::SendCommand), so deferring GfxFlip on Stage B is safe
+    // even when no raycaster landing is pending. Without this, Stage B stalls in
+    // WaitDeferredSignals() for 16-25% of frame time waiting for the Vulkan recording thread to
+    // finish recording the frame's command buffer (and Stage A waits behind it in OnSubmit).
+    // BB_DEFER_FLIP=0: restore gate-only deferral (A/B).
+    static const bool defer_all_flips = [] {
+        const char* env = std::getenv("BB_DEFER_FLIP");
+        return !(env && env[0] == '0');
+    }();
+    const bool gate_active = VideoCore::LandingGate::Active();
+    if (ShouldDeferFlipSignal(gate_active || defer_all_flips, Vulkan::DrawPipe::OnStageB(),
                               !BbToggle::Disabled(BbToggle::RecorderFences))) {
         // Behind the deferred fences, which the interrupt must not overtake, without waiting.
         rasterizer.OnGuestFlip();
@@ -519,9 +534,12 @@ void RunWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
         return;
     }
     const u32 num_bytes = (header->type3.count.Value() - 2) * sizeof(u32);
+#ifndef BB_LIVERPOOL_STANDALONE_TEST
     // bbport: chain small graphics-ring label/fence writes behind deferred host copies and
     // landings on stage B (like RunAscWriteData / RunEventWriteEos) instead of stalling stage B
-    // on WaitHostCopies() (~8-17% of wall time across U1/U2/U3). BB_WRITEDATA_CHAIN=0: off (A/B).
+    // on WaitHostCopies() (~8-17% of wall time across U1/U2/U3). Host-heap VO buffer labels
+    // (>= 40-bit GPU address limit) skip IsRegionGpuModified so top_tier is never indexed OOB.
+    // BB_WRITEDATA_CHAIN=0: off (A/B).
     static const bool chain_write_data = [] {
         const char* env = std::getenv("BB_WRITEDATA_CHAIN");
         return !(env && env[0] == '0');
@@ -529,24 +547,26 @@ void RunWriteData(Vulkan::Rasterizer& rasterizer, const u8* data) {
     const VAddr dst_addr = write_data->Address<VAddr>();
     if (chain_write_data && num_bytes <= 8 && Vulkan::DrawPipe::OnStageB() &&
         !BbToggle::Disabled(BbToggle::RecorderFences) &&
-        !rasterizer.GetBufferCache().IsRegionGpuModified(dst_addr, num_bytes)) {
+        (!Core::Memory::Instance()->IsValidGpuMapping(dst_addr, num_bytes) ||
+         !rasterizer.GetBufferCache().IsRegionGpuModified(dst_addr, num_bytes))) {
         auto* address = write_data->Address<u8*>();
         const u64 landing_seq = VideoCore::LandingGate::Pending();
         rasterizer.GetBufferCache().CheckStableBindings();
         rasterizer.CheckConstants();
-        std::array<u8, 8> value{};
-        std::memcpy(value.data(), write_data->data, num_bytes);
+        u64 value = 0;
+        std::memcpy(&value, write_data->data, num_bytes);
         rasterizer.SignalAfterHostCopies(
             [address, dst_addr, value, num_bytes] {
                 BbStats::NoteFenceWrite(dst_addr, BbStats::FenceWriteData);
-                BbWriteLog::Note(dst_addr, value.data(), num_bytes, BbWriteLog::WriteData);
-                if (!Core::Memory::Instance()->TryWriteBacking(address, value.data(), num_bytes)) {
-                    std::memcpy(address, value.data(), num_bytes);
+                BbWriteLog::Note(dst_addr, &value, num_bytes, BbWriteLog::WriteData);
+                if (!Core::Memory::Instance()->TryWriteBacking(address, &value, num_bytes)) {
+                    StoreFenceRelease(address, value, num_bytes);
                 }
             },
             landing_seq);
         return;
     }
+#endif
     ExecuteWriteDataSync(&rasterizer, *write_data, num_bytes, /*check_bindings=*/true,
                          /*note_fence_stat=*/true);
 }

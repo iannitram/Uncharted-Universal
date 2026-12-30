@@ -52,7 +52,7 @@ impl Display {
             upscale_preset: get("upscale_preset"),
             frame_generation: get("frame_generation"),
             frame_gen_multiplier: parse_frame_gen_multiplier(value.get("frame_gen_multiplier")),
-            stereo_mode: get("stereo_mode"),
+            stereo_mode: parse_stereo_mode(value.get("stereo_mode")).unwrap_or_default(),
         }
     }
 
@@ -101,8 +101,37 @@ impl Display {
             || self
                 .frame_gen_multiplier
                 .is_some_and(|m| (2..=4).contains(&m))
-            || (!self.stereo_mode.is_empty() && self.stereo_mode != "off")
+            || is_active_stereo_mode(&self.stereo_mode)
     }
+}
+
+/// Allowed `stereo_mode` values persisted in `settings.json` (including legacy aliases `"sbs"`
+/// and `"tb"` alongside `"side-by-side"` and `"top-bottom"`).
+pub const STEREO_MODE_CHOICES: [&str; 9] = [
+    "off",
+    "passthrough",
+    "side-by-side",
+    "top-bottom",
+    "sbs",
+    "tb",
+    "anaglyph",
+    "full-sbs",
+    "xreal-auto",
+];
+
+/// Parse a persisted `"stereo_mode"` value; returns `None` when missing, empty, or unknown.
+pub fn parse_stereo_mode(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|mode| STEREO_MODE_CHOICES.contains(mode))
+        .map(str::to_owned)
+}
+
+/// Returns `true` when `mode` is a recognized active stereoscopic 3D mode (not empty or `"off"`).
+pub fn is_active_stereo_mode(mode: &str) -> bool {
+    let trimmed = mode.trim();
+    !trimmed.is_empty() && trimmed != "off" && STEREO_MODE_CHOICES.contains(&trimmed)
 }
 
 /// Allowed fixed `button_prompts` values in `settings.json` (excluding `"automatic"`).
@@ -239,8 +268,11 @@ pub fn run_settings(stored: &Display, profile: &DeviceProfile) -> run_env::Setti
             extra.insert("BB_FRAME_GEN_MULTIPLIER".into(), mult.to_string());
         }
     }
-    if !stored.stereo_mode.is_empty() && stored.stereo_mode != "off" {
-        extra.insert("BB_STEREO_MODE".into(), stored.stereo_mode.clone());
+    if is_active_stereo_mode(&stored.stereo_mode) {
+        extra.insert(
+            "BB_STEREO_MODE".into(),
+            stored.stereo_mode.trim().to_owned(),
+        );
     }
     settings
 }
@@ -414,17 +446,35 @@ mod tests {
     fn partial_settings_with_only_stereo_mode_apply_bb_stereo_mode() {
         let detected = profile::by_id("amd-handheld").unwrap();
         let file = File::new();
-        file.write(r#"{"device_profile":"desktop","stereo_mode":"side-by-side"}"#);
-        let got = load_for_launch(&file.0, detected);
-        assert_eq!(got.profile.id, "desktop");
-        assert_eq!(
-            got.settings.extra.get("BB_STEREO_MODE").map(String::as_str),
-            Some("side-by-side")
-        );
+        for mode in [
+            "passthrough",
+            "side-by-side",
+            "top-bottom",
+            "sbs",
+            "tb",
+            "anaglyph",
+            "full-sbs",
+            "xreal-auto",
+        ] {
+            file.write(&format!(
+                r#"{{"device_profile":"desktop","stereo_mode":"{mode}"}}"#
+            ));
+            let got = load_for_launch(&file.0, detected);
+            assert_eq!(got.profile.id, "desktop");
+            assert_eq!(
+                got.settings.extra.get("BB_STEREO_MODE").map(String::as_str),
+                Some(mode),
+                "mode={mode}"
+            );
+        }
 
-        file.write(r#"{"device_profile":"desktop","stereo_mode":"off"}"#);
-        let off = load_for_launch(&file.0, detected);
-        assert_eq!(off.settings, run_env::Settings::default());
+        for ignored in ["off", "", "unknown-mode"] {
+            file.write(&format!(
+                r#"{{"device_profile":"desktop","stereo_mode":"{ignored}"}}"#
+            ));
+            let off = load_for_launch(&file.0, detected);
+            assert_eq!(off.settings, run_env::Settings::default(), "{ignored:?}");
+        }
     }
 
     #[test]

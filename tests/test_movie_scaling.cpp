@@ -5,7 +5,8 @@
 #include "bbport_movie.h"
 #include "bbport_render_size.h"
 #include "portable.h"
-#if __has_include(<libavcodec/avcodec.h>) && __has_include(<fmt/ranges.h>)
+#if __has_include(<libavcodec/avcodec.h>) && __has_include(<fmt/ranges.h>) && \
+    __has_include("core/libraries/videodec/videodec2_impl.h")
 #define BB_MOVIE_TEST_HAVE_FFMPEG 1
 #include "core/libraries/videodec/video_utils.h"
 #include "core/libraries/videodec/videodec2_impl.h"
@@ -22,6 +23,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
 #include <tuple>
 #include <vector>
 
@@ -240,6 +245,283 @@ void TestRenderSizeParsing() {
     }
 }
 
+void TestStereoMovieHelpers() {
+    using BbMovie::MovieStereoMode;
+
+    // 1. MovieStereoFromSetting mapping (Off=0, Passthrough=1, Half-SBS=2, Top-Bottom=3,
+    //    Anaglyph=4, Full-SBS=5, XrealAuto=6, unknown/negative).
+    static_assert(BbMovie::MovieStereoFromSetting(0) == MovieStereoMode::Mono2D);
+    static_assert(BbMovie::MovieStereoFromSetting(1) == MovieStereoMode::Mono2D);
+    static_assert(BbMovie::MovieStereoFromSetting(2) == MovieStereoMode::HalfSbs);
+    static_assert(BbMovie::MovieStereoFromSetting(3) == MovieStereoMode::Mono2D);
+    static_assert(BbMovie::MovieStereoFromSetting(4) == MovieStereoMode::Mono2D);
+    static_assert(BbMovie::MovieStereoFromSetting(5) == MovieStereoMode::FullSbs);
+    static_assert(BbMovie::MovieStereoFromSetting(6) == MovieStereoMode::Mono2D);
+    static_assert(BbMovie::MovieStereoFromSetting(-1) == MovieStereoMode::Mono2D);
+    static_assert(BbMovie::MovieStereoFromSetting(99) == MovieStereoMode::Mono2D);
+    assert(std::strcmp(BbMovie::MovieStereoModeName(MovieStereoMode::Mono2D), "2D") == 0);
+    assert(std::strcmp(BbMovie::MovieStereoModeName(MovieStereoMode::HalfSbs), "Half SBS") == 0);
+    assert(std::strcmp(BbMovie::MovieStereoModeName(MovieStereoMode::FullSbs), "Full SBS") == 0);
+
+    // 2. Output geometry & NV12 even-per-eye alignment.
+    constexpr auto kMono = BbMovie::ComputeMovieStereoOutput(1920, 1080, MovieStereoMode::Mono2D);
+    static_assert(kMono.IsValid() && kMono.width == 1920u && kMono.height == 1080u &&
+                  kMono.half_width == 1920u);
+    constexpr auto kMonoOdd = BbMovie::ComputeMovieStereoOutput(1921, 1081, MovieStereoMode::Mono2D);
+    static_assert(kMonoOdd.width == 1921u && kMonoOdd.height == 1081u && kMonoOdd.half_width == 1921u);
+
+    constexpr auto kHalf = BbMovie::ComputeMovieStereoOutput(1920, 1080, MovieStereoMode::HalfSbs);
+    static_assert(kHalf.IsValid() && kHalf.width == 1920u && kHalf.height == 1080u &&
+                  kHalf.half_width == 960u);
+    constexpr auto kHalfOdd = BbMovie::ComputeMovieStereoOutput(1922, 1081, MovieStereoMode::HalfSbs);
+    static_assert(kHalfOdd.IsValid() && kHalfOdd.width == 1920u && kHalfOdd.height == 1080u &&
+                  kHalfOdd.half_width == 960u);
+    static_assert((kHalfOdd.half_width & 1u) == 0u);
+
+    constexpr auto kFull = BbMovie::ComputeMovieStereoOutput(1920, 1080, MovieStereoMode::FullSbs);
+    static_assert(kFull.IsValid() && kFull.width == 3840u && kFull.height == 1080u &&
+                  kFull.half_width == 1920u);
+    constexpr auto kFullClamped =
+        BbMovie::ComputeMovieStereoOutput(1920, 1080, MovieStereoMode::FullSbs, 2560u);
+    static_assert(kFullClamped.IsValid() && kFullClamped.width == 2560u &&
+                  kFullClamped.height == 1080u && kFullClamped.half_width == 1280u);
+    constexpr auto kFullOddClamp =
+        BbMovie::ComputeMovieStereoOutput(1920, 1080, MovieStereoMode::FullSbs, 2563u);
+    static_assert(kFullOddClamp.IsValid() && kFullOddClamp.width == 2560u &&
+                  kFullOddClamp.half_width == 1280u);
+    static_assert(!BbMovie::ComputeMovieStereoOutput(0, 1080, MovieStereoMode::HalfSbs).IsValid());
+    static_assert(!BbMovie::ComputeMovieStereoOutput(1920, 0, MovieStereoMode::FullSbs).IsValid());
+    static_assert(!BbMovie::ComputeMovieStereoOutput(3, 1080, MovieStereoMode::HalfSbs).IsValid());
+    static_assert(!BbMovie::ComputeMovieStereoOutput(1920, 1080, MovieStereoMode::FullSbs, 3u).IsValid());
+    static_assert(BbMovie::ComputeMovieStereoOutput(0xFFFFFFFFu, 1080, MovieStereoMode::FullSbs)
+                      .IsValid());
+
+    // 3. Depth & override string parsing.
+    assert(std::fabs(BbMovie::ParseMovieStereoDepth(nullptr) - BbMovie::kDefaultMovieStereoDepth) <
+           1e-6f);
+    assert(std::fabs(BbMovie::ParseMovieStereoDepth("") - BbMovie::kDefaultMovieStereoDepth) < 1e-6f);
+    assert(std::fabs(BbMovie::ParseMovieStereoDepth("bogus") - BbMovie::kDefaultMovieStereoDepth) <
+           1e-6f);
+    assert(std::fabs(BbMovie::ParseMovieStereoDepth("0.015junk") -
+                     BbMovie::kDefaultMovieStereoDepth) < 1e-6f);
+    assert(std::fabs(BbMovie::ParseMovieStereoDepth("0.02") - 0.02f) < 1e-6f);
+    assert(std::fabs(BbMovie::ParseMovieStereoDepth("0.9") - 0.05f) < 1e-6f);
+    assert(std::fabs(BbMovie::ParseMovieStereoDepth("-0.1") - 0.0f) < 1e-6f);
+
+    MovieStereoMode parsed = MovieStereoMode::Mono2D;
+    assert(BbMovie::ParseMovieStereoModeOverride("0", parsed) && parsed == MovieStereoMode::Mono2D);
+    assert(BbMovie::ParseMovieStereoModeOverride(" 2D ", parsed) &&
+           parsed == MovieStereoMode::Mono2D);
+    assert(BbMovie::ParseMovieStereoModeOverride("2", parsed) && parsed == MovieStereoMode::HalfSbs);
+    assert(BbMovie::ParseMovieStereoModeOverride("Half-SBS", parsed) &&
+           parsed == MovieStereoMode::HalfSbs);
+    assert(BbMovie::ParseMovieStereoModeOverride("5", parsed) && parsed == MovieStereoMode::FullSbs);
+    assert(BbMovie::ParseMovieStereoModeOverride("FULL_SBS", parsed) &&
+           parsed == MovieStereoMode::FullSbs);
+    assert(!BbMovie::ParseMovieStereoModeOverride("", parsed));
+    assert(!BbMovie::ParseMovieStereoModeOverride(nullptr, parsed));
+    assert(!BbMovie::ParseMovieStereoModeOverride("anaglyph", parsed));
+
+    // 4. Real-time NV12 2D -> 3D SBS conversion checks.
+    constexpr std::uint32_t kSrcW = 160u;
+    constexpr std::uint32_t kSrcH = 80u;
+    constexpr int kSrcYStride = 192; // Padded stride verifies no out-of-bounds/stride mismatch.
+    constexpr int kSrcUvStride = 192;
+    std::vector<std::uint8_t> src_y(static_cast<std::size_t>(kSrcYStride) * kSrcH, 60u);
+    std::vector<std::uint8_t> src_uv(static_cast<std::size_t>(kSrcUvStride) * (kSrcH / 2u), 128u);
+    // Bright vertical foreground bar with distinct chroma on a non-black mid-gray background
+    // so both parallax direction and zero-black-border edge clamping are verified strictly.
+    for (std::uint32_t y = 0; y < kSrcH; ++y) {
+        std::uint8_t* row = src_y.data() + static_cast<std::size_t>(y) * kSrcYStride;
+        for (std::uint32_t x = 0; x < kSrcW; ++x) {
+            const bool in_bar = (x >= 72u && x < 88u);
+            row[x] = in_bar ? 235u : 60u;
+        }
+    }
+    for (std::uint32_t cy = 0; cy < kSrcH / 2u; ++cy) {
+        std::uint8_t* row = src_uv.data() + static_cast<std::size_t>(cy) * kSrcUvStride;
+        for (std::uint32_t cx = 0; cx < kSrcW / 2u; ++cx) {
+            const bool in_bar = (cx >= 36u && cx < 44u);
+            row[cx * 2u] = in_bar ? 64u : 128u;
+            row[cx * 2u + 1u] = in_bar ? 200u : 128u;
+        }
+    }
+
+    // Mono2D must preserve Y and UV bit-for-bit.
+    std::vector<std::uint8_t> mono_y(static_cast<std::size_t>(kSrcW) * kSrcH, 0u);
+    std::vector<std::uint8_t> mono_uv(static_cast<std::size_t>(kSrcW) * (kSrcH / 2u), 0u);
+    assert(BbMovie::ConvertNv12ToSbs(src_y.data(), kSrcYStride, src_uv.data(), kSrcUvStride, kSrcW,
+                                     kSrcH, mono_y.data(), static_cast<int>(kSrcW), mono_uv.data(),
+                                     static_cast<int>(kSrcW), MovieStereoMode::Mono2D, 0.05f));
+    for (std::uint32_t y = 0; y < kSrcH; ++y) {
+        assert(std::memcmp(mono_y.data() + static_cast<std::size_t>(y) * kSrcW,
+                           src_y.data() + static_cast<std::size_t>(y) * kSrcYStride, kSrcW) == 0);
+    }
+    for (std::uint32_t cy = 0; cy < kSrcH / 2u; ++cy) {
+        assert(std::memcmp(mono_uv.data() + static_cast<std::size_t>(cy) * kSrcW,
+                           src_uv.data() + static_cast<std::size_t>(cy) * kSrcUvStride,
+                           kSrcW) == 0);
+    }
+
+    auto eye_luma_centroid = [](const std::uint8_t* plane, int stride, std::uint32_t x_off,
+                                std::uint32_t eye_w, std::uint32_t y_row) -> double {
+        double sum_w = 0.0;
+        double sum_xw = 0.0;
+        const std::uint8_t* row = plane + static_cast<std::size_t>(y_row) * stride + x_off;
+        for (std::uint32_t x = 0; x < eye_w; ++x) {
+            const double w = static_cast<double>(row[x]) - 60.0;
+            if (w > 0.0) {
+                sum_w += w;
+                sum_xw += w * static_cast<double>(x);
+            }
+        }
+        return sum_w > 0.0 ? (sum_xw / sum_w) : -1.0;
+    };
+
+    // Half-SBS: 160x80 -> left [0, 80), right [80, 160), distinct opposite parallax & no black edges.
+    std::vector<std::uint8_t> hsbs_y(static_cast<std::size_t>(kSrcW) * kSrcH, 0u);
+    std::vector<std::uint8_t> hsbs_uv(static_cast<std::size_t>(kSrcW) * (kSrcH / 2u), 0u);
+    assert(BbMovie::ConvertNv12ToSbs(src_y.data(), kSrcYStride, src_uv.data(), kSrcUvStride, kSrcW,
+                                     kSrcH, hsbs_y.data(), static_cast<int>(kSrcW), hsbs_uv.data(),
+                                     static_cast<int>(kSrcW), MovieStereoMode::HalfSbs, 0.04f));
+    const double hl_near = eye_luma_centroid(hsbs_y.data(), static_cast<int>(kSrcW), 0u, 80u, 70u);
+    const double hr_near = eye_luma_centroid(hsbs_y.data(), static_cast<int>(kSrcW), 80u, 80u, 70u);
+    assert(hl_near > 0.0 && hr_near > 0.0 && std::fabs(hl_near - hr_near) > 0.25);
+    assert(hl_near > hr_near); // Orthoscopic crossed parallax: near foreground shifts right in left eye.
+    for (std::uint32_t y = 0; y < kSrcH; ++y) {
+        const std::uint8_t* row = hsbs_y.data() + static_cast<std::size_t>(y) * kSrcW;
+        // Source min luma is 60; edge clamping must prevent any black (0 or 16) border strips.
+        assert(row[0] >= 58u && row[79] >= 58u && row[80] >= 58u && row[159] >= 58u);
+    }
+    // Check chroma plane also exhibits left/right stereo difference on the foreground row.
+    bool chroma_differs = false;
+    const std::uint8_t* hsbs_uv_row = hsbs_uv.data() + static_cast<std::size_t>(35u) * kSrcW;
+    for (std::uint32_t i = 0; i < 80u; ++i) {
+        if (hsbs_uv_row[i] != hsbs_uv_row[80u + i]) {
+            chroma_differs = true;
+            break;
+        }
+    }
+    assert(chroma_differs);
+
+    // Zero depth produces identical left and right eyes.
+    assert(BbMovie::ConvertNv12ToSbs(src_y.data(), kSrcYStride, src_uv.data(), kSrcUvStride, kSrcW,
+                                     kSrcH, hsbs_y.data(), static_cast<int>(kSrcW), hsbs_uv.data(),
+                                     static_cast<int>(kSrcW), MovieStereoMode::HalfSbs, 0.0f));
+    for (std::uint32_t y = 0; y < kSrcH; ++y) {
+        const std::uint8_t* row = hsbs_y.data() + static_cast<std::size_t>(y) * kSrcW;
+        assert(std::memcmp(row, row + 80u, 80u) == 0);
+    }
+
+    // Full-SBS: 320x80 -> left [0, 160), right [160, 320), distinct parallax & no black edges.
+    constexpr std::uint32_t kFullW = kSrcW * 2u;
+    std::vector<std::uint8_t> fsbs_y(static_cast<std::size_t>(kFullW) * kSrcH, 0u);
+    std::vector<std::uint8_t> fsbs_uv(static_cast<std::size_t>(kFullW) * (kSrcH / 2u), 0u);
+    assert(BbMovie::ConvertNv12ToSbs(src_y.data(), kSrcYStride, src_uv.data(), kSrcUvStride, kSrcW,
+                                     kSrcH, fsbs_y.data(), static_cast<int>(kFullW), fsbs_uv.data(),
+                                     static_cast<int>(kFullW), MovieStereoMode::FullSbs, 0.04f));
+    const double fl_near =
+        eye_luma_centroid(fsbs_y.data(), static_cast<int>(kFullW), 0u, kSrcW, 70u);
+    const double fr_near =
+        eye_luma_centroid(fsbs_y.data(), static_cast<int>(kFullW), kSrcW, kSrcW, 70u);
+    assert(fl_near > 0.0 && fr_near > 0.0 && std::fabs(fl_near - fr_near) > 0.5);
+    assert(fl_near > fr_near);
+    for (std::uint32_t y = 0; y < kSrcH; ++y) {
+        const std::uint8_t* row = fsbs_y.data() + static_cast<std::size_t>(y) * kFullW;
+        assert(row[0] >= 58u && row[kSrcW - 1u] >= 58u && row[kSrcW] >= 58u &&
+               row[kFullW - 1u] >= 58u);
+    }
+
+    // Invalid inputs rejected cleanly.
+    assert(!BbMovie::ConvertNv12ToSbs(nullptr, kSrcYStride, src_uv.data(), kSrcUvStride, kSrcW,
+                                      kSrcH, fsbs_y.data(), static_cast<int>(kFullW),
+                                      fsbs_uv.data(), static_cast<int>(kFullW),
+                                      MovieStereoMode::FullSbs, 0.02f));
+    assert(!BbMovie::ConvertNv12ToSbs(src_y.data(), kSrcYStride, src_uv.data(), kSrcUvStride, kSrcW,
+                                      kSrcH, fsbs_y.data(), static_cast<int>(kSrcW),
+                                      fsbs_uv.data(), static_cast<int>(kFullW),
+                                      MovieStereoMode::FullSbs, 0.02f));
+    assert(!BbMovie::ConvertNv12ToSbs(src_y.data(), 70000, src_uv.data(), 70000, 65536u, kSrcH,
+                                      fsbs_y.data(), 140000, fsbs_uv.data(), 140000,
+                                      MovieStereoMode::FullSbs, 0.02f));
+
+    // Odd-width Mono2D copies full luma width and even-aligned UV pairs cleanly.
+    std::vector<std::uint8_t> odd_y(161u * 81u, 77u);
+    std::vector<std::uint8_t> odd_uv(160u * 40u, 140u);
+    std::vector<std::uint8_t> odd_dst_y(161u * 81u, 0u);
+    std::vector<std::uint8_t> odd_dst_uv(160u * 40u, 0u);
+    assert(BbMovie::ConvertNv12ToSbs(odd_y.data(), 161, odd_uv.data(), 160, 161u, 81u,
+                                     odd_dst_y.data(), 161, odd_dst_uv.data(), 160,
+                                     MovieStereoMode::Mono2D, 0.0f));
+    assert(odd_dst_y.back() == 77u && odd_dst_uv.back() == 140u);
+
+    // Active stereo movie frame signal for Presenter eye-half cropping.
+    assert(!BbMovie::IsStereoMovieFrameActive());
+    BbMovie::NoteStereoMovieFrame(true);
+    assert(BbMovie::IsStereoMovieFrameActive());
+    BbMovie::NoteStereoMovieFrame(false);
+    assert(!BbMovie::IsStereoMovieFrameActive());
+
+    // 5. MovieStereoSwitcher live mid-movie transitions.
+    BbMovie::MovieStereoSwitcher switcher;
+    assert(!switcher.Update(0, 0, false));
+    assert(switcher.active_mode == MovieStereoMode::Mono2D);
+    assert(switcher.Update(5, 1, false));
+    assert(switcher.active_mode == MovieStereoMode::FullSbs && switcher.last_generation == 1u);
+    assert(!switcher.Update(5, 1, false));
+    assert(switcher.Update(0, 2, false));
+    assert(switcher.active_mode == MovieStereoMode::Mono2D && switcher.last_generation == 2u);
+    assert(!switcher.Update(4, 3, false)); // Anaglyph maps to Mono2D: no spurious switch.
+    assert(switcher.active_mode == MovieStereoMode::Mono2D && switcher.last_generation == 3u);
+    assert(switcher.Update(2, 4, false));
+    assert(switcher.active_mode == MovieStereoMode::HalfSbs && switcher.last_generation == 4u);
+    assert(switcher.UpdateWithOverride("full-sbs", 0, 5, false));
+    assert(switcher.active_mode == MovieStereoMode::FullSbs);
+    assert(switcher.UpdateWithOverride("invalid", 0, 6, false));
+    assert(switcher.active_mode == MovieStereoMode::Mono2D);
+
+    // 6. Sidecar path resolution helper (pure path logic + temporary disk check, zero game data).
+    assert(BbMovie::BuildStereoMovieSidecarPath("", MovieStereoMode::HalfSbs).empty());
+    assert(BbMovie::BuildStereoMovieSidecarPath("/movies/intro.mp4", MovieStereoMode::Mono2D)
+               .empty());
+    assert(BbMovie::BuildStereoMovieSidecarPath("/movies/intro.mp4", MovieStereoMode::HalfSbs) ==
+           "/movies/intro_sbs.mp4");
+    assert(BbMovie::BuildStereoMovieSidecarPath("/movies/intro.mp4", MovieStereoMode::FullSbs) ==
+           "/movies/intro_fullsbs.mp4");
+    assert(BbMovie::BuildStereoMovieSidecarPath("C:\\movies\\cut.scene.mp4",
+                                                MovieStereoMode::HalfSbs) ==
+           "C:\\movies\\cut.scene_sbs.mp4");
+    assert(BbMovie::BuildStereoMovieSidecarPath("/movies/dir.v1/intro", MovieStereoMode::HalfSbs) ==
+           "/movies/dir.v1/intro_sbs");
+    assert(BbMovie::BuildStereoMovieSidecarPath("/movies/intro_sbs.mp4",
+                                                MovieStereoMode::HalfSbs) ==
+           "/movies/intro_sbs.mp4");
+
+    std::error_code ec;
+    const std::filesystem::path tmp_dir =
+        std::filesystem::temp_directory_path(ec) / "bb_movie_sidecar_test";
+    if (!ec) {
+        std::filesystem::remove_all(tmp_dir, ec);
+        std::filesystem::create_directories(tmp_dir, ec);
+        const std::filesystem::path base_movie = tmp_dir / "sample.mp4";
+        const std::filesystem::path half_sidecar = tmp_dir / "sample_sbs.mp4";
+        {
+            std::ofstream ofs(half_sidecar);
+            ofs << "x";
+        }
+        assert(BbMovie::ResolveStereoMovieSidecarPath(base_movie.string(),
+                                                      MovieStereoMode::HalfSbs) ==
+               half_sidecar.string());
+        assert(BbMovie::ResolveStereoMovieSidecarPath(base_movie.string(),
+                                                      MovieStereoMode::FullSbs)
+                   .empty());
+        assert(BbMovie::ResolveStereoMovieSidecarPath(base_movie.string(),
+                                                      MovieStereoMode::Mono2D)
+                   .empty());
+        std::filesystem::remove_all(tmp_dir, ec);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -396,6 +678,9 @@ int main() {
     assert((odd_fit.width & 1u) == 0u && (odd_fit.height & 1u) == 0u);
     assert((odd_fit.left & 1u) == 0u && (odd_fit.top & 1u) == 0u);
     assert(!BbMovie::NeedsCpuScale(1, 1080, 1920, 1080));
+
+    // 7. Track 4 R4.06: 3D Half-SBS / Full-SBS geometry, live switcher, NV12 conversion, sidecars.
+    TestStereoMovieHelpers();
 
     std::printf("test_movie_scaling: ok\n");
     return 0;

@@ -13,6 +13,7 @@
 #include "common/logging/log.h"
 #include "sdl_window.h"
 #include "bbport_overlay.h"
+#include "bbport_xreal.h"
 #include "video_core/renderer_vulkan/vk_frame_capture.h"
 
 namespace {
@@ -151,6 +152,7 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, bool follow_dis
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         UNREACHABLE_MSG("Failed to initialize SDL video: {}", SDL_GetError());
     }
+    BbXreal::GlobalMonitor().Poll(true);
     const char* fullscreen = std::getenv("BB_FULLSCREEN");
     const bool fullscreen_desktop = fullscreen && fullscreen[0] == '1';
     if (follow_display && !fullscreen_desktop) {
@@ -215,6 +217,7 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title, bool follow_dis
 WindowSDL::WindowSDL(s32 width_, s32 height_, WindowSystemInfo external_info)
     : width{width_ > 0 ? width_ : 1280}, height{height_ > 0 ? height_ : 720},
       window{nullptr}, window_info{external_info} {
+    BbXreal::GlobalMonitor().Poll(true);
     LOG_INFO(Frontend, "External host surface {}x{} (type={})", GetWidth(), GetHeight(),
              static_cast<u32>(window_info.type));
 }
@@ -250,6 +253,7 @@ void WindowSDL::UpdateTextTitle() {
 
 bool WindowSDL::PollEvents() {
     if (!window) {
+        BbXreal::GlobalMonitor().Poll(false);
         return is_open.load(std::memory_order_relaxed);
     }
     {
@@ -278,6 +282,7 @@ bool WindowSDL::PollEvents() {
             mouse_buttons = 0;
         }
     }
+    bool xreal_display_changed = false;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (text_active && (event.type == SDL_EVENT_TEXT_INPUT || event.type == SDL_EVENT_KEY_DOWN)) {
@@ -347,12 +352,21 @@ bool WindowSDL::PollEvents() {
             mouse_buttons = 0;
             break;
         }
+        case SDL_EVENT_DISPLAY_ADDED:
+        case SDL_EVENT_DISPLAY_REMOVED:
+        case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+        case SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED:
+        case SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED:
+        case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            xreal_display_changed = true;
+            break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
         case SDL_EVENT_WINDOW_RESIZED: {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(window, &w, &h);
             width = w;
             height = h;
+            xreal_display_changed = true;
             break;
         }
         case SDL_EVENT_QUIT:
@@ -363,6 +377,7 @@ bool WindowSDL::PollEvents() {
             break;
         }
     }
+    BbXreal::GlobalMonitor().Poll(xreal_display_changed);
     return is_open;
 }
 

@@ -537,7 +537,7 @@ fn notes_document_supported_aspects_and_bar_fallback() {
 }
 
 #[test]
-fn stereo_mode_defaults_off_cycles_and_maps_to_bb_stereo_mode_for_u3_only() {
+fn stereo_mode_defaults_off_cycles_and_maps_to_bb_stereo_mode_for_all_games() {
     let mut vm = SettingsVm::new(Stored::default(), desktop(), None);
     assert_eq!(vm.stored().stereo_mode, "off");
     let init_run = launch_settings::run_settings(&vm.stored().display.for_launch(), desktop());
@@ -550,9 +550,16 @@ fn stereo_mode_defaults_off_cycles_and_maps_to_bb_stereo_mode_for_u3_only() {
             .unwrap();
     vm.focus = Grid::at(row, 0);
 
-    for expected in ["passthrough", "side-by-side", "top-bottom"] {
+    for expected in [
+        "passthrough",
+        "side-by-side",
+        "top-bottom",
+        "anaglyph",
+        "full-sbs",
+        "xreal-auto",
+    ] {
         let SettingsCommand::Save(saved) = vm.handle(Input::Move(Nav::Right)) else {
-            panic!("expected Save for stereo mode change");
+            panic!("expected Save for stereo mode change to {expected}");
         };
         assert_eq!(saved.stereo_mode, expected);
         let run = launch_settings::run_settings(&saved.display.for_launch(), desktop());
@@ -560,27 +567,62 @@ fn stereo_mode_defaults_off_cycles_and_maps_to_bb_stereo_mode_for_u3_only() {
             run.extra.get("BB_STEREO_MODE").map(String::as_str),
             Some(expected)
         );
-        let u3: std::collections::BTreeMap<_, _> = run_env::build_env(
-            Game::U3,
-            &run,
-            desktop(),
-            &std::collections::BTreeMap::new(),
-        )
-        .unwrap()
-        .into_iter()
-        .collect();
-        assert_eq!(u3.get("BB_STEREO_MODE").map(String::as_str), Some(expected));
-        let u2: std::collections::BTreeMap<_, _> = run_env::build_env(
-            Game::U2,
-            &run,
-            desktop(),
-            &std::collections::BTreeMap::new(),
-        )
-        .unwrap()
-        .into_iter()
-        .collect();
-        assert!(!u2.contains_key("BB_STEREO_MODE"));
+        for game in [Game::U1, Game::U2, Game::U3] {
+            let built: std::collections::BTreeMap<_, _> =
+                run_env::build_env(game, &run, desktop(), &std::collections::BTreeMap::new())
+                    .unwrap()
+                    .into_iter()
+                    .collect();
+            assert_eq!(
+                built.get("BB_STEREO_MODE").map(String::as_str),
+                Some(expected),
+                "{game:?} mode={expected}"
+            );
+        }
     }
+
+    // Activate at the end wraps back to "off" and omits BB_STEREO_MODE across all three games.
+    let SettingsCommand::Save(off_saved) = vm.handle(Input::Activate) else {
+        panic!("expected Save when wrapping stereo mode back to off");
+    };
+    assert_eq!(off_saved.stereo_mode, "off");
+    let off_run = launch_settings::run_settings(&off_saved.display.for_launch(), desktop());
+    assert!(!off_run.extra.contains_key("BB_STEREO_MODE"));
+    for game in [Game::U1, Game::U2, Game::U3] {
+        let built: std::collections::BTreeMap<_, _> = run_env::build_env(
+            game,
+            &off_run,
+            desktop(),
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap()
+        .into_iter()
+        .collect();
+        assert!(!built.contains_key("BB_STEREO_MODE"), "{game:?}");
+    }
+
+    // Legacy "sbs" and "tb" aliases stay preserved in-place without duplicating UI choices.
+    let mut legacy_vm = SettingsVm::new(
+        Stored {
+            display: Display {
+                stereo_mode: "sbs".into(),
+                ..Default::default()
+            },
+            ..Stored::default()
+        },
+        desktop(),
+        None,
+    );
+    assert_eq!(legacy_vm.stored().stereo_mode, "sbs");
+    assert_eq!(
+        legacy_vm.options(Choice::StereoMode).len(),
+        STEREO_MODES.len()
+    );
+    legacy_vm.focus = Grid::at(row, 0);
+    let SettingsCommand::Save(next_after_sbs) = legacy_vm.handle(Input::Move(Nav::Right)) else {
+        panic!("expected Save when stepping right from legacy sbs");
+    };
+    assert_eq!(next_after_sbs.stereo_mode, "top-bottom");
 }
 
 #[test]

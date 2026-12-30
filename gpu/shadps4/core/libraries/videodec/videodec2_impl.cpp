@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <thread>
+#include <unordered_map>
 
 extern "C" {
 #include <libavutil/opt.h>
@@ -24,8 +25,117 @@ extern "C" {
 #include "common/support/avdec.h"
 #include "core/memory.h"
 #include "bbport_movie.h"
+#include "bbport_settings.h"
 
 namespace Libraries::Videodec2 {
+
+namespace {
+
+std::mutex g_stereo_switchers_mutex;
+std::unordered_map<const VdecDecoder*, BbMovie::MovieStereoSwitcher> g_stereo_switchers;
+
+BbMovie::MovieStereoMode UpdateDecoderStereoMode(const VdecDecoder* self) {
+    auto& settings = BbSettings::Get();
+    const int requested = settings.stereo_mode.load(std::memory_order_acquire);
+    const bool xreal_conn = settings.xreal_connected.load(std::memory_order_acquire);
+    const bool xreal_3d = settings.xreal_3d_mode.load(std::memory_order_acquire);
+    const int expected = BbSettings::ResolveEffectiveStereoMode(requested, xreal_conn, xreal_3d);
+    int raw_mode = settings.effective_stereo_mode.load(std::memory_order_acquire);
+    if (raw_mode != expected) {
+        BbSettings::SyncEffectiveStereoMode();
+        raw_mode = settings.effective_stereo_mode.load(std::memory_order_acquire);
+    }
+    const std::uint64_t generation =
+        settings.stereo_mode_generation.load(std::memory_order_acquire);
+    const char* env_override = std::getenv("BB_MOVIE_STEREO_MODE");
+    std::scoped_lock lock{g_stereo_switchers_mutex};
+    auto& switcher = g_stereo_switchers[self];
+    switcher.UpdateWithOverride(env_override, raw_mode, generation, true);
+    return switcher.active_mode;
+}
+
+BbMovie::MovieStereoMode GetDecoderStereoMode(const VdecDecoder* self) {
+    std::scoped_lock lock{g_stereo_switchers_mutex};
+    if (const auto it = g_stereo_switchers.find(self); it != g_stereo_switchers.end()) {
+        return it->second.active_mode;
+    }
+    return BbMovie::MovieStereoMode::Mono2D;
+}
+
+void EraseDecoderStereoMode(const VdecDecoder* self) {
+    bool any_stereo_active = false;
+    {
+        std::scoped_lock lock{g_stereo_switchers_mutex};
+        g_stereo_switchers.erase(self);
+        for (const auto& [dec, sw] : g_stereo_switchers) {
+            (void)dec;
+            if (sw.active_mode != BbMovie::MovieStereoMode::Mono2D) {
+                any_stereo_active = true;
+                break;
+            }
+        }
+    }
+    if (!any_stereo_active) {
+        BbMovie::NoteStereoMovieFrame(false);
+    }
+}
+
+bool WriteHalfSbsToGuestBuffer(u8* dst, u64 luma_size, const AVFrame& frame, u32 src_w, u32 src_h,
+                               u32 decoded_pitch, u32 decoded_height) {
+    const BbMovie::MovieStereoOutput sbs =
+        BbMovie::ComputeMovieStereoOutput(src_w, src_h, BbMovie::MovieStereoMode::HalfSbs);
+    if (!sbs.IsValid() || sbs.width > decoded_pitch || sbs.height > decoded_height) {
+        return false;
+    }
+    u8* const chroma_dst = dst + luma_size;
+    if (!BbMovie::ConvertNv12ToSbs(frame.data[0], frame.linesize[0], frame.data[1],
+                                   frame.linesize[1], src_w, src_h, dst,
+                                   static_cast<int>(decoded_pitch), chroma_dst,
+                                   static_cast<int>(decoded_pitch),
+                                   BbMovie::MovieStereoMode::HalfSbs,
+                                   BbMovie::MovieStereoDepth())) {
+        return false;
+    }
+    // Pad right edge if source width was not divisible by 4 (e.g. 1922 -> 1920 active).
+    if (sbs.width < src_w && sbs.width > 0u) {
+        for (u32 y = 0; y < sbs.height; ++y) {
+            u8* const row = dst + static_cast<std::size_t>(y) * decoded_pitch;
+            std::memset(row + sbs.width, row[sbs.width - 1u], src_w - sbs.width);
+        }
+        if (sbs.width >= 2u) {
+            const u32 active_ch = sbs.height / 2u;
+            for (u32 cy = 0; cy < active_ch; ++cy) {
+                u8* const row = chroma_dst + static_cast<std::size_t>(cy) * decoded_pitch;
+                const u8 last_u = row[sbs.width - 2u];
+                const u8 last_v = row[sbs.width - 1u];
+                for (u32 x = sbs.width; x + 1u < src_w; x += 2u) {
+                    row[x] = last_u;
+                    row[x + 1u] = last_v;
+                }
+            }
+        }
+    }
+    // Extend bottom padding rows up to aligned height (matching CopyNV12Planes).
+    if (sbs.height > 0u && sbs.height < decoded_height) {
+        const u8* const last_y = dst + static_cast<std::size_t>(sbs.height - 1u) * decoded_pitch;
+        for (u32 y = sbs.height; y < decoded_height; ++y) {
+            std::memcpy(dst + static_cast<std::size_t>(y) * decoded_pitch, last_y, src_w);
+        }
+        const u32 active_ch = sbs.height / 2u;
+        const u32 dst_ch = decoded_height / 2u;
+        if (active_ch > 0u && active_ch < dst_ch) {
+            const u8* const last_uv =
+                chroma_dst + static_cast<std::size_t>(active_ch - 1u) * decoded_pitch;
+            for (u32 cy = active_ch; cy < dst_ch; ++cy) {
+                std::memcpy(chroma_dst + static_cast<std::size_t>(cy) * decoded_pitch, last_uv,
+                            src_w);
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
 
 VdecDecoder::SwsCache::~SwsCache() {
     sws_freeContext(ctx);
@@ -53,7 +163,7 @@ SwsContext* VdecDecoder::SwsCache::Get(int sw, int sh, int sfmt, int dw, int dh,
 }
 
 VdecDecoder::VdecDecoder(const OrbisVideodec2DecoderConfigInfo& config_info,
-                         const OrbisVideodec2DecoderMemoryInfo& memory_info) {
+                         [[maybe_unused]] const OrbisVideodec2DecoderMemoryInfo& memory_info) {
     const AVCodec* codec = avcodec_find_decoder(
         config_info.codec_type == OrbisVideodec2CodecType::Avc ? AV_CODEC_ID_H264
                                                                : AV_CODEC_ID_HEVC);
@@ -76,6 +186,7 @@ VdecDecoder::VdecDecoder(const OrbisVideodec2DecoderConfigInfo& config_info,
 }
 
 VdecDecoder::~VdecDecoder() {
+    EraseDecoderStereoMode(this);
     avcodec_free_context(&m_codec_context);
     av_frame_free(&m_scaled);
 }
@@ -250,7 +361,20 @@ s32 VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
         return ORBIS_VIDEODEC2_ERROR_FRAME_BUFFER_SIZE;
     }
     const u64 decoded_frame_size = luma_size + chroma_size;
-    Videodec::CopyNV12Data((u8*)frame_buffer.frame_buffer, payload_capacity, frame, height_align);
+    // Track live 2D <-> Half-SBS <-> Full-SBS switches every frame with zero decoder reset.
+    const BbMovie::MovieStereoMode stereo_mode = UpdateDecoderStereoMode(this);
+    // In Half-SBS (and as the guest-buffer fallback for Full-SBS when no wider scratch frame is
+    // mapped), convert directly into the game's NV12 buffer so frame capacity never overflows.
+    bool wrote_stereo_guest = false;
+    if (stereo_mode != BbMovie::MovieStereoMode::Mono2D) {
+        wrote_stereo_guest =
+            WriteHalfSbsToGuestBuffer(static_cast<u8*>(frame_buffer.frame_buffer), luma_size, frame,
+                                      src_width, src_height, decoded_pitch, decoded_height);
+    }
+    if (!wrote_stereo_guest) {
+        Videodec::CopyNV12Data((u8*)frame_buffer.frame_buffer, payload_capacity, frame,
+                               height_align);
+    }
     // Render resolution (bbport_movie.h): the decoded layout (chroma after the luma rows aligned
     // to 16), and with a copy scaled to the movie display size the frame is reported at that size:
     // the movie player's conversion shader spans the frame size it is given.
@@ -259,10 +383,13 @@ s32 VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
                          Common::AlignUp<u32>(frame.height, height_align));
     u32 shown_width = (u32)frame.width, shown_height = (u32)frame.height;
     u32 shown_align = height_align; // the Deck's 720p fit (FitToMaxSize) aligns rows to 64
-    if (WriteMovieCopy(frame, base)) {
+    const bool wrote_movie_copy = WriteMovieCopy(frame, base);
+    if (wrote_movie_copy) {
         BbMovie::DisplaySize(shown_width, shown_height);
         shown_align = 16;
     }
+    BbMovie::NoteStereoMovieFrame(stereo_mode != BbMovie::MovieStereoMode::Mono2D &&
+                                  (wrote_stereo_guest || wrote_movie_copy));
     frame_buffer.is_accepted = true;
 
     const auto width = Common::AlignUp<u32>(shown_width, 16);
@@ -315,53 +442,33 @@ s32 VdecDecoder::Output(AVFrame& frame, OrbisVideodec2FrameBuffer& frame_buffer,
 
 // Render resolution (BB_MOVIE_SIZE, bbport_movie.h; after BilalReloaded's Uncharted PC port): the
 // frame also scaled to the display size the movie player reads it with, into the scratch frame
-// of the game's frame buffer at base. True when written.
+// of the game's frame buffer at base. Also handles live 3D Half-SBS / Full-SBS conversion and
+// overwrites any pre-existing scratch frame when switching back to Mono2D mid-movie. True when written.
 bool VdecDecoder::WriteMovieCopy(const AVFrame& frame, u64 base) {
     u32 width = 0, height = 0;
-    if (!BbMovie::DisplaySize(width, height) ||
-        !BbMovie::NeedsCpuScale(width, height, (u32)frame.width, (u32)frame.height)) {
+    if (!BbMovie::DisplaySize(width, height)) {
         return false;
     }
-    u8* dst = BbMovie::ScratchFrame(base);
-    if (!dst) {
-        return false;
-    }
-    if (!m_scaled) {
-        m_scaled = av_frame_alloc();
-    }
-    if (!m_scaled) {
-        return false;
-    }
-    // The movie keeps its own shape inside the display size: black bars at the top and bottom
-    // (16:10) or at the sides (ultrawide) instead of a stretched picture.
     // bbport: reject non-positive signed AVFrame dimensions before unsigned cast (#675, #940).
     if (frame.width <= 0 || frame.height <= 0) {
         return false;
     }
-    // bbport: reuse shared NV12-even-aligned ComputeMovieFitRect and reject degenerate 0-extent fits (#675, #940).
-    const BbMovie::MovieFitRect fit =
-        BbMovie::ComputeMovieFitRect(width, height, static_cast<u32>(frame.width),
-                                     static_cast<u32>(frame.height));
-    if (fit.width == 0u || fit.height == 0u) {
+    const u32 src_w = static_cast<u32>(frame.width);
+    const u32 src_h = static_cast<u32>(frame.height);
+    const BbMovie::MovieStereoMode stereo_mode = GetDecoderStereoMode(this);
+    const bool has_existing_scratch = BbMovie::HasScratchFrame(base);
+
+    const bool use_full_sbs = stereo_mode == BbMovie::MovieStereoMode::FullSbs;
+    const bool needs_cpu_scale = BbMovie::NeedsCpuScale(width, height, src_w, src_h);
+    const bool full_sbs_benefits_from_scratch = use_full_sbs && (width > src_w || needs_cpu_scale);
+    const bool needs_mono_or_half_scratch =
+        !use_full_sbs && (needs_cpu_scale || has_existing_scratch);
+    if (!full_sbs_benefits_from_scratch && !(use_full_sbs && has_existing_scratch) &&
+        !needs_mono_or_half_scratch) {
         return false;
     }
-    const u32 fit_width = fit.width, fit_height = fit.height;
-    const u32 left = fit.left, top = fit.top;
-    if ((u32)m_scaled->width != fit_width || (u32)m_scaled->height != fit_height) {
-        av_frame_unref(m_scaled);
-        m_scaled->format = AV_PIX_FMT_NV12;
-        m_scaled->width = (int)fit_width;
-        m_scaled->height = (int)fit_height;
-        if (av_frame_get_buffer(m_scaled, 0) < 0) {
-            av_frame_unref(m_scaled);
-            return false;
-        }
-    }
-    SwsContext* scale_ctx = m_scale_cache.Get(frame.width, frame.height, AV_PIX_FMT_NV12,
-                                              (int)fit_width, (int)fit_height, AV_PIX_FMT_NV12,
-                                              SWS_BICUBIC);
-    if (!scale_ctx || sws_scale(scale_ctx, frame.data, frame.linesize, 0, frame.height,
-                                m_scaled->data, m_scaled->linesize) < 0) {
+    u8* dst = BbMovie::ScratchFrame(base);
+    if (!dst) {
         return false;
     }
     const u32 pitch = BbMovie::ScaledPitch(), rows = BbMovie::ScaledRows();
@@ -374,12 +481,118 @@ bool VdecDecoder::WriteMovieCopy(const AVFrame& frame, u64 base) {
     u8* chroma = copy + luma_bytes;
     std::memset(copy, 16, luma_bytes);
     std::memset(chroma, 128, bytes - luma_bytes);
-    for (u32 y = 0; y < fit_height; ++y) {
-        std::memcpy(copy + (u64)(top + y) * pitch + left,
-                    m_scaled->data[0] + (u64)y * m_scaled->linesize[0], fit_width);
-        if (y < fit_height / 2) {
-            std::memcpy(chroma + (u64)(top / 2 + y) * chroma_pitch + left,
-                        m_scaled->data[1] + (u64)y * m_scaled->linesize[1], fit_width);
+
+    // The movie keeps its own shape inside the display size: black bars at the top and bottom
+    // (16:10) or at the sides (ultrawide) instead of a stretched picture.
+    // bbport: reuse shared NV12-even-aligned ComputeMovieFitRect and reject degenerate 0-extent fits (#675, #940).
+    const BbMovie::MovieFitRect fit = BbMovie::ComputeMovieFitRect(width, height, src_w, src_h);
+    if (fit.width == 0u || fit.height == 0u) {
+        return false;
+    }
+    const u32 fit_width = fit.width, fit_height = fit.height;
+    const u32 left = fit.left, top = fit.top;
+
+    if (stereo_mode != BbMovie::MovieStereoMode::Mono2D) {
+        const u32 half_canvas_w = BbMovie::AlignEvenExtent(width / 2u);
+        const u32 eye_fit_w = BbMovie::AlignEvenExtent(fit_width / 2u);
+        if (half_canvas_w == 0u || eye_fit_w == 0u || eye_fit_w > half_canvas_w ||
+            half_canvas_w * 2u > width) {
+            return false;
+        }
+        const u32 eye_left = BbMovie::AlignEvenExtent((half_canvas_w - eye_fit_w) / 2u);
+        const u32 scale_dst_w =
+            (stereo_mode == BbMovie::MovieStereoMode::FullSbs) ? eye_fit_w : (eye_fit_w * 2u);
+        const std::uint8_t* src_y_ptr = frame.data[0];
+        int src_y_stride = frame.linesize[0];
+        const std::uint8_t* src_uv_ptr = frame.data[1];
+        int src_uv_stride = frame.linesize[1];
+        if (scale_dst_w != src_w || fit_height != src_h) {
+            if (!m_scaled) {
+                m_scaled = av_frame_alloc();
+            }
+            if (!m_scaled) {
+                return false;
+            }
+            if (static_cast<u32>(m_scaled->width) != scale_dst_w ||
+                static_cast<u32>(m_scaled->height) != fit_height) {
+                av_frame_unref(m_scaled);
+                m_scaled->format = AV_PIX_FMT_NV12;
+                m_scaled->width = static_cast<int>(scale_dst_w);
+                m_scaled->height = static_cast<int>(fit_height);
+                if (av_frame_get_buffer(m_scaled, 0) < 0) {
+                    av_frame_unref(m_scaled);
+                    return false;
+                }
+            }
+            SwsContext* scale_ctx =
+                m_scale_cache.Get(frame.width, frame.height, AV_PIX_FMT_NV12,
+                                  static_cast<int>(scale_dst_w), static_cast<int>(fit_height),
+                                  AV_PIX_FMT_NV12, SWS_BICUBIC);
+            if (!scale_ctx || sws_scale(scale_ctx, frame.data, frame.linesize, 0, frame.height,
+                                        m_scaled->data, m_scaled->linesize) < 0) {
+                return false;
+            }
+            src_y_ptr = m_scaled->data[0];
+            src_y_stride = m_scaled->linesize[0];
+            src_uv_ptr = m_scaled->data[1];
+            src_uv_stride = m_scaled->linesize[1];
+        }
+        if (!BbMovie::ConvertNv12ToSbs(src_y_ptr, src_y_stride, src_uv_ptr, src_uv_stride,
+                                       scale_dst_w, fit_height,
+                                       copy + static_cast<u64>(top) * pitch + eye_left,
+                                       static_cast<int>(pitch),
+                                       chroma + static_cast<u64>(top / 2u) * chroma_pitch +
+                                           eye_left,
+                                       static_cast<int>(chroma_pitch), stereo_mode,
+                                       BbMovie::MovieStereoDepth())) {
+            return false;
+        }
+        if (half_canvas_w > eye_fit_w) {
+            const u32 right_src_x = eye_left + eye_fit_w;
+            const u32 right_dst_x = half_canvas_w + eye_left;
+            const u32 gap_bytes = right_dst_x - right_src_x;
+            for (u32 y = 0; y < fit_height; ++y) {
+                u8* const row = copy + static_cast<u64>(top + y) * pitch;
+                std::memmove(row + right_dst_x, row + right_src_x, eye_fit_w);
+                std::memset(row + right_src_x, 16, gap_bytes);
+            }
+            for (u32 cy = 0; cy < fit_height / 2u; ++cy) {
+                u8* const crow = chroma + static_cast<u64>(top / 2u + cy) * chroma_pitch;
+                std::memmove(crow + right_dst_x, crow + right_src_x, eye_fit_w);
+                std::memset(crow + right_src_x, 128, gap_bytes);
+            }
+        }
+    } else {
+        if (!m_scaled) {
+            m_scaled = av_frame_alloc();
+        }
+        if (!m_scaled) {
+            return false;
+        }
+        if ((u32)m_scaled->width != fit_width || (u32)m_scaled->height != fit_height) {
+            av_frame_unref(m_scaled);
+            m_scaled->format = AV_PIX_FMT_NV12;
+            m_scaled->width = (int)fit_width;
+            m_scaled->height = (int)fit_height;
+            if (av_frame_get_buffer(m_scaled, 0) < 0) {
+                av_frame_unref(m_scaled);
+                return false;
+            }
+        }
+        SwsContext* scale_ctx = m_scale_cache.Get(frame.width, frame.height, AV_PIX_FMT_NV12,
+                                                  (int)fit_width, (int)fit_height, AV_PIX_FMT_NV12,
+                                                  SWS_BICUBIC);
+        if (!scale_ctx || sws_scale(scale_ctx, frame.data, frame.linesize, 0, frame.height,
+                                    m_scaled->data, m_scaled->linesize) < 0) {
+            return false;
+        }
+        for (u32 y = 0; y < fit_height; ++y) {
+            std::memcpy(copy + (u64)(top + y) * pitch + left,
+                        m_scaled->data[0] + (u64)y * m_scaled->linesize[0], fit_width);
+            if (y < fit_height / 2) {
+                std::memcpy(chroma + (u64)(top / 2 + y) * chroma_pitch + left,
+                            m_scaled->data[1] + (u64)y * m_scaled->linesize[1], fit_width);
+            }
         }
     }
     // The rows up to the aligned height repeat the last one (sampling at the bottom edge reads
@@ -408,6 +621,7 @@ s32 VdecDecoder::Reset() {
     std::scoped_lock lock{m_decoder_mutex};
     avcodec_flush_buffers(m_codec_context);
     m_last_valid_pts = 0;
+    BbMovie::NoteStereoMovieFrame(false);
     return ORBIS_OK;
 }
 
