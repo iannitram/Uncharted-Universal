@@ -31,6 +31,9 @@ int main() {
     assert(created);
     std::fclose(created);
     bb_test_setenv("BB_CONFIG", path.c_str());
+    // Pin desktop profile so host handheld auto-detection (SteamOS / Z1 Extreme) does not
+    // clamp FSR 4 / DLSS choices during unit testing.
+    bb_test_setenv("BB_DEVICE_PROFILE", "desktop");
     bb_test_unsetenv("BB_UPSCALER");
     bb_test_unsetenv("BB_UPSCALE_PRESET");
     bb_test_unsetenv("BB_RENDER_RES");

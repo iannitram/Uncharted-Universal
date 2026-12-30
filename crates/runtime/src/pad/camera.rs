@@ -633,7 +633,7 @@ impl Camera {
             st.target = heading;
             correction = 0.0;
         }
-        if correction > 90.0 || correction < -90.0 {
+        if !(-90.0..=90.0).contains(&correction) {
             // At most a quarter turn behind.
             correction = if correction > 0.0 { 90.0 } else { -90.0 };
             st.target = wrap_degrees(heading - correction);

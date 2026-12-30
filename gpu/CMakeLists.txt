@@ -526,7 +526,7 @@ add_executable(videodec-bounds-test EXCLUDE_FROM_ALL ../tests/test_videodec_boun
 target_include_directories(videodec-bounds-test PRIVATE "${BB_SHADPS4_CORE_DIR}")
 target_compile_options(videodec-bounds-test PRIVATE -UNDEBUG -Wall -Wextra -Werror)
 
-add_executable(expand-image-test EXCLUDE_FROM_ALL ../tests/test_expand_image.cpp)
+add_executable(expand-image-test EXCLUDE_FROM_ALL ../tests/test_expand_image.cpp ../tests/test_gpu_runtime_stubs.cpp)
 target_include_directories(expand-image-test PRIVATE shim "${BB_SHADPS4_CORE_DIR}")
 # vk_common.h carries clang-only pragmas; GCC (the Linux package build) must not fail on them.
 target_compile_options(expand-image-test PRIVATE -UNDEBUG -Wall -Wextra -Werror -Wno-unknown-pragmas)

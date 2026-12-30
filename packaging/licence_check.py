@@ -27,10 +27,12 @@ from pathlib import Path
 # A native (mingw) Python cannot read /clang64: package.sh passes the folder as a Windows path.
 MSYS2_LICENSES = Path(os.environ.get('MSYS2_LICENSES', '/clang64/share/licenses'))
 DEBIAN_DOCS = Path('/usr/share/doc')
+LINUX_LICENSES = Path('/usr/share/licenses')
 # Texts kept in the repo for packages whose MSYS2 install ships no licence file.
 FALLBACK_DIR = Path(__file__).resolve().parent / 'windows' / 'licenses'
 PACMAN_PREFIX = 'mingw-w64-clang-x86_64-'
 LICENSE_ROOT = '/clang64/share/licenses/'
+LINUX_LICENSE_ROOT = '/usr/share/licenses/'
 
 
 FFMPEG_STEMS = ('avcodec', 'avdevice', 'avfilter', 'avformat', 'avutil', 'postproc', 'swresample', 'swscale')
@@ -163,9 +165,14 @@ def _windows_owner(path):
 
 
 def _linux_owner(path):
-    # "libfoo1:amd64: /usr/lib/x86_64-linux-gnu/libfoo.so.1" -> "libfoo1"
-    owner = _owner(['dpkg', '-S', os.path.realpath(path)])
-    return owner.split(':')[0] if owner else None
+    real = os.path.realpath(path)
+    if shutil.which('dpkg'):
+        # "libfoo1:amd64: /usr/lib/x86_64-linux-gnu/libfoo.so.1" -> "libfoo1"
+        owner = _owner(['dpkg', '-S', real])
+        return owner.split(':')[0] if owner else None
+    if shutil.which('pacman'):
+        return _owner(['pacman', '-Qqo', real])
+    return None
 
 
 def short_name(package):
@@ -173,13 +180,13 @@ def short_name(package):
     return package[len(PACMAN_PREFIX):] if package.startswith(PACMAN_PREFIX) else package
 
 
-def licence_paths(listing):
+def licence_paths(listing, root=LICENSE_ROOT):
     """Licence files (paths relative to the licenses root) in `pacman -Ql <package>` output."""
     found = []
     for line in listing.splitlines():
         parts = line.split(None, 1)
-        if len(parts) == 2 and parts[1].startswith(LICENSE_ROOT) and not parts[1].endswith('/'):
-            found.append(parts[1][len(LICENSE_ROOT):].strip())
+        if len(parts) == 2 and parts[1].startswith(root) and not parts[1].endswith('/'):
+            found.append(parts[1][len(root):].strip())
     return sorted(found)
 
 
@@ -198,7 +205,20 @@ def _windows_files(package):
 
 def _linux_files(package):
     copyright_file = DEBIAN_DOCS / package / 'copyright'
-    return [copyright_file] if copyright_file.is_file() else []
+    if copyright_file.is_file():
+        return [(copyright_file, Path(f'{package}-copyright.txt'))]
+    if shutil.which('pacman'):
+        result = subprocess.run(['pacman', '-Ql', package], capture_output=True, text=True)
+        listed = licence_paths(result.stdout, root=LINUX_LICENSE_ROOT) if result.returncode == 0 else []
+        pairs = []
+        for rel in listed:
+            source = LINUX_LICENSES / rel
+            if source.is_file():
+                rel_path = Path(rel)
+                target = Path(package) / (Path(*rel_path.parts[1:]) if len(rel_path.parts) > 1 and rel_path.parts[0].lower() == package.lower() else rel_path)
+                pairs.append((source, target))
+        return pairs
+    return []
 
 
 def run(mode, licenses, libraries):
@@ -209,12 +229,12 @@ def run(mode, licenses, libraries):
         package = owner(library)
         found = files(package) if package else []
         entries.append((Path(library).name, package, found))
-        for source in found:
+        for item in found:
+            source, target = item
             if mode == 'windows':
-                source, target = source
                 copies.append((source, licenses / package / target))
             else:
-                copies.append((source, licenses / f'{package}-copyright.txt'))
+                copies.append((source, licenses / target))
     problems = check_licences(entries)
     for source, target in copies:
         target.parent.mkdir(parents=True, exist_ok=True)
